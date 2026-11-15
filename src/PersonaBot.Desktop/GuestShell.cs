@@ -6,15 +6,28 @@ namespace PersonaBot;
 /// <summary>Shell commands go exclusively to the VM's second emulated serial port.</summary>
 public sealed class GuestShell : IGuestShell, IAsyncDisposable
 {
-    private readonly TcpClient _socket = new();
+    private TcpClient _socket = new();
     private readonly SemaphoreSlim _gate = new(1);
     private StreamReader? _reader;
     private StreamWriter? _writer;
     public async Task ConnectAsync(int port, CancellationToken token)
     {
-        await _socket.ConnectAsync("127.0.0.1", port, token);
-        _reader = new StreamReader(_socket.GetStream(), Encoding.UTF8, false, leaveOpen: true);
-        _writer = new StreamWriter(_socket.GetStream(), new UTF8Encoding(false), leaveOpen: true) { AutoFlush = true, NewLine = "\n" };
+        if (port is < 1 or > 65535) throw new ArgumentOutOfRangeException(nameof(port), "Use a valid loopback port.");
+        System.Diagnostics.Trace.WriteLine($"GuestShell.ConnectAsync enter: port={port}, reconnect={_reader != null}");
+        await _gate.WaitAsync(token);
+        try
+        {
+            // A QEMU started again (after the guest rebooted under WHPX) needs a new connection.
+            if (_reader != null)
+            {
+                _socket.Dispose();
+                _socket = new TcpClient();
+            }
+            await _socket.ConnectAsync("127.0.0.1", port, token);
+            _reader = new StreamReader(_socket.GetStream(), Encoding.UTF8, false, leaveOpen: true);
+            _writer = new StreamWriter(_socket.GetStream(), new UTF8Encoding(false), leaveOpen: true) { AutoFlush = true, NewLine = "\n" };
+        }
+        finally { _gate.Release(); }
         await _writer.WriteLineAsync("stty -echo; export PS1=''\n".AsMemory(), token);
         await ExecuteAsync("echo WAITER_GUEST_READY", token);
     }

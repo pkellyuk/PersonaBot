@@ -57,7 +57,8 @@ public sealed partial class PersonaBotView
     {
         var multiline = _multiline.IsChecked == true;
         var verb = _run != null && !_pauseReady ? "queue" : "send";
-        _composerHint.Text = multiline ? $"Enter: new line · {(verb == "queue" ? "Queue" : "Send")} or Ctrl+S" : $"Enter to {verb}";
+        var hint = multiline ? $"Enter: new line · {(verb == "queue" ? "Queue" : "Send")} or Ctrl+S" : $"Enter to {verb}";
+        _composerHint.Text = _suggestion != null && !_platform.PreferCompactLayout ? hint + " · Tab: use the suggestion" : hint;
     }
 
     private void RefreshQueueStrip()

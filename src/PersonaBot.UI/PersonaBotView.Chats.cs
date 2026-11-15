@@ -93,6 +93,7 @@ public sealed partial class PersonaBotView
         if (persona == null && id == _chatStore.ActiveId && deleting == null) return;
         _pointerGesture?.Writer.TryComplete();
         _switchingChat = true; _send.IsEnabled = false;
+        ClearSuggestion("switching chats");
         try
         {
             _run?.Cancel();
@@ -111,7 +112,7 @@ public sealed partial class PersonaBotView
                 next = _chatStore.ActiveId;
                 UpdatePersonaButton();
             }
-            else if (deleting != null) { _chatStore.Delete(deleting); next = _chatStore.ActiveId; }
+            else if (deleting != null) { _chatStore.Delete(deleting); ForgetTaskList(deleting); next = _chatStore.ActiveId; }
             else if (next == null) next = _chatStore.Create().Id;
             var state = _chatStore.Load(next!);
             _chatStore.Activate(next!);
@@ -119,10 +120,11 @@ public sealed partial class PersonaBotView
             RefreshTimeline();
             _chatGeneration++;
             foreach (var image in _messages.GetVisualDescendants().OfType<Image>()) (image.Source as Bitmap)?.Dispose();
-            _messages.Children.Clear(); _entries.Clear(); _transcript.Clear();
+            _messages.Children.Clear(); _entries.Clear();
             _chat?.Dispose(); _chat = NewTestingChat();
             TrackContextUsage(_chat);
             TrackActivity(_chat);
+            RefreshTaskList();
             _chat.Restore(state, reopenNote: "The operator reopened this conversation. All PersonaBot bots and chats share the same live Linux desktop, and other bots, chats or the operator may have changed it. Call cu_begin and inspect a fresh cu_grid before acting. Wait for the operator's instruction.");
             foreach (var entry in state.Transcript) AppendMessage(entry.Role, entry.Text, entry.Image, entry.Time);
             UpdateContextRing(_chat.ContextUsage);
@@ -151,7 +153,7 @@ public sealed partial class PersonaBotView
         {
             CloseModal();
             if (_chatStore!.ActiveId == chat.Id) await SwitchChatAsync(null, chat.Id);
-            else ChangeChat(() => { _chatStore.Delete(chat.Id); RefreshChatList(); });
+            else ChangeChat(() => { _chatStore.Delete(chat.Id); ForgetTaskList(chat.Id); RefreshChatList(); });
         }));
         ShowModal("Delete chat", form);
     }

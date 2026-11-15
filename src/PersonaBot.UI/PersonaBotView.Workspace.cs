@@ -136,12 +136,9 @@ public sealed partial class PersonaBotView
         var splitter = new GridSplitter { Width = 4, ResizeDirection = GridResizeDirection.Columns, Background = Brush("#2A3853") }; Grid.SetColumn(splitter, 1); body.Children.Add(splitter);
         var chat = new Grid { RowDefinitions = new RowDefinitions("Auto,*,Auto") };
         var chatHeader = new DockPanel { Margin = new Thickness(14, 12) };
-        var report = Button("Save report", () =>
-        {
-            var folder = Path.Combine(Settings.Root, "Reports"); Directory.CreateDirectory(folder);
-            var path = Path.Combine(folder, DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".txt");
-            File.WriteAllText(path, _transcript.ToString()); _status.Text = "Report saved: " + path;
-        });
+        // The issue report: this chat's request, screenshots, recordings and steps, as one page to share.
+        var report = Button("Export report", async () => await ExportReportAsync());
+        ToolTip.SetTip(report, "Make a report of this chat to share: what was asked, each screenshot and recording with why, and the steps taken");
         report.Padding = new Thickness(10, 4); DockPanel.SetDock(report, Dock.Right); chatHeader.Children.Add(report);
         var title = new StackPanel { Spacing = 3 };
         _chatTitle = new TextBlock { Text = "Testing chat", FontWeight = FontWeight.SemiBold };
@@ -199,7 +196,9 @@ public sealed partial class PersonaBotView
         Grid.SetColumn(progress, 1); _busy.Children.Add(progress); Grid.SetColumn(_busy, 1); preferenceRow.Children.Add(_busy); composer.Children.Add(preferenceRow);
         composer.Children.Add(_attachmentPreview);
         composer.Children.Add(_fileChips);
+        composer.Children.Add(_taskStrip);
         composer.Children.Add(_queueStrip);
+        composer.Children.Add(_suggestionChip);
         foreach (var key in new[] { "TextControlBackground", "TextControlBackgroundPointerOver", "TextControlBackgroundFocused" }) _prompt.Resources[key] = Brush("#182235");
         composer.Children.Add(new Border { Background = Brush("#182235"), BorderBrush = Brush("#415271"), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8), Margin = new Thickness(12, 0), Child = _prompt });
         var actions = new DockPanel { Margin = new Thickness(12, 0, 12, 12) };
@@ -440,7 +439,6 @@ public sealed partial class PersonaBotView
     {
         var timestamp = time ?? DateTimeOffset.Now;
         _entries.Add(new TranscriptEntry(role, text, image, timestamp));
-        _transcript.AppendLine(role + ": " + text).AppendLine();
         var wasAtEnd = _scroll == null || _scroll.Offset.Y >= _scroll.Extent.Height - _scroll.Viewport.Height - 60;
         var panel = new StackPanel { Spacing = 8 };
         panel.Children.Add(new TextBlock { Text = (role == "PersonaBot" ? BotName : role) + "   ·   " + timestamp.ToLocalTime().ToString("HH:mm"), FontSize = 11, FontWeight = FontWeight.SemiBold, Foreground = Brush("#D7E0F0") });
@@ -465,6 +463,7 @@ public sealed partial class PersonaBotView
     {
         if (_chat == null || _preview || _switchingChat || _pausePending || _manualInput.CurrentCount == 0) return;
         if (string.IsNullOrWhiteSpace(_prompt.Text) && _attachment == null && _files.Count == 0 && !(_pauseReady && _screen.HasAnnotations)) return;
+        ClearSuggestion("a message was sent");
         if (_pauseReady && _screen.HasAnnotations) StageScreenshot();
         _screen.ClearAiMarks();
         var image = _attachment;
@@ -508,12 +507,15 @@ public sealed partial class PersonaBotView
         _pendingHover = null;
         UpdateBusyIndicator();
         _stop.IsEnabled = true; UpdateSendEnabled();
+        ClearSuggestion("the bot is working");
+        var replied = false;
         try
         {
             // Attached files land on the testing computer before the AI sees the message (GuestAttachments).
             var (aiText, images) = files is not { Count: > 0 } || _vm == null ? (text, new List<Automaton.Core.Models.ChatAttachment>())
                 : await GuestAttachments.MaterializeAsync(_vm.Shell, files, text, SetStatus, _run.Token, _chat.Account);
             await Task.Run(() => _chat.RunAsync(aiText, AddMessage, _run.Token, image, images));
+            replied = true;
         }
         catch (OperationCanceledException)
         {
@@ -530,6 +532,8 @@ public sealed partial class PersonaBotView
             try { SaveCurrentChat(); RefreshChatList(); } catch (Exception ex) { SetStatus("Chat could not be saved: " + ex.Message); }
             System.Diagnostics.Trace.WriteLine("PersonaBotView.StartRunAsync exit");
             ContinueQueueAfterRun();
+            // Only after a finished reply with nothing queued next; SuggestReplyAsync checks again itself.
+            if (replied) _ = SuggestReplyAsync();
         }
     }
 }

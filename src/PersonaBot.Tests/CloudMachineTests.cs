@@ -125,7 +125,8 @@ public sealed class CloudMachineTests
         var platform = new WindowsPlatform();
         var original = new Machine { Id = Machine.OriginalId, Name = "Tiny Core", Distribution = "tinycore-17", Architecture = "x86_64", Folder = Settings.VmDirectory };
         Assert.Null(platform.CannotRun(original));
-        Assert.Same(GuestProfile.QemuTinyCore, platform.ProfileFor(original));
+        // Tiny Core's profile follows this PC: the hypervisor one when WHPX is on and chosen, else emulated.
+        Assert.Same(platform.UsesHypervisor(Settings.Load()) ? GuestProfile.QemuTinyCoreHypervisor : GuestProfile.QemuTinyCore, platform.ProfileFor(original));
         var ubuntu = Make("ubuntu-24.04", "x86_64", Path.GetTempPath());
         Assert.Equal(GuestAccountStyle.Debian, platform.ProfileFor(ubuntu).AccountStyle);
         Assert.NotNull(platform.CannotRun(Make("gentoo", "x86_64", Path.GetTempPath())));

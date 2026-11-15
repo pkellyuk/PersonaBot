@@ -6,6 +6,8 @@ using Automaton.AI.Services;
 using Automaton.Core.Interfaces;
 using Automaton.Core.Models;
 using Automaton.Core.Services;
+using Automaton.Core.Services.RequestContext;
+using Automaton.Core.Services.TaskLists;
 using Microsoft.Extensions.Logging;
 
 namespace PersonaBot;
@@ -39,6 +41,79 @@ public sealed class TestingChat(Settings settings, GuestTools tools, IAIProvider
         _history[0] = new Message { Role = "system", Content = _profile.BuildSystemPrompt(Persona, _household) };
     }
     public RunControl Control { get; } = new();
+
+    /// <summary>The chat this conversation is: the key its task list is kept under. Null where there is no chat (smoke checks).</summary>
+    public string? ChatId { get; set; }
+
+    /// <summary>
+    /// What one request sends, from the history: the persona's chosen verbosity on the system prompt and the
+    /// chat's task list on the last user message (Automaton's RequestContextProviders.Attach, so the cached
+    /// prefix of the conversation stays valid while the list changes).
+    /// </summary>
+    private List<Message> BuildRequestMessages()
+    {
+        var messages = _history.ToList();
+        var verbosityInstruction = ResponseVerbosity.InstructionFor(settings.Verbosity);
+        if (verbosityInstruction != null)
+            messages[0] = new Message { Role = "system", Content = _history[0].Content + "\n\n" + verbosityInstruction };
+        var taskList = TaskListContext();
+        return taskList == null ? messages : RequestContextProviders.Attach(messages, taskList);
+    }
+
+    /// <summary>The chat's task list as the bot is reminded of it each request, or null when it has none.</summary>
+    private string? TaskListContext()
+    {
+        if (tools.TaskLists is not { } store || string.IsNullOrWhiteSpace(ChatId)) return null;
+        try
+        {
+            return new TaskListContextProvider(() => store).BuildTransientContext(new ToolContext { SessionId = ChatId }, tools.Ids);
+        }
+        catch (Exception ex)
+        {
+            // A list that can't be read must not stop the bot working.
+            Trace.WriteLine($"TestingChat.TaskListContext: {ChatId} - {ex.Message}");
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Predicts the person's next message now the bot's reply is finished (Automaton's SUGGESTREPLY.md, through
+    /// <see cref="ReplySuggestions"/>): the request that ended the turn plus the instruction, with thinking
+    /// turned off where the model allows. Null when the chat isn't at a reply, Suggest replies is off, or the
+    /// model has no obvious next message. Never sends anything and never changes the history.
+    /// </summary>
+    public async Task<string?> SuggestReplyAsync(CancellationToken token)
+    {
+        Trace.WriteLine($"TestingChat.SuggestReplyAsync enter: chat {ChatId}, {_history.Count} messages");
+        if (!settings.SuggestReplies)
+        {
+            Trace.WriteLine("TestingChat.SuggestReplyAsync exit: Suggest replies is off");
+            return null;
+        }
+        if (ReplySuggestions.SkipReason(_history) is { } skip)
+        {
+            Trace.WriteLine($"TestingChat.SuggestReplyAsync exit: skipped, {skip}");
+            return null;
+        }
+        // Copied before the first await, so a message sent meanwhile can't change what is asked.
+        var request = ReplySuggestions.BuildRequest(BuildRequestMessages());
+        var config = settings.CreateProviderConfig();
+        var thinkingOff = ReplySuggestions.CanTurnThinkingOff(config, settings.ReasoningEffort);
+        var provider = suppliedProvider ?? new ProviderFactory(_logs, _http).CreateProvider("waiter",
+            thinkingOff ? ReasoningEffortSettings.ApplyTo(config, ReasoningEffortSettings.None) : config);
+        var budget = ReplySuggestions.OutputBudget(thinkingOff, settings.EffectiveOutputTokens);
+        var watch = Stopwatch.StartNew();
+        // The same tools as the turn, so the provider's prompt cache still matches everything before the instruction.
+        var response = await provider.GenerateResponseAsync(request, tools.Schemas, settings.Model, maxTokens: budget, cancellationToken: token);
+        if (response.ToolCalls.Count > 0)
+        {
+            Trace.WriteLine($"TestingChat.SuggestReplyAsync exit: the model called {response.ToolCalls[0].Tool} instead of answering ({watch.ElapsedMilliseconds} ms)");
+            return null;
+        }
+        var suggestion = ReplySuggestions.Clean(response.Text, out var rejected);
+        Trace.WriteLine($"TestingChat.SuggestReplyAsync exit: {(suggestion == null ? "none, " + rejected : suggestion.Length + " chars")}, thinkingOff={thinkingOff}, {watch.ElapsedMilliseconds} ms");
+        return suggestion;
+    }
     private int _operatorInteractionPending;
     private const string OperatorInteractionNote = "The operator interacted with the guest desktop manually. Inspect the current screen before continuing.";
     public void NotifyOperatorInteraction() => Interlocked.Exchange(ref _operatorInteractionPending, 1);
@@ -184,10 +259,7 @@ public sealed class TestingChat(Settings settings, GuestTools tools, IAIProvider
             // Re-read preferences each request, including during a multi-tool run.
             var provider = suppliedProvider ?? new ProviderFactory(_logs, _http).CreateProvider("waiter", settings.CreateProviderConfig());
             await CompactAsync(provider, emit, force: false, token);
-            var messages = _history.ToList();
-            var verbosityInstruction = ResponseVerbosity.InstructionFor(settings.Verbosity);
-            if (verbosityInstruction != null)
-                messages[0] = new Message { Role = "system", Content = _history[0].Content + "\n\n" + verbosityInstruction };
+            var messages = BuildRequestMessages();
             var response = await provider.GenerateResponseAsync(messages, tools.Schemas, settings.Model, maxTokens: settings.EffectiveOutputTokens, cancellationToken: token);
             await Control.WaitAsync(token);
             var assistant = new Message { Role = "assistant", Content = response.Text ?? "", Id = Guid.NewGuid().ToString() };
@@ -211,8 +283,9 @@ public sealed class TestingChat(Settings settings, GuestTools tools, IAIProvider
                 try
                 {
                     result = await Control.ActAsync(() => _operatorMessages.IsEmpty
-                        ? tools.ExecuteAsync(call.Tool, call.Arguments, token, Account)
-                        : Task.FromResult(new ToolResult { Title = "Superseded", Output = "Operator guidance arrived while paused. This pending action was skipped; review the new instruction before acting." }), token);
+                        ? tools.ExecuteAsync(call.Tool, call.Arguments, token, Account, ChatId)
+                        : Task.FromResult(new ToolResult { Title = "Superseded", Output = "Operator guidance arrived while paused. This pending action was skipped; review the new instruction before acting." }), token,
+                        usesInput: GuestTools.UsesInput(call.Tool));
                     await Control.WaitAsync(token);
                 }
                 catch (OperationCanceledException)
@@ -257,7 +330,7 @@ public sealed class TestingChat(Settings settings, GuestTools tools, IAIProvider
         {
             var provider = suppliedProvider ?? new ProviderFactory(_logs, _http).CreateProvider("waiter", settings.CreateProviderConfig());
             await CompactAsync(provider, emit, force: false, token);
-            var response = await provider.GenerateResponseAsync(_history.ToList(), tools.Schemas, settings.Model, maxTokens: settings.EffectiveOutputTokens, cancellationToken: token);
+            var response = await provider.GenerateResponseAsync(BuildRequestMessages(), tools.Schemas, settings.Model, maxTokens: settings.EffectiveOutputTokens, cancellationToken: token);
             var assistant = new Message { Role = "assistant", Content = response.Text ?? "", Id = Guid.NewGuid().ToString() };
             foreach (var call in response.ToolCalls)
                 assistant.Parts.Add(new MessagePart { Type = "tool", Tool = call.Tool, CallId = call.Id,

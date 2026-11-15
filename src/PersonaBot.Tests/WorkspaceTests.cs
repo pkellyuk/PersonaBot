@@ -44,12 +44,43 @@ public sealed class WorkspaceTests
     }
 
     [Fact]
-    public async Task OperatorInputWaitsForCurrentAiActionWithoutAutomaticallyPausing()
+    public async Task OperatorInputGoesStraightThroughWhileTheBotRunsSomethingElse()
+    {
+        // A bot's shell command can run for 150 s; the person's clicks mustn't wait for it.
+        var control = new RunControl();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var finish = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var bash = control.ActAsync(() => finish.Task, timeout.Token, usesInput: GuestTools.UsesInput("bash"));
+        var operatorExecuted = false;
+        await control.OperatorActAsync(() => { operatorExecuted = true; return Task.CompletedTask; }, timeout.Token);
+        Assert.True(operatorExecuted); Assert.False(bash.IsCompleted); Assert.False(control.IsPaused);
+        finish.SetResult(1); await bash;
+    }
+
+    [Fact]
+    public async Task TheBotsInputToolWaitsForThePersonsGesture()
+    {
+        var control = new RunControl();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var held = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var gesture = control.OperatorActAsync(async () => { held.SetResult(); await release.Task; }, timeout.Token);
+        await held.Task;
+        var clicked = false;
+        var click = control.ActAsync(() => { clicked = true; return Task.FromResult(1); }, timeout.Token, usesInput: GuestTools.UsesInput("cu_click"));
+        await Task.Delay(100, timeout.Token);
+        Assert.False(clicked);
+        release.SetResult(); await gesture; await click;
+        Assert.True(clicked);
+    }
+
+    [Fact]
+    public async Task OperatorInputWaitsForTheBotsClickWithoutAutomaticallyPausing()
     {
         var control = new RunControl();
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
         var finish = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var ai = control.ActAsync(() => finish.Task, timeout.Token);
+        var ai = control.ActAsync(() => finish.Task, timeout.Token, usesInput: GuestTools.UsesInput("cu_click"));
         var operatorExecuted = false;
         var input = control.OperatorActAsync(() => { operatorExecuted = true; return Task.CompletedTask; }, timeout.Token);
         Assert.False(operatorExecuted); Assert.False(control.IsPaused);

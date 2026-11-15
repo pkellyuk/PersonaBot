@@ -51,6 +51,18 @@ public static class CloudImages
         throw new IOException($"The published checksums don't list {fileName}.");
     }
 
+    /// <summary>The marker in cloud-provision.sh where the desktop launchers and switcher go.</summary>
+    public const string DesktopScriptsMarker = "#PERSONABOT_DESKTOP_SCRIPTS#";
+
+    /// <summary>The first-boot script as the guest runs it: Unix line endings, with <see cref="CloudGuestRepair.DesktopScripts"/> in place.</summary>
+    public static string ProvisionScript(string template)
+    {
+        ArgumentNullException.ThrowIfNull(template);
+        var script = template.Replace("\r\n", "\n");
+        if (!script.Contains(DesktopScriptsMarker, StringComparison.Ordinal)) throw new InvalidDataException("The provisioning script has no place for the desktop scripts.");
+        return script.Replace(DesktopScriptsMarker, CloudGuestRepair.DesktopScripts.Replace("\r\n", "\n"));
+    }
+
     /// <summary>The first-boot cloud-config: the desktop user, the packages, and the provisioning script.</summary>
     public static string BuildCloudConfig(string distribution)
     {
@@ -58,7 +70,7 @@ public static class CloudImages
         using var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("PersonaBot.Guest.cloud-provision.sh")
             ?? throw new IOException("PersonaBot's guest provisioning script is missing from the app.");
         using var reader = new StreamReader(stream);
-        var script = Convert.ToBase64String(Encoding.UTF8.GetBytes(reader.ReadToEnd().Replace("\r\n", "\n")));
+        var script = Convert.ToBase64String(Encoding.UTF8.GetBytes(ProvisionScript(reader.ReadToEnd())));
         // Firefox ESR is a Debian package; Ubuntu's comes from Mozilla's repository in the script.
         var browser = distribution.StartsWith("debian", StringComparison.Ordinal) ? "\n  - firefox-esr" : "";
         return $"""
@@ -342,7 +354,23 @@ public sealed class CloudRuntime : IGuestRuntime, IGuestDisplayStream, IQmpRunti
             "-chardev", $"socket,id=shell,host=127.0.0.1,port={shellPort},server=on,wait=off",
             "-device", "virtconsole,chardev=shell"]);
         if (framebufferPort is { } port) args.AddRange(["-vnc", $"127.0.0.1:{port - 5900}"]);
+        // Under WHPX a guest reboot hangs QEMU ("WHPX: Unexpected VP exit code 4", qemu#2042, qemu#2402;
+        // seen here 15 Nov 2026), so QEMU exits instead and PersonaBot starts it again.
+        if (accelerator == QemuAcceleration.Whpx) args.Add("-no-reboot");
         return args;
+    }
+
+    /// <summary>The Linux kernel's last line when the guest restarts (kernel/reboot.c), as opposed to "reboot: Power down".</summary>
+    public const string GuestRestartMarker = "reboot: Restarting system";
+
+    /// <summary>The most times one start relaunches QEMU for a guest restart, so a guest that keeps rebooting still fails.</summary>
+    public const int MaxGuestRestarts = 3;
+
+    /// <summary>Whether QEMU stopped because the guest restarted itself: under -no-reboot that ends QEMU, and PersonaBot starts it again.</summary>
+    public static bool GuestRestarted(string bootLog)
+    {
+        ArgumentNullException.ThrowIfNull(bootLog);
+        return bootLog.Contains(GuestRestartMarker, StringComparison.Ordinal);
     }
 
     public async Task StartAsync(Settings settings, CancellationToken token, SessionState? resume = null)
@@ -414,12 +442,17 @@ public sealed class CloudRuntime : IGuestRuntime, IGuestDisplayStream, IQmpRunti
                 _process.Dispose();
             }
             ThrowIfExited();
-            for (var attempt = 0; ; attempt++)
+            async Task ConnectQmpAsync()
             {
-                try { await Qmp.ConnectAsync(qmpPort, token); break; }
-                catch (SocketException) when (attempt < 40) { ThrowIfExited(); await Task.Delay(250, token); }
-                catch (IOException) when (_process.HasExited || WaitedForExit(_process)) { ThrowIfExited(); throw; }
+                for (var attempt = 0; ; attempt++)
+                {
+                    try { await Qmp.ConnectAsync(qmpPort, token); break; }
+                    catch (SocketException) when (attempt < 40) { ThrowIfExited(); await Task.Delay(250, token); }
+                    catch (IOException) when (_process.HasExited || WaitedForExit(_process)) { ThrowIfExited(); throw; }
+                }
             }
+            await ConnectQmpAsync();
+            var guestRestarts = 0;
             // First boot installs the desktop under emulation: allow hours on an emulated ARM machine.
             using var bootTimeout = CancellationTokenSource.CreateLinkedTokenSource(token);
             bootTimeout.CancelAfter(firstBoot ? TimeSpan.FromHours(_machine.Architecture == MachineCatalog.HostArchitecture ? 2 : 4) : TimeSpan.FromMinutes(20));
@@ -430,6 +463,25 @@ public sealed class CloudRuntime : IGuestRuntime, IGuestDisplayStream, IQmpRunti
             var lastProgress = "";
             while (true)
             {
+                if (_process is { HasExited: true } && Accelerator == QemuAcceleration.Whpx && guestRestarts < MaxGuestRestarts && GuestRestarted(ReadShared(bootLog)))
+                {
+                    // The guest restarted itself (first-boot setup ends with one), and -no-reboot ended QEMU: start it again.
+                    guestRestarts++;
+                    Trace.WriteLine($"CloudRuntime.StartAsync: {_machine.Id} restarted itself under WHPX; relaunching QEMU ({guestRestarts}/{MaxGuestRestarts})");
+                    _progress($"{_machine.Name} restarted itself; starting it again…");
+                    if (_errorPump != null) await _errorPump;
+                    _process.Dispose();
+                    // Keep what the guest said before restarting, and start the log afresh so the marker is only seen once.
+                    File.Copy(bootLog, Path.Combine(_machine.Folder, "guest-boot.before-restart.log"), overwrite: true);
+                    await File.WriteAllTextAsync(bootLog, "", token);
+                    _process = Process.Start(Launch()) ?? throw new IOException("QEMU could not start.");
+                    _errorPump = RecordErrorsAsync(_process);
+                    await Task.Delay(1000, token);
+                    ThrowIfExited();
+                    await ConnectQmpAsync();
+                    shellConnected = false;
+                    continue;
+                }
                 ThrowIfExited();
                 var output = ReadShared(bootLog);
                 if (output.Contains("WAITER_PROVISION_FAILED", StringComparison.Ordinal))

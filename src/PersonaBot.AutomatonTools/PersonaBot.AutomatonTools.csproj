@@ -4,5 +4,6 @@
     <ProjectReference Include="../Automaton.Core/Automaton.Core.csproj" />
     <Compile Include="../Automaton.Tools/Tools/ComputerUseTools.cs" Link="ComputerUseTools.cs" />
     <Compile Include="../Automaton.Tools/Models/ComputerUseToolParameters.cs" Link="ComputerUseToolParameters.cs" />
+    <Compile Include="../Automaton.Tools/Tools/TaskListTool.cs" Link="TaskListTool.cs" />
   </ItemGroup>
 </Project>

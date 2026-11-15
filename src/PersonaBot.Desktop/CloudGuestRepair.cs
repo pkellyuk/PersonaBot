@@ -47,12 +47,13 @@ public static class CloudGuestRepair
         """;
 
     /// <summary>
-    /// Run as root on every start once the desktop is up: the same masks and drop-in, without restarting
-    /// anything. A login screen doesn't always win the race for :0 (on 14 Nov 2026 SDDM started and was
-    /// stopped again), so waiting for the failure would leave it able to win next time. Idempotent.
+    /// Run as root on every start once the desktop is up: the same masks and drop-in, and the current
+    /// desktop launchers and switcher (<see cref="DesktopScripts"/>), without restarting anything. A login
+    /// screen doesn't always win the race for :0 (on 14 Nov 2026 SDDM started and was stopped again), so
+    /// waiting for the failure would leave it able to win next time. Idempotent.
     /// </summary>
     /// <remarks>It runs inside the console's own shell, so it must never call exit.</remarks>
-    public static string EnsureScript => $$"""
+    public static string EnsureScript => DesktopScripts + "\n" + $$"""
         if test -f /etc/systemd/system/personabot-desktop.service.d/one-display.conf; then
         echo "PersonaBot one-display: already in place"
         else
@@ -64,6 +65,226 @@ public static class CloudGuestRepair
         systemctl daemon-reload
         echo "PersonaBot one-display: installed"
         fi
+        """;
+
+    /// <summary>The file naming the desktop session PersonaBot starts on display :0 ("icewm" when missing).</summary>
+    public const string DesktopFile = "/etc/personabot/desktop";
+
+    /// <summary>The root helper any bot may run with sudo to switch the desktop session.</summary>
+    public const string SetDesktopHelper = "/usr/local/bin/personabot-set-desktop";
+
+    /// <summary>How long a chosen desktop has to keep running before PersonaBot trusts it started.</summary>
+    public const int FallbackSeconds = 30;
+
+    /// <summary>What the launcher writes (to the console, through xinit) when it falls back to IceWM.</summary>
+    public const string FallbackMarker = "PERSONABOT_DESKTOP_FALLBACK";
+
+    /// <summary>What the launcher writes when Firefox crashes and is opened again, or is left closed.</summary>
+    public const string FirefoxMarker = "PERSONABOT_FIREFOX";
+
+    /// <summary>What the launcher writes when it takes Plasma's GTK modules out of the user's GTK settings for another desktop.</summary>
+    public const string KdeGtkModulesMarker = "PERSONABOT_GTK_MODULES";
+
+    /// <summary>Crashes in a row (each within a minute of opening) after which Firefox is left closed.</summary>
+    public const int FirefoxRestarts = 5;
+
+    /// <summary>
+    /// The desktops a bot can switch to, with the program that must be installed and the packages that
+    /// provide it. KDE Plasma: on Ubuntu 24.04 and Debian 12, kde-plasma-desktop only recommends SDDM;
+    /// plasma-desktop doesn't list it; startplasma-x11 is in plasma-workspace (packages.ubuntu.com and
+    /// packages.debian.org, checked 15 Nov 2026). kwin-x11 is only recommended, so it is named.
+    /// GNOME: gdm3 is only a recommendation of gnome-shell on both; /usr/bin/gnome-session is in
+    /// gnome-session-bin, and gnome-session (which depends on gnome-shell) ships the X11 session
+    /// gnome-xorg.desktop (checked 15 Nov 2026). It runs PersonaBot's copy of the "gnome" session (see
+    /// <see cref="GnomeSessionName"/>), as "gnome-session --session=personabot-gnome". The first
+    /// version used --builtin, but gnome-session 46.0 rejects it ("Unknown option --builtin", exit 1),
+    /// which a bot found and proved in a nested X server on 15 Nov 2026. Without a per-user systemd,
+    /// gnome-session's activation of org.freedesktop.systemd1 fails and it carries on. It draws in
+    /// software, as the VM has no GPU, so it is the heaviest choice.
+    /// </summary>
+    /// <remarks>Each entry: its name, title, the program that must be installed, the session command (run
+    /// under dbus-run-session, except IceWM), the environment it needs, and the packages that provide it.</remarks>
+    public static readonly IReadOnlyList<(string Name, string Title, string Program, string Command, string Environment, string Packages)> Desktops =
+    [
+        ("icewm", "IceWM", "icewm-session", "icewm-session", "", "icewm"),
+        ("kde", "KDE Plasma", "startplasma-x11", "startplasma-x11", "XDG_CURRENT_DESKTOP=KDE KDE_FULL_SESSION=true", "plasma-desktop kwin-x11"),
+        ("xfce", "Xfce", "startxfce4", "startxfce4", "XDG_CURRENT_DESKTOP=XFCE", "xfce4"),
+        // $gnome_session is PersonaBot's copy of GNOME's session (GnomeSessionName), or GNOME's own if it can't be made.
+        ("gnome", "GNOME", "gnome-session", "gnome-session --session=$gnome_session", "XDG_CURRENT_DESKTOP=GNOME XDG_SESSION_DESKTOP=gnome-xorg GDK_BACKEND=x11", "gnome-session gnome-terminal")
+    ];
+
+    /// <summary>GNOME's own session definition, which PersonaBot's is made from.</summary>
+    public const string GnomeSystemSession = "/usr/share/gnome-session/sessions/gnome.session";
+
+    /// <summary>PersonaBot's GNOME session, in the desktop user's ~/.config/gnome-session/sessions: GNOME's without gsd-usb-protection.</summary>
+    public const string GnomeSessionName = "personabot-gnome";
+
+    /// <summary>
+    /// Run as root, idempotent, never restarting anything: writes PersonaBot's desktop launchers and the
+    /// desktop switcher. New machines run it at first boot (cloud-provision.sh); every start runs it again
+    /// (<see cref="EnsureScript"/>), so machines made before it get it too. Each file is written beside
+    /// its target and moved into place: personabot-session is running while this runs, and bash reads a
+    /// running script as it goes, so it must never be rewritten in place.
+    /// </summary>
+    public static string DesktopScripts => $$"""
+        mkdir -p /etc/personabot
+        test -s {{DesktopFile}} || echo icewm > {{DesktopFile}}
+        cat > /usr/local/bin/personabot-desktop.new <<'PERSONABOT_EOF'
+        #!/bin/bash
+        # PersonaBot's desktop on display :0, run as the desktop user: the session named in {{DesktopFile}}
+        # (IceWM if it is missing or not installed), and Firefox. If the chosen desktop stops within its first
+        # {{FallbackSeconds}} seconds, it didn't start: IceWM takes over, so the person never loses the desktop.
+        set -uo pipefail
+        export DISPLAY=:0 LANG=C.UTF-8 XDG_SESSION_TYPE=x11 XDG_RUNTIME_DIR=/run/user/$(id -u)
+        desktop=$(cat {{DesktopFile}} 2>/dev/null || echo icewm)
+        session=icewm-session
+        gnome_session=gnome
+        if [ "$desktop" = gnome ] && [ -f {{GnomeSystemSession}} ]; then
+            # GNOME 46 requires gsd-usb-protection, which segfaults without org.gnome.ScreenSaver (only there
+            # with GDM): after a few restarts gnome-session gives up and shows "Oh no! Something has gone wrong"
+            # (15 Nov 2026). PersonaBot's copy of the session, made afresh from GNOME's own each start, leaves
+            # it out, and it isn't autostarted. Both are the desktop user's files; GNOME's stay untouched.
+            config="${HOME:-/home/waiter}/.config"
+            mkdir -p "$config/gnome-session/sessions" "$config/autostart"
+            if sed -e 's/org\.gnome\.SettingsDaemon\.UsbProtection;//' {{GnomeSystemSession}} > "$config/gnome-session/sessions/{{GnomeSessionName}}.session.new" \
+                && mv -f "$config/gnome-session/sessions/{{GnomeSessionName}}.session.new" "$config/gnome-session/sessions/{{GnomeSessionName}}.session"; then
+                printf '[Desktop Entry]\nType=Application\nName=GNOME USB protection\nHidden=true\n' > "$config/autostart/org.gnome.SettingsDaemon.UsbProtection.desktop"
+                gnome_session={{GnomeSessionName}}
+            fi
+        fi
+        case "$desktop" in
+        {{string.Join("\n", Desktops.Where(d => d.Name != "icewm").Select(d => $"""    {d.Name}) if command -v {d.Program} >/dev/null 2>&1; then export {d.Environment}; session="dbus-run-session -- {d.Command}"; fi ;;"""))}}
+        esac
+        if [ "$desktop" != kde ]; then
+            # Plasma writes its GTK modules into the user's GTK settings (kde-gtk-config). Outside Plasma, GNOME's
+            # settings daemon then unloads them from every GTK app a few seconds after it starts, and Firefox
+            # crashes in a signal handler they left behind (15 Nov 2026). They belong to Plasma only, and Plasma
+            # writes them again when it next starts.
+            for settings in "${HOME:-/home/waiter}/.config/gtk-3.0/settings.ini" "${HOME:-/home/waiter}/.config/gtk-4.0/settings.ini"; do
+                if grep -q -E '^gtk-modules=.*(colorreload|window-decorations)-gtk-module' "$settings" 2>/dev/null; then
+                    sed -i '/^gtk-modules=/d' "$settings"
+                    echo "{{KdeGtkModulesMarker}}: removed Plasma's GTK modules from $settings for $desktop" >&2
+                fi
+            done
+        fi
+        $session &
+        started=$!
+        # Restarting or switching the desktop stops Firefox mid-run; it must never then stop at its
+        # "Open Firefox in Troubleshoot Mode?" question, which a bot can't see past.
+        export MOZ_DISABLE_AUTO_SAFE_MODE=1
+        browser=$(command -v firefox-esr || command -v firefox)
+        (
+            # Firefox opens once the desktop's window manager has taken the screen (a window made while
+            # GNOME Shell or KWin takes over can crash it), and opens again if it crashes. Closing it
+            # normally leaves it closed; {{FirefoxRestarts}} quick crashes in a row and it stays closed.
+            for n in $(seq 1 20); do
+                xprop -root _NET_SUPPORTING_WM_CHECK 2>/dev/null | grep -q 'window id' && break
+                sleep 1
+            done
+            quick=0
+            while true; do
+                opened=$(date +%s)
+                "$browser" --no-remote --profile /home/waiter/.mozilla/firefox/waiter about:blank
+                code=$?
+                ran=$(( $(date +%s) - opened ))
+                [ "$code" = 0 ] && break
+                if [ "$ran" -lt 60 ]; then quick=$((quick + 1)); else quick=1; fi
+                if [ "$quick" -ge {{FirefoxRestarts}} ]; then
+                    echo "{{FirefoxMarker}}: Firefox crashed $quick times in a row (code $code); leaving it closed" >&2
+                    break
+                fi
+                echo "{{FirefoxMarker}}: Firefox stopped with code $code after ${ran}s; opening it again" >&2
+                sleep 2
+            done
+        ) &
+        if [ "$session" != icewm-session ]; then
+            for n in $(seq 1 {{FallbackSeconds}}); do
+                kill -0 "$started" 2>/dev/null || break
+                sleep 1
+            done
+            if ! kill -0 "$started" 2>/dev/null; then
+                wait "$started"
+                echo "{{FallbackMarker}}: $desktop stopped with code $? while starting; using IceWM" >&2
+                icewm-session &
+            fi
+        fi
+        wait
+        PERSONABOT_EOF
+        cat > /usr/local/bin/personabot-session.new <<'PERSONABOT_EOF'
+        #!/bin/bash
+        # Started by xinit as root: waits for the X server, starts the desktop as the desktop user, and tells
+        # PersonaBot on the serial console once Firefox is showing. That happens once per boot: a desktop
+        # switch restarts this later, and must not write into the console's shell.
+        set -uo pipefail
+        export DISPLAY=:0 LANG=C.UTF-8
+        console=/dev/null
+        for candidate in /dev/ttyAMA0 /dev/ttyS0; do
+            if [ -w "$candidate" ]; then console=$candidate; break; fi
+        done
+        for n in $(seq 1 60); do
+            xdpyinfo >/dev/null 2>&1 && break
+            sleep 1
+        done
+        # Plasma and Xfce need a runtime folder; without a login session nothing else makes one.
+        install -d -m 700 -o waiter -g waiter "/run/user/$(id -u waiter)"
+        /usr/sbin/runuser -u waiter -- /usr/local/bin/personabot-desktop &
+        desktop=$!
+        ready=0
+        for n in $(seq 1 300); do
+            if xdotool search --onlyvisible --class firefox >/dev/null 2>&1; then ready=1; break; fi
+            sleep 1
+        done
+        if [ "$ready" = 1 ]; then
+            if [ ! -e /run/personabot-desktop-ready ]; then
+                touch /run/personabot-desktop-ready
+                echo WAITER_BOOT_READY > "$console"
+            fi
+            wait "$desktop"
+        else
+            echo 'PersonaBot Firefox startup timed out' > "$console"
+            false
+        fi
+        PERSONABOT_EOF
+        cat > {{SetDesktopHelper}}.new <<'PERSONABOT_EOF'
+        #!/bin/bash
+        # Switches PersonaBot's desktop on display :0. Any bot may run it with sudo:
+        #   sudo personabot-set-desktop            shows the desktop in use and the choices
+        #   sudo personabot-set-desktop kde        switches to KDE Plasma (it must be installed first)
+        set -uo pipefail
+        current=$(cat {{DesktopFile}} 2>/dev/null || echo icewm)
+        want=${1:-}
+        program=""; packages=""; title=""
+        case "$want" in
+        {{string.Join("\n", Desktops.Select(d => $"""    {d.Name}) program={d.Program}; packages="{d.Packages}"; title="{d.Title}" ;;"""))}}
+        esac
+        if [ -z "$want" ]; then
+            echo "The desktop is $current."
+        {{string.Join("\n", Desktops.Select(d => $"""    if command -v {d.Program} >/dev/null 2>&1; then echo "  {d.Name}: {d.Title}, installed"; else echo "  {d.Name}: {d.Title}, install with: sudo apt-get install -y --no-install-recommends {d.Packages}"; fi"""))}}
+        elif [ -z "$program" ]; then
+            echo "Unknown desktop '$want'. Choose one of: {{string.Join(", ", Desktops.Select(d => d.Name))}}." >&2
+            false
+        elif ! command -v "$program" >/dev/null 2>&1; then
+            echo "$title isn't installed. Install it first: sudo apt-get install -y --no-install-recommends $packages" >&2
+            false
+        else
+            echo "$want" > {{DesktopFile}}
+            # A desktop's packages may have brought a login screen: it must never take display :0.
+            for u in {{DisplayManagers}}; do systemctl mask --now "$u.service" >/dev/null 2>&1; done
+            systemctl reset-failed personabot-desktop.service >/dev/null 2>&1
+            systemctl --no-block restart personabot-desktop.service
+            echo "Switching the desktop to $title: the screen restarts, then Firefox reopens (allow up to a minute)."
+        fi
+        PERSONABOT_EOF
+        chmod 755 /usr/local/bin/personabot-desktop.new /usr/local/bin/personabot-session.new {{SetDesktopHelper}}.new
+        mv -f /usr/local/bin/personabot-desktop.new /usr/local/bin/personabot-desktop
+        mv -f /usr/local/bin/personabot-session.new /usr/local/bin/personabot-session
+        mv -f {{SetDesktopHelper}}.new {{SetDesktopHelper}}
+        if command -v visudo >/dev/null 2>&1 && test -d /etc/sudoers.d; then
+            printf '%s\n' 'ALL ALL=(root) NOPASSWD: {{SetDesktopHelper}}' > /etc/sudoers.d/personabot-desktop.new
+            chmod 440 /etc/sudoers.d/personabot-desktop.new
+            if visudo -cf /etc/sudoers.d/personabot-desktop.new >/dev/null 2>&1; then mv -f /etc/sudoers.d/personabot-desktop.new /etc/sudoers.d/personabot-desktop; else rm -f /etc/sudoers.d/personabot-desktop.new; fi
+        fi
+        echo "PersonaBot desktop: $(cat {{DesktopFile}}), switcher ready"
         """;
 
     /// <summary>Run as root on the machine's console: switch the login screens off, install the drop-in, restart the desktop.</summary>

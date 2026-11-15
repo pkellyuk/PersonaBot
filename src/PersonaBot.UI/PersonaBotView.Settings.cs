@@ -20,6 +20,7 @@ public sealed partial class PersonaBotView
         var dock = new ComboBox { ItemsSource = ChatLayout.Positions, SelectedItem = ChatLayout.NormalizePosition(candidate.ChatDockPosition), HorizontalAlignment = HorizontalAlignment.Stretch };
         var floating = new CheckBox { Content = "Float chat over the desktop", IsChecked = candidate.ChatFloating };
         var opacity = new Slider { Minimum = 40, Maximum = 100, Value = candidate.ChatOverlayOpacity * 100 };
+        var suggest = new CheckBox { Content = "Suggest my next reply after the bot answers (Tab takes it)", IsChecked = candidate.SuggestReplies };
         var form = new StackPanel { Spacing = 8 };
         if (!_platform.PreferCompactLayout)
         {
@@ -32,6 +33,7 @@ public sealed partial class PersonaBotView
         form.Children.Add(Label("Model")); form.Children.Add(model);
         form.Children.Add(Label("API key")); form.Children.Add(key);
         form.Children.Add(Label("Model turns per instruction")); form.Children.Add(turns);
+        form.Children.Add(suggest);
         // Automaton's per-model "Max Context Tokens" and "Max Output Tokens"; blank uses Automaton's defaults.
         var maxContext = new TextBox { Text = candidate.MaxContextTokens?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "", PlaceholderText = $"Blank uses {Settings.DefaultContextTokens:N0}" };
         var maxOutput = new TextBox { Text = candidate.MaxOutputTokens?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "", PlaceholderText = $"Blank uses {Settings.DefaultOutputTokens:N0}" };
@@ -52,6 +54,7 @@ public sealed partial class PersonaBotView
                 candidate.ProviderType = provider.SelectedIndex == 1 ? "openai-responses" : "openai-compatible";
                 candidate.BaseUrl = url.Text?.Trim() ?? ""; candidate.Model = model.Text?.Trim() ?? "";
                 candidate.MaxModelTurns = (int)(turns.Value ?? 300);
+                candidate.SuggestReplies = suggest.IsChecked == true;
                 candidate.MaxContextTokens = ParseOptionalTokens(maxContext.Text, "Max context tokens");
                 candidate.MaxOutputTokens = ParseOptionalTokens(maxOutput.Text, "Max output tokens");
                 if (!string.IsNullOrEmpty(key.Text)) candidate.ApiKey = key.Text;

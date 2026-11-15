@@ -26,6 +26,9 @@ public sealed class Settings
     public string? Verbosity { get; set; }
     public bool MultilineInput { get; set; }
 
+    /// <summary>After each reply, predict the person's next message and offer it in the empty chat box (Automaton's "Suggest replies"; Tab takes it).</summary>
+    public bool SuggestReplies { get; set; } = true;
+
     /// <summary>Show the model's thinking in the chat (Automaton's "Show Thinking"); one setting for every chat.</summary>
     public bool ShowThinking { get; set; } = true;
 

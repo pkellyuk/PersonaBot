@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.Json;
 using Automaton.Core.Interfaces;
 using Automaton.Core.Services.ComputerUse;
+using Automaton.Core.Services.TaskLists;
 using Automaton.Tools.Tools;
 
 namespace PersonaBot;
@@ -11,11 +12,16 @@ public sealed class GuestTools
     private readonly Dictionary<string, ITool> _tools;
     private readonly IGuestShell _shell;
     public IReadOnlyCollection<string> Ids => _tools.Keys;
-    public GuestTools(GuestComputer computer, IGuestShell shell, ITextRecognizer? recognizer = null)
+    /// <param name="taskLists">
+    /// Where each chat's task list is kept (Automaton's <see cref="ChatTaskListStore"/>); with one, bots get the
+    /// task_list tool and the chat shows the list. Smoke checks pass none.
+    /// </param>
+    public GuestTools(GuestComputer computer, IGuestShell shell, ITextRecognizer? recognizer = null, ChatTaskListStore? taskLists = null)
     {
         ArgumentNullException.ThrowIfNull(computer);
         ArgumentNullException.ThrowIfNull(shell);
         _shell = shell;
+        TaskLists = taskLists;
         Session = new ComputerUseSession((IComputerScreen)computer, new GridOverlayRenderer(), computer, recognizer);
         ITool[] tools = [new BeginGuest(Session), new ComputerUseEndTool(Session), new ComputerUseScreensTool(Session),
             new ComputerUseGridTool(Session), new ComputerUseZoomOutTool(Session), new ComputerUseScreenshotTool(Session),
@@ -26,8 +32,26 @@ public sealed class GuestTools
             new SnapshotTool(() => Recorder), new RecordTool(() => Recorder),
             new MarkTool(computer.GetVirtualDesktopBounds, (marks, replace) => MarksChanged?.Invoke(marks, replace))];
         _tools = tools.ToDictionary(t => t.Id, StringComparer.Ordinal);
+        if (taskLists != null) _tools[TaskListToolInfo.ToolId] = new TaskListTool(() => taskLists);
+        System.Diagnostics.Trace.WriteLine($"GuestTools: {_tools.Count} tools, task lists {(taskLists == null ? "off" : "on")}");
     }
     public ComputerUseSession Session { get; }
+
+    /// <summary>The tools that press keys or move the guest's pointer, which take turns with the person's input (RunControl).</summary>
+    public static readonly IReadOnlySet<string> InputToolIds = new HashSet<string>(StringComparer.Ordinal)
+    {
+        "cu_click", "cu_click_at", "cu_move", "cu_drag", "cu_scroll", "cu_type", "cu_key", "cu_focus_window"
+    };
+
+    /// <summary>Whether a tool uses the guest's mouse or keyboard.</summary>
+    public static bool UsesInput(string tool)
+    {
+        ArgumentNullException.ThrowIfNull(tool);
+        return InputToolIds.Contains(tool);
+    }
+
+    /// <summary>Each chat's task list, keyed by chat id; null when bots don't keep one.</summary>
+    public ChatTaskListStore? TaskLists { get; }
 
     /// <summary>Where cu_snapshot and cu_record save to: the app's timeline. Null where there is none (smoke checks).</summary>
     public IScreenRecorder? Recorder { get; set; }
@@ -38,8 +62,9 @@ public sealed class GuestTools
     /// <summary>
     /// Runs one tool. With an <paramref name="account"/> (a persona's), bash, read and write run as that
     /// Linux user in its home folder; without one they run as root (the platform smoke checks).
+    /// <paramref name="chatId"/> is the chat the call comes from, which task_list keeps its list under.
     /// </summary>
-    public async Task<ToolResult> ExecuteAsync(string id, string arguments, CancellationToken token, GuestAccount? account = null)
+    public async Task<ToolResult> ExecuteAsync(string id, string arguments, CancellationToken token, GuestAccount? account = null, string? chatId = null)
     {
         token.ThrowIfCancellationRequested();
         ArgumentNullException.ThrowIfNull(arguments);
@@ -58,7 +83,7 @@ public sealed class GuestTools
         if (account != null && tool is SnapshotTool snapshot) tool = snapshot.For(account.DisplayName);
         if (account != null && tool is RecordTool record) tool = record.For(account.DisplayName);
         var home = account?.Home ?? "/home/tc";
-        return await Task.Run(() => tool.ExecuteAsync(arguments, new ToolContext { Directory = home, Worktree = home, CancellationToken = token }), token);
+        return await Task.Run(() => tool.ExecuteAsync(arguments, new ToolContext { SessionId = chatId ?? "", Directory = home, Worktree = home, CancellationToken = token }), token);
     }
     public static void ValidateArguments(JsonElement args)
     {

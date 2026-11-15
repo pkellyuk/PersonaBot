@@ -381,6 +381,41 @@ public sealed partial class PersonaBotView
         Trace.WriteLine($"PersonaBotView.ShowRecording exit: {frames.Count} frames");
     }
 
+    /// <summary>
+    /// Exports this chat as an issue report (RECORDINGS.md §7) under Reports/ in the data folder, then opens
+    /// it in the browser. Building it (embedding and scaling frames) runs off the UI thread.
+    /// </summary>
+    private async Task ExportReportAsync()
+    {
+        Trace.WriteLine("PersonaBotView.ExportReportAsync enter");
+        var chatId = _chatStore?.ActiveId;
+        var chatTitle = _chatStore?.Chats.FirstOrDefault(c => c.Id == chatId)?.Title ?? "Testing chat";
+        if (_entries.Count == 0)
+        {
+            SetStatus("There's nothing in this chat to report yet.");
+            Trace.WriteLine("PersonaBotView.ExportReportAsync exit: empty chat");
+            return;
+        }
+        // This chat's evidence only; the timeline shows the bot's from every chat.
+        var recordings = chatId == null || _preview ? [] : (_recordings ?? new RecordingStore()).List(_persona.Id, limit: 1000).Where(r => r.ChatId == chatId).ToList();
+        var input = new IssueReportInput(_persona.Name, chatTitle, _machine?.Name, _entries.ToList(), recordings, DateTimeOffset.Now);
+        SetStatus($"Making the report: {recordings.Count} screenshot(s) and recording(s)…");
+        try
+        {
+            var files = await Task.Run(() => IssueReport.Write(input, Path.Combine(Settings.Root, "Reports")));
+            SetStatus($"Report saved with {files.Findings} finding(s): {files.Folder}");
+            var launcher = TopLevel.GetTopLevel(this)?.Launcher;
+            if (launcher != null && !await launcher.LaunchFileInfoAsync(new FileInfo(files.Html)))
+                await launcher.LaunchDirectoryInfoAsync(new DirectoryInfo(files.Folder));
+            Trace.WriteLine($"PersonaBotView.ExportReportAsync exit: {files.Html}");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            SetStatus("Couldn't make the report: " + ex.Message);
+            Trace.WriteLine($"PersonaBotView.ExportReportAsync failed: {ex}");
+        }
+    }
+
     /// <summary>Attaches a timeline frame to the next message. Frames are JPEG; attachments go to the provider as PNG.</summary>
     private void StageImageAttachment(byte[] jpeg)
     {

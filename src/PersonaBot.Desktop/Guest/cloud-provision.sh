@@ -82,36 +82,9 @@ printf 'prog "Firefox" firefox %s --profile /home/waiter/.mozilla/firefox/waiter
 cp /home/waiter/.icewm/menu /home/waiter/.icewm/toolbar
 chown -R waiter:waiter /home/waiter
 
-cat > /usr/local/bin/personabot-desktop <<EOF
-#!/bin/bash
-set -euo pipefail
-export DISPLAY=:0 LANG=C.UTF-8
-icewm-session &
-$browser --no-remote --profile /home/waiter/.mozilla/firefox/waiter about:blank &
-wait
-EOF
-cat > /usr/local/bin/personabot-session <<EOF
-#!/bin/bash
-set -euo pipefail
-export DISPLAY=:0 LANG=C.UTF-8
-for n in \$(seq 1 60); do
-    xdpyinfo >/dev/null 2>&1 && break
-    sleep 1
-done
-/usr/sbin/runuser -u waiter -- /usr/local/bin/personabot-desktop &
-desktop=\$!
-for n in \$(seq 1 300); do
-    if xdotool search --onlyvisible --class firefox >/dev/null 2>&1; then
-        echo WAITER_BOOT_READY > $CONSOLE
-        wait "\$desktop"
-        exit \$?
-    fi
-    sleep 1
-done
-echo 'PersonaBot Firefox startup timed out' > $CONSOLE
-exit 1
-EOF
-chmod 755 /usr/local/bin/personabot-session /usr/local/bin/personabot-desktop
+# The desktop launchers and the desktop switcher: the app puts CloudGuestRepair.DesktopScripts here, the
+# same script that keeps machines made before it up to date on every start.
+#PERSONABOT_DESKTOP_SCRIPTS#
 cat > /etc/systemd/system/personabot-desktop.service <<'EOF'
 [Unit]
 Description=PersonaBot isolated Linux desktop

@@ -30,7 +30,8 @@ public sealed partial class PersonaBotView
     {
         if (_tools == null) throw new InvalidOperationException("The Linux computer is not ready yet.");
         Trace.WriteLine($"PersonaBotView.NewTestingChat: persona {_persona.Id}");
-        return new TestingChat(_settings, _tools, null, CurrentProfile, _persona, Household);
+        // The chat id keys the chat's task list.
+        return new TestingChat(_settings, _tools, null, CurrentProfile, _persona, Household) { ChatId = _chatStore?.ActiveId };
     }
 
     /// <summary>The persona's chats; the Website Tester's project also takes any pre-multichat session.</summary>

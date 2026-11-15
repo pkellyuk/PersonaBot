@@ -1,4 +1,5 @@
-using System.Reflection;
+using System.Diagnostics;
+using System.Text.RegularExpressions;
 using PersonaBot;
 using Xunit;
 
@@ -14,6 +15,49 @@ public sealed class CloudGuestRepairTests
         using var stream = typeof(CloudRuntime).Assembly.GetManifestResourceStream("PersonaBot.Guest.cloud-provision.sh")!;
         using var reader = new StreamReader(stream);
         return reader.ReadToEnd().Replace("\r\n", "\n");
+    }
+
+    /// <summary>A script as the shell runs it: the bodies of its here-documents (files it writes) left out.</summary>
+    private static string Executed(string script) =>
+        Regex.Replace(script.Replace("\r\n", "\n"), @"<<'PERSONABOT_EOF'\n.*?\nPERSONABOT_EOF\n", "<<'PERSONABOT_EOF'\n", RegexOptions.Singleline);
+
+    /// <summary>The body of the file a script writes to <paramref name="target"/>.</summary>
+    private static string FileWritten(string script, string target)
+    {
+        var match = Regex.Match(script.Replace("\r\n", "\n"), $@"cat > {Regex.Escape(target)} <<'PERSONABOT_EOF'\n(.*?)\nPERSONABOT_EOF\n", RegexOptions.Singleline);
+        Assert.True(match.Success, "No file written to " + target);
+        return match.Groups[1].Value + "\n";
+    }
+
+    private static string? Bash()
+    {
+        foreach (var candidate in new[] { @"C:\Program Files\Git\bin\bash.exe", "/bin/bash", "/usr/bin/bash" })
+            if (File.Exists(candidate)) return candidate;
+        return null;
+    }
+
+    /// <summary>Runs a script in bash (or only checks its syntax); returns stdout, stderr and the exit code.</summary>
+    private static (string Output, string Error, int Code) RunBash(string script, bool syntaxOnly = false, params string[] arguments)
+    {
+        var bash = Bash() ?? throw new InvalidOperationException("No bash to run the scripts in.");
+        var file = Path.Combine(Path.GetTempPath(), "pb-desktop-" + Guid.NewGuid().ToString("N") + ".sh");
+        File.WriteAllText(file, script.Replace("\r\n", "\n"));
+        try
+        {
+            var info = new ProcessStartInfo(bash) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
+            if (syntaxOnly) info.ArgumentList.Add("-n");
+            info.ArgumentList.Add(file);
+            foreach (var argument in arguments) info.ArgumentList.Add(argument);
+            using var process = Process.Start(info)!;
+            var output = process.StandardOutput.ReadToEndAsync();
+            var error = process.StandardError.ReadToEnd();
+            process.WaitForExit();
+            return (output.Result.Replace("\r\n", "\n"), error, process.ExitCode);
+        }
+        finally
+        {
+            File.Delete(file);
+        }
     }
 
     [Fact]
@@ -51,9 +95,11 @@ public sealed class CloudGuestRepairTests
         var script = CloudGuestRepair.EnsureScript.Replace("\r\n", "\n");
         Assert.Contains("if test -f /etc/systemd/system/personabot-desktop.service.d/one-display.conf; then", script);
         Assert.Contains("systemctl mask \"$u.service\"", script);
-        Assert.DoesNotContain("restart", script);
+        // It brings older machines' launchers and switcher up to date, but restarts nothing itself.
+        Assert.StartsWith(CloudGuestRepair.DesktopScripts.Replace("\r\n", "\n"), script);
+        Assert.DoesNotContain("restart", Executed(script));
         // The scripts run in the root console's own shell: exit would log it out.
-        Assert.DoesNotMatch(@"(^|[\s;&|])exit(\s|$)", script);
+        Assert.DoesNotMatch(@"(^|[\s;&|])exit(\s|$)", Executed(script));
         Assert.DoesNotMatch(@"(^|[\s;&|])exit(\s|$)", CloudGuestRepair.DisplayManagerScript);
     }
 
@@ -65,10 +111,269 @@ public sealed class CloudGuestRepairTests
     }
 
     [Fact]
-    public void BotsAreToldNotToInstallAnotherDesktop()
+    public void BotsSwitchTheDesktopButNeverInstallALoginScreen()
     {
+        // 15 Nov 2026: asked to switch to KDE Plasma, a bot refused, because the prompt banned other desktops.
         var profile = GuestProfile.ForCloudMachine("Ubuntu 24.04 minimal · x86-64", "x86-64", "Windows", emulated: true);
         Assert.Contains("--no-install-recommends", profile.PackageHint);
-        Assert.Contains("sddm", profile.PackageHint);
+        Assert.Contains("sudo personabot-set-desktop", profile.PackageHint);
+        foreach (var desktop in CloudGuestRepair.Desktops) Assert.Contains(desktop.Name, profile.PackageHint);
+        Assert.Contains("Never install, enable or start a login screen (sddm", profile.PackageHint);
+        Assert.DoesNotContain("Never install another desktop", profile.PackageHint);
+    }
+
+    [Fact]
+    public void NewMachinesGetTheDesktopScriptsAtFirstBoot()
+    {
+        var script = CloudImages.ProvisionScript(ProvisionScript());
+        Assert.DoesNotContain(CloudImages.DesktopScriptsMarker, script);
+        Assert.Contains(CloudGuestRepair.DesktopScripts.Replace("\r\n", "\n"), script);
+        Assert.DoesNotContain("\r", script);
+        if (Bash() is null) return;
+        // The whole first-boot script, and each file it writes, is valid bash.
+        var whole = RunBash(script, syntaxOnly: true);
+        Assert.True(whole.Code == 0, whole.Error);
+        foreach (var file in new[] { "/usr/local/bin/personabot-desktop.new", "/usr/local/bin/personabot-session.new", CloudGuestRepair.SetDesktopHelper + ".new" })
+        {
+            var (_, error, code) = RunBash(FileWritten(CloudGuestRepair.DesktopScripts, file), syntaxOnly: true);
+            Assert.True(code == 0, file + ": " + error);
+        }
+    }
+
+    [Fact]
+    public void TheLaunchersAreMovedIntoPlaceNotRewritten()
+    {
+        // personabot-session is running when a start rewrites it; bash reads a running script as it goes.
+        var script = CloudGuestRepair.DesktopScripts.Replace("\r\n", "\n");
+        Assert.DoesNotContain("cat > /usr/local/bin/personabot-session <<", script);
+        Assert.Contains("mv -f /usr/local/bin/personabot-session.new /usr/local/bin/personabot-session", script);
+        Assert.Contains("visudo -cf /etc/sudoers.d/personabot-desktop.new", script);
+        // The boot marker goes to the console once per boot: a switch later mustn't type into its shell.
+        var session = FileWritten(script, "/usr/local/bin/personabot-session.new");
+        Assert.Contains("if [ ! -e /run/personabot-desktop-ready ]; then", session);
+    }
+
+    [Fact]
+    public void TheSwitcherShowsTheChoicesAndRefusesWhatIsntInstalled()
+    {
+        if (Bash() is null) return;
+        var folder = Path.Combine(Path.GetTempPath(), "pb-switch-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(folder);
+        try
+        {
+            var choice = Path.Combine(folder, "desktop").Replace('\\', '/');
+            File.WriteAllText(choice, "icewm\n");
+            var helper = FileWritten(CloudGuestRepair.DesktopScripts, CloudGuestRepair.SetDesktopHelper + ".new").Replace(CloudGuestRepair.DesktopFile, choice);
+            var shown = RunBash(helper);
+            Assert.Equal(0, shown.Code);
+            Assert.StartsWith("The desktop is icewm.\n", shown.Output);
+            Assert.Contains("kde: KDE Plasma, install with: sudo apt-get install -y --no-install-recommends plasma-desktop kwin-x11", shown.Output);
+            Assert.Contains("gnome: GNOME, install with: sudo apt-get install -y --no-install-recommends gnome-session gnome-terminal", shown.Output);
+            // GNOME 46 rejects --builtin (found by a bot, 15 Nov 2026); --session=<name> starts it without GDM.
+            var launcher = FileWritten(CloudGuestRepair.DesktopScripts, "/usr/local/bin/personabot-desktop.new");
+            Assert.Contains("gnome) if command -v gnome-session >/dev/null 2>&1; then export XDG_CURRENT_DESKTOP=GNOME XDG_SESSION_DESKTOP=gnome-xorg GDK_BACKEND=x11; session=\"dbus-run-session -- gnome-session --session=$gnome_session\"; fi ;;", launcher);
+            Assert.DoesNotContain("--builtin", launcher);
+            var unknown = RunBash(helper, false, "cinnamon");
+            Assert.NotEqual(0, unknown.Code);
+            Assert.Contains("Unknown desktop 'cinnamon'", unknown.Error);
+            var missing = RunBash(helper, false, "kde");
+            Assert.NotEqual(0, missing.Code);
+            Assert.Contains("KDE Plasma isn't installed. Install it first: sudo apt-get install -y --no-install-recommends plasma-desktop kwin-x11", missing.Error);
+            // Nothing changed: the choice is written only once the desktop is installed.
+            Assert.Equal("icewm\n", File.ReadAllText(choice));
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    /// <summary>A folder as bash's PATH needs it: Git for Windows reads "C:/x" as two entries, so it becomes "/c/x".</summary>
+    private static string PathForBash(string path) =>
+        path.Length > 2 && path[1] == ':' ? "/" + char.ToLowerInvariant(path[0]) + path[2..] : path;
+
+    [Fact]
+    public void ADesktopThatWontStartFallsBackToIceWM()
+    {
+        // 15 Nov 2026: GNOME exited at once and the person was left without a desktop.
+        if (Bash() is null) return;
+        var folder = Path.Combine(Path.GetTempPath(), "pb-fallback-" + Guid.NewGuid().ToString("N"));
+        var bin = Path.Combine(folder, "bin");
+        Directory.CreateDirectory(bin);
+        try
+        {
+            var unix = folder.Replace('\\', '/');
+            void Program(string name, string body) => File.WriteAllText(Path.Combine(bin, name), "#!/bin/bash\n" + body + "\n");
+            // Stand-ins: GNOME fails like gnome-session 46 did with --builtin; IceWM and Firefox leave a note.
+            Program("gnome-session", "echo \"gnome-session $*\" >> " + unix + "/ran; exit 1");
+            Program("dbus-run-session", "shift; exec \"$@\"");
+            Program("icewm-session", "echo icewm-session >> " + unix + "/ran");
+            Program("firefox", "echo firefox >> " + unix + "/ran");
+            Program("xprop", "echo '_NET_SUPPORTING_WM_CHECK(WINDOW): window id # 0x400001'");
+            File.WriteAllText(Path.Combine(folder, "desktop"), "gnome\n");
+            var launcher = FileWritten(CloudGuestRepair.DesktopScripts, "/usr/local/bin/personabot-desktop.new")
+                .Replace(CloudGuestRepair.DesktopFile, unix + "/desktop")
+                .Replace("#!/bin/bash\n", "#!/bin/bash\nexport PATH=\"" + PathForBash(unix) + "/bin:$PATH\"\n");
+            var (_, error, code) = RunBash(launcher);
+            Assert.Equal(0, code);
+            var ran = File.ReadAllText(Path.Combine(folder, "ran")).Replace("\r\n", "\n");
+            Assert.Contains("gnome-session --session=gnome\n", ran);
+            Assert.Contains("firefox\n", ran);
+            // Firefox waits for a window manager, so it may start before or after IceWM; IceWM comes after GNOME failed.
+            Assert.True(ran.IndexOf("icewm-session\n", StringComparison.Ordinal) > ran.IndexOf("gnome-session", StringComparison.Ordinal), ran);
+            Assert.Contains(CloudGuestRepair.FallbackMarker + ": gnome stopped with code 1 while starting; using IceWM", error);
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    [Theory]
+    // 15 Nov 2026: Firefox crashed as GNOME Shell started and the desktop never became ready.
+    [InlineData(2, 3, false)]
+    // A Firefox that crashes every time is left closed after FirefoxRestarts tries, not opened forever.
+    [InlineData(99, CloudGuestRepair.FirefoxRestarts, true)]
+    public void FirefoxIsOpenedAgainAfterACrashButNotForever(int crashes, int expectedRuns, bool givesUp)
+    {
+        if (Bash() is null) return;
+        var folder = Path.Combine(Path.GetTempPath(), "pb-firefox-" + Guid.NewGuid().ToString("N"));
+        var bin = Path.Combine(folder, "bin");
+        Directory.CreateDirectory(bin);
+        try
+        {
+            var unix = folder.Replace('\\', '/');
+            void Program(string name, string body) => File.WriteAllText(Path.Combine(bin, name), "#!/bin/bash\n" + body + "\n");
+            Program("icewm-session", "true");
+            Program("xprop", "echo '_NET_SUPPORTING_WM_CHECK(WINDOW): window id # 0x400001'");
+            Program("sleep", "true");
+            // Crashes (code 139, as SIGSEGV gives) the first `crashes` times, then is closed normally (code 0).
+            Program("firefox", $"echo \"firefox $MOZ_DISABLE_AUTO_SAFE_MODE\" >> {unix}/ran; n=$(wc -l < {unix}/ran); [ $n -le {crashes} ] && exit 139; exit 0");
+            File.WriteAllText(Path.Combine(folder, "desktop"), "icewm\n");
+            var launcher = FileWritten(CloudGuestRepair.DesktopScripts, "/usr/local/bin/personabot-desktop.new")
+                .Replace(CloudGuestRepair.DesktopFile, unix + "/desktop")
+                .Replace("#!/bin/bash\n", "#!/bin/bash\nexport PATH=\"" + PathForBash(unix) + "/bin:$PATH\"\n");
+            var (_, error, code) = RunBash(launcher);
+            Assert.Equal(0, code);
+            var runs = File.ReadAllText(Path.Combine(folder, "ran")).Replace("\r\n", "\n").Split('\n', StringSplitOptions.RemoveEmptyEntries);
+            Assert.Equal(expectedRuns, runs.Length);
+            // Firefox never stops at "Open Firefox in Troubleshoot Mode?" after being stopped mid-run.
+            Assert.All(runs, run => Assert.Equal("firefox 1", run));
+            Assert.Equal(givesUp ? CloudGuestRepair.FirefoxRestarts - 1 : crashes, CountOf(error, "; opening it again"));
+            Assert.Equal(givesUp, error.Contains($"{CloudGuestRepair.FirefoxMarker}: Firefox crashed {CloudGuestRepair.FirefoxRestarts} times in a row (code 139); leaving it closed"));
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    [Theory]
+    // 15 Nov 2026: after a bot tried KDE, Firefox crashed ~3 s into every GNOME start as GNOME's settings daemon
+    // unloaded Plasma's GTK modules from it.
+    [InlineData("gnome", "gtk-modules=colorreload-gtk-module:window-decorations-gtk-module", false)]
+    [InlineData("icewm", "gtk-modules=window-decorations-gtk-module", false)]
+    // Under Plasma they belong.
+    [InlineData("kde", "gtk-modules=colorreload-gtk-module:window-decorations-gtk-module", true)]
+    // A module list that isn't Plasma's is never touched.
+    [InlineData("gnome", "gtk-modules=canberra-gtk-module", true)]
+    public void PlasmasGtkModulesAreTakenOutForOtherDesktops(string desktop, string modules, bool kept)
+    {
+        if (Bash() is null) return;
+        var folder = Path.Combine(Path.GetTempPath(), "pb-gtkmodules-" + Guid.NewGuid().ToString("N"));
+        var bin = Path.Combine(folder, "bin");
+        var gtk3 = Path.Combine(folder, "home", ".config", "gtk-3.0");
+        Directory.CreateDirectory(bin);
+        Directory.CreateDirectory(gtk3);
+        try
+        {
+            var unix = folder.Replace('\\', '/');
+            void Program(string name, string body) => File.WriteAllText(Path.Combine(bin, name), "#!/bin/bash\n" + body + "\n");
+            foreach (var name in new[] { "icewm-session", "firefox", "startplasma-x11", "gnome-session" }) Program(name, "true");
+            Program("dbus-run-session", "shift; exec \"$@\"");
+            Program("xprop", "echo '_NET_SUPPORTING_WM_CHECK(WINDOW): window id # 0x400001'");
+            Program("sleep", "true");
+            var settings = Path.Combine(gtk3, "settings.ini");
+            File.WriteAllText(settings, "[Settings]\ngtk-theme-name=Breeze\n" + modules + "\ngtk-enable-animations=true\n");
+            File.WriteAllText(Path.Combine(folder, "desktop"), desktop + "\n");
+            var launcher = FileWritten(CloudGuestRepair.DesktopScripts, "/usr/local/bin/personabot-desktop.new")
+                .Replace(CloudGuestRepair.DesktopFile, unix + "/desktop")
+                .Replace("#!/bin/bash\n", "#!/bin/bash\nexport PATH=\"" + PathForBash(unix) + "/bin:$PATH\" HOME=\"" + PathForBash(unix) + "/home\"\n");
+            var (_, error, code) = RunBash(launcher);
+            Assert.Equal(0, code);
+            var after = File.ReadAllText(settings).Replace("\r\n", "\n");
+            Assert.Equal(kept, after.Contains(modules + "\n", StringComparison.Ordinal));
+            // Only that one line goes: the rest of the person's GTK settings stay.
+            Assert.Contains("gtk-theme-name=Breeze\n", after);
+            Assert.Contains("gtk-enable-animations=true\n", after);
+            Assert.Equal(!kept, error.Contains(CloudGuestRepair.KdeGtkModulesMarker + ": removed Plasma's GTK modules", StringComparison.Ordinal));
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    [Theory]
+    // 15 Nov 2026: gsd-usb-protection, a required GNOME component, crashed without org.gnome.ScreenSaver and
+    // gnome-session showed "Oh no! Something has gone wrong". PersonaBot's session copy leaves it out.
+    [InlineData(true)]
+    // Without GNOME's own session file to copy, GNOME's session runs as before.
+    [InlineData(false)]
+    public void GnomeRunsPersonaBotsSessionWithoutUsbProtection(bool systemSessionExists)
+    {
+        if (Bash() is null) return;
+        var folder = Path.Combine(Path.GetTempPath(), "pb-gnomesession-" + Guid.NewGuid().ToString("N"));
+        var bin = Path.Combine(folder, "bin");
+        Directory.CreateDirectory(bin);
+        try
+        {
+            var unix = folder.Replace('\\', '/');
+            void Program(string name, string body) => File.WriteAllText(Path.Combine(bin, name), "#!/bin/bash\n" + body + "\n");
+            Program("gnome-session", "echo \"gnome-session $*\" >> " + unix + "/ran");
+            Program("dbus-run-session", "shift; exec \"$@\"");
+            foreach (var name in new[] { "icewm-session", "firefox" }) Program(name, "true");
+            Program("xprop", "echo '_NET_SUPPORTING_WM_CHECK(WINDOW): window id # 0x400001'");
+            Program("sleep", "true");
+            var system = Path.Combine(folder, "gnome.session");
+            if (systemSessionExists)
+            {
+                File.WriteAllText(system, "[GNOME Session]\nName=GNOME\nRequiredComponents=org.gnome.Shell;org.gnome.SettingsDaemon.Sound;org.gnome.SettingsDaemon.UsbProtection;org.gnome.SettingsDaemon.Wacom;\n");
+            }
+            File.WriteAllText(Path.Combine(folder, "desktop"), "gnome\n");
+            var launcher = FileWritten(CloudGuestRepair.DesktopScripts, "/usr/local/bin/personabot-desktop.new")
+                .Replace(CloudGuestRepair.DesktopFile, unix + "/desktop")
+                .Replace(CloudGuestRepair.GnomeSystemSession, PathForBash(unix) + "/gnome.session")
+                .Replace("#!/bin/bash\n", "#!/bin/bash\nexport PATH=\"" + PathForBash(unix) + "/bin:$PATH\" HOME=\"" + PathForBash(unix) + "/home\"\n");
+            var (_, _, code) = RunBash(launcher);
+            Assert.Equal(0, code);
+            var ran = File.ReadAllText(Path.Combine(folder, "ran")).Replace("\r\n", "\n");
+            var copy = Path.Combine(folder, "home", ".config", "gnome-session", "sessions", CloudGuestRepair.GnomeSessionName + ".session");
+            var hidden = Path.Combine(folder, "home", ".config", "autostart", "org.gnome.SettingsDaemon.UsbProtection.desktop");
+            if (!systemSessionExists)
+            {
+                Assert.Equal("gnome-session --session=gnome\n", ran);
+                Assert.False(File.Exists(copy));
+                return;
+            }
+            Assert.Equal($"gnome-session --session={CloudGuestRepair.GnomeSessionName}\n", ran);
+            Assert.Equal("[GNOME Session]\nName=GNOME\nRequiredComponents=org.gnome.Shell;org.gnome.SettingsDaemon.Sound;org.gnome.SettingsDaemon.Wacom;\n",
+                File.ReadAllText(copy).Replace("\r\n", "\n"));
+            Assert.Contains("Hidden=true\n", File.ReadAllText(hidden).Replace("\r\n", "\n"));
+            Assert.Contains(system, Directory.GetFiles(folder));
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    private static int CountOf(string text, string part)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        ArgumentException.ThrowIfNullOrEmpty(part);
+        var count = 0;
+        for (var at = text.IndexOf(part, StringComparison.Ordinal); at >= 0; at = text.IndexOf(part, at + part.Length, StringComparison.Ordinal)) count++;
+        return count;
     }
 }

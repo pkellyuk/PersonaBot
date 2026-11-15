@@ -30,10 +30,9 @@ public sealed partial class PersonaBotView : UserControl
     private byte[]? _frozenDisplayPixels;
     private GuestDisplayFrame? _frozenDisplayFrame;
     private readonly StackPanel _messages = new() { Spacing = 8, Margin = new Thickness(12) };
-    private readonly TextBox _prompt = new() { PlaceholderText = "Message PersonaBot…", AcceptsReturn = false, MinHeight = 52, MaxHeight = 180, TextWrapping = TextWrapping.Wrap, Background = Brush("#182235"), BorderThickness = new Thickness(0), Padding = new Thickness(12), FontSize = 14 };
+    private readonly TextBox _prompt = new() { PlaceholderText = DefaultPromptPlaceholder, AcceptsReturn = false, MinHeight = 52, MaxHeight = 180, TextWrapping = TextWrapping.Wrap, Background = Brush("#182235"), BorderThickness = new Thickness(0), Padding = new Thickness(12), FontSize = 14 };
     private readonly Button _send = new() { Content = "Send ↑", IsEnabled = false, Background = Brush("#2C5EE8"), Foreground = Brushes.White };
     private readonly Button _stop = new() { Content = "Stop", IsEnabled = false };
-    private readonly StringBuilder _transcript = new();
     private ScrollViewer? _scroll;
     private int _wizardPage;
     private StackPanel? _wizardForm;
@@ -80,6 +79,7 @@ public sealed partial class PersonaBotView : UserControl
         _stop.Click += (_, _) => { _run?.Cancel(); };
         InitializeQueue();
         InitializeAttachments();
+        InitializeAssist();
         AttachedToVisualTree += async (_, _) =>
         {
             if (_started)
@@ -216,7 +216,7 @@ public sealed partial class PersonaBotView : UserControl
             _screen.GuestSize = new Avalonia.Size(_vm.ScreenBounds.Width, _vm.ScreenBounds.Height);
             _computer = new GuestComputer(_vm);
             _humanComputer = new GuestComputer(_vm);
-            _tools = new GuestTools(_computer, _vm.Shell, _vm.TextRecognizer);
+            _tools = new GuestTools(_computer, _vm.Shell, _vm.TextRecognizer, CreateTaskListStore());
             // A bot's cu_mark shapes are drawn over the person's view, never in the guest.
             _tools.MarksChanged += (marks, replace) => Dispatcher.UIThread.Post(() => _screen.ShowAiMarks(marks, replace));
             // cu_snapshot and cu_record save to the timeline under the desktop.
@@ -228,6 +228,7 @@ public sealed partial class PersonaBotView : UserControl
             _chat = NewTestingChat();
             TrackContextUsage(_chat);
             TrackActivity(_chat);
+            RefreshTaskList();
             await RestoreSessionAsync();
             _transcriptRestored = true;
             _pause.IsEnabled = _freeze.IsEnabled = true;

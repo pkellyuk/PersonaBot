@@ -1,10 +1,22 @@
+using System.Diagnostics;
+
 namespace PersonaBot;
 
-/// <summary>Pauses at action boundaries, allowing an in-flight tool to finish safely.</summary>
+/// <summary>
+/// Pauses at action boundaries, allowing an in-flight tool to finish safely, and shares the guest's mouse
+/// and keyboard between the bot and the person.
+/// <para>
+/// Two locks: the bot's actions run one at a time under the action lock, which is also what a pause waits
+/// for. The guest's input has a lock of its own, taken by the bot only for tools that press keys or move the
+/// pointer, and by the person's input. So the person's clicks and keys wait for a bot click or keystroke in
+/// progress, never for a bot's shell command, screenshot or file read (which can run for minutes).
+/// </para>
+/// </summary>
 public sealed class RunControl
 {
     private readonly object _sync = new();
     private readonly SemaphoreSlim _action = new(1, 1);
+    private readonly SemaphoreSlim _input = new(1, 1);
     private TaskCompletionSource? _resume;
     public bool IsPaused { get { lock (_sync) return _resume != null; } }
 
@@ -31,8 +43,10 @@ public sealed class RunControl
         }
     }
 
-    public async Task<T> ActAsync<T>(Func<Task<T>> action, CancellationToken token)
+    /// <summary>Runs one bot action. <paramref name="usesInput"/>: it presses keys or moves the pointer, so it also takes the guest's input.</summary>
+    public async Task<T> ActAsync<T>(Func<Task<T>> action, CancellationToken token, bool usesInput = false)
     {
+        ArgumentNullException.ThrowIfNull(action);
         while (true)
         {
             await WaitAsync(token);
@@ -40,17 +54,32 @@ public sealed class RunControl
             try
             {
                 if (IsPaused) continue;
-                return await action();
+                if (!usesInput) return await action();
+                var waited = Stopwatch.StartNew();
+                await _input.WaitAsync(token);
+                try
+                {
+                    if (waited.ElapsedMilliseconds > 250) Trace.WriteLine($"RunControl.ActAsync: the bot's input waited {waited.ElapsedMilliseconds} ms for the person's");
+                    return await action();
+                }
+                finally { _input.Release(); }
             }
             finally { _action.Release(); }
         }
     }
 
-    /// <summary>Operator input shares the action lock, but remains available while AI is paused.</summary>
+    /// <summary>The person's input: shares the guest's input with the bot's input tools, and works while the bot is paused or running anything else.</summary>
     public async Task OperatorActAsync(Func<Task> action, CancellationToken token)
     {
-        await _action.WaitAsync(token);
-        try { token.ThrowIfCancellationRequested(); await action(); }
-        finally { _action.Release(); }
+        ArgumentNullException.ThrowIfNull(action);
+        var waited = Stopwatch.StartNew();
+        await _input.WaitAsync(token);
+        try
+        {
+            if (waited.ElapsedMilliseconds > 250) Trace.WriteLine($"RunControl.OperatorActAsync: the person's input waited {waited.ElapsedMilliseconds} ms for the bot's");
+            token.ThrowIfCancellationRequested();
+            await action();
+        }
+        finally { _input.Release(); }
     }
 }

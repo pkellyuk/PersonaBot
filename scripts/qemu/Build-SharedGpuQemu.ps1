@@ -63,6 +63,9 @@ $installUnix = $InstallDirectory.Replace('\', '/') -replace '^([A-Za-z]):', '/$1
 $buildScript = @'
 set -euo pipefail
 export PATH=/ucrt64/bin:/usr/bin:$PATH
+# QEMU's configure honours $PYTHON; a Windows-wide PYTHON (often a folder, not an executable)
+# would replace MSYS2's own Python, so build with the UCRT64 one.
+unset PYTHON
 cd '__SOURCE__'
 mkdir -p build-personabot-gpu
 cd build-personabot-gpu

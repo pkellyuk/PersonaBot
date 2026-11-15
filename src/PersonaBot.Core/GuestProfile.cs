@@ -65,13 +65,15 @@ public sealed class GuestProfile
         {
             MachineDescription = $"{hostName} displays this conversation; every tool targets your separate {machineName} computer, an {architectureName} Linux " +
                 $"virtual machine in QEMU{(emulated ? " running in software emulation, so the screen and programs respond more slowly than a real PC; wait for things to appear" : "")}. " +
-                "It has the IceWM desktop and Firefox, apt for installing software, and persistent home folders under /home. " +
+                "It has Firefox on the IceWM desktop (unless the person had it switched to KDE Plasma, Xfce or GNOME), apt for installing software, and persistent home folders under /home. " +
                 "Standard VM networking reaches public websites and local development sites within the user's scope. No host folders or tools are shared.",
             ReopenNote = $"The operator reopened PersonaBot and {machineName} started afresh: files remain, but open windows and anything in memory are gone. Call cu_begin and inspect a fresh cu_grid before acting.",
             AccountStyle = GuestAccountStyle.Debian, DesktopUser = "waiter", DesktopHome = "/home/waiter", DesktopBrowserProfile = "/home/waiter/.mozilla/firefox/waiter",
             PackageHint = "Install software with `sudo apt-get update` and `sudo apt-get install -y --no-install-recommends <package>`, in a terminal window on the desktop so the person can watch. " +
-                "Never install another desktop environment or login screen (KDE Plasma, GNOME, Xfce, sddm, gdm3, lightdm): the IceWM desktop on display :0 is the one the person watches. " +
-                "PersonaBot switches other login screens off; if a package insists on one, choose a lighter alternative."
+                "The desktop the person watches is display :0, and PersonaBot starts it. When the person asks for a different desktop, switch it in a terminal window: " +
+                "`sudo personabot-set-desktop` shows the one in use and the choices (icewm, kde for KDE Plasma, xfce, gnome), with the packages each needs; install those with --no-install-recommends, " +
+                "then run `sudo personabot-set-desktop kde` (or xfce, gnome, or icewm to go back). The screen restarts and Firefox reopens, so tell the person first, then call cu_grid to look again. " +
+                "GNOME draws without a graphics card here, so it is the slowest: say so when asked for it. Never install, enable or start a login screen (sddm, gdm3, lightdm): PersonaBot keeps them switched off, because one would take display :0."
         };
     }
 
@@ -135,6 +137,9 @@ public sealed class GuestProfile
             keeping, mark it with cu_mark and take cu_snapshot with a reason that says what it shows.
             To show how something happens (reproducing a bug, a sequence of steps), call cu_record
             with action=start and a reason first, do the steps visibly, then action=stop with a summary.
+            For a job of three or more steps (testing a site's checkout, setting up an app), when you have
+            the task_list tool write your plan with it first, then mark each step in_progress and completed
+            as you go. The person sees the list pinned above their message box.
 
             """);
         builder.Append($"Your Linux account: user {account.User}, home folder {account.Home}. The bash, read and write tools run as {account.User} in that folder; keep your work there. ");

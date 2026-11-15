@@ -38,6 +38,9 @@ public sealed class HypervisorTests
         Assert.DoesNotContain("-cpu", cloud);
         Assert.Contains("q35", cloud);
         Assert.Contains("tcg,thread=multi", CloudRuntime.BuildArguments(machine, 2, 4096, "", 1111, 2222));
+        // A guest reboot hangs QEMU under WHPX (15 Nov 2026): it exits instead and PersonaBot starts it again.
+        Assert.Contains("-no-reboot", cloud);
+        Assert.DoesNotContain("-no-reboot", CloudRuntime.BuildArguments(machine, 2, 4096, "", 1111, 2222));
         var tinyCore = QemuRuntime.BuildArguments(new Settings { CpuCount = 2, MemoryMb = 2048 }, 1111, 2222, QemuAcceleration.Whpx).ToList();
         Assert.Equal("whpx", tinyCore[tinyCore.IndexOf("-accel") + 1]);
         Assert.DoesNotContain("-cpu", tinyCore);
@@ -122,5 +125,20 @@ public sealed class HypervisorTests
         {
             File.Delete(path);
         }
+    }
+}
+
+/// <summary>Telling a guest restart (first-boot setup ends with one) from QEMU failing, by the kernel's last words.</summary>
+public sealed class GuestRestartTests
+{
+    [Fact]
+    public void ARestartIsToldApartFromAPowerOff()
+    {
+        // The last lines of the 15 Nov 2026 boot log, when the reprovisioned Ubuntu machine rebooted.
+        const string restarted = "[  OK  ] Reached target reboot.target - System Reboot.\n[   23.211063] reboot: Restarting system\n";
+        Assert.True(CloudRuntime.GuestRestarted(restarted));
+        Assert.False(CloudRuntime.GuestRestarted("[   40.1] reboot: Power down\n"));
+        Assert.False(CloudRuntime.GuestRestarted(""));
+        Assert.InRange(CloudRuntime.MaxGuestRestarts, 1, 5);
     }
 }

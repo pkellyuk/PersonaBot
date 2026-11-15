@@ -6,7 +6,7 @@ namespace PersonaBot;
 
 public sealed class QmpClient : IAsyncDisposable
 {
-    private readonly TcpClient _socket = new();
+    private TcpClient _socket = new();
     private readonly SemaphoreSlim _gate = new(1);
     private StreamReader? _reader;
     private StreamWriter? _writer;
@@ -19,10 +19,21 @@ public sealed class QmpClient : IAsyncDisposable
     {
         if (port is < 1 or > 65535) throw new ArgumentOutOfRangeException(nameof(port), "Use a valid loopback port.");
         if (readyTimeout is { } limit && limit <= TimeSpan.Zero) throw new ArgumentOutOfRangeException(nameof(readyTimeout), "The ready timeout must be positive.");
-        System.Diagnostics.Trace.WriteLine($"QmpClient.ConnectAsync enter: port={port}, readyTimeout={readyTimeout?.TotalSeconds ?? 15}s");
-        await _socket.ConnectAsync("127.0.0.1", port, token);
-        _reader = new StreamReader(_socket.GetStream(), Encoding.UTF8, false, leaveOpen: true);
-        _writer = new StreamWriter(_socket.GetStream(), new UTF8Encoding(false), leaveOpen: true) { AutoFlush = true, NewLine = "\n" };
+        System.Diagnostics.Trace.WriteLine($"QmpClient.ConnectAsync enter: port={port}, readyTimeout={readyTimeout?.TotalSeconds ?? 15}s, reconnect={_reader != null}");
+        await _gate.WaitAsync(token);
+        try
+        {
+            // A QEMU started again (after the guest rebooted under WHPX) needs a new connection.
+            if (_reader != null)
+            {
+                _socket.Dispose();
+                _socket = new TcpClient();
+            }
+            await _socket.ConnectAsync("127.0.0.1", port, token);
+            _reader = new StreamReader(_socket.GetStream(), Encoding.UTF8, false, leaveOpen: true);
+            _writer = new StreamWriter(_socket.GetStream(), new UTF8Encoding(false), leaveOpen: true) { AutoFlush = true, NewLine = "\n" };
+        }
+        finally { _gate.Release(); }
         using var greetingTimeout = CancellationTokenSource.CreateLinkedTokenSource(token);
         greetingTimeout.CancelAfter(readyTimeout ?? TimeSpan.FromSeconds(15));
         var greeting = await _reader.ReadLineAsync(greetingTimeout.Token);

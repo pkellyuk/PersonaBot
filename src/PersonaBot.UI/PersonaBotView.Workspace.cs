@@ -47,16 +47,26 @@ public sealed partial class PersonaBotView
         if (_workspace != null) { Content = _workspace; return; }
         var root = new Grid { RowDefinitions = new RowDefinitions("Auto,*"), Margin = new Thickness(18) };
         var header = new DockPanel { Margin = new Thickness(0, 0, 0, 16) };
-        var setup = Button("Settings", ShowSettingsPanel);
-        DockPanel.SetDock(setup, Dock.Right); header.Children.Add(setup);
-        // The VM window (machines and snapshots, DISTROS.md §5) sits beside Settings, and the Calendar beside it.
-        var snapshots = Button("VM", ShowVmWindow);
-        snapshots.Margin = new Thickness(0, 0, 8, 0);
-        DockPanel.SetDock(snapshots, Dock.Right); header.Children.Add(snapshots);
-        var calendar = Button("Calendar", ShowCalendarPanel);
-        calendar.Margin = new Thickness(0, 0, 8, 0);
-        DockPanel.SetDock(calendar, Dock.Right); header.Children.Add(calendar);
         var compact = _platform.PreferCompactLayout;
+        // Calendar, the VM window (machines and snapshots, DISTROS.md §5) and Settings: one quiet bar of icon
+        // buttons, like the desktop toolbar.
+        var appBar = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2 };
+        foreach (var (icon, label, tip, action) in new (string, string, string, Action)[]
+        {
+            (UiIcons.Calendar, "Calendar", "The bots' calendar: what is planned and when", ShowCalendarPanel),
+            (UiIcons.Machine, "VM", "Machines and snapshots: start, switch, add or restore a Linux computer", ShowVmWindow),
+            (UiIcons.Settings, "Settings", "Provider, model, machine and app settings", ShowSettingsPanel)
+        })
+        {
+            var button = new Button();
+            UiKit.Look(button, icon, label, iconOnly: compact, tip: tip);
+            button.Click += (_, _) => action();
+            appBar.Children.Add(button);
+        }
+        var appBarFrame = UiKit.Bar(appBar);
+        appBarFrame.VerticalAlignment = VerticalAlignment.Center;
+        UiKit.QuietButtons(appBarFrame);
+        DockPanel.SetDock(appBarFrame, Dock.Right); header.Children.Add(appBarFrame);
         var brand = new StackPanel { Spacing = 4 };
         brand.Children.Add(BrandMarks.HeaderMark(compact));
         brand.Children.Add(_status); header.Children.Add(brand); root.Children.Add(header);
@@ -65,7 +75,6 @@ public sealed partial class PersonaBotView
             // A phone needs the height for the desktop: a smaller header and status line.
             header.Margin = new Thickness(0, 0, 0, 6);
             _status.FontSize = 11;
-            setup.Padding = new Thickness(12, 6);
         }
         var body = new Grid { ColumnDefinitions = new ColumnDefinitions("3*,Auto,2*"), ColumnSpacing = 10 }; Grid.SetRow(body, 1);
         // Header, the desktop, the timeline of screenshots and recordings, then the controls.
@@ -337,7 +346,9 @@ public sealed partial class PersonaBotView
         UpdateDesktopHint();
     }
 
-    private void UpdateDesktopHint() => _hint.Text = _screen.Annotating
+    private void UpdateDesktopHint() => _hint.Text = _personHasControl && !_screen.Annotating
+        ? "You have control: the bots can look but not touch. Switch Control off to give the desktop back."
+        : _screen.Annotating
         ? "Draw on the frozen screen, then attach it to your message."
         : _frozen ? "Frozen frame · unfreeze to see your desktop interactions. AI stays paused."
         : _pauseReady ? "AI paused · desktop is live. Hover, click, scroll or type; resume AI when ready."

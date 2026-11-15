@@ -53,13 +53,16 @@ public sealed partial class PersonaBotView
         DockPanel.SetDock(_toolbarToggle, Dock.Right); bar.Children.Add(_toolbarToggle);
         bar.Children.Add(row);
         var frame = UiKit.Bar(bar);
-        frame.HorizontalAlignment = HorizontalAlignment.Left;
         UiKit.QuietButtons(frame);
+        // Control Off | On first, on its own like VRX's Controllers switch: who has the desktop matters most.
+        var line = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, HorizontalAlignment = HorizontalAlignment.Left };
+        line.Children.Add(BuildControlSwitch());
+        line.Children.Add(frame);
         _compactToolbar = compact;
         _toolbarToggle.IsVisible = !compact;
         UpdateToolbarLooks();
         Trace.WriteLine("PersonaBotView.BuildDesktopToolbar exit");
-        return frame;
+        return line;
     }
 
     /// <summary>Every toolbar button's icon and label for the current state: paused or not, frozen or not, recording or not.</summary>

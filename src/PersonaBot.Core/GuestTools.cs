@@ -67,6 +67,23 @@ public sealed class GuestTools
     /// <summary>The host's local vision model for cu_tags; null where there is none.</summary>
     public IScreenTagger? Tagger { get; set; }
 
+    private volatile bool _personHasControl;
+
+    /// <summary>
+    /// The person has taken control of this machine's desktop (the Control switch): the bots' mouse and keyboard
+    /// tools are refused, with <see cref="PersonHasControlMessage"/>, until it is given back. Looking (screenshots,
+    /// grids, text) and the shell still work.
+    /// </summary>
+    public bool PersonHasControl { get => _personHasControl; set => _personHasControl = value; }
+
+    /// <summary>What a bot is told when it tries the mouse or keyboard while the person has control.</summary>
+    public const string PersonHasControlMessage =
+        "The person has taken control of the desktop: your mouse and keyboard are switched off until they give it back. " +
+        "Don't try again. End your turn now with a short note of what you were about to do; you will be told when control is given back.";
+
+    /// <summary>Raised (with the chat's id) when a bot's input was refused because the person has control.</summary>
+    public event Action<string?>? InputRefused;
+
     /// <summary>Raised when a bot draws on the person's view with cu_mark: the marks, and whether they replace those shown.</summary>
     public event Action<IReadOnlyList<ScreenMark>, bool>? MarksChanged;
     public Dictionary<string, JsonSchema> Schemas => _tools.ToDictionary(p => p.Key, p => { p.Value.Parameters.Description = p.Value.Description; return p.Value.Parameters; });
@@ -83,6 +100,13 @@ public sealed class GuestTools
         using var doc = ToolArguments.Parse(id, arguments);
         ValidateArguments(doc.RootElement);
         if (!_tools.TryGetValue(id, out var tool)) throw new ArgumentException("This tool is unavailable in PersonaBot: " + id);
+        if (PersonHasControl && UsesInput(id))
+        {
+            // Take control / give back (as Automaton's VPS handover): the bot may look, not touch.
+            System.Diagnostics.Trace.WriteLine($"GuestTools.ExecuteAsync: {id} refused: the person has control (chat {chatId ?? "?"})");
+            InputRefused?.Invoke(chatId);
+            return new ToolResult { Title = "The person has control", Output = PersonHasControlMessage };
+        }
         if (account != null && tool is ShellTool or ReadTool or WriteTool)
         {
             System.Diagnostics.Trace.WriteLine($"GuestTools.ExecuteAsync: {id} as {account.User}");

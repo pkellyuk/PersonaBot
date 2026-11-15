@@ -27,7 +27,24 @@ public sealed class MainWindow : Window
             _allowClose = true;
             Close();
         };
-        Content = _view;
+        // VRX's look: the window draws its own title bar (WindowTitleBar) inside a one-pixel edge; Windows keeps
+        // the resize borders, shadow and rounded corners, and snapping through the title bar's role.
+        ExtendClientAreaToDecorationsHint = true;
+        ExtendClientAreaTitleBarHeightHint = 32;
+        WindowDecorations = WindowDecorations.BorderOnly;
+        var layout = new Grid { RowDefinitions = new RowDefinitions("Auto,*") };
+        layout.Children.Add(new WindowTitleBar(this));
+        Grid.SetRow(_view, 1); layout.Children.Add(_view);
+        var frame = new Border { Child = layout, BorderThickness = new Thickness(1), BorderBrush = new SolidColorBrush(Color.Parse("#2A3B57")) };
+        Content = frame;
+        // Maximised, Windows pushes the frame past the screen's edges: keep the content on screen and drop the edge.
+        PropertyChanged += (_, e) =>
+        {
+            if (e.Property != WindowStateProperty && e.Property != OffScreenMarginProperty) return;
+            var maximised = WindowState == WindowState.Maximized;
+            frame.Padding = maximised ? OffScreenMargin : default;
+            frame.BorderThickness = new Thickness(maximised ? 0 : 1);
+        };
         Closing += (_, args) =>
         {
             if (_allowClose)

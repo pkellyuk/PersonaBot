@@ -30,6 +30,9 @@ public static class UiIcons
     public const string ChevronRight = "M9,5 L16,12 L9,19";
     public const string Plus = "M12,5 V19 M5,12 H19";
     public const string Chat = "M4,5 H20 V16 H10 L6,20 V16 H4 Z";
+    public const string Calendar = "M4,6 H20 V20 H4 Z M4,10 H20 M8,3 V7 M16,3 V7 M8,14 H10 M14,14 H16 M8,17 H10";
+    public const string Machine = "M3,5 H21 V16 H3 Z M9,20 H15 M12,16 V20";
+    public const string Settings = "M12,15 A3,3 0 1 0 12,9 A3,3 0 1 0 12,15 Z M12,2 V5 M12,19 V22 M2,12 H5 M19,12 H22 M4.9,4.9 L7,7 M17,17 L19.1,19.1 M4.9,19.1 L7,17 M17,7 L19.1,4.9";
     public const string Pin = "M12,16 V21 M8.5,3 H15.5 L14.5,8.5 L18,12.5 V13.5 H6 V12.5 L9.5,8.5 Z";
 
     /// <summary>An icon <paramref name="size"/> pixels square, stroked (or filled) in <paramref name="colour"/>.</summary>

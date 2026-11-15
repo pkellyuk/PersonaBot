@@ -60,7 +60,8 @@ public sealed partial class PersonaBotView
     }
 
     /// <summary>Takes control of the desktop, or gives it back.</summary>
-    private void SetPersonControl(bool take)
+    /// <param name="announce">Giving it back tells the waiting bot to carry on; false when a bot took it back itself.</param>
+    private void SetPersonControl(bool take, bool announce = true)
     {
         // A toggle un-checks itself when clicked again: the switch always shows exactly one side.
         _controlOn.IsChecked = take; _controlOff.IsChecked = !take;
@@ -73,7 +74,7 @@ public sealed partial class PersonaBotView
         {
             _refusedChat = null;
             // A bot mid-task hears at its next step, rather than finding out by being refused.
-            if (_run != null) _chat?.QueueInstruction("The person has taken control of the desktop. Don't use the mouse or keyboard: end your turn now with a short note of what you were about to do. You will be told when control is given back.");
+            if (_run != null) _chat?.QueueInstruction(GuestTools.PersonHasControlMessage);
             _desktopState.Text = "YOU HAVE CONTROL"; _desktopState.Foreground = Brush(SwitchAccent);
             UpdateDesktopHint();
             SetStatus("You have the desktop: the bots can look but not touch until you give it back.");
@@ -82,6 +83,7 @@ public sealed partial class PersonaBotView
         _desktopState.Text = _frozen ? "FROZEN" : _pauseReady ? "AI PAUSED · LIVE" : "LIVE";
         _desktopState.Foreground = Brush(_pauseReady || _frozen ? "#FBBF24" : "#34D399");
         UpdateDesktopHint();
+        if (!announce) { _refusedChat = null; return; }
         const string back = "I've given you control of the desktop back. Carry on where you left off: look at the screen first, as I may have changed it.";
         if (_run != null) _chat?.QueueInstruction(back);
         else if (_refusedChat != null && _refusedChat == _chatStore?.ActiveId && _chat != null) _ = StartRunAsync(back, null);
@@ -111,6 +113,17 @@ public sealed partial class PersonaBotView
         _lastNudge = now;
         Trace.WriteLine("PersonaBotView.NudgeTakeControl: the person used the desktop with Control off");
         SetStatus("The bots have the desktop: switch Control on to use it yourself.");
+    }
+
+    /// <summary>A bot took the desktop back itself (cu_take_control): flip the switch and say who and why, without telling it to carry on.</summary>
+    private void NoteControlTakenBack(string reason, string? chatId)
+    {
+        ArgumentNullException.ThrowIfNull(reason);
+        Trace.WriteLine($"PersonaBotView.NoteControlTakenBack: chat {chatId ?? "?"}: {reason}");
+        _refusedChat = null;
+        SetPersonControl(false, announce: false);
+        SetStatus($"{_persona.Name} took back control: {reason}");
+        ShowSpeech("PersonaBot", "I've taken the desktop back: " + reason);
     }
 
     /// <summary>A bot's mouse or keyboard was refused while the person had control: remember which chat, to tell it on give back.</summary>

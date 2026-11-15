@@ -232,6 +232,7 @@ public sealed partial class PersonaBotView : UserControl
             _tools.Tagger = _platform.ScreenTagger;
             _tools.PersonHasControl = _personHasControl;
             _tools.InputRefused += chat => Dispatcher.UIThread.Post(() => NoteInputRefused(chat));
+            _tools.ControlTakenBack += (reason, chat) => Dispatcher.UIThread.Post(() => NoteControlTakenBack(reason, chat));
             _tools.MarksChanged += (marks, replace) => Dispatcher.UIThread.Post(() => _screen.ShowAiMarks(marks, replace));
             // cu_snapshot and cu_record save to the timeline under the desktop.
             InitializeRecordings(_tools);

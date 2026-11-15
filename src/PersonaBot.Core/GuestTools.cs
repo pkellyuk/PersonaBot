@@ -36,6 +36,16 @@ public sealed class GuestTools
         // xidentify: a local model tags the screen. Always offered; it says so when this computer has none.
         var tags = new ScreenTagTool(() => Tagger, token => computer.CaptureAsync(token), (marks, replace) => MarksChanged?.Invoke(marks, replace));
         _tools[tags.Id] = tags;
+        // Take control / give back: a bot may take the desktop back itself, saying why (TakeControlTool).
+        var take = new TakeControlTool(() => PersonHasControl, (reason, chat) =>
+        {
+            if (!PersonHasControl) return true;
+            if (ControlTakenBack is not { } handler) return false;
+            PersonHasControl = false;
+            handler(reason, chat);
+            return true;
+        });
+        _tools[take.Id] = take;
         var find = new FindInRecordingsTool(() => RecordingSearch);
         _tools[find.Id] = find;
         System.Diagnostics.Trace.WriteLine($"GuestTools: {_tools.Count} tools, task lists {(taskLists == null ? "off" : "on")}");
@@ -79,7 +89,11 @@ public sealed class GuestTools
     /// <summary>What a bot is told when it tries the mouse or keyboard while the person has control.</summary>
     public const string PersonHasControlMessage =
         "The person has taken control of the desktop: your mouse and keyboard are switched off until they give it back. " +
-        "Don't try again. End your turn now with a short note of what you were about to do; you will be told when control is given back.";
+        "Don't try again yourself. If the person asked you to carry on, or the task needs the desktop and they have left it, call cu_take_control with a short reason; " +
+        "otherwise end your turn now with a short note of what you were about to do, and you will be told when control is given back.";
+
+    /// <summary>Raised when a bot takes the desktop back with cu_take_control: its reason and the chat it came from.</summary>
+    public event Action<string, string?>? ControlTakenBack;
 
     /// <summary>Raised (with the chat's id) when a bot's input was refused because the person has control.</summary>
     public event Action<string?>? InputRefused;

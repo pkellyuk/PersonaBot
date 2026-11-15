@@ -38,7 +38,7 @@ public sealed partial class PersonaBotView
         }
         else if (_savedSession.AiPaused) await PauseDesktopAsync();
         if (_savedSession.Interrupted && string.IsNullOrWhiteSpace(_prompt.Text))
-            _prompt.Text = "Continue the previous test from the restored desktop. Inspect the current screen first.";
+            _prompt.Text = "Continue the chat";
     }
 
     private async Task SaveSessionAsync()

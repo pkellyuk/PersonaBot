@@ -39,7 +39,7 @@ public sealed partial class PersonaBotView
             return content;
         }
         var name = new TextBox { PlaceholderText = "Name, e.g. Logged in with a full basket", HorizontalAlignment = HorizontalAlignment.Stretch };
-        var take = Button("Take snapshot", async () => await TakeSnapshotAsync(name));
+        var take = Button("Take snapshot", async () => await TakeSnapshotAsync(name), ButtonKind.Primary);
         var takeRow = new DockPanel { LastChildFill = true };
         DockPanel.SetDock(take, Dock.Right); take.Margin = new Thickness(8, 0, 0, 0);
         takeRow.Children.Add(take); takeRow.Children.Add(name);
@@ -103,6 +103,7 @@ public sealed partial class PersonaBotView
         var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Margin = new Thickness(0, 6, 0, 0) };
         var restore = ConfirmingButton("Restore", "Click again to restore", async () => await RestoreSnapshotAsync(snapshot));
         var rename = Button("Rename", () => ShowRename(snapshot, details));
+        UiKit.SetText(rename, "Rename", small: true);
         var delete = ConfirmingButton("Delete", "Click again to delete", async () => await DeleteSnapshotAsync(snapshot));
         actions.Children.Add(restore); actions.Children.Add(rename); actions.Children.Add(delete);
         details.Children.Add(actions);
@@ -112,18 +113,27 @@ public sealed partial class PersonaBotView
     /// <summary>A button that needs a second click within 5 seconds, for actions that can't be undone.</summary>
     private Button ConfirmingButton(string label, string confirmLabel, Func<Task> action)
     {
-        var button = new Button { Content = label, Padding = new Thickness(14, 6) };
+        ArgumentException.ThrowIfNullOrWhiteSpace(label);
+        ArgumentException.ThrowIfNullOrWhiteSpace(confirmLabel);
+        ArgumentNullException.ThrowIfNull(action);
+        // Danger until armed, then filled red while it waits for the second click.
+        var button = UiKit.TextButton(label, ButtonKind.Danger, small: true);
         var armed = false;
+        void Show(bool armedNow)
+        {
+            UiKit.Kind(button, armedNow ? ButtonKind.Destroy : ButtonKind.Danger);
+            UiKit.SetText(button, armedNow ? confirmLabel : label, small: true);
+        }
         button.Click += async (_, _) =>
         {
             if (!armed)
             {
-                armed = true; button.Content = confirmLabel; button.Background = Brush("#7F1D1D");
+                armed = true; Show(true);
                 await Task.Delay(5000);
-                armed = false; button.Content = label; button.ClearValue(BackgroundProperty);
+                armed = false; Show(false);
                 return;
             }
-            armed = false; button.Content = label; button.ClearValue(BackgroundProperty);
+            armed = false; Show(false);
             await action();
         };
         return button;
@@ -137,7 +147,7 @@ public sealed partial class PersonaBotView
         {
             try { SnapshotStore.Name(snapshot.Tag, box.Text ?? "", note.Text ?? ""); await RefreshSnapshotListAsync(); }
             catch (ArgumentException ex) { SnapshotMessage(ex.Message); }
-        });
+        }, ButtonKind.Primary);
         details.Children.Add(box); details.Children.Add(note); details.Children.Add(save);
         box.Focus();
     }

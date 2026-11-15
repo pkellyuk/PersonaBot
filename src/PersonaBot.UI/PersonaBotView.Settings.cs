@@ -67,7 +67,7 @@ public sealed partial class PersonaBotView
                 CloseModal(); SetStatus("Settings saved · Desktop is still running");
             }
             catch (Exception ex) { error.Text = ex.Message; }
-        }));
+        }, ButtonKind.Primary));
         ShowModal("Settings", form);
     }
 

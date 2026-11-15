@@ -56,7 +56,7 @@ public sealed partial class PersonaBotView
         ArgumentNullException.ThrowIfNull(box);
         var row = new DockPanel();
         var browse = Button("Browse…", async () => await BrowseForFolderAsync(box));
-        browse.Padding = new Thickness(14, 6);
+        
         browse.Margin = new Thickness(8, 0, 0, 0);
         DockPanel.SetDock(browse, Dock.Right);
         row.Children.Add(browse);
@@ -179,7 +179,7 @@ public sealed partial class PersonaBotView
             CloseModal();
             await MoveVmFolderAsync(box.Text!.Trim());
         });
-        move.Background = Brush("#2C5EE8"); move.Foreground = Brushes.White;
+        UiKit.Kind(move, ButtonKind.Primary);
         buttons.Children.Add(move);
         buttons.Children.Add(Button("Cancel", CloseModal));
         form.Children.Add(buttons);

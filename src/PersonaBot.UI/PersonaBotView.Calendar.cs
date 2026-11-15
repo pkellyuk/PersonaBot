@@ -83,13 +83,12 @@ public sealed partial class PersonaBotView
     private Control CalendarToolbar()
     {
         var bar = new DockPanel();
-        var book = Button("＋ Book time", () => ShowBookingEditor(null, NextHalfHour(DateTime.Now)));
-        book.Background = Brush("#2C5EE8"); book.Foreground = Brushes.White;
-        DockPanel.SetDock(book, Dock.Right); bar.Children.Add(book);
+        var book = Button("Book time", () => ShowBookingEditor(null, NextHalfHour(DateTime.Now)), ButtonKind.Primary, UiIcons.Plus);
+                DockPanel.SetDock(book, Dock.Right); bar.Children.Add(book);
         var nav = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-        nav.Children.Add(Button("‹", () => { _calendarWeek = _calendarWeek.AddDays(-7); ShowCalendarPanel(); }));
+        nav.Children.Add(IconAction(UiIcons.ChevronLeft, "Previous week", () => { _calendarWeek = _calendarWeek.AddDays(-7); ShowCalendarPanel(); }));
         nav.Children.Add(Button("This week", () => { _calendarWeek = StartOfWeek(DateTime.Today); ShowCalendarPanel(); }));
-        nav.Children.Add(Button("›", () => { _calendarWeek = _calendarWeek.AddDays(7); ShowCalendarPanel(); }));
+        nav.Children.Add(IconAction(UiIcons.ChevronRight, "Next week", () => { _calendarWeek = _calendarWeek.AddDays(7); ShowCalendarPanel(); }));
         var end = _calendarWeek.AddDays(6);
         nav.Children.Add(new TextBlock
         {
@@ -334,7 +333,7 @@ public sealed partial class PersonaBotView
             {
                 error.Text = ex.Message; error.IsVisible = true;
             }
-        }));
+        }, ButtonKind.Primary));
         if (existing != null)
         {
             buttons.Children.Add(Button(existing.Repeat == BookingRepeat.None ? "Delete" : "Delete all repeats", async () =>
@@ -348,7 +347,7 @@ public sealed partial class PersonaBotView
                 {
                     error.Text = ex.Message; error.IsVisible = true;
                 }
-            }));
+            }, ButtonKind.Danger));
         }
         buttons.Children.Add(Button("Back to calendar", ShowCalendarPanel));
         form.Children.Add(buttons);

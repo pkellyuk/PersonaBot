@@ -275,14 +275,14 @@ public sealed partial class PersonaBotView
             Trace.WriteLine($"PersonaBotView.ConfirmClearChat: clearing {id}");
             if (_chatStore.ActiveId == id) await SwitchChatAsync(null, clear: true);
             else ChangeChat(() => { _chatStore.Clear(id); ForgetTaskList(id); RefreshChatList(); });
-        }));
+        }, ButtonKind.Destroy));
         ShowModal("Clear chat", form);
     }
     private void RenameChat(SavedChat chat)
     {
         var input = new TextBox { Text = chat.Title };
         var form = new StackPanel { Spacing = 12 }; form.Children.Add(Label("Chat name")); form.Children.Add(input);
-        form.Children.Add(Button("Save name", () => ChangeChat(() => { if (string.IsNullOrWhiteSpace(input.Text)) return; _chatStore!.Rename(chat.Id, input.Text); RefreshChatList(); CloseModal(); })));
+        form.Children.Add(Button("Save name", () => ChangeChat(() => { if (string.IsNullOrWhiteSpace(input.Text)) return; _chatStore!.Rename(chat.Id, input.Text); RefreshChatList(); CloseModal(); }), ButtonKind.Primary));
         ShowModal("Rename chat", form); input.Focus(); input.SelectAll();
     }
     private void ConfirmDeleteChat(SavedChat chat)
@@ -294,7 +294,7 @@ public sealed partial class PersonaBotView
             CloseModal();
             if (_chatStore!.ActiveId == chat.Id) await SwitchChatAsync(null, chat.Id);
             else ChangeChat(() => { _chatStore.Delete(chat.Id); ForgetTaskList(chat.Id); RefreshChatList(); });
-        }));
+        }, ButtonKind.Destroy));
         ShowModal("Delete chat", form);
     }
     private void CloseModal()
@@ -307,7 +307,7 @@ public sealed partial class PersonaBotView
     {
         CloseModal(); if (_workspace is not Grid root) return;
         var form = new StackPanel { Spacing = 12, Margin = new Thickness(22), MaxWidth = maxWidth - 50 };
-        var heading = new DockPanel(); var close = Button("Close", CloseModal); DockPanel.SetDock(close, Dock.Right); heading.Children.Add(close);
+        var heading = new DockPanel(); var close = IconAction(UiIcons.Close, "Close", CloseModal); DockPanel.SetDock(close, Dock.Right); heading.Children.Add(close);
         heading.Children.Add(new TextBlock { Text = title, FontSize = 23, FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center });
         form.Children.Add(heading); form.Children.Add(content);
         _modal = new Border { Background = Brush("#CC080D18"), Padding = new Thickness(20), Child = new Border { Background = Brush("#121A2B"), BorderBrush = Brush("#415271"), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(12), MaxWidth = maxWidth, VerticalAlignment = VerticalAlignment.Center, Child = new ScrollViewer { Content = form, HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled } } };

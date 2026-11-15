@@ -386,6 +386,51 @@ public sealed class CloudRuntime : IGuestRuntime, IGuestDisplayStream, IQmpRunti
         return bootLog.Contains(GuestRestartMarker, StringComparison.Ordinal);
     }
 
+    /// <summary>How long a start waits for the last QEMU of this machine to let go of guest-boot.log.</summary>
+    public static readonly TimeSpan BootLogWait = TimeSpan.FromSeconds(90);
+
+    /// <summary>
+    /// Empties guest-boot.log for a new start. Right after PersonaBot restarts, the last QEMU of this machine can
+    /// still be shutting down with the log open (seen 15 Nov 2026: "The process cannot access the file …
+    /// guest-boot.log because it is being used by another process"), so this waits for it to let go, saying so,
+    /// and only fails, plainly, if it never does.
+    /// </summary>
+    public static async Task ClearBootLogAsync(string bootLog, string machineName, Action<string> progress, TimeSpan wait, CancellationToken token)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(bootLog);
+        ArgumentException.ThrowIfNullOrWhiteSpace(machineName);
+        ArgumentNullException.ThrowIfNull(progress);
+        if (wait < TimeSpan.Zero) throw new ArgumentOutOfRangeException(nameof(wait));
+        Trace.WriteLine($"CloudRuntime.ClearBootLogAsync enter: {bootLog}");
+        var watch = Stopwatch.StartNew();
+        var told = false;
+        while (true)
+        {
+            try
+            {
+                await File.WriteAllTextAsync(bootLog, "", token);
+                Trace.WriteLine($"CloudRuntime.ClearBootLogAsync exit: cleared after {watch.Elapsed.TotalSeconds:0.0}s");
+                return;
+            }
+            catch (IOException ex) when (ex is not FileNotFoundException and not DirectoryNotFoundException)
+            {
+                if (watch.Elapsed >= wait)
+                {
+                    Trace.WriteLine($"CloudRuntime.ClearBootLogAsync: still held after {watch.Elapsed.TotalSeconds:0}s: {ex.Message}");
+                    throw new IOException($"The last run of {machineName} is still closing (its QEMU still has guest-boot.log open after {wait.TotalSeconds:0} seconds). " +
+                        "Wait for it to finish, or end qemu-system in Task Manager, then start the machine again.", ex);
+                }
+                if (!told)
+                {
+                    told = true;
+                    Trace.WriteLine($"CloudRuntime.ClearBootLogAsync: held by another process, waiting: {ex.Message}");
+                    progress($"Waiting for the last run of {machineName} to finish closing…");
+                }
+                await Task.Delay(500, token);
+            }
+        }
+    }
+
     public async Task StartAsync(Settings settings, CancellationToken token, SessionState? resume = null)
     {
         ArgumentNullException.ThrowIfNull(settings);
@@ -426,7 +471,7 @@ public sealed class CloudRuntime : IGuestRuntime, IGuestDisplayStream, IQmpRunti
             return info;
         }
         var bootLog = Path.Combine(_machine.Folder, "guest-boot.log");
-        await File.WriteAllTextAsync(bootLog, "", token);
+        await ClearBootLogAsync(bootLog, _machine.Name, _progress, BootLogWait, token);
         var firstBoot = !File.Exists(Path.Combine(_machine.Folder, "provisioned.txt"));
         try
         {
@@ -491,7 +536,7 @@ public sealed class CloudRuntime : IGuestRuntime, IGuestDisplayStream, IQmpRunti
                     _process.Dispose();
                     // Keep what the guest said before restarting, and start the log afresh so the marker is only seen once.
                     File.Copy(bootLog, Path.Combine(_machine.Folder, "guest-boot.before-restart.log"), overwrite: true);
-                    await File.WriteAllTextAsync(bootLog, "", token);
+                    await ClearBootLogAsync(bootLog, _machine.Name, _progress, BootLogWait, token);
                     _process = Process.Start(Launch()) ?? throw new IOException("QEMU could not start.");
                     _errorPump = RecordErrorsAsync(_process);
                     await Task.Delay(1000, token);

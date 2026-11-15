@@ -13,6 +13,32 @@ public sealed class CloudMachineTests
     };
 
     [Fact]
+    public async Task ANewStartWaitsForTheLastQemuToLetGoOfTheBootLog()
+    {
+        var folder = Directory.CreateTempSubdirectory("personabot-bootlog-").FullName;
+        try
+        {
+            var log = Path.Combine(folder, "guest-boot.log");
+            await File.WriteAllTextAsync(log, "old boot output");
+            var said = new List<string>();
+            // The last QEMU still has the log open, as after a quick restart; it lets go a moment later.
+            var held = new FileStream(log, FileMode.Open, FileAccess.ReadWrite, FileShare.Read);
+            var release = Task.Delay(800).ContinueWith(_ => held.Dispose());
+            await CloudRuntime.ClearBootLogAsync(log, "Ubuntu", said.Add, TimeSpan.FromSeconds(20), CancellationToken.None);
+            await release;
+            Assert.Equal("", await File.ReadAllTextAsync(log));
+            Assert.Equal(["Waiting for the last run of Ubuntu to finish closing…"], said);
+            // One that never lets go fails plainly instead of hanging.
+            using (new FileStream(log, FileMode.Open, FileAccess.ReadWrite, FileShare.Read))
+            {
+                var ex = await Assert.ThrowsAsync<IOException>(() => CloudRuntime.ClearBootLogAsync(log, "Ubuntu", _ => { }, TimeSpan.FromMilliseconds(600), CancellationToken.None));
+                Assert.Contains("still closing", ex.Message);
+            }
+        }
+        finally { Directory.Delete(folder, recursive: true); }
+    }
+
+    [Fact]
     public void EveryOfferedLinuxMachineHasACloudImage()
     {
         foreach (var entry in MachineCatalog.Entries.Where(e => e.Offered && e.Distribution != "android-16"))

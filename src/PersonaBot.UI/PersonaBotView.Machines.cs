@@ -86,7 +86,7 @@ public sealed partial class PersonaBotView
         }
         var defaultId = _machines.DefaultId;
         foreach (var machine in _machines.All) list.Children.Add(MachineRow(machine, machine.Id == defaultId));
-        var add = Button("＋ Add a machine…", ShowAddMachine);
+        var add = Button("Add a machine…", ShowAddMachine, ButtonKind.Primary, UiIcons.Plus);
         add.HorizontalAlignment = HorizontalAlignment.Left;
         list.Children.Add(add);
         return list;
@@ -116,13 +116,13 @@ public sealed partial class PersonaBotView
         var installed = _platform.IsInstalled(machine);
         if (!installed && cannot == null)
         {
-            var install = Button(_installing ? "Installing…" : "Install", async () => await PrepareMachineAsync(machine));
+            var install = Button(_installing ? "Installing…" : "Install", async () => await PrepareMachineAsync(machine), ButtonKind.Primary);
             install.IsEnabled = !_installing;
             actions.Children.Add(Spaced(install));
         }
         if (!running || _machine?.Id != machine.Id)
         {
-            var start = Button(_machineTabs ? (tabOpen ? "Show tab" : "Open in tab") : _vm != null ? "Switch to this" : "Start", async () => await SwitchMachineAsync(machine));
+            var start = Button(_machineTabs ? (tabOpen ? "Show tab" : "Open in tab") : _vm != null ? "Switch to this" : "Start", async () => await SwitchMachineAsync(machine), ButtonKind.Primary);
             start.IsEnabled = cannot == null && !_booting && !_closing && !_vmChanging;
             if (cannot != null) ToolTip.SetTip(start, cannot);
             actions.Children.Add(Spaced(start));
@@ -153,7 +153,7 @@ public sealed partial class PersonaBotView
         }
         if (_machines!.All.Count > 1)
         {
-            var remove = Button("Remove…", () => ConfirmRemoveMachine(machine));
+            var remove = Button("Remove…", () => ConfirmRemoveMachine(machine), ButtonKind.Danger);
             remove.IsEnabled = !running && !tabOpen;
             if (running || tabOpen) ToolTip.SetTip(remove, "Close this machine’s tab before removing it.");
             actions.Children.Add(Spaced(remove));
@@ -266,7 +266,7 @@ public sealed partial class PersonaBotView
             }
             ShowVmWindow();
         });
-        remove.Background = Brush("#B4232F"); remove.Foreground = Brushes.White;
+        UiKit.Kind(remove, ButtonKind.Destroy);
         buttons.Children.Add(remove);
         buttons.Children.Add(Button("Cancel", CloseModal));
         form.Children.Add(buttons);
@@ -288,7 +288,7 @@ public sealed partial class PersonaBotView
             var chosen = entry;
             var candidate = new Machine { Id = "candidate", Name = $"{entry.Name} · {MachineCatalog.ArchitectureName(entry.Architecture)}", Distribution = entry.Distribution, Architecture = entry.Architecture, Folder = Settings.VmDirectory };
             var cannot = _platform.CannotRun(candidate);
-            var install = Button("Install", async () => await InstallMachineAsync(chosen));
+            var install = Button("Install", async () => await InstallMachineAsync(chosen), ButtonKind.Primary);
             install.IsEnabled = cannot == null && _machines != null && !_installing;
             if (cannot != null) ToolTip.SetTip(install, cannot);
             DockPanel.SetDock(install, Dock.Right); row.Children.Add(install);
@@ -353,7 +353,7 @@ public sealed partial class PersonaBotView
             });
             var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
             var start = Button(_vm != null ? "Switch to it now" : "Start it now", async () => await SwitchMachineAsync(machine));
-            start.Background = Brush("#2C5EE8"); start.Foreground = Brushes.White;
+            UiKit.Kind(start, ButtonKind.Primary);
             buttons.Children.Add(start);
             buttons.Children.Add(Button("Later", ShowVmWindow));
             done.Children.Add(buttons);

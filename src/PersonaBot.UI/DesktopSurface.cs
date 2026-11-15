@@ -59,8 +59,8 @@ public sealed class DesktopSurface : Control, IDisposable
     private bool _showAiPointer;
 
     /// <summary>
-    /// The blue "AI" pointer: shown only while the person has control. With control off the bots have the desktop and
-    /// the machine's own cursor (drawn into the screen) shows where they point, so the marker would only repeat it.
+    /// The blue "AI" pointer: shown only while the bots have the desktop (Control off), marking where they point.
+    /// With Control on the pointer is the person's, so it hides.
     /// </summary>
     public bool ShowAiPointer
     {

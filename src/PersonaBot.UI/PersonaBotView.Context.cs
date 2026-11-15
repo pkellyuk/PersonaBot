@@ -30,7 +30,7 @@ public sealed partial class PersonaBotView
         var ring = new Grid { Width = 18, Height = 18 };
         ring.Children.Add(new Ellipse { Width = 11, Height = 11, Stroke = Brush("#76839D"), StrokeThickness = 1.5, Opacity = 0.38, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center });
         ring.Children.Add(_contextArc);
-        _compactNow = new Button { Content = "Compact now", Padding = new Thickness(10, 4), Margin = new Thickness(0, 8, 0, 0) };
+        _compactNow = UiKit.TextButton("Compact now", small: true); _compactNow.Margin = new Thickness(0, 8, 0, 0);
         ToolTip.SetTip(_compactNow, "Summarise the older messages now to free context");
         _compactNow.Click += async (_, _) => await CompactNowAsync();
         var flyoutContent = new StackPanel { Width = 240, Spacing = 4 };
@@ -42,11 +42,11 @@ public sealed partial class PersonaBotView
             TextWrapping = TextWrapping.Wrap, FontSize = 11, Foreground = Brush("#A9B5CC")
         });
         flyoutContent.Children.Add(_compactNow);
-        _contextRing = new Button
+        _contextRing = UiKit.Kind(new Button
         {
-            Content = ring, Background = Brushes.Transparent, BorderThickness = new Thickness(0), Padding = new Thickness(2), VerticalAlignment = VerticalAlignment.Center,
+            Content = ring, Padding = new Thickness(7), MinHeight = 32, VerticalAlignment = VerticalAlignment.Center,
             Flyout = new Flyout { Content = flyoutContent, Placement = PlacementMode.Top }
-        };
+        }, ButtonKind.Quiet);
         UpdateContextRing("Context: 0 tokens");
         return _contextRing;
     }

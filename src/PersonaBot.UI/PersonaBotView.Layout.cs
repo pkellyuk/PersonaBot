@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
@@ -14,8 +15,7 @@ public sealed partial class PersonaBotView
     private Border? _chatCard;
     private GridSplitter? _chatSplitter;
     private Thumb? _chatResize;
-    private Button? _floatChat;
-    private ComboBox? _chatPosition;
+    private ToggleButton? _floatChat;
     private bool _updatingChatPosition;
     private Control? _chatDragHandle;
     private TextBlock? _chatTitle;
@@ -24,19 +24,30 @@ public sealed partial class PersonaBotView
 
     private Control BuildChatLayoutToolbar(Control dragHandle)
     {
+        ArgumentNullException.ThrowIfNull(dragHandle);
+        Trace.WriteLine("PersonaBotView.BuildChatLayoutToolbar enter");
         _chatDragHandle = dragHandle;
-        var bar = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Margin = new Thickness(12, 0, 12, 10) };
-        _floatChat = Button("Float chat", () => { _settings.ChatFloating = !_settings.ChatFloating; ApplyChatLayout(); SaveChatPreferences(); });
-        _chatPosition = new ComboBox { ItemsSource = ChatLayout.Positions, SelectedItem = ChatLayout.NormalizePosition(_settings.ChatDockPosition), MinWidth = 100, FontSize = 12, Padding = new Thickness(10, 5) };
-        ToolTip.SetTip(_chatPosition, "Dock chat to the left, right, top or bottom of the desktop.");
-        _chatPosition.SelectionChanged += (_, _) =>
+        // One quiet bar: float, the four dock sides (the lit one is where it's docked), then what the chat shows.
+        var bar = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2 };
+        _floatChat = new ToggleButton();
+        _floatChat.Click += (_, _) => { _settings.ChatFloating = !_settings.ChatFloating; ApplyChatLayout(); SaveChatPreferences(); };
+        AddChatHeaderLook(_floatChat, UiIcons.Float, "Float", "Float the chat over the desktop, as a window you can move and resize");
+        bar.Children.Add(_floatChat);
+        bar.Children.Add(UiKit.Separator());
+        foreach (var position in ChatLayout.Positions)
         {
-            if (_updatingChatPosition) return;
-            _settings.ChatDockPosition = _chatPosition.SelectedItem as string ?? "Right";
-            _settings.ChatFloating = false; ApplyChatLayout(); SaveChatPreferences();
-        };
-        _floatChat.Padding = new Thickness(10, 5); _floatChat.FontSize = 12;
-        bar.Children.Add(_floatChat); bar.Children.Add(_chatPosition);
+            var side = new ToggleButton();
+            side.Click += (_, _) =>
+            {
+                if (_updatingChatPosition) return;
+                Trace.WriteLine($"PersonaBotView: dock chat {position}");
+                _settings.ChatDockPosition = position;
+                _settings.ChatFloating = false; ApplyChatLayout(); SaveChatPreferences();
+            };
+            UiKit.Look(side, UiIcons.DockFor(position), "Dock " + position.ToLowerInvariant(), iconOnly: true, tip: $"Dock the chat on the {position.ToLowerInvariant()} of the desktop");
+            _chatDockSides[position] = side;
+            bar.Children.Add(side);
+        }
         ToolTip.SetTip(dragHandle, "Drag to move the chat. Drag any edge or corner to resize it.");
         dragHandle.PointerPressed += (_, e) =>
         {
@@ -56,7 +67,33 @@ public sealed partial class PersonaBotView
             _chatDragStart = null; e.Pointer.Capture(null); SaveChatPreferences(); e.Handled = true;
         };
         dragHandle.PointerCaptureLost += (_, _) => { if (_chatDragStart != null) { _chatDragStart = null; SaveChatPreferences(); } };
+        Trace.WriteLine("PersonaBotView.BuildChatLayoutToolbar exit");
         return bar;
+    }
+
+    /// <summary>The chat header's buttons that show a label beside their icon when the chat is wide enough.</summary>
+    private readonly List<(ContentControl Button, string Icon, string Label, string Tip)> _chatHeaderLooks = [];
+    private readonly Dictionary<string, ToggleButton> _chatDockSides = [];
+    private bool? _chatHeaderWide;
+
+    /// <summary>The chat width from which the header's buttons carry labels as well as icons.</summary>
+    private const double ChatHeaderLabelWidth = 470;
+
+    private void AddChatHeaderLook(ContentControl button, string icon, string label, string tip)
+    {
+        ArgumentNullException.ThrowIfNull(button);
+        _chatHeaderLooks.Add((button, icon, label, tip));
+        UiKit.Look(button, icon, label, iconOnly: _chatHeaderWide != true, tip: tip);
+    }
+
+    /// <summary>Labels beside the header's icons only when the chat is wide; icons alone (labels as tips) when narrow.</summary>
+    private void FitChatHeader(double width)
+    {
+        var wide = width >= ChatHeaderLabelWidth;
+        if (_chatHeaderWide == wide) return;
+        _chatHeaderWide = wide;
+        Trace.WriteLine($"PersonaBotView.FitChatHeader: {width:0}px, labels {(wide ? "shown" : "hidden")}");
+        foreach (var (button, icon, label, tip) in _chatHeaderLooks) UiKit.Look(button, icon, label, iconOnly: !wide, tip: tip);
     }
 
     private void InitializeChatLayout(Grid body, Control desktop, Border chat, GridSplitter splitter, Thumb resize)
@@ -91,11 +128,14 @@ public sealed partial class PersonaBotView
         chat.Opacity = ChatFloats ? Math.Clamp(double.IsFinite(_settings.ChatOverlayOpacity) ? _settings.ChatOverlayOpacity : .86, .4, 1) : 1;
         chat.ZIndex = 1;
         _chatResize!.IsVisible = ChatFloats;
-        _floatChat!.Content = ChatFloats ? "Dock chat" : "Float chat";
+        // The float switch is lit while floating; the dock side is lit where the chat is docked.
+        _floatChat!.IsChecked = ChatFloats;
+        ToolTip.SetTip(_floatChat, ChatFloats ? "Floating: click to dock the chat again" : "Float the chat over the desktop, as a window you can move and resize");
         ApplyChatWindowChrome(ChatFloats);
         _chatDragHandle!.Cursor = new Cursor(ChatFloats ? StandardCursorType.SizeAll : StandardCursorType.Arrow);
         _updatingChatPosition = true;
-        _chatPosition!.SelectedItem = _settings.ChatDockPosition;
+        foreach (var (position, side) in _chatDockSides) side.IsChecked = !ChatFloats && position == _settings.ChatDockPosition;
+        if (_chatTitleDock != null) UiKit.SetIcon(_chatTitleDock, UiIcons.DockFor(_settings.ChatDockPosition), small: true);
         _updatingChatPosition = false;
         if (ChatFloats)
         {

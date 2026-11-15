@@ -109,10 +109,10 @@ public sealed partial class PersonaBotView
             list.Children.Add(item);
         }
         list.Children.Add(new Separator { Margin = new Thickness(0, 4) });
-        var create = new Button { Content = "＋ New persona…", HorizontalAlignment = HorizontalAlignment.Stretch };
+        var create = UiKit.TextButton("New persona…", icon: UiIcons.Plus); create.HorizontalAlignment = HorizontalAlignment.Stretch;
         create.Click += (_, _) => { flyout.Hide(); ShowPersonaEditor(null); };
         list.Children.Add(create);
-        var edit = new Button { Content = $"Edit {_persona.Name}…", HorizontalAlignment = HorizontalAlignment.Stretch };
+        var edit = UiKit.TextButton($"Edit {_persona.Name}…", icon: UiIcons.Draw); edit.HorizontalAlignment = HorizontalAlignment.Stretch;
         edit.Click += (_, _) => { flyout.Hide(); ShowPersonaEditor(_persona); };
         list.Children.Add(edit);
         create.IsEnabled = edit.IsEnabled = _personas != null;
@@ -230,10 +230,10 @@ public sealed partial class PersonaBotView
             {
                 error.Text = ex.Message; error.IsVisible = true;
             }
-        }));
+        }, ButtonKind.Primary));
         if (existing is { BuiltIn: false })
         {
-            buttons.Children.Add(Button("Delete persona…", () => ConfirmDeletePersona(existing)));
+            buttons.Children.Add(Button("Delete persona…", () => ConfirmDeletePersona(existing), ButtonKind.Danger));
         }
         form.Children.Add(buttons);
         ShowModal(existing == null ? "New persona" : $"Edit {existing.Name}", form);
@@ -269,7 +269,7 @@ public sealed partial class PersonaBotView
             {
                 SetStatus("The persona could not be deleted: " + ex.Message);
             }
-        }));
+        }, ButtonKind.Destroy));
         ShowModal($"Delete {persona.Name}", form);
     }
 

@@ -63,6 +63,7 @@ public sealed partial class PersonaBotView
         Trace.WriteLine($"PersonaBotView.BuildDesktopToolbar enter: compact={compact}, collapsed={_settings.ToolbarCollapsed}");
         _undoDrawing.Click += (_, _) => _screen.UndoAnnotation();
         _clearDrawing.Click += (_, _) => _screen.ClearAnnotations();
+        _botScreenButton.Click += async (_, _) => await ToggleBotScreenAsync();
         _toolbarToggle.Click += (_, _) =>
         {
             _settings.ToolbarCollapsed = !_settings.ToolbarCollapsed;
@@ -72,6 +73,7 @@ public sealed partial class PersonaBotView
         };
         Control[][] groups =
         [
+            [_botScreenButton],
             [_pause],
             [_freeze, _draw, _undoDrawing, _clearDrawing, _attach],
             [_snapshotButton, _recordButton],
@@ -105,6 +107,7 @@ public sealed partial class PersonaBotView
     private void UpdateToolbarLooks()
     {
         var icons = ToolbarIconsOnly;
+        UpdateBotScreenButton(icons);
         if (_pauseReady) UiKit.Look(_pause, UiIcons.Play, "Resume AI", icons, "#34D399", filled: true, tip: "Let the AI carry on");
         else UiKit.Look(_pause, UiIcons.Pause, "Pause AI", icons, tip: "Pause the AI after its current action; the desktop stays live for you");
         UiKit.Look(_freeze, UiIcons.Freeze, _frozen ? "Unfreeze" : "Freeze", icons, _frozen ? "#7DD3FC" : null,

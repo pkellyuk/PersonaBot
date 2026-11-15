@@ -84,6 +84,12 @@ public sealed class Settings
     /// <summary>Use the host's hypervisor (WHPX on Windows) for machines of its own architecture, when it is switched on. Applies at the next start.</summary>
     public bool UseHypervisor { get; set; } = true;
 
+    /// <summary>
+    /// Each bot works on a screen of its own inside a Debian or Ubuntu machine (XMEETING.md §3), instead of
+    /// all bots sharing the main display. The Website Tester, the desktop's own user, stays on the main display.
+    /// </summary>
+    public bool BotsUseOwnScreens { get; set; } = true;
+
     /// <summary>Try shared VirGL graphics for Windows Debian/Ubuntu machines at the next boot.</summary>
     public bool UseSharedGpu { get; set; }
 

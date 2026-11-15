@@ -38,7 +38,7 @@ public sealed class TestingChat(Settings settings, GuestTools tools, IAIProvider
         System.Diagnostics.Trace.WriteLine($"TestingChat.RefreshPersona: {updated.Id}, household of {household.Count}");
         Persona = updated;
         _household = household;
-        _history[0] = new Message { Role = "system", Content = _profile.BuildSystemPrompt(Persona, _household) };
+        _history[0] = new Message { Role = "system", Content = _profile.BuildSystemPrompt(Persona, _household, tools.UsesOwnScreen(Account)) };
     }
     public RunControl Control { get; } = new();
 
@@ -244,7 +244,7 @@ public sealed class TestingChat(Settings settings, GuestTools tools, IAIProvider
     private readonly ILoggerFactory _logs = LoggerFactory.Create(_ => { });
     private readonly HttpClient _http = new() { Timeout = TimeSpan.FromMinutes(5) };
     private List<Message>? _historyStore;
-    private List<Message> _history => _historyStore ??= [new() { Role = "system", Content = _profile.BuildSystemPrompt(Persona, _household) }];
+    private List<Message> _history => _historyStore ??= [new() { Role = "system", Content = _profile.BuildSystemPrompt(Persona, _household, tools.UsesOwnScreen(Account)) }];
     public async Task RunAsync(string prompt, Action<string, string> emit, CancellationToken token, byte[]? image = null, IReadOnlyList<ChatAttachment>? images = null)
     {
         while (_operatorMessages.TryDequeue(out var earlierInstruction)) _history.Add(earlierInstruction);

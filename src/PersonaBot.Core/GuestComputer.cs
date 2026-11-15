@@ -4,26 +4,26 @@ using SkiaSharp;
 namespace PersonaBot;
 
 /// <summary>
-/// Automaton's screen and input contracts on top of one guest runtime. Clicks, drags and scrolls
+/// Automaton's screen and input contracts on top of one guest screen (the main display or a bot's own). Clicks, drags and scrolls
 /// are built here from the runtime's primitive pointer and button events, so QEMU and proot
 /// behave the same way and both report the pointer to the viewer.
 /// </summary>
 public sealed class GuestComputer : IComputerScreen, IComputerInput
 {
-    private readonly IGuestRuntime _runtime;
+    private readonly IGuestScreen _screen;
     private readonly IGuestInput _input;
     private ScreenPoint _pointer;
 
-    public GuestComputer(IGuestRuntime runtime)
+    public GuestComputer(IGuestScreen screen)
     {
-        _runtime = runtime ?? throw new ArgumentNullException(nameof(runtime));
-        _input = runtime.CreateInput();
-        var bounds = runtime.ScreenBounds;
+        _screen = screen ?? throw new ArgumentNullException(nameof(screen));
+        _input = screen.CreateInput();
+        var bounds = screen.ScreenBounds;
         _pointer = new ScreenPoint(bounds.X + bounds.Width / 2, bounds.Y + bounds.Height / 2);
     }
 
-    /// <summary>The screen as a PNG, straight from the runtime (cu_tags decodes it once, itself).</summary>
-    public Task<byte[]> CaptureAsync(CancellationToken token) => _runtime.CaptureAsync(token);
+    /// <summary>The screen as a PNG, straight from the screen (cu_tags decodes it once, itself).</summary>
+    public Task<byte[]> CaptureAsync(CancellationToken token) => _screen.CaptureAsync(token);
 
     public event Action<ScreenPoint>? PointerMoved;
 
@@ -39,14 +39,14 @@ public sealed class GuestComputer : IComputerScreen, IComputerInput
     public static int AbsoluteCoordinate(int coordinate, int pixels) =>
         (int)Math.Round(Math.Clamp(coordinate, 0, pixels - 1) * 32767d / (pixels - 1));
 
-    public ScreenRect GetVirtualDesktopBounds() => _runtime.ScreenBounds;
+    public ScreenRect GetVirtualDesktopBounds() => _screen.ScreenBounds;
 
     public IReadOnlyList<MonitorInfo> GetMonitors() =>
-        [new() { Index = 1, DeviceName = "PersonaBot Linux guest", Bounds = _runtime.ScreenBounds, WorkArea = _runtime.ScreenBounds, IsPrimary = true }];
+        [new() { Index = 1, DeviceName = "PersonaBot Linux guest", Bounds = _screen.ScreenBounds, WorkArea = _screen.ScreenBounds, IsPrimary = true }];
 
     public SKBitmap CaptureVirtualDesktop()
     {
-        var bytes = _runtime.CaptureAsync(CancellationToken.None).GetAwaiter().GetResult();
+        var bytes = _screen.CaptureAsync(CancellationToken.None).GetAwaiter().GetResult();
         return SkiaImages.Decode(bytes);
     }
 
@@ -58,7 +58,7 @@ public sealed class GuestComputer : IComputerScreen, IComputerInput
 
     public void MoveTo(ScreenPoint point)
     {
-        _pointer = ClampPoint(point, _runtime.ScreenBounds);
+        _pointer = ClampPoint(point, _screen.ScreenBounds);
         _input.MoveTo(_pointer);
         PointerMoved?.Invoke(_pointer);
     }

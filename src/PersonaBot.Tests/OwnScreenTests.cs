@@ -1,0 +1,250 @@
+using Automaton.Core.Services.ComputerUse;
+using PersonaBot;
+using Xunit;
+
+/// <summary>XMEETING.md §3: each bot's tools work on its own screen, and its shell, terminal and browser open there.</summary>
+public sealed class OwnScreenTests
+{
+    private static readonly GuestProfile Ubuntu = new WindowsPlatform().ProfileFor(new Machine
+    {
+        Id = "ubuntu-24.04-x86_64", Name = "Ubuntu", Distribution = "ubuntu-24.04", Architecture = "x86_64", Folder = Path.GetTempPath()
+    });
+
+    private static GuestAccount Account(string persona) => GuestAccount.For(DefaultPersonas.All.Single(p => p.Id == persona), Ubuntu);
+
+    private static (GuestTools Tools, Screen Main, Screen Own, Shell Shell, List<string> Asked) Build(bool ownScreens = true)
+    {
+        var main = new Screen(0);
+        var own = new Screen(3);
+        var shell = new Shell();
+        var asked = new List<string>();
+        var tools = new GuestTools(new GuestComputer(main), shell);
+        if (ownScreens) tools.OwnScreens = (account, _) => { asked.Add(account.User); return Task.FromResult<IBotScreen>(own); };
+        return (tools, main, own, shell, asked);
+    }
+
+    [Fact]
+    public async Task ABotsKeysGoToItsOwnScreenNotTheMainDisplay()
+    {
+        var (tools, main, own, _, asked) = Build();
+        using var _ = tools;
+        await tools.ExecuteAsync("cu_begin", """{"reason":"test"}""", CancellationToken.None, Account("researcher"));
+        await tools.ExecuteAsync("cu_key", """{"keys":"enter"}""", CancellationToken.None, Account("researcher"));
+
+        Assert.Contains("keys:enter", own.Input.Events);
+        Assert.DoesNotContain("keys:enter", main.Input.Events);
+        Assert.All(asked, user => Assert.Equal("researcher", user));
+    }
+
+    [Fact]
+    public async Task ABotsShellOpensWindowsOnItsOwnDisplay()
+    {
+        var (tools, _, _, shell, _) = Build();
+        using var _d = tools;
+        await tools.ExecuteAsync("bash", """{"command":"personabot-browser https://example.com"}""", CancellationToken.None, Account("researcher"));
+
+        var script = Assert.Single(shell.Scripts);
+        Assert.Contains("DISPLAY=:3 XAUTHORITY='\"'\"'/home/researcher/.personabot-vps-3.Xauthority'\"'\"'", script);
+        Assert.DoesNotContain("${DISPLAY:-:0}", script);
+    }
+
+    [Fact]
+    public async Task TheWebsiteTesterHasItsOwnUserAndScreenLikeTheOtherBots()
+    {
+        var (tools, main, own, shell, asked) = Build();
+        using var _d = tools;
+        var tester = Account("website-tester");
+        Assert.Equal(("tester", GuestProfile.TesterUid, "/home/tester", false), (tester.User, tester.Uid, tester.Home, tester.IsDesktopUser));
+        Assert.True(tools.UsesOwnScreen(tester));
+
+        await tools.ExecuteAsync("cu_begin", """{"reason":"test"}""", CancellationToken.None, tester);
+        await tools.ExecuteAsync("cu_key", """{"keys":"enter"}""", CancellationToken.None, tester);
+        await tools.ExecuteAsync("bash", """{"command":"true"}""", CancellationToken.None, tester);
+
+        Assert.Contains("keys:enter", own.Input.Events);
+        Assert.DoesNotContain("keys:enter", main.Input.Events);
+        Assert.All(asked, user => Assert.Equal("tester", user));
+        Assert.Contains("DISPLAY=:3", shell.Scripts.Last());
+    }
+
+    [Fact]
+    public void TheTestersFirstAccountCopiesTheDesktopUsersFilesAndLoginsOnceAndLeavesTheOriginals()
+    {
+        var tester = Account("website-tester");
+        Assert.True(tester.CarriesDesktopUser);
+        Assert.True(tester.OnDisplay(2).CarriesDesktopUser);
+        var script = tester.ProvisionScript();
+        Assert.Contains("useradd -m -d '/home/tester' -u 2005 -U -s /bin/bash tester", script);
+        Assert.Contains("if [ ! -e '/home/tester/.personabot/from-desktop-user' ] && [ -d '/home/personabot' ]; then", script);
+        Assert.Contains("cp -a -n \"$item\" '/home/tester'/", script);
+        Assert.Contains("cp -a -n '/home/personabot/.mozilla/firefox/personabot'/. '/home/tester/.mozilla/firefox/persona'/", script);
+        Assert.Contains("chown -R tester:tester '/home/tester'", script);
+        // Copies only: nothing of the desktop user's is moved or deleted.
+        Assert.DoesNotContain("rm -rf", script);
+        Assert.DoesNotContain("mv ", script);
+        // The copy comes before the profile's own preferences are written, so a copied profile keeps its own.
+        Assert.True(script.IndexOf("from-desktop-user", StringComparison.Ordinal) < script.IndexOf("user.js", StringComparison.Ordinal));
+
+        Assert.False(Account("researcher").CarriesDesktopUser);
+
+        // Where the desktop is the person's own account (machines installed after they made it), their files and
+        // logins are theirs: nothing is copied to the Tester.
+        var personal = GuestProfile.ForCloudMachine("Ubuntu", "x86-64", "Windows", emulated: false, desktopUser: "alex");
+        var testerThere = GuestAccount.For(DefaultPersonas.All.Single(p => p.Id == "website-tester"), personal);
+        Assert.Equal("tester", testerThere.User);
+        Assert.False(testerThere.CarriesDesktopUser);
+        Assert.DoesNotContain("from-desktop-user", testerThere.ProvisionScript());
+        Assert.DoesNotContain("from-desktop-user", Account("researcher").ProvisionScript());
+    }
+
+    [Fact]
+    public async Task WhereTheTesterIsTheDesktopsOwnUserItStaysOnTheMainDisplay()
+    {
+        var (tools, main, own, shell, asked) = Build();
+        using var _d = tools;
+        // The Mac's Debian guest, for one: no user of its own for the Tester there.
+        var profile = new GuestProfile { MachineDescription = "A Debian test guest.", ReopenNote = "", AccountStyle = GuestAccountStyle.Debian, DesktopUser = "personabot", DesktopHome = "/home/personabot", DesktopBrowserProfile = "/home/personabot/.mozilla/firefox/personabot" };
+        var tester = GuestAccount.For(DefaultPersonas.All.Single(p => p.Id == "website-tester"), profile);
+        Assert.Equal("personabot", tester.User);
+        Assert.True(tester.IsDesktopUser);
+        Assert.False(tester.CarriesDesktopUser);
+        Assert.False(tools.UsesOwnScreen(tester));
+
+        await tools.ExecuteAsync("cu_begin", """{"reason":"test"}""", CancellationToken.None, tester);
+        await tools.ExecuteAsync("cu_key", """{"keys":"enter"}""", CancellationToken.None, tester);
+        await tools.ExecuteAsync("bash", """{"command":"true"}""", CancellationToken.None, tester);
+
+        Assert.Contains("keys:enter", main.Input.Events);
+        Assert.Empty(own.Input.Events);
+        Assert.Empty(asked);
+        Assert.Contains("${DISPLAY:-:0}", Assert.Single(shell.Scripts));
+    }
+
+    [Fact]
+    public async Task WithoutOwnScreensEveryBotSharesTheMainDisplay()
+    {
+        var (tools, main, own, shell, _) = Build(ownScreens: false);
+        using var _d = tools;
+        var researcher = Account("researcher");
+        Assert.False(tools.UsesOwnScreen(researcher));
+
+        await tools.ExecuteAsync("cu_begin", """{"reason":"test"}""", CancellationToken.None, researcher);
+        await tools.ExecuteAsync("cu_key", """{"keys":"enter"}""", CancellationToken.None, researcher);
+        await tools.ExecuteAsync("bash", """{"command":"true"}""", CancellationToken.None, researcher);
+
+        Assert.Contains("keys:enter", main.Input.Events);
+        Assert.Empty(own.Input.Events);
+        Assert.Contains("${DISPLAY:-:0}", Assert.Single(shell.Scripts));
+    }
+
+    [Fact]
+    public async Task TheAppHearsWhenABotStartsWorkOnItsScreenAndWhereItPoints()
+    {
+        var (tools, _, own, _, _) = Build();
+        using var _d = tools;
+        var inUse = new List<string>();
+        var clicks = new List<ScreenPoint>();
+        tools.BotScreenInUse += (screen, account) => inUse.Add($"{account.User}:{screen.DisplayNumber}");
+        tools.BotPointerClicked += (screen, point) => { Assert.Same(own, screen); clicks.Add(point); };
+        var researcher = Account("researcher");
+
+        await tools.ExecuteAsync("bash", """{"command":"true"}""", CancellationToken.None, researcher);
+        await tools.ExecuteAsync("read", """{"path":"notes.txt"}""", CancellationToken.None, researcher);
+        Assert.Equal(new[] { "researcher:3" }, inUse);
+
+        await tools.ExecuteAsync("cu_begin", """{"reason":"test"}""", CancellationToken.None, researcher);
+        Assert.Equal(new[] { "researcher:3", "researcher:3" }, inUse);
+
+        await tools.ExecuteAsync("cu_click_at", """{"at":"100,50"}""", CancellationToken.None, researcher);
+        Assert.Equal(new ScreenPoint(100, 50), Assert.Single(clicks));
+    }
+
+    [Fact]
+    public async Task ThePersonHavingControlStillStopsABotsInputOnItsOwnScreen()
+    {
+        var (tools, _, own, _, _) = Build();
+        using var _d = tools;
+        var researcher = Account("researcher");
+        await tools.ExecuteAsync("cu_begin", """{"reason":"test"}""", CancellationToken.None, researcher);
+        tools.PersonHasControl = true;
+
+        var result = await tools.ExecuteAsync("cu_key", """{"keys":"enter"}""", CancellationToken.None, researcher);
+
+        Assert.Equal(GuestTools.PersonHasControlMessage, result.Output);
+        Assert.DoesNotContain("keys:enter", own.Input.Events);
+    }
+
+    [Fact]
+    public void AnAccountOnADisplayKeepsEverythingElseAboutIt()
+    {
+        var account = Account("coder");
+        var on = account.OnDisplay(2);
+        Assert.Null(account.Display);
+        Assert.Equal(2, on.Display);
+        Assert.Equal((account.User, account.Uid, account.Home, account.DisplayName, account.BrowserProfile), (on.User, on.Uid, on.Home, on.DisplayName, on.BrowserProfile));
+        Assert.Equal("/home/coder/.personabot-vps-2.Xauthority", on.DisplayAuthority(2));
+        Assert.Throws<ArgumentOutOfRangeException>(() => account.OnDisplay(0));
+    }
+
+    [Fact]
+    public void ABotWithItsOwnScreenIsToldSoAndADesktopsOwnUserIsNot()
+    {
+        var all = DefaultPersonas.All;
+        var researcher = all.Single(p => p.Id == "researcher");
+        var tester = all.Single(p => p.Id == "website-tester");
+
+        var own = Ubuntu.BuildSystemPrompt(researcher, all, ownScreen: true);
+        Assert.Contains("You have a screen of your own", own);
+        Assert.Contains("each with its own Linux user, screen, chats and files", own);
+        Assert.DoesNotContain("its one desktop", own);
+
+        Assert.Contains("its one desktop", Ubuntu.BuildSystemPrompt(researcher, all));
+        // The Website Tester has its own user on this machine, so its own screen too.
+        var testerPrompt = Ubuntu.BuildSystemPrompt(tester, all, ownScreen: true);
+        Assert.Contains("You have a screen of your own", testerPrompt);
+        Assert.Contains("user tester, home folder /home/tester", testerPrompt);
+        Assert.DoesNotContain("You are the desktop's own user", testerPrompt);
+        // Where it is still the desktop's own user (Tiny Core), it is told the desktop is shared.
+        var tinyCore = GuestProfile.QemuTinyCore.BuildSystemPrompt(tester, all, ownScreen: true);
+        Assert.Contains("its one desktop", tinyCore);
+        Assert.DoesNotContain("You have a screen of your own", tinyCore);
+    }
+
+    private sealed class Input : IGuestInput
+    {
+        public List<string> Events { get; } = [];
+        public void MoveTo(ScreenPoint point) => Events.Add($"move:{point.X},{point.Y}");
+        public void Button(MouseButton button, bool down) => Events.Add($"{button}:{down}");
+        public void Wheel(bool positive, bool horizontal) { }
+        public void PressKeys(string keys) => Events.Add("keys:" + keys);
+        public void TypeText(string text, Func<bool>? shouldStop) => Events.Add("type:" + text);
+    }
+
+    private sealed class Screen(int number) : IBotScreen
+    {
+        public Input Input { get; } = new();
+        public int DisplayNumber => number;
+        public ScreenRect ScreenBounds => new(0, 0, 1280, 800);
+        public Task<byte[]> CaptureAsync(CancellationToken token) => Task.FromResult(Blank.Value);
+        public IGuestInput CreateInput() => Input;
+
+        private static readonly Lazy<byte[]> Blank = new(() =>
+        {
+            using var bitmap = new SkiaSharp.SKBitmap(1280, 800);
+            bitmap.Erase(SkiaSharp.SKColors.DarkSlateBlue);
+            using var image = SkiaSharp.SKImage.FromBitmap(bitmap);
+            return image.Encode(SkiaSharp.SKEncodedImageFormat.Png, 100).ToArray();
+        });
+    }
+
+    private sealed class Shell : IGuestShell
+    {
+        public List<string> Scripts { get; } = [];
+        public Task<string> ExecuteAsync(string script, CancellationToken token = default)
+        {
+            Scripts.Add(script);
+            return Task.FromResult("Exit code: 0");
+        }
+        public Task SynchronizeAsync(CancellationToken token) => Task.CompletedTask;
+    }
+}

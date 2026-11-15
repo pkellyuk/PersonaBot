@@ -453,7 +453,7 @@ public sealed partial class PersonaBotView
     private async Task ManualAsync(Action<GuestComputer> action, bool hover = false)
     {
         if (_humanComputer == null || _screen.Annotating || _closing) return;
-        if (!_personHasControl) { if (!hover) NudgeTakeControl(); return; }
+        if (!PersonCanUseDesktop) { if (!hover) NudgeTakeControl(); return; }
         if (hover) { if (!await _manualInput.WaitAsync(0)) return; }
         else await _manualInput.WaitAsync();
         try

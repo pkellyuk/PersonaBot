@@ -275,14 +275,16 @@ public sealed partial class PersonaBotView : UserControl
             _tools = new GuestTools(_computer, _vm.Shell, _vm.TextRecognizer, CreateTaskListStore());
             // A bot's cu_mark shapes are drawn over the person's view, never in the guest.
             _tools.Tagger = _platform.ScreenTagger;
-            _tools.PersonHasControl = _personHasControl;
+            _tools.PersonHasControl = BotsMustNotTouch;
             _tools.InputRefused += chat => Dispatcher.UIThread.Post(() => NoteInputRefused(chat));
             _tools.ControlTakenBack += (reason, chat) => Dispatcher.UIThread.Post(() => NoteControlTakenBack(reason, chat));
-            _tools.MarksChanged += (marks, replace) => Dispatcher.UIThread.Post(() => _screen.ShowAiMarks(marks, replace));
+            _tools.MarksChanged += (marks, replace) => Dispatcher.UIThread.Post(() => { if (_botScreen == null) _screen.ShowAiMarks(marks, replace); });
+            ConnectBotScreens(_tools);
             // cu_snapshot and cu_record save to the timeline under the desktop.
             InitializeRecordings(_tools);
-            _computer.PointerMoved += point => Dispatcher.UIThread.Post(() => { if (!_frozen) _screen.SetAiPointer(point); });
-            _computer.PointerClicked += point => Dispatcher.UIThread.Post(() => _screen.ShowClick(point, ai: true));
+            // The main display's pointer and clicks aren't drawn over a bot's own screen (ConnectBotScreens draws that screen's).
+            _computer.PointerMoved += point => Dispatcher.UIThread.Post(() => { if (!_frozen && _botScreen == null) _screen.SetAiPointer(point); });
+            _computer.PointerClicked += point => Dispatcher.UIThread.Post(() => { if (_botScreen == null) _screen.ShowClick(point, ai: true); });
             _humanComputer.PointerClicked += point => Dispatcher.UIThread.Post(() => _screen.ShowClick(point, ai: false));
             InitializeChatList();
             _chat = NewTestingChat();
@@ -291,7 +293,7 @@ public sealed partial class PersonaBotView : UserControl
             RefreshTaskList();
             await RestoreSessionAsync();
             _transcriptRestored = true;
-            _pause.IsEnabled = _freeze.IsEnabled = true; UpdateTagsButton();
+            _pause.IsEnabled = _freeze.IsEnabled = true; UpdateTagsButton(); UpdateToolbarLooks();
             _settings.SetupComplete = true;
             if (!_preview)
             {
@@ -333,20 +335,26 @@ public sealed partial class PersonaBotView : UserControl
         {
             return;
         }
+        // The screen on show: the machine's main display, or a bot's own (PersonaBotView.BotScreen.cs). Switching
+        // cancels this feed and starts another.
+        var bot = _botScreen;
+        IGuestScreen source = bot ?? (IGuestScreen)vm;
+        var viewToken = ViewToken();
+        bool Current() => ReferenceEquals(_vm, vm) && ReferenceEquals(_botScreen, bot);
         try
         {
-            if (vm is IGuestDisplayStream stream)
+            if (source is IGuestDisplayStream stream)
             {
                 var metrics = new DisplayStreamMetrics();
                 var lastRecording = System.Diagnostics.Stopwatch.GetTimestamp();
-                await foreach (var frame in stream.StreamDisplayAsync(_lifetime.Token))
+                await foreach (var frame in stream.StreamDisplayAsync(viewToken))
                 {
                     await WaitForVisibleDisplayAsync();
-                    if (!ReferenceEquals(_vm, vm)) break;
+                    if (!Current()) break;
                     var received = System.Diagnostics.Stopwatch.GetTimestamp();
                     var shown = await Dispatcher.UIThread.InvokeAsync(() =>
                     {
-                        if (!ReferenceEquals(_vm, vm)) return false;
+                        if (!Current()) return false;
                         if (!_frozen) { _screen.SetDisplayFrame(frame); TagLiveFrame(frame); }
                         else
                         {
@@ -369,21 +377,21 @@ public sealed partial class PersonaBotView : UserControl
                 }
                 return;
             }
-            while (!_lifetime.IsCancellationRequested && ReferenceEquals(_vm, vm))
+            while (!viewToken.IsCancellationRequested && Current())
             {
                 await WaitForVisibleDisplayAsync();
                 if (!_frozen)
                 {
-                    var bytes = await vm.CaptureAsync(_lifetime.Token);
-                    await Dispatcher.UIThread.InvokeAsync(() => { if (!_frozen && ReferenceEquals(_vm, vm)) { _screen.SetFrame(bytes); TagLivePng(bytes); } });
+                    var bytes = await source.CaptureAsync(viewToken);
+                    await Dispatcher.UIThread.InvokeAsync(() => { if (!_frozen && Current()) { _screen.SetFrame(bytes); TagLivePng(bytes); } });
                     _ = RecordFrameAsync(bytes);
                 }
                 else if (_recording is { IsStopped: false })
                 {
                     // The person froze their view, but a recording follows the live desktop.
-                    _ = RecordFrameAsync(await vm.CaptureAsync(_lifetime.Token));
+                    _ = RecordFrameAsync(await source.CaptureAsync(viewToken));
                 }
-                await Task.Delay(500, _lifetime.Token);
+                await Task.Delay(500, viewToken);
             }
         }
         catch (OperationCanceledException)
@@ -391,7 +399,7 @@ public sealed partial class PersonaBotView : UserControl
         }
         catch (Exception ex)
         {
-            if (ReferenceEquals(_vm, vm))
+            if (Current())
             {
                 SetStatus("Desktop feed stopped: " + ex.Message);
             }
@@ -452,7 +460,7 @@ public sealed partial class PersonaBotView : UserControl
         }
         _machineLease?.Dispose(); _machineLease = null;
         ShowShutdownStep("Closing…");
-        _tools?.Session.Dispose(); _chat?.Dispose();
+        _tools?.Dispose(); _chat?.Dispose();
         _screen.Dispose();
         ShutdownCompleted?.Invoke();
         return true;

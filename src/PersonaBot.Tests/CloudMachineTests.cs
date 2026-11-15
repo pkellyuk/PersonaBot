@@ -142,7 +142,8 @@ public sealed class CloudMachineTests
         Assert.Contains("useradd", researcher.ProvisionScript());
         var prompt = profile.BuildSystemPrompt(DefaultPersonas.All[0], DefaultPersonas.All);
         Assert.Contains("Ubuntu 24.04 minimal", prompt);
-        Assert.Contains("user personabot, home folder /home/personabot", prompt);
+        // The Website Tester has a Linux user of its own here, not the desktop's (XMEETING.md §3).
+        Assert.Contains("user tester, home folder /home/tester", prompt);
     }
 
     [Fact]

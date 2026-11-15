@@ -83,7 +83,14 @@ public sealed partial class PersonaBotView
         if (_settings.ChatListCollapsed && _chatSidebarContent.Content != null) BuildChatSidebarContent();
     }
 
-    private string AccountLine(Persona persona) => CurrentProfile.AccountStyle == GuestAccountStyle.Android ? "Android debug shell" : persona.LinuxUser == null ? $"Linux user {CurrentProfile.DesktopUser}" : $"Linux user {persona.LinuxUser}";
+    private string AccountLine(Persona persona) => CurrentProfile.AccountStyle == GuestAccountStyle.Android ? "Android debug shell" : $"Linux user {LinuxUserOf(persona)}";
+
+    /// <summary>The Linux user a persona runs as on the current machine (the Website Tester's depends on the machine).</summary>
+    private string LinuxUserOf(Persona persona)
+    {
+        try { return GuestAccount.For(persona, CurrentProfile).User; }
+        catch (ArgumentException) { return persona.LinuxUser ?? CurrentProfile.DesktopUser; }
+    }
 
     /// <summary>What the bots are told about the machine that is running (or will run): Tiny Core, Debian, Ubuntu, or the built-in guest.</summary>
     private GuestProfile CurrentProfile => _machine != null ? _platform.ProfileFor(_machine) : _platform.Profile;
@@ -165,9 +172,9 @@ public sealed partial class PersonaBotView
             }
             if (existing != null)
             {
-                user.Text = existing.LinuxUser == null
+                user.Text = existing.LinuxUser == null && CurrentProfile.TesterUser == null
                     ? $"Linux user: {CurrentProfile.DesktopUser}, the desktop's own user (home {CurrentProfile.DesktopHome})."
-                    : $"Linux user: {existing.LinuxUser} (home /home/{existing.LinuxUser}). The Linux user doesn't change when you rename the persona.";
+                    : $"Linux user: {LinuxUserOf(existing)} (home /home/{LinuxUserOf(existing)}). The Linux user doesn't change when you rename the persona.";
                 return;
             }
             try
@@ -185,7 +192,8 @@ public sealed partial class PersonaBotView
         // Full sudo (Debian and Ubuntu): root for anything, without a password; otherwise apt only.
         var fullSudo = new CheckBox { Content = "Full sudo: may run anything as root, without a password", IsChecked = existing?.FullSudo == true };
         var sudoNote = new TextBlock { FontSize = 11, Foreground = Brush("#8E9AB3"), TextWrapping = TextWrapping.Wrap };
-        var desktopBot = existing is { LinuxUser: null };
+        // The Website Tester is the desktop's own user only where the guest gives it no user of its own (XMEETING.md §3).
+        var desktopBot = existing is { LinuxUser: null } && CurrentProfile.TesterUser == null;
         if (desktopBot)
         {
             // It runs as the desktop's user, whose sudo is the account's own (the person's, on newer computers).

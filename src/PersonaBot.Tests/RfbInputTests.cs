@@ -1,0 +1,162 @@
+using System.Buffers.Binary;
+using System.Net;
+using System.Net.Sockets;
+using System.Text;
+using Automaton.Core.Services.ComputerUse;
+using PersonaBot;
+using Xunit;
+
+/// <summary>XMEETING.md §3: a bot's own display takes its mouse and keyboard over RFB.</summary>
+public sealed class RfbInputTests
+{
+    [Fact]
+    public void PointerMessagesCarryThePositionAndTheButtonsHeld()
+    {
+        var sent = new MemoryStream();
+        var input = new RfbInput(sent);
+
+        input.MoveTo(new(300, 200));
+        input.Button(MouseButton.Left, true);
+        input.MoveTo(new(301, 200));
+        input.Button(MouseButton.Right, true);
+        input.Button(MouseButton.Left, false);
+        input.Button(MouseButton.Right, false);
+
+        Assert.Equal(new[] { (0, 300, 200), (1, 300, 200), (1, 301, 200), (5, 301, 200), (4, 301, 200), (0, 301, 200) }, Pointers(sent));
+    }
+
+    [Fact]
+    public void TheWheelIsAPressAndReleaseOfItsOwnButtonWithoutDroppingAHeldOne()
+    {
+        var sent = new MemoryStream();
+        var input = new RfbInput(sent);
+        input.MoveTo(new(10, 10));
+        input.Button(MouseButton.Middle, true);
+        sent.SetLength(0);
+
+        input.Wheel(positive: true, horizontal: false);
+        input.Wheel(positive: false, horizontal: false);
+        input.Wheel(positive: true, horizontal: true);
+        input.Wheel(positive: false, horizontal: true);
+
+        Assert.Equal(new[] { 2 | 8, 2, 2 | 16, 2, 2 | 32, 2, 2 | 64, 2 }, Pointers(sent).Select(p => p.Buttons));
+    }
+
+    [Fact]
+    public void APositionOffTheWireFormatIsClamped()
+    {
+        var sent = new MemoryStream();
+        new RfbInput(sent).MoveTo(new(-5, 70000));
+        Assert.Equal(new[] { (0, 0, 65535) }, Pointers(sent));
+    }
+
+    [Fact]
+    public void ACombinationPressesInOrderAndReleasesInReverse()
+    {
+        var sent = new MemoryStream();
+        new RfbInput(sent).PressKeys("Ctrl + shift+L");
+        Assert.Equal(new[] { (true, 0xffe3u), (true, 0xffe1u), (true, (uint)'l'), (false, (uint)'l'), (false, 0xffe1u), (false, 0xffe3u) }, Keys(sent));
+    }
+
+    [Theory]
+    [InlineData("enter", 0xff0du)]
+    [InlineData("Escape", 0xff1bu)]
+    [InlineData("f1", 0xffbeu)]
+    [InlineData("F12", 0xffc9u)]
+    [InlineData("pagedown", 0xff56u)]
+    [InlineData("space", 0x20u)]
+    [InlineData("7", 0x37u)]
+    public void KeyNamesAreXKeysyms(string name, uint symbol) => Assert.Equal(symbol, RfbInput.KeySymbol(name));
+
+    [Theory]
+    [InlineData("f13")]
+    [InlineData("hyper")]
+    [InlineData("!")]
+    public void UnknownKeyNamesAreRefused(string name) => Assert.Throws<ArgumentException>(() => RfbInput.KeySymbol(name));
+
+    [Fact]
+    public void TooManyOrNoKeysAreRefused()
+    {
+        var input = new RfbInput(new MemoryStream());
+        Assert.Throws<ArgumentException>(() => input.PressKeys(" + "));
+        Assert.Throws<ArgumentException>(() => input.PressKeys("a+b+c+d+e+f+g"));
+    }
+
+    [Fact]
+    public void TextIsTypedAsKeysymsIncludingBeyondAscii()
+    {
+        var sent = new MemoryStream();
+        new RfbInput(sent).TypeText("A£\n€😀", null);
+        var expected = new uint[] { 'A', 0xa3, 0xff0d, 0x010020ac, 0x0101f600 };
+        Assert.Equal(expected.SelectMany(symbol => new[] { (true, symbol), (false, symbol) }), Keys(sent));
+    }
+
+    [Fact]
+    public void TypingStopsWhenAsked()
+    {
+        var sent = new MemoryStream();
+        var typed = 0;
+        new RfbInput(sent).TypeText("abcdef", () => typed++ == 2);
+        Assert.Equal(new[] { (true, (uint)'a'), (false, (uint)'a'), (true, (uint)'b'), (false, (uint)'b') }, Keys(sent));
+    }
+
+    [Fact]
+    public void AControlCharacterInTextIsRefused() =>
+        Assert.Throws<ArgumentException>(() => new RfbInput(new MemoryStream()).TypeText("\u0007", null));
+
+    [Fact]
+    public async Task ConnectsToAServerOfItsOwnAndSendsInput()
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var token = timeout.Token;
+        var server = Task.Run(async () =>
+        {
+            using var peer = await listener.AcceptTcpClientAsync(token);
+            var stream = peer.GetStream();
+            await stream.WriteAsync(Encoding.ASCII.GetBytes("RFB 003.008\n"), token);
+            await stream.ReadExactlyAsync(new byte[12], token);
+            await stream.WriteAsync(new byte[] { 1, 1 }, token);
+            await stream.ReadExactlyAsync(new byte[1], token);
+            await stream.WriteAsync(new byte[4], token);
+            await stream.ReadExactlyAsync(new byte[1], token);
+            var init = new byte[24];
+            BinaryPrimitives.WriteUInt16BigEndian(init, 1280);
+            BinaryPrimitives.WriteUInt16BigEndian(init.AsSpan(2), 800);
+            await stream.WriteAsync(init, token);
+            await stream.ReadExactlyAsync(new byte[32], token); // Pixel format and encodings.
+            var message = new byte[6];
+            await stream.ReadExactlyAsync(message, token);
+            return message;
+        }, token);
+
+        await using var input = await RfbInput.ConnectAsync(((IPEndPoint)listener.LocalEndpoint).Port, token);
+        input.MoveTo(new(640, 400));
+
+        Assert.Equal(new byte[] { 5, 0, 2, 128, 1, 144 }, await server);
+    }
+
+    private static (int Buttons, int X, int Y)[] Pointers(MemoryStream sent)
+    {
+        var bytes = sent.ToArray();
+        Assert.Equal(0, bytes.Length % 6);
+        return bytes.Chunk(6).Select(m =>
+        {
+            Assert.Equal(5, m[0]);
+            return ((int)m[1], (int)BinaryPrimitives.ReadUInt16BigEndian(m.AsSpan(2)), (int)BinaryPrimitives.ReadUInt16BigEndian(m.AsSpan(4)));
+        }).ToArray();
+    }
+
+    private static (bool Down, uint Symbol)[] Keys(MemoryStream sent)
+    {
+        var bytes = sent.ToArray();
+        Assert.Equal(0, bytes.Length % 8);
+        return bytes.Chunk(8).Select(m =>
+        {
+            Assert.Equal(4, m[0]);
+            Assert.Equal(0, m[2] | m[3]);
+            return (m[1] == 1, BinaryPrimitives.ReadUInt32BigEndian(m.AsSpan(4)));
+        }).ToArray();
+    }
+}

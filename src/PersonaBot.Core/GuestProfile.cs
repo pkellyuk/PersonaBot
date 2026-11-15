@@ -21,6 +21,15 @@ public sealed class GuestProfile
     /// <summary>The Firefox profile the desktop's own browser uses.</summary>
     public string DesktopBrowserProfile { get; init; } = GuestNames.BrowserProfile("/home/tc");
 
+    /// <summary>
+    /// The Linux user the Website Tester has on this guest, so it has a home and a screen of its own like the
+    /// other bots (XMEETING.md §3). Null where it stays the desktop's own user.
+    /// </summary>
+    public string? TesterUser { get; init; }
+
+    /// <summary>The Website Tester's Linux user id where it has its own user: after the other built-in bots' (2001 to 2004).</summary>
+    public const int TesterUid = 2005;
+
     /// <summary>How a persona installs software on this guest, for its prompt.</summary>
     public string PackageHint { get; init; } = "";
 
@@ -69,6 +78,7 @@ public sealed class GuestProfile
                 "Standard VM networking reaches public websites and local development sites within the user's scope. No host folders or tools are shared.",
             ReopenNote = $"The operator reopened PersonaBot and {machineName} started afresh: files remain, but open windows and anything in memory are gone. Call cu_begin and inspect a fresh cu_grid before acting.",
             AccountStyle = GuestAccountStyle.Debian, DesktopUser = GuestNames.CheckUser(desktopUser ?? GuestNames.DesktopUser), DesktopHome = "/home/" + (desktopUser ?? GuestNames.DesktopUser), DesktopBrowserProfile = GuestNames.BrowserProfile("/home/" + (desktopUser ?? GuestNames.DesktopUser)),
+            TesterUser = "tester",
             PackageHint = "Install software with `sudo apt-get update` and `sudo apt-get install -y --no-install-recommends <package>`, in a terminal window on the desktop so the person can watch. " +
                 "The desktop the person watches is display :0, and PersonaBot starts it. When the person asks for a different desktop, switch it in a terminal window: " +
                 "`sudo personabot-set-desktop` shows the one in use and the choices (icewm, kde for KDE Plasma, xfce, gnome), with the packages each needs; install those with --no-install-recommends, " +
@@ -111,7 +121,7 @@ public sealed class GuestProfile
     /// What one persona is told: who it is and who else lives in the computer, PersonaBot's shared rules
     /// (which a persona can't remove), its Linux account, and its own instructions.
     /// </summary>
-    public string BuildSystemPrompt(Persona persona, IReadOnlyList<Persona> household)
+    public string BuildSystemPrompt(Persona persona, IReadOnlyList<Persona> household, bool ownScreen = false)
     {
         ArgumentNullException.ThrowIfNull(persona);
         ArgumentNullException.ThrowIfNull(household);
@@ -173,14 +183,26 @@ public sealed class GuestProfile
         builder.Append(PackageHint).Append(' ');
         if (account.Style == GuestAccountStyle.Debian)
         {
-            // The desktop user is the person's own account on machines installed after they made it, with their sudo.
+            // A desktop user that is the person's own account (machines installed after they made it) has their sudo.
             var fullSudo = account.FullSudo || account.IsDesktopUser && account.User != GuestNames.DesktopUser;
             builder.Append(fullSudo
                 ? "You have full sudo: `sudo <command>` runs anything as root without a password. Use it only when the task needs it, and say what you changed. "
                 : "Your sudo is for installing packages with apt only; for anything else that needs root, ask the person. ");
         }
         builder.Append('\n');
-        if (others.Count > 0)
+        // Only a bot with a Linux user of its own gets a screen of its own (XMEETING.md §3).
+        if (ownScreen && !account.IsDesktopUser)
+        {
+            builder.Append("You have a screen of your own in this computer: a separate desktop that belongs to your Linux user. Your computer-use tools see and control only that screen, " +
+                "your terminal window and `personabot-browser` open on it, and the person watches it. It starts empty: open your Firefox with `personabot-browser [url]` when you need the web. " +
+                "The machine's main display (:0) is not yours: never open windows on it, and don't run personabot-set-desktop, which changes the main display only.\n");
+            if (others.Count > 0)
+            {
+                builder.Append("Other bots live in this computer too, each with its own Linux user, screen, chats and files. Leave their files and work alone:\n");
+                builder.Append(string.Join("\n", others)).Append('\n');
+            }
+        }
+        else if (others.Count > 0)
         {
             builder.Append("You share this computer and its one desktop with other bots, each with its own Linux user, chats and files. Leave their windows, files and work alone:\n");
             builder.Append(string.Join("\n", others)).Append('\n');

@@ -214,6 +214,8 @@ public sealed partial class PersonaBotView
             {
                 // Another bot: its own project's chats, reopened where it left off.
                 StopRecordingFor($"switched to {persona.Name}.");
+                // The screen on show was the last bot's own: back to the main display.
+                if (_botScreen != null) ShowScreen(null);
                 _personas!.Activate(persona.Id);
                 _persona = _personas.Get(persona.Id);
                 _chatStore = OpenChatStore(_persona);

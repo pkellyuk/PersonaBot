@@ -85,9 +85,16 @@ public sealed class PersonAccountTests
         Assert.Throws<ArgumentException>(() => CloudGuestRepair.DesktopScriptsFor("alex example"));
         var profile = GuestProfile.ForCloudMachine("Ubuntu", "x86-64", "Windows", emulated: false, desktopUser: "alex");
         Assert.Equal(("alex", "/home/alex", "/home/alex/.mozilla/firefox/personabot"), (profile.DesktopUser, profile.DesktopHome, profile.DesktopBrowserProfile));
-        // The Website Tester runs as the desktop's user, so it has the person's sudo there.
+        // The Website Tester has a user of its own here (XMEETING.md §3), so its sudo is its own switch's, not the person's.
         var tester = DefaultPersonas.All.Single(p => p.Id == DefaultPersonas.WebsiteTesterId);
-        Assert.Contains("You have full sudo", profile.BuildSystemPrompt(tester, DefaultPersonas.All));
+        Assert.Contains("Your sudo is for installing packages with apt only", profile.BuildSystemPrompt(tester, DefaultPersonas.All));
+        // Where a guest has no user for it (the Mac, for one), it runs as the desktop's user: the person's account, with their sudo.
+        var mac = new GuestProfile
+        {
+            MachineDescription = "A Debian test guest.", ReopenNote = "", AccountStyle = GuestAccountStyle.Debian,
+            DesktopUser = "alex", DesktopHome = "/home/alex", DesktopBrowserProfile = "/home/alex/.mozilla/firefox/personabot"
+        };
+        Assert.Contains("You have full sudo", mac.BuildSystemPrompt(tester, DefaultPersonas.All));
     }
 
     [Fact]

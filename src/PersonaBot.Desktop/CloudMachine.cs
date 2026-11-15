@@ -256,7 +256,7 @@ public static class CloudInstaller
 /// input. x86-64 uses q35 with SeaBIOS; ARM64 uses the virt machine with UEFI. Both run in software
 /// emulation (TCG) on Windows until WHPX is supported.
 /// </summary>
-public sealed class CloudRuntime : IGuestRuntime, IGuestDisplayStream, IQmpRuntime
+public sealed class CloudRuntime : IGuestRuntime, IGuestDisplayStream, IQmpRuntime, IBotDisplayHost
 {
     private readonly Machine _machine;
     private readonly Action<string> _progress;
@@ -280,6 +280,88 @@ public sealed class CloudRuntime : IGuestRuntime, IGuestDisplayStream, IQmpRunti
     }
 
     private int _displayPort;
+    private IReadOnlyList<int> _botDisplayPorts = [];
+    private readonly Dictionary<int, BotDisplayScreen> _botDisplays = [];
+
+    /// <summary>
+    /// Starts a bot's own display (XMEETING.md §3) and returns it as a screen; the same screen if it is
+    /// already running. <see cref="BotDisplays.InstallScript"/> must have finished on this machine first.
+    /// </summary>
+    public async Task<BotDisplayScreen> StartBotDisplayAsync(GuestAccount account, int number, GuestResolution size, string desktop, CancellationToken token)
+    {
+        ArgumentNullException.ThrowIfNull(account);
+        ArgumentNullException.ThrowIfNull(size);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (_botDisplayPorts.Count == 0) throw new InvalidOperationException("Start the machine before a bot's display.");
+        if (number < 1 || number > _botDisplayPorts.Count) throw new ArgumentOutOfRangeException(nameof(number), $"Bot displays are numbered 1 to {_botDisplayPorts.Count}.");
+        lock (_botDisplays) if (_botDisplays.TryGetValue(number, out var running)) return running;
+        Trace.WriteLine($"CloudRuntime.StartBotDisplayAsync enter: :{number} for {account.User}, {size}, {desktop}");
+        await Shell.ExecuteAsync(BotDisplays.LauncherScript, token);
+        var output = await Shell.ExecuteAsync(BotDisplays.StartScript(account, number, size, desktop), token);
+        if (!output.Contains(BotDisplays.ReadyMarker, StringComparison.Ordinal) || output.Contains(BotDisplays.FailedMarker, StringComparison.Ordinal))
+            throw new IOException($"{account.DisplayName}'s display didn't start: {output.Trim()}");
+        var screen = new BotDisplayScreen(account, number, _botDisplayPorts[number - 1], size);
+        lock (_botDisplays) _botDisplays[number] = screen;
+        Trace.WriteLine($"CloudRuntime.StartBotDisplayAsync exit: :{number} on loopback port {_botDisplayPorts[number - 1]}");
+        return screen;
+    }
+
+    private readonly SemaphoreSlim _botDisplayGate = new(1);
+    private bool _botDisplaysInstalled;
+
+    /// <summary>The desktop a bot's display runs (Operator, 15 Nov 2026: GNOME everywhere).</summary>
+    public const string BotDesktop = "gnome";
+
+    /// <summary>
+    /// A bot's own display, at the machine's screen size: installs the display server and desktop the first
+    /// time (minutes on a slow link), makes sure the bot's Linux user exists, and gives the bot the lowest
+    /// free display number. One at a time, so two bots never race for a number or the installer.
+    /// </summary>
+    public async Task<IBotScreen> OpenBotDisplayAsync(GuestAccount account, Action<string> status, CancellationToken token)
+    {
+        ArgumentNullException.ThrowIfNull(account);
+        ArgumentNullException.ThrowIfNull(status);
+        await _botDisplayGate.WaitAsync(token);
+        try
+        {
+            lock (_botDisplays)
+                if (_botDisplays.Values.FirstOrDefault(d => d.Account.User == account.User) is { } open) return open;
+            if (!_botDisplaysInstalled)
+            {
+                status($"Getting {account.DisplayName}'s own screen ready…");
+                await Shell.ExecuteAsync(BotDisplays.InstallScript(BotDesktop), token);
+                var watch = Stopwatch.StartNew();
+                while (true)
+                {
+                    var progress = await Shell.ExecuteAsync(BotDisplays.InstallStatusScript, token);
+                    if (progress.Contains(BotDisplays.FailedMarker, StringComparison.Ordinal))
+                        throw new IOException($"The packages for bots' own screens didn't install on {_machine.Name}. See {BotDisplays.LogFolder}/install.log in the machine.");
+                    if (progress.Contains(BotDisplays.InstalledMarker, StringComparison.Ordinal)) break;
+                    if (watch.Elapsed > TimeSpan.FromHours(1)) throw new IOException("Installing the packages for bots' own screens took over an hour.");
+                    status($"Installing the desktop for bots' own screens (first time on this machine, {watch.Elapsed:m\\:ss})…");
+                    await Task.Delay(3000, token);
+                }
+                _botDisplaysInstalled = true;
+            }
+            // The account's first command creates its Linux user.
+            await new AccountShell(Shell, account).ExecuteAsync("true", token);
+            int number;
+            lock (_botDisplays) number = Enumerable.Range(1, _botDisplayPorts.Count).FirstOrDefault(n => !_botDisplays.ContainsKey(n));
+            if (number == 0) throw new InvalidOperationException($"All {_botDisplayPorts.Count} bot screens on {_machine.Name} are in use.");
+            status($"Starting {account.DisplayName}'s own screen…");
+            return await StartBotDisplayAsync(account, number, _machine.Resolution, BotDesktop, token);
+        }
+        finally { _botDisplayGate.Release(); }
+    }
+
+    /// <summary>Stops a bot's display and closes the app's connections to it.</summary>
+    public async Task StopBotDisplayAsync(int number, CancellationToken token)
+    {
+        BotDisplayScreen? screen;
+        lock (_botDisplays) { if (!_botDisplays.Remove(number, out screen)) return; }
+        await screen.DisposeAsync();
+        await Shell.ExecuteAsync(BotDisplays.StopScript(screen.Account, number), token);
+    }
 
     public string MachineId => _machine.Id;
 
@@ -344,7 +426,7 @@ public sealed class CloudRuntime : IGuestRuntime, IGuestDisplayStream, IQmpRunti
         return Path.Combine(folder, name);
     }
 
-    public static IReadOnlyList<string> BuildArguments(Machine machine, int cpus, int memoryMb, string firmwareDirectory, int qmpPort, int shellPort, string accelerator = QemuAcceleration.Tcg, bool sharedGpu = false, int? framebufferPort = null, IReadOnlyList<string>? sound = null)
+    public static IReadOnlyList<string> BuildArguments(Machine machine, int cpus, int memoryMb, string firmwareDirectory, int qmpPort, int shellPort, string accelerator = QemuAcceleration.Tcg, bool sharedGpu = false, int? framebufferPort = null, IReadOnlyList<string>? sound = null, IReadOnlyList<int>? botDisplayPorts = null)
     {
         ArgumentNullException.ThrowIfNull(machine);
         var acceleration = QemuAcceleration.Arguments(accelerator, machine.Architecture);
@@ -370,7 +452,7 @@ public sealed class CloudRuntime : IGuestRuntime, IGuestDisplayStream, IQmpRunti
             "-drive", "file=seed.iso,format=raw,if=virtio,readonly=on",
             .. QemuGraphics.Arguments(machine.ScreenWidth, machine.ScreenHeight, sharedGpu),
             "-device", "qemu-xhci", "-device", "usb-tablet", "-device", "usb-kbd",
-            "-device", "virtio-rng-pci", "-nic", "user,model=virtio-net-pci",
+            "-device", "virtio-rng-pci", "-nic", "user,model=virtio-net-pci" + (botDisplayPorts == null ? "" : BotDisplays.Forwards(botDisplayPorts)),
             "-qmp", $"tcp:127.0.0.1:{qmpPort},server=on,wait=off", "-monitor", "none",
             "-serial", "file:guest-boot.log", "-device", "virtio-serial-pci",
             "-chardev", $"socket,id=shell,host=127.0.0.1,port={shellPort},server=on,wait=off",
@@ -472,11 +554,20 @@ public sealed class CloudRuntime : IGuestRuntime, IGuestDisplayStream, IQmpRunti
         var framebufferPort = Port();
         while (framebufferPort < 5900 || framebufferPort == qmpPort || framebufferPort == shellPort) framebufferPort = Port();
         _displayPort = framebufferPort;
+        // A loopback port for each bot display (XMEETING.md §3); QEMU forwards them from the start.
+        var taken = new HashSet<int> { qmpPort, shellPort, framebufferPort };
+        var botPorts = new List<int>();
+        while (botPorts.Count < BotDisplays.Count)
+        {
+            var port = Port();
+            if (taken.Add(port)) botPorts.Add(port);
+        }
+        _botDisplayPorts = botPorts;
         ProcessStartInfo Launch()
         {
             var info = new ProcessStartInfo(QemuFor(settings.QemuPath, _machine.Architecture)) { WorkingDirectory = _machine.Folder, UseShellExecute = false, CreateNoWindow = true, RedirectStandardError = true };
             QemuGraphics.ConfigureEnvironment(info, SharedGpuEnabled);
-            foreach (var arg in BuildArguments(_machine, CpuCount, MemoryMb, firmware, qmpPort, shellPort, Accelerator, SharedGpuEnabled, framebufferPort, sound)) info.ArgumentList.Add(arg);
+            foreach (var arg in BuildArguments(_machine, CpuCount, MemoryMb, firmware, qmpPort, shellPort, Accelerator, SharedGpuEnabled, framebufferPort, sound, _botDisplayPorts)) info.ArgumentList.Add(arg);
             Trace.WriteLine($"CloudRuntime.StartAsync: launching with {Accelerator}");
             return info;
         }
@@ -850,6 +941,9 @@ public sealed class CloudRuntime : IGuestRuntime, IGuestDisplayStream, IQmpRunti
         Trace.WriteLine($"CloudRuntime.DisposeAsync enter: {_machine.Id}");
         try
         {
+            BotDisplayScreen[] displays;
+            lock (_botDisplays) { displays = [.. _botDisplays.Values]; _botDisplays.Clear(); }
+            foreach (var display in displays) await display.DisposeAsync();
             if (_process is { HasExited: false })
             {
                 // A clean shutdown, so the disk is never cut off mid-write; QEMU is stopped only if it hangs.

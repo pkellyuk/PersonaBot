@@ -9,7 +9,8 @@ namespace PersonaBot;
 
 /// <summary>
 /// Reads QEMU's EGL readback through its loopback-only RFB listener. Accelerated scanout has no
-/// QMP screendump surface once Linux enables VirGL. Input still goes exclusively through QMP.
+/// QMP screendump surface once Linux enables VirGL. The main display's input still goes exclusively
+/// through QMP; a bot's own display takes input over RFB (<see cref="RfbInput"/>).
 /// Only raw, true-colour pixels and desktop-size updates are negotiated.
 /// </summary>
 internal sealed class QemuFramebuffer : IAsyncDisposable
@@ -20,6 +21,9 @@ internal sealed class QemuFramebuffer : IAsyncDisposable
     private byte[] _rectangle = [];
     private int _width;
     private int _height;
+
+    /// <summary>The negotiated connection, for a client that only sends input on it (<see cref="RfbInput"/>).</summary>
+    internal Stream Stream => _stream ?? throw new InvalidOperationException("QEMU's framebuffer isn't connected.");
 
     public async Task ConnectAsync(int port, CancellationToken token)
     {

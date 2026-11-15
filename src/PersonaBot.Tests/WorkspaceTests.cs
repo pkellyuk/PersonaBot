@@ -117,11 +117,17 @@ public sealed class WorkspaceTests
         await using var runtime = new QemuRuntime(Path.GetTempPath());
         var tools = new GuestTools(new GuestComputer(runtime), runtime.Shell);
         using var session = tools.Session;
-        var provider = new CallbackProvider((_, call) => Task.FromResult(new AIResponse { ToolCalls = [new() { Id = "limit-" + call, Tool = "unavailable-fixture-tool", Arguments = "{}" }] }));
+        var provider = new CallbackProvider((messages, call) => Task.FromResult(messages[^1].Content == TestingChat.TurnLimitInstruction(65)
+            // At the limit the bot reports; a tool it still asks for is not run.
+            ? new AIResponse { Text = "Checked the basket; the totals are right.", ToolCalls = [new() { Id = "late", Tool = "bash", Arguments = """{"command":"touch /tmp/should-not-run"}""" }] }
+            : new AIResponse { ToolCalls = [new() { Id = "limit-" + call, Tool = "unavailable-fixture-tool", Arguments = "{}" }] }));
         using var chat = new TestingChat(new Settings { Model = "fixture", MaxModelTurns = 65 }, tools, provider);
-        var output = new List<string>();
-        await chat.RunAsync("Continue testing", (_, text) => output.Add(text), CancellationToken.None);
-        Assert.Equal(65, provider.Calls); Assert.Contains(output, text => text.StartsWith("Paused after 65 model turns."));
+        var output = new List<(string Role, string Text)>();
+        await chat.RunAsync("Continue testing", (role, text) => output.Add((role, text)), CancellationToken.None);
+        Assert.Equal(66, provider.Calls);
+        Assert.Equal(("PersonaBot", "Checked the basket; the totals are right."), output[^2]);
+        Assert.StartsWith("Paused after 65 model turns.", output[^1].Text);
+        Assert.DoesNotContain(output, o => o.Role == "Tool" && o.Text == "bash");
         Assert.Equal(300, new Settings().MaxModelTurns);
     }
     [Fact]

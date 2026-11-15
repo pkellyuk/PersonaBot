@@ -47,6 +47,8 @@ public sealed partial class PersonaBotView
         state.FrozenFrame = null;
         _savedSession = state;
         RefreshChatList();
+        // Now the active bot is known: its screenshots and recordings.
+        RefreshTimeline();
     }
     private void RefreshChatList()
     {
@@ -102,6 +104,7 @@ public sealed partial class PersonaBotView
             if (persona != null)
             {
                 // Another bot: its own project's chats, reopened where it left off.
+                StopRecordingFor($"switched to {persona.Name}.");
                 _personas!.Activate(persona.Id);
                 _persona = _personas.Get(persona.Id);
                 _chatStore = OpenChatStore(_persona);
@@ -113,6 +116,7 @@ public sealed partial class PersonaBotView
             var state = _chatStore.Load(next!);
             _chatStore.Activate(next!);
             ResumeDesktop(); _screen.ClearAnnotations(); _screen.ClearAiMarks(); ClearAttachment();
+            RefreshTimeline();
             _chatGeneration++;
             foreach (var image in _messages.GetVisualDescendants().OfType<Image>()) (image.Source as Bitmap)?.Dispose();
             _messages.Children.Clear(); _entries.Clear(); _transcript.Clear();

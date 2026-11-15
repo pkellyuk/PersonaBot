@@ -68,7 +68,8 @@ public sealed partial class PersonaBotView
             setup.Padding = new Thickness(12, 6);
         }
         var body = new Grid { ColumnDefinitions = new ColumnDefinitions("3*,Auto,2*"), ColumnSpacing = 10 }; Grid.SetRow(body, 1);
-        var desktop = new Grid { RowDefinitions = new RowDefinitions("Auto,*,Auto") };
+        // Header, the desktop, the timeline of screenshots and recordings, then the controls.
+        var desktop = new Grid { RowDefinitions = new RowDefinitions("Auto,*,Auto,Auto") };
         var desktopHeader = new DockPanel { Margin = new Thickness(14, 12) };
         var vmControls = BuildVmControls();
         DockPanel.SetDock(vmControls, Dock.Right); desktopHeader.Children.Add(vmControls);
@@ -87,7 +88,7 @@ public sealed partial class PersonaBotView
         Grid.SetRow(_screen, 1); desktop.Children.Add(_screen);
         var controls = new StackPanel { Spacing = 10, Margin = new Thickness(12) };
         var toolbar = new WrapPanel { Orientation = Orientation.Horizontal };
-        foreach (var control in new Control[] { _pause, _freeze, _draw, Button("Undo", () => _screen.UndoAnnotation()), Button("Clear", () => _screen.ClearAnnotations()), _attach })
+        foreach (var control in new Control[] { _pause, _freeze, _draw, Button("Undo", () => _screen.UndoAnnotation()), Button("Clear", () => _screen.ClearAnnotations()), _attach, _snapshotButton, _recordButton })
         {
             control.Margin = new Thickness(0, 0, 6, 6);
             if (compact && control is ContentControl button)
@@ -118,13 +119,15 @@ public sealed partial class PersonaBotView
         // The hint only speaks when there's something to say (paused, frozen, drawing, waiting).
         _hint.IsVisible = !string.IsNullOrEmpty(_hint.Text);
         _hint.PropertyChanged += (_, e) => { if (e.Property == TextBlock.TextProperty) _hint.IsVisible = !string.IsNullOrEmpty(e.NewValue as string); };
-        Grid.SetRow(controls, 2); desktop.Children.Add(controls);
+        var timeline = BuildTimelineStrip();
+        Grid.SetRow(timeline, 2); desktop.Children.Add(timeline);
+        Grid.SetRow(controls, 3); desktop.Children.Add(controls);
         Control desktopCard = Card(desktop);
         if (compact)
         {
             // The guest screen keeps its 1280 × 800 shape at full width; the card scrolls if the
             // controls need more room than is left.
-            desktop.RowDefinitions = new RowDefinitions("Auto,Auto,Auto");
+            desktop.RowDefinitions = new RowDefinitions("Auto,Auto,Auto,Auto");
             desktop.SizeChanged += (_, e) => _screen.Height = Math.Max(120, e.NewSize.Width * _screen.GuestSize.Height / _screen.GuestSize.Width);
             desktopHeader.Margin = new Thickness(10, 6);
             desktopCard = new ScrollViewer { Content = desktopCard, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
@@ -412,13 +415,13 @@ public sealed partial class PersonaBotView
         }
         catch (Exception ex) { SetStatus(ex.Message); }
     }
-    private void SetAttachment(byte[] image)
+    private void SetAttachment(byte[] image, string label = "Frozen screenshot attached")
     {
             ClearAttachment(); _attachment = image;
             _attachmentPreview.Children.Clear();
             _attachmentPreview.Children.Add(new Image { Source = new Bitmap(new MemoryStream(_attachment)), Height = _platform.PreferCompactLayout ? 48 : 100, HorizontalAlignment = HorizontalAlignment.Left });
             var line = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-            line.Children.Add(new TextBlock { Text = "Frozen screenshot attached", FontSize = 12, VerticalAlignment = VerticalAlignment.Center });
+            line.Children.Add(new TextBlock { Text = label, FontSize = 12, VerticalAlignment = VerticalAlignment.Center });
             line.Children.Add(Button("Remove", () => { ClearAttachment(); _screen.ClearAnnotations(); })); _attachmentPreview.Children.Add(line); _attachmentPreview.IsVisible = true;
     }
     private void ClearAttachment()

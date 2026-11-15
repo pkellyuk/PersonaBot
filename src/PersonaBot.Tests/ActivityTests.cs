@@ -70,8 +70,11 @@ public sealed class ActivityTests
         foreach (var persona in DefaultPersonas.All)
         {
             var prompt = GuestProfile.QemuTinyCore.BuildSystemPrompt(persona, DefaultPersonas.All);
-            Assert.Contains("Work visibly.", prompt);
-            Assert.Contains("run it in a terminal window on the desktop", prompt);
+            Assert.Contains("PersonaBot is visual collaboration", prompt);
+            Assert.Contains("never fetch web pages with curl or wget", prompt);
+            Assert.Contains("terminal window on the desktop", prompt);
+            // No loophole for doing the work silently.
+            Assert.DoesNotContain("silent bash", prompt);
         }
     }
 }

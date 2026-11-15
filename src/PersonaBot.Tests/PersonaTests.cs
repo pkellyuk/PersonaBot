@@ -165,7 +165,7 @@ public sealed class PersonaTests
         var account = GuestAccount.For(Researcher, GuestProfile.QemuTinyCore);
         Assert.Equal("/home/researcher", account.Home);
         var wrapped = account.Wrap("echo hi > it's.txt");
-        Assert.StartsWith("if ! id -u researcher >/dev/null 2>&1 || ! test -d '/home/researcher' || ! test -x /opt/personabot/bin/personabot-browser; then echo PERSONABOT_ACCOUNT_MISSING; exit 97; fi\n", wrapped);
+        Assert.StartsWith("if ! id -u researcher >/dev/null 2>&1 || ! test -d '/home/researcher' || ! test -x /opt/personabot/bin/personabot-browser || ! test -x /opt/personabot/bin/personabot-terminal; then echo PERSONABOT_ACCOUNT_MISSING; exit 97; fi\n", wrapped);
         Assert.Contains("exec su -s /bin/sh researcher -c 'export HOME='\"'\"'/home/researcher'\"'\"' USER=researcher", wrapped);
         Assert.Contains("echo hi > it'\"'\"'s.txt'", wrapped);
         var setup = account.ProvisionScript();
@@ -256,7 +256,9 @@ public sealed class PersonaTests
                 await tools.ExecuteAsync("bash", JsonSerializer.Serialize(new { command = "whoami" }), CancellationToken.None);
             }
         }
-        Assert.Equal(GuestAccount.For(Researcher, GuestProfile.QemuTinyCore).Wrap("pwd"), shell.Scripts[0]);
+        // Through the Bot terminal: the command is shown on the desktop and run as the persona.
+        var researcher = GuestAccount.For(Researcher, GuestProfile.QemuTinyCore);
+        Assert.Equal(researcher.Wrap(BotTerminal.VisibleCommand("pwd", researcher)), shell.Scripts[0]);
         Assert.Contains("exec su -s /bin/sh researcher -c", shell.Scripts[1]);
         Assert.Contains("notes.md", shell.Scripts[1]);
         Assert.Equal("whoami", shell.Scripts[2]);

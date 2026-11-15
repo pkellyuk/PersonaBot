@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text.Json;
 using System.Collections.Concurrent;
 using Automaton.AI.Interfaces;
@@ -192,7 +193,7 @@ public sealed class TestingChat(Settings settings, GuestTools tools, IAIProvider
             var assistant = new Message { Role = "assistant", Content = response.Text ?? "", Id = Guid.NewGuid().ToString() };
             foreach (var call in response.ToolCalls)
                 assistant.Parts.Add(new MessagePart { Type = "tool", Tool = call.Tool, CallId = call.Id,
-                    State = new ToolCallState { Status = "pending", Input = JsonSerializer.Deserialize<Dictionary<string, object>>(call.Arguments) ?? new() } });
+                    State = new ToolCallState { Status = "pending", Input = ToolArguments.ForHistory(call.Tool, call.Arguments) } });
             _history.Add(assistant);
             ReportContextUsage();
             if (!string.IsNullOrWhiteSpace(response.Reasoning)) emit("Thinking", response.Reasoning.Trim());
@@ -232,7 +233,48 @@ public sealed class TestingChat(Settings settings, GuestTools tools, IAIProvider
             ToolImageMessages.Prune(_history);
             ReportContextUsage();
         }
+        await ReportAtLimitAsync(suppliedProvider, maxTurns, emit, token);
         emit("PersonaBot", $"Paused after {maxTurns} model turns. Review progress and send another message to continue. You can increase this limit in Setup.");
+    }
+
+    /// <summary>What the bot is told when it has used every model turn this message allows.</summary>
+    public static string TurnLimitInstruction(int maxTurns) =>
+        $"You've used the {maxTurns} steps allowed for this message, so stop working now and don't call any tools. " +
+        "Report to the person: what you checked, what you found (say which screenshots or recordings on the timeline show each issue), " +
+        "and what you'd do next. They can send \"continue\" to let you carry on.";
+
+    /// <summary>
+    /// At the turn limit, asks the bot for one last reply reporting its progress, so a long task ends with
+    /// its findings instead of stopping mid-step. The tools stay declared, because a history with tool calls
+    /// needs them, but any the bot still asks for are not run.
+    /// </summary>
+    private async Task ReportAtLimitAsync(IAIProvider? suppliedProvider, int maxTurns, Action<string, string> emit, CancellationToken token)
+    {
+        Trace.WriteLine($"TestingChat.ReportAtLimitAsync enter: maxTurns={maxTurns}");
+        ReportActivity("Writing up progress");
+        _history.Add(CreateInstruction(TurnLimitInstruction(maxTurns)));
+        try
+        {
+            var provider = suppliedProvider ?? new ProviderFactory(_logs, _http).CreateProvider("waiter", settings.CreateProviderConfig());
+            await CompactAsync(provider, emit, force: false, token);
+            var response = await provider.GenerateResponseAsync(_history.ToList(), tools.Schemas, settings.Model, maxTokens: settings.EffectiveOutputTokens, cancellationToken: token);
+            var assistant = new Message { Role = "assistant", Content = response.Text ?? "", Id = Guid.NewGuid().ToString() };
+            foreach (var call in response.ToolCalls)
+                assistant.Parts.Add(new MessagePart { Type = "tool", Tool = call.Tool, CallId = call.Id,
+                    State = new ToolCallState { Status = "pending", Input = ToolArguments.ForHistory(call.Tool, call.Arguments) } });
+            _history.Add(assistant);
+            foreach (var call in response.ToolCalls)
+                RecordResult(call, new ToolResult { Title = "Not run", Output = "Not run: the step limit for this message was reached. Wait for the person to continue." });
+            if (!string.IsNullOrWhiteSpace(response.Reasoning)) emit("Thinking", response.Reasoning.Trim());
+            if (!string.IsNullOrWhiteSpace(response.Text)) emit("PersonaBot", response.Text);
+            ReportContextUsage();
+            Trace.WriteLine($"TestingChat.ReportAtLimitAsync exit: {response.Text?.Length ?? 0} chars, {response.ToolCalls.Count} tool call(s) not run");
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // The pause note still follows; the report is a courtesy, not worth failing the run over.
+            Trace.WriteLine($"TestingChat.ReportAtLimitAsync failed: {ex.Message}");
+        }
     }
     private void RecordResult(ToolCallRequest call, ToolResult result)
     {

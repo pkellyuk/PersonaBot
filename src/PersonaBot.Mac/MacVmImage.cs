@@ -164,6 +164,7 @@ public static class MacVmImage
               - x11-xserver-utils
               - x11-utils
               - icewm
+              - xterm
               - firefox-esr
               - xdotool
               - tesseract-ocr

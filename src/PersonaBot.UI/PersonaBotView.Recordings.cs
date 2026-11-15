@@ -1,0 +1,434 @@
+using System.Diagnostics;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
+using Avalonia.Input;
+using Avalonia.Layout;
+using Avalonia.Media;
+using Avalonia.Media.Imaging;
+using Avalonia.Platform.Storage;
+using Avalonia.Threading;
+
+namespace PersonaBot;
+
+/// <summary>
+/// Screenshots and screen recordings on a timeline (RECORDINGS.md). The bots capture evidence with
+/// cu_snapshot and cu_record, each with a reason; the person can too, from the desktop toolbar. Frames
+/// show the desktop as the person sees it, marks and pointer included. The strip under the desktop lists
+/// the active bot's recordings, oldest to newest; a click opens the viewer, which plays recordings.
+/// </summary>
+public sealed partial class PersonaBotView
+{
+    private RecordingStore? _recordings;
+    private ScreenRecording? _recording;
+    private readonly StackPanel _timeline = new() { Orientation = Orientation.Horizontal, Spacing = 8 };
+    private ScrollViewer? _timelineScroll;
+    private readonly TextBlock _timelineEmpty = new()
+    {
+        Text = "Screenshots and recordings, by the bots or you, appear here with why they were taken.",
+        Foreground = new SolidColorBrush(Color.Parse("#76839D")), FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(4, 0)
+    };
+    private readonly Button _snapshotButton = new() { Content = "📷 Snapshot" };
+    private readonly Button _recordButton = new() { Content = "⏺ Record" };
+    private DispatcherTimer? _recordingTicker;
+    private FloatingWindow? _recordingWindow;
+    private DispatcherTimer? _playback;
+    private bool _capturingFrame;
+
+    /// <summary>The timeline strip under the desktop: a row of thumbnails that scrolls sideways.</summary>
+    private Control BuildTimelineStrip()
+    {
+        Trace.WriteLine("PersonaBotView.BuildTimelineStrip enter");
+        _timelineScroll = new ScrollViewer
+        {
+            Content = _timeline, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            Height = 92, Padding = new Thickness(0, 0, 0, 6)
+        };
+        _timeline.Children.Add(_timelineEmpty);
+        _snapshotButton.Click += async (_, _) => await PersonSnapshotAsync();
+        _recordButton.Click += async (_, _) => await TogglePersonRecordingAsync();
+        ToolTip.SetTip(_snapshotButton, "Save a screenshot to the timeline (with the bots' marks and your drawing)");
+        ToolTip.SetTip(_recordButton, "Record the desktop to the timeline");
+        _snapshotButton.IsEnabled = _recordButton.IsEnabled = false;
+        Trace.WriteLine("PersonaBotView.BuildTimelineStrip exit");
+        return new Border { Child = _timelineScroll, Margin = new Thickness(12, 6, 12, 0), Padding = new Thickness(6, 6, 6, 0), CornerRadius = new CornerRadius(8), Background = Brush("#0E1628") };
+    }
+
+    /// <summary>Connects the bots' tools to the timeline once the desktop is running.</summary>
+    private void InitializeRecordings(GuestTools tools)
+    {
+        ArgumentNullException.ThrowIfNull(tools);
+        if (_preview) return;
+        Trace.WriteLine("PersonaBotView.InitializeRecordings enter");
+        _recordings ??= new RecordingStore();
+        tools.Recorder = new ViewRecorder(this);
+        _snapshotButton.IsEnabled = _recordButton.IsEnabled = true;
+        RefreshTimeline();
+        Trace.WriteLine("PersonaBotView.InitializeRecordings exit");
+    }
+
+    /// <summary>Reloads the strip: the active bot's recordings, newest at the right, scrolled to the end.</summary>
+    private void RefreshTimeline()
+    {
+        if (_recordings == null) return;
+        var items = _recordings.List(_persona.Id);
+        Trace.WriteLine($"PersonaBotView.RefreshTimeline: {items.Count} for {_persona.Id}");
+        _timeline.Children.Clear();
+        if (items.Count == 0) _timeline.Children.Add(_timelineEmpty);
+        foreach (var recording in items) _timeline.Children.Add(TimelineItem(recording));
+        Dispatcher.UIThread.Post(() => _timelineScroll?.ScrollToEnd(), DispatcherPriority.Background);
+    }
+
+    private Control TimelineItem(Recording recording)
+    {
+        var live = _recording != null && _recording.Recording.Id == recording.Id && !_recording.IsStopped;
+        var image = new Image { Width = 112, Height = 63, Stretch = Stretch.UniformToFill };
+        var frame = recording.Kind == RecordingKind.Video && recording.FrameCount > 1 ? recording.FramePath(Math.Max(1, recording.FrameCount / 2)) : recording.FramePath(1);
+        if (File.Exists(frame)) image.Source = Thumbnail(frame);
+        var badge = new Border
+        {
+            Background = Brush(live ? "#DC2626" : "#000000CC"), CornerRadius = new CornerRadius(3), Padding = new Thickness(4, 1),
+            HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(3),
+            Child = new TextBlock
+            {
+                Text = recording.Kind == RecordingKind.Screenshot ? "📷" : live ? "● REC" : "▶ " + Clock(recording.Duration),
+                FontSize = 10, Foreground = Brushes.White
+            }
+        };
+        var picture = new Grid { Width = 112, Height = 63 };
+        picture.Children.Add(new Border { Background = Brush("#1B263B") });
+        picture.Children.Add(image);
+        picture.Children.Add(badge);
+        var words = new StackPanel { Width = 112, Spacing = 0 };
+        words.Children.Add(new TextBlock { Text = $"{recording.StartedAt.ToLocalTime():HH:mm} · {recording.MadeBy}", FontSize = 10, Foreground = Brush("#A9B5CC"), TextTrimming = TextTrimming.CharacterEllipsis });
+        words.Children.Add(new TextBlock { Text = recording.Reason, FontSize = 10, TextTrimming = TextTrimming.CharacterEllipsis });
+        var item = new StackPanel { Spacing = 2 };
+        item.Children.Add(new Border { Child = picture, BorderThickness = new Thickness(1.5), BorderBrush = Brush(live ? "#DC2626" : "#2A3853"), CornerRadius = new CornerRadius(4), ClipToBounds = true });
+        item.Children.Add(words);
+        var button = new Button { Content = item, Padding = new Thickness(2), Background = Brushes.Transparent, BorderThickness = new Thickness(0) };
+        ToolTip.SetTip(button, $"{(recording.Kind == RecordingKind.Screenshot ? "Screenshot" : "Recording")} by {recording.MadeBy}, {recording.StartedAt.ToLocalTime():d MMM HH:mm:ss}\n{recording.Reason}" + (recording.Summary is { } summary ? "\n\n" + summary : ""));
+        button.Click += (_, _) => ShowRecording(recording.Id);
+        return button;
+    }
+
+    private static Bitmap? Thumbnail(string path)
+    {
+        try
+        {
+            using var stream = File.OpenRead(path);
+            return Bitmap.DecodeToWidth(stream, 224);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            Trace.WriteLine($"PersonaBotView.Thumbnail: {path}: {ex.Message}");
+            return null;
+        }
+    }
+
+    private static string Clock(TimeSpan time) => time.TotalHours >= 1 ? time.ToString(@"h\:mm\:ss") : time.ToString(@"m\:ss");
+
+    /// <summary>
+    /// One frame as the person sees it, as a JPEG: rendered on the UI thread, encoded off it. While the
+    /// view is frozen, <paramref name="screenPng"/> is the live capture to draw instead.
+    /// </summary>
+    private async Task<byte[]?> CaptureJpegAsync(byte[]? screenPng = null)
+    {
+        var frame = await Dispatcher.UIThread.InvokeAsync(() => _screen.CaptureFrame(screenPng));
+        if (frame is not { } pixels) return null;
+        return await Task.Run(() => DesktopSurface.EncodeFrameJpeg(pixels));
+    }
+
+    /// <summary>Called by the screen feed for every new capture: adds it to the recording, if one is running.</summary>
+    private async Task RecordFrameAsync(byte[] screenPng)
+    {
+        var recording = _recording;
+        if (recording == null || recording.IsStopped || _capturingFrame) return;
+        _capturingFrame = true;
+        try
+        {
+            if (await CaptureJpegAsync(screenPng) is { } jpeg) await Task.Run(() => recording.AddFrame(jpeg));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            Trace.WriteLine($"PersonaBotView.RecordFrameAsync: frame lost: {ex.Message}");
+        }
+        finally
+        {
+            _capturingFrame = false;
+        }
+    }
+
+    private async Task<Recording> SnapshotAsync(string reason, string madeBy)
+    {
+        Trace.WriteLine($"PersonaBotView.SnapshotAsync enter: by {madeBy}");
+        var store = _recordings ?? throw new InvalidOperationException("The timeline isn't ready yet.");
+        var jpeg = await CaptureJpegAsync() ?? throw new InvalidOperationException("Wait for the desktop to appear before taking a screenshot.");
+        var persona = _persona.Id;
+        var chat = _chatStore?.ActiveId;
+        var saved = await Task.Run(() => store.AddScreenshot(jpeg, reason, madeBy, persona, chat));
+        await Dispatcher.UIThread.InvokeAsync(RefreshTimeline);
+        Trace.WriteLine($"PersonaBotView.SnapshotAsync exit: {saved.Id}");
+        return saved;
+    }
+
+    private async Task<Recording> StartRecordingAsync(string reason, string madeBy)
+    {
+        Trace.WriteLine($"PersonaBotView.StartRecordingAsync enter: by {madeBy}");
+        var store = _recordings ?? throw new InvalidOperationException("The timeline isn't ready yet.");
+        if (_recording is { IsStopped: false } running) throw new InvalidOperationException($"A recording is already running (\"{running.Recording.Reason}\", by {running.Recording.MadeBy}).");
+        if (_vm == null) throw new InvalidOperationException("The Linux computer isn't running.");
+        var recording = store.StartVideo(reason, madeBy, _persona.Id, _chatStore?.ActiveId);
+        recording.Stopped += finished => Dispatcher.UIThread.Post(() => RecordingStopped(finished));
+        _recording = recording;
+        await Dispatcher.UIThread.InvokeAsync(() =>
+        {
+            _recordButton.Content = "■ Stop 0:00";
+            _recordingTicker ??= new DispatcherTimer(TimeSpan.FromSeconds(1), DispatcherPriority.Background, (_, _) => TickRecording());
+            _recordingTicker.Start();
+            RefreshTimeline();
+        });
+        // The first frame now, so even a very short recording has one.
+        if (await CaptureJpegAsync() is { } first) recording.AddFrame(first);
+        Trace.WriteLine($"PersonaBotView.StartRecordingAsync exit: {recording.Recording.Id}");
+        return recording.Recording;
+    }
+
+    private async Task<Recording?> StopRecordingAsync(string? summary)
+    {
+        var recording = _recording;
+        if (recording == null || recording.IsStopped) return null;
+        Trace.WriteLine($"PersonaBotView.StopRecordingAsync: {recording.Recording.Id}");
+        // The last frame shows how it ended.
+        if (await CaptureJpegAsync() is { } last) recording.AddFrame(last);
+        return recording.Stop(summary);
+    }
+
+    /// <summary>Stops a running recording because something outside it ended (the machine stopped, another bot took over).</summary>
+    private void StopRecordingFor(string why)
+    {
+        if (_recording is not { IsStopped: false } recording) return;
+        Trace.WriteLine($"PersonaBotView.StopRecordingFor: {why}");
+        recording.Stop("Stopped: " + why);
+    }
+
+    private void RecordingStopped(Recording finished)
+    {
+        Trace.WriteLine($"PersonaBotView.RecordingStopped: {finished.Id}, {finished.FrameCount} frames");
+        if (ReferenceEquals(_recording?.Recording.Id, finished.Id) || _recording?.Recording.Id == finished.Id) _recording = null;
+        _recordingTicker?.Stop();
+        _recordButton.Content = "⏺ Record";
+        RefreshTimeline();
+    }
+
+    private void TickRecording()
+    {
+        if (_recording is not { IsStopped: false } recording)
+        {
+            _recordingTicker?.Stop();
+            return;
+        }
+        _recordButton.Content = "■ Stop " + Clock(recording.Elapsed);
+    }
+
+    private async Task PersonSnapshotAsync()
+    {
+        try
+        {
+            await SnapshotAsync("Taken by you", "You");
+            SetStatus("Saved a screenshot to the timeline.");
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or IOException or ArgumentException)
+        {
+            SetStatus("Screenshot not saved: " + ex.Message);
+        }
+    }
+
+    private async Task TogglePersonRecordingAsync()
+    {
+        try
+        {
+            if (_recording is { IsStopped: false })
+            {
+                var saved = await StopRecordingAsync(null);
+                if (saved != null) SetStatus($"Saved a {Clock(saved.Duration)} recording to the timeline.");
+                return;
+            }
+            await StartRecordingAsync("Recorded by you", "You");
+            SetStatus("Recording the desktop to the timeline: press ■ Stop when done.");
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or IOException or ArgumentException)
+        {
+            SetStatus("Recording: " + ex.Message);
+        }
+    }
+
+    /// <summary>The viewer: the screenshot, or the recording with play, pause and a scrubber; why it was made; and its actions.</summary>
+    private void ShowRecording(string id)
+    {
+        Trace.WriteLine($"PersonaBotView.ShowRecording enter: {id}");
+        _playback?.Stop();
+        var recording = _recordings?.Get(id);
+        if (recording == null)
+        {
+            RefreshTimeline();
+            return;
+        }
+        var frames = recording.Frames().Where(f => File.Exists(recording.FramePath(f.Index))).ToList();
+        var content = new DockPanel();
+        var info = new StackPanel { Spacing = 4, Margin = new Thickness(0, 0, 0, 8) };
+        info.Children.Add(new TextBlock
+        {
+            Text = $"{(recording.Kind == RecordingKind.Screenshot ? "Screenshot" : "Recording")} by {recording.MadeBy} · {recording.StartedAt.ToLocalTime():dddd d MMM, HH:mm:ss}"
+                   + (recording.Kind == RecordingKind.Video ? $" · {Clock(recording.Duration)}, {recording.FrameCount} frames" : ""),
+            FontSize = 12, Foreground = Brush("#A9B5CC")
+        });
+        info.Children.Add(new SelectableTextBlock { Text = "Why: " + recording.Reason, TextWrapping = TextWrapping.Wrap, FontWeight = FontWeight.SemiBold });
+        if (recording.Summary is { } summary) info.Children.Add(new SelectableTextBlock { Text = "What it shows: " + summary, TextWrapping = TextWrapping.Wrap });
+        if (recording.IsLive) info.Children.Add(new TextBlock { Text = "Still recording: reopen it after it stops to see all of it.", FontSize = 12, Foreground = Brush("#FCA5A5") });
+        DockPanel.SetDock(info, Dock.Top);
+        content.Children.Add(info);
+        var actions = new WrapPanel { Margin = new Thickness(0, 8, 0, 0) };
+        var image = new Image { Stretch = Stretch.Uniform };
+        string? shownPath = null;
+        if (frames.Count > 1)
+        {
+            var slider = new Slider { Minimum = 0, Maximum = frames.Count - 1, Value = 0, SmallChange = 1, LargeChange = 10, MinWidth = 200, VerticalAlignment = VerticalAlignment.Center };
+            var time = new TextBlock { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0), FontSize = 12 };
+            var play = Button("▶ Play", () => { });
+            var position = 0;
+            void ShowFrame(int index)
+            {
+                position = Math.Clamp(index, 0, frames.Count - 1);
+                (image.Source as Bitmap)?.Dispose();
+                try { shownPath = recording.FramePath(frames[position].Index); image.Source = new Bitmap(shownPath); }
+                catch (Exception ex) when (ex is IOException or ArgumentException) { Trace.WriteLine($"ShowRecording: frame {position}: {ex.Message}"); }
+                time.Text = $"{Clock(frames[position].Offset)} / {Clock(frames[^1].Offset)}";
+            }
+            _playback = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(100) };
+            var started = Stopwatch.StartNew();
+            var startOffset = TimeSpan.Zero;
+            _playback.Tick += (_, _) =>
+            {
+                var now = startOffset + started.Elapsed;
+                var next = frames.FindLastIndex(f => f.Offset <= now);
+                if (next != position && next >= 0) { ShowFrame(next); slider.Value = next; }
+                if (position >= frames.Count - 1) { _playback!.Stop(); play.Content = "▶ Play"; }
+            };
+            play.Click += (_, _) =>
+            {
+                if (_playback.IsEnabled) { _playback.Stop(); play.Content = "▶ Play"; return; }
+                if (position >= frames.Count - 1) ShowFrame(0);
+                startOffset = frames[position].Offset; started.Restart();
+                _playback.Start(); play.Content = "❚❚ Pause";
+            };
+            slider.PropertyChanged += (_, e) =>
+            {
+                if (e.Property != RangeBase.ValueProperty) return;
+                var index = (int)Math.Round(slider.Value);
+                if (index == position) return;
+                ShowFrame(index);
+                startOffset = frames[position].Offset; started.Restart();
+            };
+            var controls = new DockPanel { Margin = new Thickness(0, 8, 0, 0) };
+            DockPanel.SetDock(play, Dock.Left); controls.Children.Add(play);
+            DockPanel.SetDock(time, Dock.Right); controls.Children.Add(time);
+            controls.Children.Add(slider);
+            DockPanel.SetDock(actions, Dock.Bottom); content.Children.Add(actions);
+            DockPanel.SetDock(controls, Dock.Bottom); content.Children.Add(controls);
+            ShowFrame(0);
+        }
+        else
+        {
+            DockPanel.SetDock(actions, Dock.Bottom); content.Children.Add(actions);
+            if (frames.Count == 1) { shownPath = recording.FramePath(frames[0].Index); image.Source = new Bitmap(shownPath); }
+            else info.Children.Add(new TextBlock { Text = "No frames were recorded.", Foreground = Brush("#FBBF24") });
+        }
+        content.Children.Add(new Border { Child = image, Background = Brushes.Black, CornerRadius = new CornerRadius(6), ClipToBounds = true });
+        actions.Children.Add(Spaced(Button("Open folder", async () =>
+        {
+            var launcher = TopLevel.GetTopLevel(this)?.Launcher;
+            if (launcher != null) await launcher.LaunchDirectoryInfoAsync(new DirectoryInfo(recording.Folder));
+        })));
+        if (frames.Count >= 1)
+        {
+            actions.Children.Add(Spaced(Button("Attach to message", () =>
+            {
+                try
+                {
+                    // The frame on screen now (a recording's current frame), to show the bot or ask about it.
+                    if (shownPath == null) return;
+                    StageImageAttachment(File.ReadAllBytes(shownPath));
+                    SetStatus("Attached the screenshot to your next message.");
+                }
+                catch (IOException ex) { SetStatus("Couldn't attach it: " + ex.Message); }
+            })));
+        }
+        var delete = Button("Delete…", () => ConfirmDeleteRecording(recording));
+        actions.Children.Add(Spaced(delete));
+        _recordingWindow ??= new FloatingWindow(_floatLayer, "Recording", _settings.RecordingWindowWidth, _settings.RecordingWindowHeight,
+            _settings.RecordingWindowX, _settings.RecordingWindowY, () =>
+            {
+                (_settings.RecordingWindowWidth, _settings.RecordingWindowHeight, _settings.RecordingWindowX, _settings.RecordingWindowY) =
+                    (_recordingWindow!.Width, _recordingWindow.Height, _recordingWindow.X, _recordingWindow.Y);
+                SaveChatPreferences();
+            });
+        _recordingWindow.Title = recording.Kind == RecordingKind.Screenshot ? "Screenshot" : "Recording";
+        if (_platform.PreferCompactLayout || _floatLayer.Parent == null) ShowModal(_recordingWindow.Title, content, 900);
+        else _recordingWindow.Show(content);
+        Trace.WriteLine($"PersonaBotView.ShowRecording exit: {frames.Count} frames");
+    }
+
+    /// <summary>Attaches a timeline frame to the next message. Frames are JPEG; attachments go to the provider as PNG.</summary>
+    private void StageImageAttachment(byte[] jpeg)
+    {
+        ArgumentNullException.ThrowIfNull(jpeg);
+        using var bitmap = Automaton.Core.Services.ComputerUse.SkiaImages.Decode(jpeg);
+        SetAttachment(Automaton.Core.Services.ComputerUse.SkiaImages.EncodePng(bitmap), "Screenshot from the timeline attached");
+        _prompt.Focus();
+    }
+
+    private void ConfirmDeleteRecording(Recording recording)
+    {
+        ArgumentNullException.ThrowIfNull(recording);
+        if (recording.IsLive)
+        {
+            SetStatus("Stop the recording before deleting it.");
+            return;
+        }
+        var form = new StackPanel { Spacing = 12 };
+        form.Children.Add(new TextBlock { Text = $"Delete this {(recording.Kind == RecordingKind.Screenshot ? "screenshot" : "recording")} (\"{recording.Reason}\")? It can't be undone.", TextWrapping = TextWrapping.Wrap });
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
+        var delete = Button("Delete", () =>
+        {
+            CloseModal();
+            _playback?.Stop();
+            _recordingWindow?.Close();
+            try
+            {
+                _recordings?.Delete(recording.Id);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+            {
+                SetStatus("Couldn't delete it: " + ex.Message);
+            }
+            RefreshTimeline();
+        });
+        delete.Background = Brush("#B4232F"); delete.Foreground = Brushes.White;
+        buttons.Children.Add(delete);
+        buttons.Children.Add(Button("Cancel", CloseModal));
+        form.Children.Add(buttons);
+        ShowModal("Delete?", form);
+    }
+
+    /// <summary>The bots' tools reach the timeline through this; it hops to the view's own methods.</summary>
+    private sealed class ViewRecorder(PersonaBotView view) : IScreenRecorder
+    {
+        public Recording? Active => view._recording is { IsStopped: false } running ? running.Recording : null;
+
+        public Task<Recording> SnapshotAsync(string reason, string madeBy, CancellationToken token) => view.SnapshotAsync(reason, madeBy);
+
+        public Task<Recording> StartAsync(string reason, string madeBy, CancellationToken token) => view.StartRecordingAsync(reason, madeBy);
+
+        public Task<Recording?> StopAsync(string? summary, CancellationToken token) => view.StopRecordingAsync(summary);
+    }
+}

@@ -11,7 +11,7 @@ test -s /etc/machine-id || cat /proc/sys/kernel/random/uuid | tr -d - > /etc/mac
 
 apt-get update
 apt-get install -y --no-install-recommends \
-    xvfb x11-utils x11-apps xdotool imagemagick icewm firefox-esr \
+    xvfb x11-utils x11-apps xdotool imagemagick icewm firefox-esr xterm \
     fonts-dejavu-core ca-certificates curl procps tesseract-ocr tesseract-ocr-eng
 apt-get clean
 

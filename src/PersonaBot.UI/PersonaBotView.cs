@@ -217,6 +217,8 @@ public sealed partial class PersonaBotView : UserControl
             _tools = new GuestTools(_computer, _vm.Shell, _vm.TextRecognizer);
             // A bot's cu_mark shapes are drawn over the person's view, never in the guest.
             _tools.MarksChanged += (marks, replace) => Dispatcher.UIThread.Post(() => _screen.ShowAiMarks(marks, replace));
+            // cu_snapshot and cu_record save to the timeline under the desktop.
+            InitializeRecordings(_tools);
             _computer.PointerMoved += point => Dispatcher.UIThread.Post(() => { if (!_frozen) _screen.SetAiPointer(point); });
             _computer.PointerClicked += point => Dispatcher.UIThread.Post(() => _screen.ShowClick(point, ai: true));
             _humanComputer.PointerClicked += point => Dispatcher.UIThread.Post(() => _screen.ShowClick(point, ai: false));
@@ -273,6 +275,12 @@ public sealed partial class PersonaBotView : UserControl
                 {
                     var bytes = await vm.CaptureAsync(_lifetime.Token);
                     await Dispatcher.UIThread.InvokeAsync(() => { if (!_frozen && ReferenceEquals(_vm, vm)) _screen.SetFrame(bytes); });
+                    _ = RecordFrameAsync(bytes);
+                }
+                else if (_recording is { IsStopped: false })
+                {
+                    // The person froze their view, but a recording follows the live desktop.
+                    _ = RecordFrameAsync(await vm.CaptureAsync(_lifetime.Token));
                 }
                 await Task.Delay(500, _lifetime.Token);
             }
@@ -327,6 +335,7 @@ public sealed partial class PersonaBotView : UserControl
             _status.Text = "Session could not be saved: " + ex.Message + ". PersonaBot stayed open; close again to retry.";
             return false;
         }
+        StopRecordingFor("PersonaBot closed.");
         _run?.Cancel(); _lifetime.Cancel(); _send.IsEnabled = false;
         if (_vm != null)
         {

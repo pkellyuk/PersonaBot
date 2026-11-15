@@ -345,6 +345,58 @@ public sealed class DesktopSurface : Control, IDisposable
         context.DrawRectangle(brush, null, new RoundedRect(new Rect(x, y, text.Width + 10, 21), 4));
         context.DrawText(text, new Point(x + 5, y + 3));
     }
+    /// <summary>
+    /// One recorded frame, as the person sees the desktop: the screen at the guest's own size with the
+    /// bots' marks, the person's strokes and the AI pointer drawn in. Renders on the UI thread and returns
+    /// the raw pixels; <see cref="EncodeFrameJpeg"/> turns them into a JPEG off it. Null before the first
+    /// frame. <paramref name="screenPng"/> draws that capture instead of the shown one (recording while
+    /// the view is frozen).
+    /// </summary>
+    public (byte[] Pixels, int Width, int Height, bool Rgba)? CaptureFrame(byte[]? screenPng = null)
+    {
+        if (_frame == null && screenPng == null) return null;
+        using var other = screenPng != null ? new Bitmap(new MemoryStream(screenPng)) : null;
+        var source = other ?? _frame!;
+        var width = (int)_guestSize.Width;
+        var height = (int)_guestSize.Height;
+        using var target = new RenderTargetBitmap(new PixelSize(width, height), new Vector(96, 96));
+        using (var context = target.CreateDrawingContext())
+        {
+            var rect = new Rect(0, 0, width, height);
+            context.DrawImage(source, rect);
+            foreach (var mark in _aiMarks) DrawMark(context, mark, 1);
+            var pen = new Pen(Brushes.HotPink, 4, lineCap: PenLineCap.Round, lineJoin: PenLineJoin.Round);
+            foreach (var stroke in _strokes)
+            {
+                if (stroke.Count == 1) context.DrawEllipse(Brushes.HotPink, null, stroke[0], 2, 2);
+                for (var i = 1; i < stroke.Count; i++) context.DrawLine(pen, stroke[i - 1], stroke[i]);
+            }
+            Pointer(context, _ai, "AI", "#4F8CFF", rect);
+        }
+        var stride = width * 4;
+        var pixels = new byte[stride * height];
+        var handle = System.Runtime.InteropServices.GCHandle.Alloc(pixels, System.Runtime.InteropServices.GCHandleType.Pinned);
+        try
+        {
+            target.CopyPixels(new PixelRect(0, 0, width, height), handle.AddrOfPinnedObject(), pixels.Length, stride);
+        }
+        finally
+        {
+            handle.Free();
+        }
+        return (pixels, width, height, target.Format == Avalonia.Platform.PixelFormats.Rgba8888);
+    }
+
+    /// <summary>A captured frame (BGRA or RGBA as the platform renders, premultiplied, from <see cref="CaptureFrame"/>) as a JPEG; safe off the UI thread.</summary>
+    public static byte[] EncodeFrameJpeg((byte[] Pixels, int Width, int Height, bool Rgba) frame, int quality = 82)
+    {
+        ArgumentNullException.ThrowIfNull(frame.Pixels);
+        if (frame.Width <= 0 || frame.Height <= 0 || frame.Pixels.Length < frame.Width * frame.Height * 4) throw new ArgumentException("The frame has no pixels.");
+        using var bitmap = new SKBitmap(new SKImageInfo(frame.Width, frame.Height, frame.Rgba ? SKColorType.Rgba8888 : SKColorType.Bgra8888, SKAlphaType.Premul));
+        System.Runtime.InteropServices.Marshal.Copy(frame.Pixels, 0, bitmap.GetPixels(), frame.Width * frame.Height * 4);
+        return SkiaImages.EncodeJpeg(bitmap, quality);
+    }
+
     public byte[] ExportAnnotatedPng()
     {
         if (_bytes == null) throw new InvalidOperationException("Wait for the desktop to appear.");

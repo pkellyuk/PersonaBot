@@ -154,6 +154,22 @@ public static class PersonaBotDatabase
                     ScreenHeight INTEGER NOT NULL DEFAULT 800,
                     CreatedAt TEXT NOT NULL
                 )");
+            // Screenshots and recordings on the person's timeline (RECORDINGS.md): who made them and why.
+            db.Execute(@"
+                CREATE TABLE IF NOT EXISTS PersonaBotRecordings (
+                    Id TEXT PRIMARY KEY,
+                    Kind TEXT NOT NULL,
+                    PersonaId TEXT,
+                    ChatId TEXT,
+                    MadeBy TEXT NOT NULL,
+                    Reason TEXT NOT NULL,
+                    Summary TEXT,
+                    StartedAt TEXT NOT NULL,
+                    EndedAt TEXT,
+                    Folder TEXT NOT NULL,
+                    FrameCount INTEGER NOT NULL DEFAULT 0
+                )");
+            db.Execute("CREATE INDEX IF NOT EXISTS IX_PersonaBotRecordings_Persona ON PersonaBotRecordings (PersonaId, StartedAt)");
             db.Execute(@"
                 CREATE TABLE IF NOT EXISTS PersonaBotPreferences (
                     Key TEXT PRIMARY KEY,

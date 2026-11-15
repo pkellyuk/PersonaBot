@@ -34,8 +34,9 @@ public sealed class GuestAccount
 
     public const string BrowserHelper = BinFolder + "/personabot-browser";
 
-    private GuestAccount(string user, int uid, string home, bool isDesktopUser, GuestProfile profile)
+    private GuestAccount(string user, int uid, string home, bool isDesktopUser, GuestProfile profile, string displayName)
     {
+        DisplayName = displayName;
         User = user;
         Uid = uid;
         Home = home;
@@ -44,6 +45,9 @@ public sealed class GuestAccount
     }
 
     public string User { get; }
+
+    /// <summary>The persona's name, for its terminal window's title.</summary>
+    public string DisplayName { get; }
 
     public int Uid { get; }
 
@@ -66,7 +70,7 @@ public sealed class GuestAccount
         ArgumentNullException.ThrowIfNull(profile);
         if (persona.LinuxUser == null)
         {
-            return new GuestAccount(profile.DesktopUser, 0, profile.DesktopHome, isDesktopUser: true, profile);
+            return new GuestAccount(profile.DesktopUser, 0, profile.DesktopHome, isDesktopUser: true, profile, persona.Name);
         }
         if (!System.Text.RegularExpressions.Regex.IsMatch(persona.LinuxUser, "^[a-z][a-z0-9]{1,23}$") || PersonaStore.ReservedUsers.Contains(persona.LinuxUser))
         {
@@ -76,7 +80,7 @@ public sealed class GuestAccount
         {
             throw new ArgumentException($"{persona.Name}'s Linux user id {persona.Uid} is out of range.");
         }
-        return new GuestAccount(persona.LinuxUser, persona.Uid, "/home/" + persona.LinuxUser, isDesktopUser: false, profile);
+        return new GuestAccount(persona.LinuxUser, persona.Uid, "/home/" + persona.LinuxUser, isDesktopUser: false, profile, persona.Name);
     }
 
     /// <summary>
@@ -88,7 +92,7 @@ public sealed class GuestAccount
     {
         ArgumentNullException.ThrowIfNull(script);
         var home = GuestShellText.Quote(Home);
-        var check = $"if ! id -u {User} >/dev/null 2>&1 || ! test -d {home} || ! test -x {BrowserHelper}; then echo {MissingMarker}; exit {MissingExitCode}; fi\n";
+        var check = $"if ! id -u {User} >/dev/null 2>&1 || ! test -d {home} || ! test -x {BrowserHelper} || ! test -x {BotTerminal.Helper}; then echo {MissingMarker}; exit {MissingExitCode}; fi\n";
         var environment = $"export HOME={home} USER={User} LOGNAME={User} PATH={BinFolder}:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin " +
                           $"PERSONABOT_BROWSER_PROFILE={GuestShellText.Quote(BrowserProfile)} PERSONABOT_BROWSER_SHARED={(IsDesktopUser ? 1 : 0)} DISPLAY=\"${{DISPLAY:-:0}}\"\n" +
                           "cd \"$HOME\" || exit 1\n";
@@ -110,6 +114,13 @@ public sealed class GuestAccount
         var lines = new List<string> { "set -e", $"mkdir -p {BinFolder}" };
         lines.Add($"cat > {BrowserHelper} <<'PERSONABOT_END'\n{BrowserHelperScript}PERSONABOT_END");
         lines.Add($"chmod 755 {BrowserHelper}");
+        lines.Add($"cat > {BotTerminal.Helper} <<'PERSONABOT_END'\n{BotTerminal.HelperScript}PERSONABOT_END");
+        lines.Add($"chmod 755 {BotTerminal.Helper}");
+        if (Style is GuestAccountStyle.Debian or GuestAccountStyle.SharedRoot)
+        {
+            // The Bot terminal needs a terminal program; machines installed before it may have none. Best effort.
+            lines.Add("command -v xterm >/dev/null 2>&1 || command -v aterm >/dev/null 2>&1 || (DEBIAN_FRONTEND=noninteractive timeout 120 apt-get install -y --no-install-recommends xterm >/dev/null 2>&1 || true)");
+        }
         if (Style == GuestAccountStyle.Debian)
         {
             // Packages, where the guest has sudo (the Mac's Debian image may not): apt only, nothing else as root.

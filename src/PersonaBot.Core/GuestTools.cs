@@ -23,10 +23,14 @@ public sealed class GuestTools
             new ComputerUseDragTool(Session), new ComputerUseScrollTool(Session), new ComputerUseTypeTool(Session),
             new ComputerUseKeyTool(Session), new ComputerUseFindTextTool(Session), new ComputerUsePeekTool(Session),
             new ShellTool(shell), new ReadTool(shell), new WriteTool(shell),
+            new SnapshotTool(() => Recorder), new RecordTool(() => Recorder),
             new MarkTool(computer.GetVirtualDesktopBounds, (marks, replace) => MarksChanged?.Invoke(marks, replace))];
         _tools = tools.ToDictionary(t => t.Id, StringComparer.Ordinal);
     }
     public ComputerUseSession Session { get; }
+
+    /// <summary>Where cu_snapshot and cu_record save to: the app's timeline. Null where there is none (smoke checks).</summary>
+    public IScreenRecorder? Recorder { get; set; }
 
     /// <summary>Raised when a bot draws on the person's view with cu_mark: the marks, and whether they replace those shown.</summary>
     public event Action<IReadOnlyList<ScreenMark>, bool>? MarksChanged;
@@ -39,15 +43,20 @@ public sealed class GuestTools
     {
         token.ThrowIfCancellationRequested();
         ArgumentNullException.ThrowIfNull(arguments);
-        using var doc = JsonDocument.Parse(arguments);
+        // Bad JSON from the model becomes a tool error the bot can fix, not the end of the chat.
+        using var doc = ToolArguments.Parse(id, arguments);
         ValidateArguments(doc.RootElement);
         if (!_tools.TryGetValue(id, out var tool)) throw new ArgumentException("This tool is unavailable in PersonaBot: " + id);
         if (account != null && tool is ShellTool or ReadTool or WriteTool)
         {
             System.Diagnostics.Trace.WriteLine($"GuestTools.ExecuteAsync: {id} as {account.User}");
             var shell = new AccountShell(_shell, account);
-            tool = tool switch { ShellTool => new ShellTool(shell), ReadTool => new ReadTool(shell), _ => new WriteTool(shell) };
+            // As a persona, everything shows in its Bot terminal window on the desktop.
+            tool = tool switch { ShellTool => new ShellTool(shell, account), ReadTool => new ReadTool(shell, account), _ => new WriteTool(shell, account) };
         }
+        // The timeline says which bot captured each screenshot or recording.
+        if (account != null && tool is SnapshotTool snapshot) tool = snapshot.For(account.DisplayName);
+        if (account != null && tool is RecordTool record) tool = record.For(account.DisplayName);
         var home = account?.Home ?? "/home/tc";
         return await Task.Run(() => tool.ExecuteAsync(arguments, new ToolContext { Directory = home, Worktree = home, CancellationToken = token }), token);
     }
@@ -79,18 +88,23 @@ public sealed class GuestTools
             return Task.FromResult(new ToolResult { Title = "Guest control ready", Output = "Use cu_grid to inspect the Linux guest desktop." });
         }
     }
-    private sealed class ShellTool(IGuestShell shell) : SimpleTool
+    private sealed class ShellTool(IGuestShell shell, GuestAccount? visibleTo = null) : SimpleTool
     {
         public override string Id => "bash";
-        public override string Description => "Execute a Linux shell script inside the separate Linux guest, as your own Linux user in your home folder. Supports commands, search, edits, downloads, package installation and test scripts. No Windows commands or paths are available. Commands are bounded to 150 seconds.";
+        public override string Description => "Run a Linux shell script inside the separate Linux guest, as your own Linux user in your home folder. " +
+            "The command and its output appear live in your terminal window on the desktop, so the person watching sees it; you get the same output back. " +
+            "Standard input is closed, so use non-interactive options (apt-get -y). For browsing, documents and anything visual, use the desktop instead. " +
+            "No Windows commands or paths are available. Commands are bounded to 150 seconds.";
         public override JsonSchema Parameters { get; } = Schema("command");
         public override async Task<ToolResult> ExecuteAsync(string args, ToolContext context)
         {
             using var doc = JsonDocument.Parse(args);
-            return new ToolResult { Title = "Guest shell", Output = await shell.ExecuteAsync(String(doc.RootElement, "command"), context.CancellationToken) };
+            var command = String(doc.RootElement, "command");
+            var script = visibleTo == null ? command : BotTerminal.VisibleCommand(command, visibleTo);
+            return new ToolResult { Title = "Guest shell", Output = await shell.ExecuteAsync(script, context.CancellationToken) };
         }
     }
-    private sealed class ReadTool(IGuestShell shell) : SimpleTool
+    private sealed class ReadTool(IGuestShell shell, GuestAccount? visibleTo = null) : SimpleTool
     {
         public override string Id => "read";
         public override string Description => "Read up to 600 lines of a file inside the Linux guest. For chunking, use bash with sed.";
@@ -98,10 +112,13 @@ public sealed class GuestTools
         public override async Task<ToolResult> ExecuteAsync(string args, ToolContext context)
         {
             using var doc = JsonDocument.Parse(args);
-            return new ToolResult { Title = "Guest file", Output = await shell.ExecuteAsync("head -n 600 -- " + GuestShellText.Quote(String(doc.RootElement, "path")), context.CancellationToken) };
+            var path = String(doc.RootElement, "path");
+            var script = "head -n 600 -- " + GuestShellText.Quote(path);
+            if (visibleTo != null) script = BotTerminal.WithNote("[read] " + path, script, visibleTo);
+            return new ToolResult { Title = "Guest file", Output = await shell.ExecuteAsync(script, context.CancellationToken) };
         }
     }
-    private sealed class WriteTool(IGuestShell shell) : SimpleTool
+    private sealed class WriteTool(IGuestShell shell, GuestAccount? visibleTo = null) : SimpleTool
     {
         public override string Id => "write";
         public override string Description => "Write a UTF-8 text file inside the Linux guest, replacing its existing contents. Relative paths are in your home folder, which persists.";
@@ -110,7 +127,10 @@ public sealed class GuestTools
         {
             using var doc = JsonDocument.Parse(args);
             var octal = GuestShellText.Octal(Encoding.UTF8.GetBytes(String(doc.RootElement, "content")));
-            return new ToolResult { Title = "Guest file saved", Output = await shell.ExecuteAsync("printf '%b' '" + octal + "' > " + GuestShellText.Quote(String(doc.RootElement, "path")) + "; r=$?; sync; exit $r", context.CancellationToken) };
+            var path = String(doc.RootElement, "path");
+            var script = "printf '%b' '" + octal + "' > " + GuestShellText.Quote(path) + "; r=$?; sync; exit $r";
+            if (visibleTo != null) script = BotTerminal.WithNote("[wrote] " + path, script, visibleTo);
+            return new ToolResult { Title = "Guest file saved", Output = await shell.ExecuteAsync(script, context.CancellationToken) };
         }
     }
 }

@@ -50,6 +50,12 @@ public sealed class Settings
     public double VmWindowHeight { get; set; } = 640;
     public double VmWindowX { get; set; } = .9;
     public double VmWindowY { get; set; } = .08;
+
+    /// <summary>The floating recording viewer's size and place.</summary>
+    public double RecordingWindowWidth { get; set; } = 900;
+    public double RecordingWindowHeight { get; set; } = 680;
+    public double RecordingWindowX { get; set; } = .5;
+    public double RecordingWindowY { get; set; } = .1;
     public string? ReasoningEffort { get; set; }
     public List<string>? ReasoningEffortLevels { get; set; }
     public string ProtectedApiKey { get; set; } = "";

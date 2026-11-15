@@ -287,6 +287,9 @@ public sealed class CloudRuntime : IGuestRuntime, IGuestDisplayStream, IQmpRunti
         : SharedGpuEnabled ? "VirGL · GPU unverified" : "Basic graphics";
     public string GraphicsStatus => GraphicsSummary + (GraphicsFallback is { } reason ? ": " + reason : "") + (SoundStatus is { } sound ? " · " + sound : "");
 
+    /// <summary>X draws the cursor into the screen (CloudGuestRepair's software cursor), so the view shows Linux's own pointer.</summary>
+    public bool DrawsOwnCursor => true;
+
     /// <summary>Whether this start gave the guest a sound card (Settings.PlaySound).</summary>
     public bool SoundEnabled { get; private set; }
 
@@ -531,6 +534,17 @@ public sealed class CloudRuntime : IGuestRuntime, IGuestDisplayStream, IQmpRunti
             {
                 var ensured = await Transport.ExecuteAsync(CloudGuestRepair.EnsureScript, bootTimeout.Token);
                 Trace.WriteLine($"CloudRuntime.StartAsync: {ensured.Trim()}");
+                if (ensured.Contains(CloudGuestRepair.CursorMarker, StringComparison.Ordinal))
+                {
+                    // A machine made before the software cursor: X reads it only when it starts, so restart the desktop once.
+                    _progress($"Starting {_machine.Name}: turning on the visible cursor…");
+                    var restarted = await Transport.ExecuteAsync("""
+                        systemctl reset-failed personabot-desktop.service >/dev/null 2>&1
+                        systemctl restart personabot-desktop.service
+                        for n in $(seq 1 90); do DISPLAY=:0 xdotool search --onlyvisible --class firefox >/dev/null 2>&1 && break; sleep 1; done
+                        """, bootTimeout.Token);
+                    Trace.WriteLine($"CloudRuntime.StartAsync: desktop restarted for the software cursor: {restarted.Trim()}");
+                }
             }
             catch (Exception ex) when (ex is IOException or OperationCanceledException && !token.IsCancellationRequested)
             {

@@ -55,6 +55,7 @@ public sealed partial class PersonaBotView
         var busy = _booting || _closing || _vmChanging;
         UpdateTagsButton();
         UpdateSplash();
+        UpdateDesktopCursor();
         MachineStateChanged?.Invoke();
         _vmStart.IsEnabled = !busy && _vm == null;
         _vmStop.IsEnabled = _vmRestart.IsEnabled = !busy && _vm != null;

@@ -88,6 +88,12 @@ public static class CloudGuestRepair
     /// <summary>What the launcher writes when it starts the sound server.</summary>
     public const string SoundMarker = "PERSONABOT_SOUND";
 
+    /// <summary>X's configuration for the software cursor (see DesktopScripts).</summary>
+    public const string CursorConfig = "/etc/X11/xorg.conf.d/20-personabot-cursor.conf";
+
+    /// <summary>What the desktop scripts print when they have just turned the software cursor on (X must restart).</summary>
+    public const string CursorMarker = "PERSONABOT_CURSOR";
+
     /// <summary>Crashes in a row (each within a minute of opening) after which Firefox is left closed.</summary>
     public const int FirefoxRestarts = 5;
 
@@ -307,6 +313,13 @@ public static class CloudGuestRepair
         if [ ! -e /etc/asound.conf ] || grep -q PersonaBot /etc/asound.conf; then
             printf '# PersonaBot: ALSA programs play through the shared sound server.\npcm.!default { type pulse fallback "sysdefault" }\nctl.!default { type pulse fallback "sysdefault" }\n' > /etc/asound.conf
         fi
+        # The cursor drawn into the screen (X's software cursor): QEMU's capture leaves out the hardware cursor, so
+        # without this the person and the bots never see Linux's own pointer change shape (resize arrows, the hand
+        # over links, the text bar). Checked on the Ubuntu machine with shared GPU, 15 Nov 2026: "SWcursor" in the
+        # log, and the resize arrows in the captured frame at a window's edge. Takes effect when X next starts.
+        mkdir -p /etc/X11/xorg.conf.d
+        printf '%s\n' '# PersonaBot: draw the cursor into the screen, so captures show its real shape.' 'Section "Device"' '    Identifier "PersonaBot virtio GPU"' '    Driver "modesetting"' '    Option "SWcursor" "true"' 'EndSection' > {{CursorConfig}}.new
+        if cmp -s {{CursorConfig}}.new {{CursorConfig}}; then rm -f {{CursorConfig}}.new; else mv -f {{CursorConfig}}.new {{CursorConfig}}; echo "{{CursorMarker}}: software cursor configured"; fi
         chmod 755 /usr/local/bin/personabot-desktop.new /usr/local/bin/personabot-session.new {{SetDesktopHelper}}.new
         mv -f /usr/local/bin/personabot-desktop.new /usr/local/bin/personabot-desktop
         mv -f /usr/local/bin/personabot-session.new /usr/local/bin/personabot-session

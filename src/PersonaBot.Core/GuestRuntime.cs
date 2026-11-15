@@ -15,6 +15,9 @@ public interface IGuestRuntime : IAsyncDisposable
     /// <summary>The current graphics mode and any fallback reason, when the host offers a choice.</summary>
     string? GraphicsStatus => null;
 
+    /// <summary>Whether the guest's screen includes its own cursor, so the person needs no pointer of the PC's over it.</summary>
+    bool DrawsOwnCursor => false;
+
     /// <summary>True when the runtime came back from a saved RAM checkpoint rather than a fresh start.</summary>
     bool Restored { get; }
 

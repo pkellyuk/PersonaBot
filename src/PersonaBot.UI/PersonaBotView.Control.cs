@@ -68,6 +68,7 @@ public sealed partial class PersonaBotView
         _personHasControl = take;
         Trace.WriteLine($"PersonaBotView.SetPersonControl: the person {(take ? "takes" : "gives back")} control; running={_run != null}, refused chat={_refusedChat ?? "none"}");
         if (_tools != null) _tools.PersonHasControl = take;
+        UpdateDesktopCursor();
         if (take)
         {
             _refusedChat = null;
@@ -89,6 +90,16 @@ public sealed partial class PersonaBotView
     }
 
     private long _lastNudge;
+
+    /// <summary>
+    /// With control, over a machine that draws its own cursor, the PC's arrow hides there: Linux's cursor (in its real
+    /// shape: resize arrows, the hand over links) is the one to follow. Otherwise the PC's arrow shows.
+    /// </summary>
+    private void UpdateDesktopCursor()
+    {
+        var own = _personHasControl && _vm?.DrawsOwnCursor == true;
+        _screen.Cursor = new Avalonia.Input.Cursor(own ? Avalonia.Input.StandardCursorType.None : Avalonia.Input.StandardCursorType.Arrow);
+    }
 
     /// <summary>With Control off the desktop is the bots': a click or key there says how to take it (at most every few seconds).</summary>
     private void NudgeTakeControl()

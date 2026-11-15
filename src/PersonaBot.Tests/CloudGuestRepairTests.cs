@@ -464,4 +464,18 @@ public sealed class CloudGuestRepairTests
         Assert.Contains($"grep -q alsa_output; then echo {CloudSound.ReadyMarker}; fi", script);
         if (Bash() is not null) Assert.Equal(0, RunBash(script, syntaxOnly: true).Code);
     }
+
+    [Fact]
+    public void XDrawsTheCursorIntoTheScreenSoItsShapesShow()
+    {
+        var scripts = CloudGuestRepair.DesktopScripts.Replace("\r\n", "\n");
+        // modesetting's software cursor, written beside the target and only replaced (and announced) when it changes.
+        Assert.Contains("'    Driver \"modesetting\"' '    Option \"SWcursor\" \"true\"'", scripts);
+        Assert.Contains($"> {CloudGuestRepair.CursorConfig}.new", scripts);
+        Assert.Contains($"if cmp -s {CloudGuestRepair.CursorConfig}.new {CloudGuestRepair.CursorConfig}; then", scripts);
+        Assert.Contains($"echo \"{CloudGuestRepair.CursorMarker}: software cursor configured\"", scripts);
+        // The per-start check carries it too, so older machines get it.
+        Assert.Contains(CloudGuestRepair.CursorConfig, CloudGuestRepair.EnsureScript);
+        if (Bash() is not null) Assert.Equal(0, RunBash(scripts, syntaxOnly: true).Code);
+    }
 }

@@ -74,6 +74,9 @@ public sealed class Settings
 
     /// <summary>Try shared VirGL graphics for Windows Debian/Ubuntu machines at the next boot.</summary>
     public bool UseSharedGpu { get; set; }
+
+    /// <summary>Give Windows Debian/Ubuntu machines a sound card played on this PC, at the next boot.</summary>
+    public bool PlaySound { get; set; } = true;
     public int DiskGb { get; set; } = 10;
     public int MaxModelTurns { get; set; } = 300;
     /// <summary>Automaton's "Max Context Tokens": how much the model can read. Blank uses Automaton's default.</summary>

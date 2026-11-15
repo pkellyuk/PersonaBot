@@ -73,13 +73,15 @@ public static class CloudImages
         var script = Convert.ToBase64String(Encoding.UTF8.GetBytes(ProvisionScript(reader.ReadToEnd())));
         // Firefox ESR is a Debian package; Ubuntu's comes from Mozilla's repository in the script.
         var browser = distribution.StartsWith("debian", StringComparison.Ordinal) ? "\n  - firefox-esr" : "";
+        // Sound (CloudSound): installed with the desktop whether or not it is switched on now.
+        var sound = string.Concat(CloudSound.Packages.Split(' ').Select(package => "\n  - " + package));
         return $"""
             #cloud-config
             users:
               - name: waiter
                 shell: /bin/bash
                 lock_passwd: true
-                groups: [video, render]
+                groups: [video, render, audio]
             ssh_pwauth: false
             disable_root: true
             package_update: true
@@ -101,7 +103,7 @@ public static class CloudImages
               - fontconfig
               - ca-certificates
               - curl
-              - sudo{browser}
+              - sudo{browser}{sound}
             write_files:
               - path: /usr/local/sbin/personabot-provision
                 permissions: '0700'
@@ -282,7 +284,13 @@ public sealed class CloudRuntime : IGuestRuntime, IGuestDisplayStream, IQmpRunti
     public string? GraphicsRenderer { get; private set; }
     public string GraphicsSummary => SharedGpuVerified ? "Shared GPU · VirGL"
         : SharedGpuEnabled ? "VirGL · GPU unverified" : "Basic graphics";
-    public string GraphicsStatus => GraphicsSummary + (GraphicsFallback is { } reason ? ": " + reason : "");
+    public string GraphicsStatus => GraphicsSummary + (GraphicsFallback is { } reason ? ": " + reason : "") + (SoundStatus is { } sound ? " · " + sound : "");
+
+    /// <summary>Whether this start gave the guest a sound card (Settings.PlaySound).</summary>
+    public bool SoundEnabled { get; private set; }
+
+    /// <summary>"Sound on", "Sound off", or why sound is unavailable; null until checked.</summary>
+    public string? SoundStatus { get; private set; }
 
     public string Description => $"{_machine.Name} · QEMU/{(Accelerator == QemuAcceleration.Whpx ? "WHPX" : "TCG")}";
     public bool Restored => false;
@@ -322,7 +330,7 @@ public sealed class CloudRuntime : IGuestRuntime, IGuestDisplayStream, IQmpRunti
         return Path.Combine(folder, name);
     }
 
-    public static IReadOnlyList<string> BuildArguments(Machine machine, int cpus, int memoryMb, string firmwareDirectory, int qmpPort, int shellPort, string accelerator = QemuAcceleration.Tcg, bool sharedGpu = false, int? framebufferPort = null)
+    public static IReadOnlyList<string> BuildArguments(Machine machine, int cpus, int memoryMb, string firmwareDirectory, int qmpPort, int shellPort, string accelerator = QemuAcceleration.Tcg, bool sharedGpu = false, int? framebufferPort = null, IReadOnlyList<string>? sound = null)
     {
         ArgumentNullException.ThrowIfNull(machine);
         var acceleration = QemuAcceleration.Arguments(accelerator, machine.Architecture);
@@ -354,6 +362,7 @@ public sealed class CloudRuntime : IGuestRuntime, IGuestDisplayStream, IQmpRunti
             "-chardev", $"socket,id=shell,host=127.0.0.1,port={shellPort},server=on,wait=off",
             "-device", "virtconsole,chardev=shell"]);
         if (framebufferPort is { } port) args.AddRange(["-vnc", $"127.0.0.1:{port - 5900}"]);
+        if (sound != null) args.AddRange(sound);
         // Under WHPX a guest reboot hangs QEMU ("WHPX: Unexpected VP exit code 4", qemu#2042, qemu#2402;
         // seen here 15 Nov 2026), so QEMU exits instead and PersonaBot starts it again.
         if (accelerator == QemuAcceleration.Whpx) args.Add("-no-reboot");
@@ -396,6 +405,11 @@ public sealed class CloudRuntime : IGuestRuntime, IGuestDisplayStream, IQmpRunti
             if (!support.Available) _progress($"Shared GPU unavailable ({support.Reason}); using basic graphics.");
         }
         var graphicsSupported = SharedGpuEnabled;
+        SoundEnabled = settings.PlaySound;
+        var soundWav = CloudSound.WavPathFromEnvironment();
+        var sound = SoundEnabled ? CloudSound.Arguments(_machine.Architecture, soundWav) : null;
+        SoundStatus = SoundEnabled ? null : "Sound off";
+        Trace.WriteLine($"CloudRuntime.StartAsync: sound {(SoundEnabled ? soundWav ?? "on" : "off")}");
         var framebufferPort = Port();
         while (framebufferPort < 5900 || framebufferPort == qmpPort || framebufferPort == shellPort) framebufferPort = Port();
         _displayPort = framebufferPort;
@@ -403,7 +417,7 @@ public sealed class CloudRuntime : IGuestRuntime, IGuestDisplayStream, IQmpRunti
         {
             var info = new ProcessStartInfo(QemuFor(settings.QemuPath, _machine.Architecture)) { WorkingDirectory = _machine.Folder, UseShellExecute = false, CreateNoWindow = true, RedirectStandardError = true };
             QemuGraphics.ConfigureEnvironment(info, SharedGpuEnabled);
-            foreach (var arg in BuildArguments(_machine, CpuCount, MemoryMb, firmware, qmpPort, shellPort, Accelerator, SharedGpuEnabled, framebufferPort)) info.ArgumentList.Add(arg);
+            foreach (var arg in BuildArguments(_machine, CpuCount, MemoryMb, firmware, qmpPort, shellPort, Accelerator, SharedGpuEnabled, framebufferPort, sound)) info.ArgumentList.Add(arg);
             Trace.WriteLine($"CloudRuntime.StartAsync: launching with {Accelerator}");
             return info;
         }
@@ -521,6 +535,7 @@ public sealed class CloudRuntime : IGuestRuntime, IGuestDisplayStream, IQmpRunti
             {
                 Trace.WriteLine($"CloudRuntime.StartAsync: couldn't check the login screens: {ex.Message}");
             }
+            if (SoundEnabled) await CheckSoundAsync(bootTimeout.Token);
             if (firstBoot) await File.WriteAllTextAsync(Path.Combine(_machine.Folder, "provisioned.txt"), DateTimeOffset.Now.ToString("O") + "\n", token);
             var browser = await Shell.ExecuteAsync(CloudGuestRepair.BrowserStartupScript, bootTimeout.Token);
             if (!browser.TrimEnd().EndsWith("Exit code: 0", StringComparison.Ordinal))
@@ -576,6 +591,28 @@ public sealed class CloudRuntime : IGuestRuntime, IGuestDisplayStream, IQmpRunti
             await DisposeAsync();
             throw;
         }
+    }
+
+    /// <summary>Sets up and checks the guest's sound (CloudSound.GuestScript); a failure is reported, never fatal.</summary>
+    private async Task CheckSoundAsync(CancellationToken token)
+    {
+        Trace.WriteLine($"CloudRuntime.CheckSoundAsync enter: {_machine.Id}");
+        _progress("Checking sound…");
+        try
+        {
+            var output = await Shell.ExecuteAsync(CloudSound.GuestScript, token);
+            await File.WriteAllTextAsync(Path.Combine(_machine.Folder, "guest-sound.log"), output, token);
+            SoundStatus = output.Contains(CloudSound.ReadyMarker, StringComparison.Ordinal)
+                ? "Sound on"
+                : "Sound unavailable: the guest has no sound output. See guest-sound.log.";
+            Trace.WriteLine($"CloudRuntime.CheckSoundAsync exit: {SoundStatus}");
+        }
+        catch (IOException ex)
+        {
+            SoundStatus = "Sound unavailable: " + ex.Message;
+            Trace.WriteLine($"CloudRuntime.CheckSoundAsync: {ex.Message}");
+        }
+        if (SoundStatus != "Sound on") _progress(SoundStatus);
     }
 
     private async Task VerifyGraphicsAsync(CancellationToken token)

@@ -376,4 +376,92 @@ public sealed class CloudGuestRepairTests
         for (var at = text.IndexOf(part, StringComparison.Ordinal); at >= 0; at = text.IndexOf(part, at + part.Length, StringComparison.Ordinal)) count++;
         return count;
     }
+
+    [Theory]
+    // Sound (CloudSound): with PipeWire installed the launcher starts it for the desktop user, its PulseAudio
+    // server with umask 0 so other accounts can reach the shared socket; without it, nothing is started.
+    [InlineData(true)]
+    [InlineData(false)]
+    public void TheDesktopStartsTheSoundServerWhenItIsInstalled(bool installed)
+    {
+        if (Bash() is null) return;
+        var folder = Path.Combine(Path.GetTempPath(), "pb-sound-" + Guid.NewGuid().ToString("N"));
+        var bin = Path.Combine(folder, "bin");
+        Directory.CreateDirectory(bin);
+        try
+        {
+            var unix = folder.Replace('\\', '/');
+            void Program(string name, string body) => File.WriteAllText(Path.Combine(bin, name), "#!/bin/bash\n" + body + "\n");
+            Program("icewm-session", "true");
+            Program("firefox", "exit 0");
+            Program("xprop", "echo '_NET_SUPPORTING_WM_CHECK(WINDOW): window id # 0x400001'");
+            Program("sleep", "true");
+            // No sound server is running yet; the three run on a D-Bus session bus of their own.
+            Program("pgrep", "exit 1");
+            Program("dbus-run-session", $"echo dbus-run-session >> {unix}/sound; shift; exec \"$@\"");
+            if (installed)
+            {
+                Program("pipewire", $"echo pipewire >> {unix}/sound");
+                Program("wireplumber", $"echo wireplumber >> {unix}/sound");
+                Program("pipewire-pulse", $"echo \"pipewire-pulse umask=$(umask)\" >> {unix}/sound");
+            }
+            File.WriteAllText(Path.Combine(folder, "desktop"), "icewm\n");
+            var launcher = FileWritten(CloudGuestRepair.DesktopScripts, "/usr/local/bin/personabot-desktop.new")
+                .Replace(CloudGuestRepair.DesktopFile, unix + "/desktop")
+                .Replace("#!/bin/bash\n", "#!/bin/bash\nexport PATH=\"" + PathForBash(unix) + "/bin:$PATH\"\n");
+            var (_, error, code) = RunBash(launcher);
+            Assert.Equal(0, code);
+            var sound = Path.Combine(folder, "sound");
+            if (!installed)
+            {
+                Assert.False(File.Exists(sound));
+                Assert.DoesNotContain(CloudGuestRepair.SoundMarker, error);
+                return;
+            }
+            var started = File.ReadAllText(sound).Replace("\r\n", "\n").Split('\n', StringSplitOptions.RemoveEmptyEntries).Order().ToArray();
+            Assert.Equal(["dbus-run-session", "pipewire", "pipewire-pulse umask=0000", "wireplumber"], started);
+            Assert.Contains($"{CloudGuestRepair.SoundMarker}: started PipeWire for icewm", error);
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void EveryAccountPlaysThroughTheSharedSoundSocket()
+    {
+        var scripts = CloudGuestRepair.DesktopScripts.Replace("\r\n", "\n");
+        // PipeWire's PulseAudio server keeps its own socket and adds the shared one, open to every account.
+        var pulse = FileWritten(scripts, "/etc/pipewire/pipewire-pulse.conf.d/personabot.conf");
+        Assert.Contains("\"unix:native\"", pulse);
+        Assert.Contains($"{{ address = \"unix:{CloudSound.SharedSocket}\" client.access = \"unrestricted\" }}", pulse);
+        Assert.Equal(CountOf(pulse, "{"), CountOf(pulse, "}"));
+        Assert.Equal(CountOf(pulse, "["), CountOf(pulse, "]"));
+        // Every account's PulseAudio programs use it and never start their own server.
+        Assert.Contains($"printf 'default-server = unix:%s\\nautospawn = no\\n' {CloudSound.SharedSocket} > /etc/pulse/client.conf.d/personabot.conf", scripts);
+        // ALSA programs too, unless someone else wrote /etc/asound.conf.
+        Assert.Contains("if [ ! -e /etc/asound.conf ] || grep -q PersonaBot /etc/asound.conf; then", scripts);
+        Assert.Contains("pcm.!default { type pulse fallback \"sysdefault\" }", scripts);
+        // The session (root) makes the socket's folder, the desktop user's, before the desktop starts.
+        var session = FileWritten(scripts, "/usr/local/bin/personabot-session.new");
+        Assert.True(session.IndexOf($"install -d -m 755 -o waiter -g waiter {CloudSound.SharedFolder}", StringComparison.Ordinal)
+            < session.IndexOf("/usr/sbin/runuser -u waiter -- /usr/local/bin/personabot-desktop", StringComparison.Ordinal));
+        if (Bash() is not null) Assert.Equal(0, RunBash(scripts, syntaxOnly: true).Code);
+    }
+
+    [Fact]
+    public void TheSoundCheckUpgradesOlderMachinesAndReportsTheOutput()
+    {
+        var script = CloudSound.GuestScript.Replace("\r\n", "\n");
+        Assert.Contains("for package in " + CloudSound.Packages + "; do", script);
+        // Ubuntu keeps snd-hda-intel in the kernel's extra modules.
+        Assert.Contains("missing=\"$missing linux-modules-extra-$(uname -r)\"", script);
+        Assert.Contains("usermod -a -G audio waiter", script);
+        Assert.Contains("modprobe snd_hda_intel", script);
+        // A machine that changed restarts its desktop once so PipeWire starts, and waits for Firefox again.
+        Assert.Contains("systemctl restart personabot-desktop.service", script);
+        Assert.Contains($"grep -q alsa_output; then echo {CloudSound.ReadyMarker}; fi", script);
+        if (Bash() is not null) Assert.Equal(0, RunBash(script, syntaxOnly: true).Code);
+    }
 }

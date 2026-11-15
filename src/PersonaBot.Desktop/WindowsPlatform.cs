@@ -36,6 +36,7 @@ public sealed class WindowsPlatform : IPersonaBotPlatform
     private NumericUpDown _disk = new() { Minimum = 4, Maximum = 512 };
     private CheckBox _useHypervisor = new();
     private CheckBox _useSharedGpu = new();
+    private CheckBox _playSound = new();
 
     /// <summary>The accelerator each machine was last started with, so its bots are told the truth about its speed.</summary>
     private readonly Dictionary<string, string> _accelerators = [];
@@ -180,6 +181,7 @@ public sealed class WindowsPlatform : IPersonaBotPlatform
         _disk = new NumericUpDown { Minimum = 4, Maximum = 512 };
         _useHypervisor = new CheckBox { Content = $"Use the {WindowsHypervisor.Name} when it's switched on", IsChecked = settings.UseHypervisor };
         _useSharedGpu = new CheckBox { Content = "Try shared GPU acceleration (Debian and Ubuntu)", IsChecked = settings.UseSharedGpu };
+        _playSound = new CheckBox { Content = "Play the machine's sound on this PC (Debian and Ubuntu)", IsChecked = settings.PlaySound };
         _cpus.Value = settings.CpuCount;
         _ram.Value = settings.MemoryMb;
         _disk.Value = settings.DiskGb;
@@ -202,6 +204,12 @@ public sealed class WindowsPlatform : IPersonaBotPlatform
             Text = "Shares your GPU with Linux while Windows keeps using it, using PersonaBot's bundled QEMU. Applies at the next boot. If the graphics driver cannot support it, uses basic graphics. Tiny Core keeps its existing display and snapshots.",
             TextWrapping = TextWrapping.Wrap, Foreground = Brushes.LightGray
         });
+        panel.Children.Add(Label("Sound")); panel.Children.Add(_playSound);
+        panel.Children.Add(new TextBlock
+        {
+            Text = "Sound from Linux, including the bots' Firefox, plays through this PC's speakers. Output only: the machine has no microphone. Applies at the next boot; machines made before sound get it then (internet access needed, and the desktop restarts once).",
+            TextWrapping = TextWrapping.Wrap, Foreground = Brushes.LightGray
+        });
         return panel;
     }
 
@@ -213,6 +221,7 @@ public sealed class WindowsPlatform : IPersonaBotPlatform
         settings.DiskGb = (int)(_disk.Value ?? 10);
         settings.UseHypervisor = _useHypervisor.IsChecked != false;
         settings.UseSharedGpu = _useSharedGpu.IsChecked == true;
+        settings.PlaySound = _playSound.IsChecked == true;
         ValidateMachine(settings);
     }
 

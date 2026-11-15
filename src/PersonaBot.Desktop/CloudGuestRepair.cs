@@ -85,6 +85,9 @@ public static class CloudGuestRepair
     /// <summary>What the launcher writes when it takes Plasma's GTK modules out of the user's GTK settings for another desktop.</summary>
     public const string KdeGtkModulesMarker = "PERSONABOT_GTK_MODULES";
 
+    /// <summary>What the launcher writes when it starts the sound server.</summary>
+    public const string SoundMarker = "PERSONABOT_SOUND";
+
     /// <summary>Crashes in a row (each within a minute of opening) after which Firefox is left closed.</summary>
     public const int FirefoxRestarts = 5;
 
@@ -167,6 +170,17 @@ public static class CloudGuestRepair
                 fi
             done
         fi
+        if command -v pipewire-pulse >/dev/null 2>&1 && ! pgrep -u "$(id -u)" -x pipewire >/dev/null 2>&1; then
+            # Sound (CloudSound): no login session means no per-user systemd to start PipeWire, so the desktop does.
+            # WirePlumber, which turns the sound card into an output, exits without a D-Bus session bus ("Failed
+            # to connect to bus", 15 Nov 2026), so the three share one of their own. PipeWire's PulseAudio server
+            # also listens on {{CloudSound.SharedSocket}}, which other accounts' programs use, so that socket is
+            # made reachable by everyone (umask 0); its folder belongs to this user.
+            bus=""
+            command -v dbus-run-session >/dev/null 2>&1 && bus="dbus-run-session --"
+            $bus bash -c 'pipewire & for n in $(seq 1 50); do [ -S "$XDG_RUNTIME_DIR/pipewire-0" ] && break; sleep 0.1; done; wireplumber & (umask 0; exec pipewire-pulse) & wait' >/dev/null 2>&1 &
+            echo "{{SoundMarker}}: started PipeWire for $desktop" >&2
+        fi
         $session &
         started=$!
         # Restarting or switching the desktop stops Firefox mid-run; it must never then stop at its
@@ -227,6 +241,8 @@ public static class CloudGuestRepair
         done
         # Plasma and Xfce need a runtime folder; without a login session nothing else makes one.
         install -d -m 700 -o waiter -g waiter "/run/user/$(id -u waiter)"
+        # The desktop's sound server puts the socket every account uses here (CloudSound).
+        install -d -m 755 -o waiter -g waiter {{CloudSound.SharedFolder}}
         /usr/sbin/runuser -u waiter -- /usr/local/bin/personabot-desktop &
         desktop=$!
         ready=0
@@ -275,6 +291,22 @@ public static class CloudGuestRepair
             echo "Switching the desktop to $title: the screen restarts, then Firefox reopens (allow up to a minute)."
         fi
         PERSONABOT_EOF
+        # Sound (CloudSound): the desktop user's PipeWire also serves {{CloudSound.SharedSocket}} to every account,
+        # and every account's PulseAudio and ALSA programs play through it. Harmless before the packages are in.
+        mkdir -p /etc/pipewire/pipewire-pulse.conf.d /etc/pulse/client.conf.d
+        cat > /etc/pipewire/pipewire-pulse.conf.d/personabot.conf <<'PERSONABOT_EOF'
+        # PersonaBot: every Linux account on this machine (each persona has one) plays sound here.
+        pulse.properties = {
+            server.address = [
+                "unix:native"
+                { address = "unix:{{CloudSound.SharedSocket}}" client.access = "unrestricted" }
+            ]
+        }
+        PERSONABOT_EOF
+        printf 'default-server = unix:%s\nautospawn = no\n' {{CloudSound.SharedSocket}} > /etc/pulse/client.conf.d/personabot.conf
+        if [ ! -e /etc/asound.conf ] || grep -q PersonaBot /etc/asound.conf; then
+            printf '# PersonaBot: ALSA programs play through the shared sound server.\npcm.!default { type pulse fallback "sysdefault" }\nctl.!default { type pulse fallback "sysdefault" }\n' > /etc/asound.conf
+        fi
         chmod 755 /usr/local/bin/personabot-desktop.new /usr/local/bin/personabot-session.new {{SetDesktopHelper}}.new
         mv -f /usr/local/bin/personabot-desktop.new /usr/local/bin/personabot-desktop
         mv -f /usr/local/bin/personabot-session.new /usr/local/bin/personabot-session

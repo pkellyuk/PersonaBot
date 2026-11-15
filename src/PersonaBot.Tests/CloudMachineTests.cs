@@ -132,4 +132,40 @@ public sealed class CloudMachineTests
         Assert.NotNull(platform.CannotRun(Make("gentoo", "x86_64", Path.GetTempPath())));
         Assert.False(platform.IsInstalled(Make("ubuntu-24.04", "x86_64", Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N")))));
     }
+
+    [Theory]
+    [InlineData("x86_64", "ich9-intel-hda")]
+    [InlineData("aarch64", "intel-hda")]
+    public void SoundIsAnOutputOnlyHdaCardPlayedOnThePc(string architecture, string controller)
+    {
+        var sound = CloudSound.Arguments(architecture);
+        Assert.Equal(["-audiodev", $"dsound,id={CloudSound.AudioDevId}", "-device", $"{controller},id=personabot-hda",
+            "-device", $"hda-output,bus=personabot-hda.0,audiodev={CloudSound.AudioDevId}"], sound);
+        // No microphone: hda-duplex and hda-micro would give the guest an input.
+        Assert.DoesNotContain(sound, a => a.Contains("hda-duplex", StringComparison.Ordinal) || a.Contains("hda-micro", StringComparison.Ordinal));
+        var machine = Make("ubuntu-24.04", architecture, ".");
+        var with = CloudRuntime.BuildArguments(machine, 2, 4096, @"C:\qemu\share", 1111, 2222, sound: sound);
+        var without = CloudRuntime.BuildArguments(machine, 2, 4096, @"C:\qemu\share", 1111, 2222);
+        Assert.Equal(without.Concat(sound), with);
+        Assert.DoesNotContain("-audiodev", without);
+    }
+
+    [Fact]
+    public void SoundCanBeWrittenToAWavFileInstead()
+    {
+        var sound = CloudSound.Arguments("x86_64", @"C:\checks\a,b\sound.wav");
+        // QEMU option values double a comma.
+        Assert.Equal(@"wav,id=personabot-sound,path=C:\checks\a,,b\sound.wav", sound[1]);
+    }
+
+    [Fact]
+    public void NewMachinesGetTheSoundPackagesAndTheAudioGroup()
+    {
+        foreach (var distribution in new[] { "ubuntu-24.04", "debian-13" })
+        {
+            var config = CloudImages.BuildCloudConfig(distribution);
+            Assert.Contains("    groups: [video, render, audio]\n", config);
+            foreach (var package in CloudSound.Packages.Split(' ')) Assert.Contains("\n  - " + package + "\n", config);
+        }
+    }
 }

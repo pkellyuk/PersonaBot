@@ -158,6 +158,14 @@ public sealed class GuestTools : IDisposable
         "Don't try again yourself. If the person asked you to carry on, or the task needs the desktop and they have left it, call cu_take_control with a short reason; " +
         "otherwise end your turn now with a short note of what you were about to do, and you will be told when control is given back.";
 
+    /// <summary>What a working bot is told when the person starts sharing the desktop with it (Control: Shared).</summary>
+    public const string DesktopSharedMessage =
+        "The person is now sharing the desktop with you: they may click and type on it while you work. Carry on, " +
+        "but look at the screen before each action, as they may have changed it, and leave alone anything they are in the middle of.";
+
+    /// <summary>What a working bot is told when the person stops sharing and leaves the desktop to it (Control: Off).</summary>
+    public const string DesktopYoursMessage = "The person has stopped using the desktop: it is yours alone again.";
+
     /// <summary>Raised when a bot takes the desktop back with cu_take_control: its reason and the chat it came from.</summary>
     public event Action<string, string?>? ControlTakenBack;
 

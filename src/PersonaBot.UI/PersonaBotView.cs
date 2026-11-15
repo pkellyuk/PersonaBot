@@ -244,7 +244,7 @@ public sealed partial class PersonaBotView : UserControl
             _tools = new GuestTools(_computer, _vm.Shell, _vm.TextRecognizer, CreateTaskListStore());
             // A bot's cu_mark shapes are drawn over the person's view, never in the guest.
             _tools.Tagger = _platform.ScreenTagger;
-            _tools.PersonHasControl = _personHasControl;
+            _tools.PersonHasControl = BotsMustNotTouch;
             _tools.InputRefused += chat => Dispatcher.UIThread.Post(() => NoteInputRefused(chat));
             _tools.ControlTakenBack += (reason, chat) => Dispatcher.UIThread.Post(() => NoteControlTakenBack(reason, chat));
             _tools.MarksChanged += (marks, replace) => Dispatcher.UIThread.Post(() => { if (_botScreen == null) _screen.ShowAiMarks(marks, replace); });

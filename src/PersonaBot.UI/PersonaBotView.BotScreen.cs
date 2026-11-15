@@ -6,7 +6,7 @@ namespace PersonaBot;
 
 /// <summary>
 /// Bots' own screens (XMEETING.md §3). Each bot with a Linux user of its own works on a display of its own:
-/// its computer-use tools, terminal and browser are there. A toolbar button switches the desktop view
+/// its computer-use tools, terminal and browser are there. A toolbar button, labelled with the screen on show, switches the desktop view
 /// between the machine's main display and the open bot's screen, and the view follows the open bot when it
 /// starts work. The person's mouse and keyboard follow the view.
 /// </summary>
@@ -49,13 +49,17 @@ public sealed partial class PersonaBotView
         var own = OpenBotHasOwnScreen;
         _botScreenButton.IsVisible = _vm == null || can;
         _botScreenButton.IsEnabled = (own || _botScreen != null) && !_booting && !_closing && !_openingBotScreen && !_frozen;
+        // Always labelled, even when the rest of the toolbar is icons only: an unlabelled monitor was missed
+        // (15 Nov 2026). The label names the screen on show, not the one a click goes to (Operator, 15 Nov 2026);
+        // the tooltip says what a click does.
+        _ = iconsOnly;
         if (_botScreen != null)
-            UiKit.Look(_botScreenButton, UiIcons.Machine, "Main display", iconsOnly, "#7DD3FC", tip: $"You are looking at {_persona.Name}'s own screen. Go back to the machine's main display");
+            UiKit.Look(_botScreenButton, UiIcons.Screens, "Bot's screen", iconOnly: false, "#7DD3FC", tip: $"You are looking at {_persona.Name}'s own screen. Click to switch to the machine's main display");
         else
-            UiKit.Look(_botScreenButton, UiIcons.Machine, "Bot's screen", iconsOnly,
-                tip: _frozen ? "Unfreeze the screen first"
-                    : can && !own ? $"{_persona.Name} works on the main display, which is its screen"
-                    : $"Show {_persona.Name}'s own screen: a separate desktop inside this machine that belongs to this bot");
+            UiKit.Look(_botScreenButton, UiIcons.Screens, "Main display", iconOnly: false,
+                tip: _frozen ? "You are looking at the main display. Unfreeze the screen to switch"
+                    : can && !own ? $"You are looking at the main display, which is where {_persona.Name} works on this machine"
+                    : $"You are looking at the machine's main display. Click to switch to {_persona.Name}'s own screen: a separate desktop inside this machine that belongs to this bot");
     }
 
     /// <summary>

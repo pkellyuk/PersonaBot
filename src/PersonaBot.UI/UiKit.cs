@@ -34,6 +34,8 @@ public static class UiIcons
     public const string Chat = "M4,5 H20 V16 H10 L6,20 V16 H4 Z";
     public const string Calendar = "M4,6 H20 V20 H4 Z M4,10 H20 M8,3 V7 M16,3 V7 M8,14 H10 M14,14 H16 M8,17 H10";
     public const string Machine = "M3,5 H21 V16 H3 Z M9,20 H15 M12,16 V20";
+    /// <summary>Two screens, one behind the other: switching between the main display and a bot's own.</summary>
+    public const string Screens = "M7,7 V4 H21 V13 H18 M3,8 H17 V18 H3 Z M7,21 H13 M10,18 V21";
     public const string Settings = "M12,15 A3,3 0 1 0 12,9 A3,3 0 1 0 12,15 Z M12,2 V5 M12,19 V22 M2,12 H5 M19,12 H22 M4.9,4.9 L7,7 M17,17 L19.1,19.1 M4.9,19.1 L7,17 M17,7 L19.1,4.9";
     public const string Fullscreen = "M4,9 V4 H9 M20,9 V4 H15 M4,15 V20 H9 M20,15 V20 H15";
     public const string ExitFullscreen = "M9,4 V9 H4 M15,4 V9 H20 M9,20 V15 H4 M15,20 V15 H20";

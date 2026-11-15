@@ -3,11 +3,28 @@ using Automaton.Core.Services.ComputerUse;
 namespace PersonaBot;
 
 /// <summary>
+/// One screen inside the guest, with its own picture, pointer and keyboard: the machine's main display,
+/// or a bot's own display (XMEETING.md §3). The computer-use tools are given a screen, not a machine.
+/// </summary>
+public interface IGuestScreen
+{
+    /// <summary>The screen's size; tools and viewers use these coordinates.</summary>
+    ScreenRect ScreenBounds { get; }
+
+    /// <summary>A PNG of the whole screen.</summary>
+    Task<byte[]> CaptureAsync(CancellationToken token);
+
+    /// <summary>A new input channel with its own pointer state (the AI and the operator each get one).</summary>
+    IGuestInput CreateInput();
+}
+
+/// <summary>
 /// One Linux testing computer that PersonaBot's tools target: a QEMU virtual machine on Windows, a
 /// proot userland on Android. Everything the agent can reach goes through this interface, so a
-/// host's tools can never be offered by accident (ANDROID.md §4).
+/// host's tools can never be offered by accident (ANDROID.md §4). The runtime is itself the machine's
+/// main display.
 /// </summary>
-public interface IGuestRuntime : IAsyncDisposable
+public interface IGuestRuntime : IGuestScreen, IAsyncDisposable
 {
     /// <summary>Short words for the status line and the model, e.g. "QEMU/TCG" or "proot on Android".</summary>
     string Description { get; }
@@ -21,9 +38,6 @@ public interface IGuestRuntime : IAsyncDisposable
     /// <summary>True when the runtime came back from a saved RAM checkpoint rather than a fresh start.</summary>
     bool Restored { get; }
 
-    /// <summary>The guest's screen size; tools and viewers use these coordinates.</summary>
-    ScreenRect ScreenBounds { get; }
-
     IGuestShell Shell { get; }
 
     /// <summary>Reads on-screen text for cu_find; null uses the platform default (Windows OCR).</summary>
@@ -33,12 +47,6 @@ public interface IGuestRuntime : IAsyncDisposable
     event Action? DisplayReady;
 
     Task StartAsync(Settings settings, CancellationToken token, SessionState? resume = null);
-
-    /// <summary>A PNG of the whole guest screen.</summary>
-    Task<byte[]> CaptureAsync(CancellationToken token);
-
-    /// <summary>A new input channel with its own pointer state (the AI and the operator each get one).</summary>
-    IGuestInput CreateInput();
 
     /// <summary>Whether <see cref="SuspendAsync"/> can save RAM and devices, not just files.</summary>
     bool SupportsCheckpoints { get; }

@@ -19,8 +19,44 @@ public sealed partial class PersonaBotView
 
     private bool _compactToolbar;
 
-    /// <summary>Icons only: chosen with the chevron, and always on a phone-sized layout.</summary>
-    private bool ToolbarIconsOnly => _compactToolbar || _settings.ToolbarCollapsed;
+    /// <summary>Icons only: chosen with the chevron, always on a phone-sized layout, and while the bottom panel is collapsed.</summary>
+    private bool ToolbarIconsOnly => _compactToolbar || _settings.ToolbarCollapsed || _settings.BottomPanelCollapsed;
+
+    private Control? _timelinePanel;
+    private StackPanel? _bottomControls;
+    private readonly Button _bottomPanelToggle = new() { VerticalAlignment = VerticalAlignment.Center };
+
+    /// <summary>The chevron that folds the bottom panel (recordings strip and toolbar) down, like the chat list folds left.</summary>
+    private Control BuildBottomPanelToggle()
+    {
+        _bottomPanelToggle.Click += (_, _) =>
+        {
+            _settings.BottomPanelCollapsed = !_settings.BottomPanelCollapsed;
+            Trace.WriteLine($"PersonaBotView: bottom panel {(_settings.BottomPanelCollapsed ? "collapsed" : "expanded")}");
+            ApplyBottomPanel();
+            SaveChatPreferences();
+        };
+        var frame = UiKit.Bar(_bottomPanelToggle);
+        frame.VerticalAlignment = VerticalAlignment.Center;
+        frame.Margin = new Thickness(10, 0, 0, 0);
+        UiKit.QuietButtons(frame);
+        return frame;
+    }
+
+    /// <summary>
+    /// Collapsed, the recordings strip goes and the toolbar is a slim icon row (the Control switch stays: who has the
+    /// desktop always matters), giving the desktop the height. Expanded, both are back as the person left them.
+    /// </summary>
+    private void ApplyBottomPanel()
+    {
+        var collapsed = _settings.BottomPanelCollapsed && !_compactToolbar;
+        if (_timelinePanel != null) _timelinePanel.IsVisible = !collapsed;
+        if (_bottomControls != null) _bottomControls.Margin = new Thickness(12, collapsed ? 6 : 12, 12, collapsed ? 6 : 12);
+        UiKit.Look(_bottomPanelToggle, collapsed ? UiIcons.ChevronUp : UiIcons.ChevronDown, collapsed ? "Show the recordings and toolbar" : "Collapse the recordings and toolbar",
+            iconOnly: true, UiKit.Muted);
+        _toolbarToggle.IsVisible = !collapsed && !_compactToolbar;
+        UpdateToolbarLooks();
+    }
 
     private Control BuildDesktopToolbar(bool compact)
     {

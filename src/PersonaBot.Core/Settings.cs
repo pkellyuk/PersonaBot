@@ -48,6 +48,9 @@ public sealed class Settings
     /// <summary>The desktop toolbar shows icons only; the chat list is collapsed to a narrow rail.</summary>
     public bool ToolbarCollapsed { get; set; }
     public bool ChatListCollapsed { get; set; }
+
+    /// <summary>The bottom panel (recordings strip and toolbar) folded down to a slim icon row.</summary>
+    public bool BottomPanelCollapsed { get; set; }
     public double ChatBubbleX { get; set; } = .97;
     public double ChatBubbleY { get; set; } = .9;
 

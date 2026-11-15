@@ -120,7 +120,12 @@ public sealed partial class PersonaBotView
         }
         else
         {
-            controls.Children.Add(toolbar);
+            // The toolbar, with the bottom panel's collapse chevron at the far right.
+            var toolbarRow = new DockPanel();
+            var collapse = BuildBottomPanelToggle();
+            DockPanel.SetDock(collapse, Dock.Right); toolbarRow.Children.Add(collapse);
+            toolbarRow.Children.Add(toolbar);
+            controls.Children.Add(toolbarRow);
             controls.Children.Add(_hint);
         }
         // The hint only speaks when there's something to say (paused, frozen, drawing, waiting).
@@ -129,6 +134,8 @@ public sealed partial class PersonaBotView
         var timeline = BuildTimelineStrip();
         Grid.SetRow(timeline, 2); desktop.Children.Add(timeline);
         Grid.SetRow(controls, 3); desktop.Children.Add(controls);
+        _timelinePanel = timeline; _bottomControls = controls;
+        ApplyBottomPanel();
         Control desktopCard = Card(desktop);
         if (compact)
         {
@@ -402,6 +409,7 @@ public sealed partial class PersonaBotView
     private async Task ManualAsync(Action<GuestComputer> action, bool hover = false)
     {
         if (_humanComputer == null || _screen.Annotating || _closing) return;
+        if (!_personHasControl) { if (!hover) NudgeTakeControl(); return; }
         if (hover) { if (!await _manualInput.WaitAsync(0)) return; }
         else await _manualInput.WaitAsync();
         try

@@ -28,6 +28,8 @@ public static class UiIcons
     public const string Tags = "M4,9 V4 H9 M15,4 H20 V9 M20,15 V20 H15 M9,20 H4 V15 M8.5,8.5 H15.5 V15.5 H8.5 Z";
     public const string ChevronLeft = "M15,5 L8,12 L15,19";
     public const string ChevronRight = "M9,5 L16,12 L9,19";
+    public const string ChevronDown = "M5,9 L12,16 L19,9";
+    public const string ChevronUp = "M5,15 L12,8 L19,15";
     public const string Plus = "M12,5 V19 M5,12 H19";
     public const string Chat = "M4,5 H20 V16 H10 L6,20 V16 H4 Z";
     public const string Calendar = "M4,6 H20 V20 H4 Z M4,10 H20 M8,3 V7 M16,3 V7 M8,14 H10 M14,14 H16 M8,17 H10";

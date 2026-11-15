@@ -68,7 +68,6 @@ public sealed partial class PersonaBotView
         _personHasControl = take;
         Trace.WriteLine($"PersonaBotView.SetPersonControl: the person {(take ? "takes" : "gives back")} control; running={_run != null}, refused chat={_refusedChat ?? "none"}");
         if (_tools != null) _tools.PersonHasControl = take;
-        _screen.ShowPersonPointer = take;
         if (take)
         {
             _refusedChat = null;
@@ -87,6 +86,18 @@ public sealed partial class PersonaBotView
         else if (_refusedChat != null && _refusedChat == _chatStore?.ActiveId && _chat != null) _ = StartRunAsync(back, null);
         else SetStatus("You gave the desktop back.");
         _refusedChat = null;
+    }
+
+    private long _lastNudge;
+
+    /// <summary>With Control off the desktop is the bots': a click or key there says how to take it (at most every few seconds).</summary>
+    private void NudgeTakeControl()
+    {
+        var now = Environment.TickCount64;
+        if (now - _lastNudge < 4000) return;
+        _lastNudge = now;
+        Trace.WriteLine("PersonaBotView.NudgeTakeControl: the person used the desktop with Control off");
+        SetStatus("The bots have the desktop: switch Control on to use it yourself.");
     }
 
     /// <summary>A bot's mouse or keyboard was refused while the person had control: remember which chat, to tell it on give back.</summary>

@@ -9,6 +9,7 @@ public sealed partial class PersonaBotView
     private async Task BeginPointerAsync(ScreenPoint point, MouseButton button)
     {
         if (_humanComputer == null || _closing || _pointerGesture != null || _screen.Annotating) return;
+        if (!_personHasControl) { NudgeTakeControl(); return; }
         var gesture = Channel.CreateBounded<ScreenPoint>(new BoundedChannelOptions(1) { FullMode = BoundedChannelFullMode.DropOldest, SingleReader = true, SingleWriter = true });
         _pointerGesture = gesture; _pendingHover = null;
         await _manualInput.WaitAsync();

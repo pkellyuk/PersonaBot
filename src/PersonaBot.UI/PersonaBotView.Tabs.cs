@@ -70,6 +70,9 @@ public sealed partial class PersonaBotView
         if (_desktopGrid != null)
             foreach (var child in _desktopGrid.Children)
                 if (!ReferenceEquals(child, _screen)) child.IsVisible = !_desktopFullscreen;
+        if (!_desktopFullscreen && _timelinePanel != null) ApplyBottomPanel();
+        // The splash belongs to start-up only, not to leaving fullscreen.
+        UpdateSplash();
         ApplyChatLayout();
     }
 }

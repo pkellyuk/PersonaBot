@@ -59,6 +59,20 @@ public sealed partial class PersonaBotView
         var verb = _run != null && !_pauseReady ? "queue" : "send";
         var hint = multiline ? $"Enter: new line · {(verb == "queue" ? "Queue" : "Send")} or Ctrl+S" : $"Enter to {verb}";
         _composerHint.Text = _suggestion != null && !_platform.PreferCompactLayout ? hint + " · Tab: use the suggestion" : hint;
+        FitComposerHint();
+    }
+
+    /// <summary>The hint shows only when it fits whole: "Ente…" helps nobody, and the multiline button's tip says the same.</summary>
+    private void FitComposerHint()
+    {
+        if (_composerHint.Parent is not Control row) return;
+        var available = row.Bounds.Width - _multiline.Bounds.Width - 10;
+        // Its natural width from the text itself, so the hint isn't re-measured in the middle of layout.
+        using var layout = new Avalonia.Media.TextFormatting.TextLayout(_composerHint.Text ?? "", new Typeface(_composerHint.FontFamily, _composerHint.FontStyle, _composerHint.FontWeight), _composerHint.FontSize, null);
+        var fits = available > 0 && layout.Width <= available + 0.5;
+        // Opacity, not IsVisible, so hiding it never changes the row's layout (and can't loop).
+        _composerHint.Opacity = fits ? 1 : 0;
+        ToolTip.SetTip(_composerHint, _composerHint.Text);
     }
 
     private void RefreshQueueStrip()

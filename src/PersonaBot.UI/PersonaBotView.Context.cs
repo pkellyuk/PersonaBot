@@ -42,11 +42,11 @@ public sealed partial class PersonaBotView
             TextWrapping = TextWrapping.Wrap, FontSize = 11, Foreground = Brush("#A9B5CC")
         });
         flyoutContent.Children.Add(_compactNow);
-        _contextRing = new Button
+        _contextRing = UiKit.Kind(new Button
         {
-            Content = ring, Background = Brushes.Transparent, BorderThickness = new Thickness(0), Padding = new Thickness(2), VerticalAlignment = VerticalAlignment.Center,
+            Content = ring, Padding = new Thickness(7), MinHeight = 32, VerticalAlignment = VerticalAlignment.Center,
             Flyout = new Flyout { Content = flyoutContent, Placement = PlacementMode.Top }
-        };
+        }, ButtonKind.Quiet);
         UpdateContextRing("Context: 0 tokens");
         return _contextRing;
     }

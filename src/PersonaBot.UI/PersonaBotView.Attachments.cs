@@ -25,18 +25,12 @@ namespace PersonaBot;
 /// </summary>
 public sealed partial class PersonaBotView
 {
-    // Automaton.UI's UiIcons.Attach (a paperclip), so both apps show the same glyph.
-    private static readonly Geometry PaperclipIcon = Geometry.Parse("M16.5,6 V17.5 A4.5,4.5 0 0 1 12,22 A4.5,4.5 0 0 1 7.5,17.5 V5 A3,3 0 0 1 10.5,2 A3,3 0 0 1 13.5,5 V15.5 A1.5,1.5 0 0 1 12,17 A1.5,1.5 0 0 1 10.5,15.5 V6 H12 V15.5 A0.5,0.5 0 0 0 12.5,16 A0.5,0.5 0 0 0 13,15.5 V5 A1.75,1.75 0 0 0 11.25,3.25 A1.75,1.75 0 0 0 9.5,5 V17.5 A3,3 0 0 0 12.5,20.5 A3,3 0 0 0 15.5,17.5 V6 H16.5 Z");
     // A document outline for chips without a thumbnail.
     private static readonly Geometry DocumentIcon = Geometry.Parse("M6,2 H14 L20,8 V22 H6 Z M14,2 V8 H20 M9,13 H17 M9,17 H17");
 
     private readonly List<ChatAttachment> _files = [];
     private readonly WrapPanel _fileChips = new() { IsVisible = false, Margin = new Thickness(12, 0) };
-    private readonly Button _attachFiles = new()
-    {
-        Background = Brushes.Transparent, BorderThickness = new Thickness(0), Padding = new Thickness(6), VerticalAlignment = VerticalAlignment.Center,
-        Content = new PathIcon { Data = PaperclipIcon, Width = 18, Height = 18, Foreground = Brush("#A9B5CC") }
-    };
+    private readonly Button _attachFiles = UiKit.IconButton(UiIcons.Attach, "Attach files");
 
     private void InitializeAttachments()
     {

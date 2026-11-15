@@ -42,6 +42,8 @@ public static class UiIcons
     public const string Delete = "M5,7 H19 M10,7 V4 H14 V7 M7,7 L8,20 H16 L17,7 M10,11 V16 M14,11 V16";
     public const string Pin = "M12,16 V21 M8.5,3 H15.5 L14.5,8.5 L18,12.5 V13.5 H6 V12.5 L9.5,8.5 Z";
     public const string Minus = "M6,12 H18";
+    /// <summary>Several lines with a return: multiline input.</summary>
+    public const string Multiline = "M4,6 H20 M4,11 H20 M4,16 H11 M20,14 V17 A2,2 0 0 1 18,19 H14 M16,17 L14,19 L16,21";
     public const string Restart = "M19.5,12 A7.5,7.5 0 1 1 16.8,6.2 M17,2.5 V6.5 H13";
     /// <summary>Filled.</summary>
     public const string Send = "M4,4.5 L20.5,12 L4,19.5 L6.5,12 Z";
@@ -212,6 +214,26 @@ public static class UiKit
         }
         button.Padding = small ? new Thickness(10, 4) : new Thickness(14, 7);
         button.MinHeight = small ? 26 : 34;
+    }
+
+    /// <summary>Gives a drop-down the field look of the Secondary buttons beside it (fill, faint edge, rounded, same height).</summary>
+    public static T FieldLook<T>(T combo) where T : ComboBox
+    {
+        ArgumentNullException.ThrowIfNull(combo);
+        IBrush B(string colour) => new SolidColorBrush(Color.Parse(colour));
+        var r = combo.Resources;
+        r["ComboBoxBackground"] = B(Field); r["ComboBoxBackgroundPointerOver"] = B(Hover); r["ComboBoxBackgroundPressed"] = B(Pressed);
+        r["ComboBoxBackgroundFocused"] = B(Field); r["ComboBoxBackgroundDisabled"] = B(Field);
+        r["ComboBoxBorderBrush"] = B(FieldBorder); r["ComboBoxBorderBrushPointerOver"] = B("#3A4C70"); r["ComboBoxBorderBrushPressed"] = B("#3A4C70");
+        r["ComboBoxBorderBrushFocused"] = B(FieldBorder); r["ComboBoxBorderBrushDisabled"] = B(FieldBorder);
+        r["ComboBoxForeground"] = B(Text); r["ComboBoxForegroundPointerOver"] = Brushes.White; r["ComboBoxDropDownGlyphForeground"] = B(Muted);
+        combo.CornerRadius = new CornerRadius(7);
+        combo.MinHeight = 32;
+        combo.FontSize = 12.5;
+        combo.FontWeight = FontWeight.Medium;
+        combo.Padding = new Thickness(12, 5, 8, 5);
+        combo.VerticalAlignment = VerticalAlignment.Center;
+        return combo;
     }
 
     /// <summary>A quiet icon-only button, with its label as the tip.</summary>

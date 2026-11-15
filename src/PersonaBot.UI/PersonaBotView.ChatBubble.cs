@@ -123,10 +123,10 @@ public sealed partial class PersonaBotView
         {
             if (_botPress == null) return;
             _botPress = null; e.Pointer.Capture(null); e.Handled = true;
-            if (_botDragged) { SaveChatPreferences(); return; }
+            if (_botDragged) { PlaceChatBubble(); SaveChatPreferences(); return; }
             if (_quickInput is { IsVisible: true }) CloseQuickInput(); else OpenQuickInput();
         };
-        face.PointerCaptureLost += (_, _) => { if (_botPress != null) { _botPress = null; if (_botDragged) SaveChatPreferences(); } };
+        face.PointerCaptureLost += (_, _) => { if (_botPress != null) { _botPress = null; if (_botDragged) { PlaceChatBubble(); SaveChatPreferences(); } } };
         _botFace = face;
 
         _quickPrompt.KeyDown += async (_, e) =>
@@ -159,22 +159,37 @@ public sealed partial class PersonaBotView
         CornerRadius = new CornerRadius(14), Padding = new Thickness(12, 8), MaxWidth = 320, BoxShadow = BoxShadows.Parse("0 3 10 0 #80000000")
     };
 
-    /// <summary>Puts the bot where it was left; the bubbles line up beside it and grow into the room there is.</summary>
+    // Which way the bubbles are arranged now (null before the first placing).
+    private bool? _bubblesRight, _bubblesBelow;
+
+    /// <summary>
+    /// Puts the bot where it was left; the bubbles line up beside it and grow into the room there is. While the bot
+    /// is being dragged only its position changes: rearranging would take the bot out of the window and back, which
+    /// drops the drag (Avalonia releases pointer capture from a detached control). They rearrange on release.
+    /// </summary>
     private void PlaceChatBubble()
     {
         if (_chatBubble == null || _layoutBody == null || _botFace == null || _quickInput == null) return;
         var size = _layoutBody.Bounds.Size;
         if (size.Width <= 0 || size.Height <= 0) return;
         var (bot, right, below) = ChatBubbleLayout.Place(size, _settings.ChatBubbleX, _settings.ChatBubbleY);
-        var align = right ? HorizontalAlignment.Right : HorizontalAlignment.Left;
-        var column = (StackPanel)_chatBubble.Child!;
-        column.Children.Clear();
-        _speech.HorizontalAlignment = _quickInput.HorizontalAlignment = _workingSpeech.HorizontalAlignment = _botFace.HorizontalAlignment = align;
-        foreach (var bubble in _speech.Children.OfType<Control>()) bubble.HorizontalAlignment = align;
-        Control[] order = below ? [_botFace, _quickInput, _workingSpeech, _speech] : [_speech, _workingSpeech, _quickInput, _botFace];
-        foreach (var part in order) column.Children.Add(part);
-        _chatBubble.HorizontalAlignment = align;
-        _chatBubble.VerticalAlignment = below ? VerticalAlignment.Top : VerticalAlignment.Bottom;
+        var dragging = _botPress != null;
+        if (dragging && _bubblesRight is { } keptRight && _bubblesBelow is { } keptBelow) (right, below) = (keptRight, keptBelow);
+        else if (right != _bubblesRight || below != _bubblesBelow || _chatBubble.Child is StackPanel { Children.Count: 0 })
+        {
+            Trace.WriteLine($"PersonaBotView.PlaceChatBubble: bubbles {(below ? "below" : "above")}, {(right ? "right" : "left")}-aligned");
+            var align = right ? HorizontalAlignment.Right : HorizontalAlignment.Left;
+            var column = (StackPanel)_chatBubble.Child!;
+            column.Children.Clear();
+            _speech.HorizontalAlignment = _quickInput.HorizontalAlignment = _workingSpeech.HorizontalAlignment = _botFace.HorizontalAlignment = align;
+            foreach (var bubble in _speech.Children.OfType<Control>()) bubble.HorizontalAlignment = align;
+            Control[] order = below ? [_botFace, _quickInput, _workingSpeech, _speech] : [_speech, _workingSpeech, _quickInput, _botFace];
+            foreach (var part in order) column.Children.Add(part);
+            _chatBubble.HorizontalAlignment = align;
+            _chatBubble.VerticalAlignment = below ? VerticalAlignment.Top : VerticalAlignment.Bottom;
+            (_bubblesRight, _bubblesBelow) = (right, below);
+        }
+        foreach (var bubble in _speech.Children.OfType<Control>()) bubble.HorizontalAlignment = right ? HorizontalAlignment.Right : HorizontalAlignment.Left;
         _chatBubble.Margin = new Thickness(right ? 0 : bot.X, below ? bot.Y : 0, right ? size.Width - bot.Right : 0, below ? 0 : size.Height - bot.Bottom);
     }
 

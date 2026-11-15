@@ -67,10 +67,14 @@ public static class BotDisplaySmokeCheck
             var screens = new List<BotDisplayScreen>();
             for (var i = 0; i < bots.Length; i++)
             {
-                // The account's first command creates its Linux user.
-                Write($"As {bots[i].User}: " + (await new AccountShell(runtime.Shell, bots[i]).ExecuteAsync("whoami; pwd", token)).ReplaceLineEndings(" "));
+                // The first bot's display is started directly (its account's first command creates its Linux user).
+                // The second goes the way the app opens a screen: its user made and its number chosen for it.
+                if (i == 0) Write($"As {bots[i].User}: " + (await new AccountShell(runtime.Shell, bots[i]).ExecuteAsync("whoami; pwd", token)).ReplaceLineEndings(" "));
                 watch.Restart();
-                var screen = await cloud.StartBotDisplayAsync(bots[i], i + 1, size, desktop, token);
+                var screen = i == 0
+                    ? await cloud.StartBotDisplayAsync(bots[i], 1, size, desktop, token)
+                    : (BotDisplayScreen)await cloud.OpenBotDisplayAsync(bots[i], Write, token);
+                if (i > 0 && !ReferenceEquals(screen, await cloud.OpenBotDisplayAsync(bots[i], Write, token))) throw new IOException("Opening a bot's screen twice gave two screens.");
                 screens.Add(screen);
                 Write($"Display :{screen.Number} for {bots[i].User} started in {watch.Elapsed.TotalSeconds:0.0}s");
             }

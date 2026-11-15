@@ -246,7 +246,7 @@ public static class CloudInstaller
 /// input. x86-64 uses q35 with SeaBIOS; ARM64 uses the virt machine with UEFI. Both run in software
 /// emulation (TCG) on Windows until WHPX is supported.
 /// </summary>
-public sealed class CloudRuntime : IGuestRuntime, IGuestDisplayStream, IQmpRuntime
+public sealed class CloudRuntime : IGuestRuntime, IGuestDisplayStream, IQmpRuntime, IBotDisplayHost
 {
     private readonly Machine _machine;
     private readonly Action<string> _progress;
@@ -294,6 +294,54 @@ public sealed class CloudRuntime : IGuestRuntime, IGuestDisplayStream, IQmpRunti
         lock (_botDisplays) _botDisplays[number] = screen;
         Trace.WriteLine($"CloudRuntime.StartBotDisplayAsync exit: :{number} on loopback port {_botDisplayPorts[number - 1]}");
         return screen;
+    }
+
+    private readonly SemaphoreSlim _botDisplayGate = new(1);
+    private bool _botDisplaysInstalled;
+
+    /// <summary>The desktop a bot's display runs (Operator, 15 Nov 2026: GNOME everywhere).</summary>
+    public const string BotDesktop = "gnome";
+
+    /// <summary>
+    /// A bot's own display, at the machine's screen size: installs the display server and desktop the first
+    /// time (minutes on a slow link), makes sure the bot's Linux user exists, and gives the bot the lowest
+    /// free display number. One at a time, so two bots never race for a number or the installer.
+    /// </summary>
+    public async Task<IGuestScreen> OpenBotDisplayAsync(GuestAccount account, Action<string> status, CancellationToken token)
+    {
+        ArgumentNullException.ThrowIfNull(account);
+        ArgumentNullException.ThrowIfNull(status);
+        await _botDisplayGate.WaitAsync(token);
+        try
+        {
+            lock (_botDisplays)
+                if (_botDisplays.Values.FirstOrDefault(d => d.Account.User == account.User) is { } open) return open;
+            if (!_botDisplaysInstalled)
+            {
+                status($"Getting {account.DisplayName}'s own screen ready…");
+                await Shell.ExecuteAsync(BotDisplays.InstallScript(BotDesktop), token);
+                var watch = Stopwatch.StartNew();
+                while (true)
+                {
+                    var progress = await Shell.ExecuteAsync(BotDisplays.InstallStatusScript, token);
+                    if (progress.Contains(BotDisplays.FailedMarker, StringComparison.Ordinal))
+                        throw new IOException($"The packages for bots' own screens didn't install on {_machine.Name}. See {BotDisplays.LogFolder}/install.log in the machine.");
+                    if (progress.Contains(BotDisplays.InstalledMarker, StringComparison.Ordinal)) break;
+                    if (watch.Elapsed > TimeSpan.FromHours(1)) throw new IOException("Installing the packages for bots' own screens took over an hour.");
+                    status($"Installing the desktop for bots' own screens (first time on this machine, {watch.Elapsed:m\\:ss})…");
+                    await Task.Delay(3000, token);
+                }
+                _botDisplaysInstalled = true;
+            }
+            // The account's first command creates its Linux user.
+            await new AccountShell(Shell, account).ExecuteAsync("true", token);
+            int number;
+            lock (_botDisplays) number = Enumerable.Range(1, _botDisplayPorts.Count).FirstOrDefault(n => !_botDisplays.ContainsKey(n));
+            if (number == 0) throw new InvalidOperationException($"All {_botDisplayPorts.Count} bot screens on {_machine.Name} are in use.");
+            status($"Starting {account.DisplayName}'s own screen…");
+            return await StartBotDisplayAsync(account, number, _machine.Resolution, BotDesktop, token);
+        }
+        finally { _botDisplayGate.Release(); }
     }
 
     /// <summary>Stops a bot's display and closes the app's connections to it.</summary>

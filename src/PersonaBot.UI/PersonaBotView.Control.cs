@@ -99,10 +99,11 @@ public sealed partial class PersonaBotView
     /// </summary>
     private void UpdateDesktopCursor()
     {
-        var own = _personHasControl && _vm?.DrawsOwnCursor == true;
+        // A bot's own screen always draws its cursor into the picture.
+        var own = _personHasControl && (_botScreen != null || _vm?.DrawsOwnCursor == true);
         // The blue AI pointer marks where the bots point, so it shows only while they have the desktop (Control off);
         // with Control on the pointer is the person's and the marker would be a stranger on their screen.
-        _screen.ShowAiPointer = !_personHasControl;
+        _screen.ShowAiPointer = !_personHasControl && _botScreen == null;
         Trace.WriteLine($"PersonaBotView.UpdateDesktopCursor: person has control={_personHasControl}, AI pointer={_screen.ShowAiPointer}, hide PC arrow={own}");
         _screen.Cursor = new Avalonia.Input.Cursor(own ? Avalonia.Input.StandardCursorType.None : Avalonia.Input.StandardCursorType.Arrow);
     }

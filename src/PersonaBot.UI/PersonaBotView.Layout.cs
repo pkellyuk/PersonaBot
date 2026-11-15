@@ -75,6 +75,7 @@ public sealed partial class PersonaBotView
     }
     private void ApplyChatLayout()
     {
+        if (_desktopFullscreen) _settings.ChatFloating = true;
         if (_layoutBody == null || _desktopCard == null || _chatCard == null || _chatSplitter == null) return;
         var body = _layoutBody; var chat = _chatCard; var desktop = _desktopCard; var splitter = _chatSplitter;
         _settings.ChatDockPosition = ChatLayout.NormalizePosition(_settings.ChatDockPosition);

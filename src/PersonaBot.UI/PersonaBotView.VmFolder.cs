@@ -136,7 +136,7 @@ public sealed partial class PersonaBotView
         });
         buttons.Children.Add(Spaced(open));
         var change = Button("Change folder…", ShowChangeVmFolder);
-        var busy = _vm != null || _booting || _vmChanging || _installing || _closing;
+        var busy = _vm != null || _booting || _vmChanging || _installing || _closing || HasOtherRunningMachines?.Invoke() == true;
         change.IsEnabled = !busy;
         if (busy) ToolTip.SetTip(change, "Stop the machine (■) first: its files are in use while it runs.");
         buttons.Children.Add(Spaced(change));
@@ -189,7 +189,7 @@ public sealed partial class PersonaBotView
     private async Task MoveVmFolderAsync(string to)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(to);
-        if (_machines == null || _vm != null || _booting || _vmChanging || _installing) return;
+        if (_machines == null || _vm != null || _booting || _vmChanging || _installing || HasOtherRunningMachines?.Invoke() == true) return;
         Trace.WriteLine($"PersonaBotView.MoveVmFolderAsync enter: to {to}");
         _vmChanging = true;
         UpdateVmButtons();

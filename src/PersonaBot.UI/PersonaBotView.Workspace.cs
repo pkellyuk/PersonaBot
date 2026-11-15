@@ -46,7 +46,9 @@ public sealed partial class PersonaBotView
         _wizardForm?.Children.Clear();
         if (_workspace != null) { Content = _workspace; return; }
         var root = new Grid { RowDefinitions = new RowDefinitions("Auto,*"), Margin = new Thickness(18) };
+        _workspaceRoot = root;
         var header = new DockPanel { Margin = new Thickness(0, 0, 0, 16) };
+        _workspaceHeader = header;
         var setup = Button("Settings", ShowSettingsPanel);
         DockPanel.SetDock(setup, Dock.Right); header.Children.Add(setup);
         // The VM window (machines and snapshots, DISTROS.md §5) sits beside Settings, and the Calendar beside it.
@@ -70,6 +72,7 @@ public sealed partial class PersonaBotView
         var body = new Grid { ColumnDefinitions = new ColumnDefinitions("3*,Auto,2*"), ColumnSpacing = 10 }; Grid.SetRow(body, 1);
         // Header, the desktop, the timeline of screenshots and recordings, then the controls.
         var desktop = new Grid { RowDefinitions = new RowDefinitions("Auto,*,Auto,Auto") };
+        _desktopGrid = desktop;
         var desktopHeader = new DockPanel { Margin = new Thickness(14, 12) };
         var vmControls = BuildVmControls();
         DockPanel.SetDock(vmControls, Dock.Right); desktopHeader.Children.Add(vmControls);
@@ -246,7 +249,7 @@ public sealed partial class PersonaBotView
             // Floating windows (the calendar) sit over the whole workspace below the header, above the chat.
             Grid.SetRow(_floatLayer, 1); Grid.SetColumnSpan(_floatLayer, Math.Max(1, root.ColumnDefinitions.Count)); root.Children.Add(_floatLayer);
         }
-        _workspace = root; Content = root;
+        _workspace = root; Content = root; ApplyDesktopFullscreen();
 
         _pause.Click += async (_, _) => { if (_pauseReady) ResumeDesktop(); else await PauseDesktopAsync(); };
         _freeze.Click += async (_, _) => { if (_frozen) SetScreenFrozen(false); else await PauseDesktopAsync(freeze: true); };

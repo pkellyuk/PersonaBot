@@ -71,7 +71,7 @@ public sealed partial class PersonaBotView
     private void RefreshTimeline()
     {
         if (_recordings == null) return;
-        var items = _recordings.List(_persona.Id);
+        var items = _recordings.List(_persona.Id, projectId: _machineTabs ? _chatStore?.ProjectId : null);
         Trace.WriteLine($"PersonaBotView.RefreshTimeline: {items.Count} for {_persona.Id}");
         _timeline.Children.Clear();
         if (items.Count == 0) _timeline.Children.Add(_timelineEmpty);
@@ -134,6 +134,8 @@ public sealed partial class PersonaBotView
     private async Task<byte[]?> CaptureJpegAsync(byte[]? screenPng = null, GuestDisplayFrame? rawFrame = null)
     {
         // Stream buffers are borrowed: render an owned snapshot before the receiver advances.
+        if (screenPng == null && rawFrame == null && !_displayActive && _vm != null)
+            screenPng = await _vm.CaptureAsync(_lifetime.Token);
         var frame = Dispatcher.UIThread.CheckAccess()
             ? _screen.CaptureFrame(screenPng, rawFrame)
             : await Dispatcher.UIThread.InvokeAsync(() => _screen.CaptureFrame(screenPng, rawFrame));
@@ -183,6 +185,7 @@ public sealed partial class PersonaBotView
         var recording = store.StartVideo(reason, madeBy, _persona.Id, _chatStore?.ActiveId);
         recording.Stopped += finished => Dispatcher.UIThread.Post(() => RecordingStopped(finished));
         _recording = recording;
+        WakeDisplay();
         await Dispatcher.UIThread.InvokeAsync(() =>
         {
             _recordButton.Content = "■ Stop 0:00";

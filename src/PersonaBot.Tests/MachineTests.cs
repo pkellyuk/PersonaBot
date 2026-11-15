@@ -91,11 +91,12 @@ public sealed class MachineTests
     }
 
     [Fact]
-    public void TheFirstCatalogueIsDebianAndUbuntuOnBothArchitectures()
+    public void TheCatalogueOffersLinuxOnBothArchitecturesAndAndroidOnArm64()
     {
         var offered = MachineCatalog.Entries.Where(e => e.Offered).Select(e => (e.Distribution, e.Architecture)).ToList();
-        Assert.Equal([("ubuntu-24.04", "x86_64"), ("ubuntu-24.04", "aarch64"), ("debian-13", "x86_64"), ("debian-13", "aarch64")], offered);
-        Assert.All(MachineCatalog.Entries.Where(e => e.Offered), e => Assert.Equal("apt", e.PackageManager));
+        Assert.Equal([("ubuntu-24.04", "x86_64"), ("ubuntu-24.04", "aarch64"), ("debian-13", "x86_64"), ("debian-13", "aarch64"), ("android-16", "aarch64")], offered);
+        Assert.All(MachineCatalog.Entries.Where(e => e.Offered && e.Distribution != "android-16"), e => Assert.Equal("apt", e.PackageManager));
+        Assert.Equal("APK", MachineCatalog.Find("android-16", "aarch64")!.PackageManager);
     }
 
     [Fact]

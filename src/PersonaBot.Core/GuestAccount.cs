@@ -13,7 +13,10 @@ public enum GuestAccountStyle
     Debian,
 
     /// <summary>Debian under proot (Android): one app UID, so every persona really runs as root with its own home folder (organisational only).</summary>
-    SharedRoot
+    SharedRoot,
+
+    /// <summary>Android guest: app sandboxes remain Android-owned; bot work folders share the debug shell.</summary>
+    Android
 }
 
 /// <summary>
@@ -68,6 +71,8 @@ public sealed class GuestAccount
     {
         ArgumentNullException.ThrowIfNull(persona);
         ArgumentNullException.ThrowIfNull(profile);
+        if (profile.AccountStyle == GuestAccountStyle.Android)
+            return new GuestAccount("root", 0, "/data/local/tmp/personabot/" + persona.Id, isDesktopUser: true, profile, persona.Name);
         if (persona.LinuxUser == null)
         {
             return new GuestAccount(profile.DesktopUser, 0, profile.DesktopHome, isDesktopUser: true, profile, persona.Name);
@@ -92,6 +97,8 @@ public sealed class GuestAccount
     {
         ArgumentNullException.ThrowIfNull(script);
         var home = GuestShellText.Quote(Home);
+        if (Style == GuestAccountStyle.Android)
+            return $"mkdir -p {home} && cd {home} && HOME={home} /system/bin/sh -c {GuestShellText.Quote(script.Replace("\r\n", "\n"))}";
         var check = $"if ! id -u {User} >/dev/null 2>&1 || ! test -d {home} || ! test -x {BrowserHelper} || ! test -x {BotTerminal.Helper}; then echo {MissingMarker}; exit {MissingExitCode}; fi\n";
         var environment = $"export HOME={home} USER={User} LOGNAME={User} PATH={BinFolder}:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin " +
                           $"PERSONABOT_BROWSER_PROFILE={GuestShellText.Quote(BrowserProfile)} PERSONABOT_BROWSER_SHARED={(IsDesktopUser ? 1 : 0)} DISPLAY=\"${{DISPLAY:-:0}}\"\n" +
@@ -108,6 +115,7 @@ public sealed class GuestAccount
     public string ProvisionScript()
     {
         Trace.WriteLine($"GuestAccount.ProvisionScript: {User} ({Uid}) on {Style}, desktop user={IsDesktopUser}");
+        if (Style == GuestAccountStyle.Android) return $"mkdir -p {GuestShellText.Quote(Home)}; echo PERSONABOT_ACCOUNT_READY";
         var user = User;
         var uid = Uid.ToString(CultureInfo.InvariantCulture);
         var home = GuestShellText.Quote(Home);

@@ -1,0 +1,8 @@
+The unmodified `m0_build.py` and `imgtools.py` are from QArmDroid, commit
+`e880fded19b87143e76b5192628d911d82a76b84`, under the accompanying MIT license.
+Source: https://github.com/erictan2001/QArmDroid
+
+PersonaBot uses only their disk assembly stage with a pinned Android 16 ARM64 image package.
+It uses its own QEMU build, display, input and per-VM shell connections. It does not run the
+QArmDroid installer, launcher, bundled host executables, or global ADB server.
+The Android image contains AOSP and Linux components under their respective upstream licenses.

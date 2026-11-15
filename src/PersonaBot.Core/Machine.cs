@@ -19,7 +19,7 @@ public sealed record GuestResolution(int Width, int Height)
 
 /// <summary>
 /// One Linux computer PersonaBot can run (DISTROS.md §3): a distribution on an architecture, with its own
-/// disk in its own folder. One machine runs at a time; the default starts with the app.
+/// disk in its own folder. Machines can run concurrently in separate tabs; the default starts with the app.
 /// </summary>
 public sealed class Machine
 {
@@ -59,6 +59,7 @@ public static class MachineCatalog
         new("ubuntu-24.04", "Ubuntu 24.04 minimal", "aarch64", "apt", 214, true),
         new("debian-13", "Debian 13", "x86_64", "apt", 326, true),
         new("debian-13", "Debian 13", "aarch64", "apt", 323, true),
+        new("android-16", "Android 16 (AOSP)", "aarch64", "APK", 1060, true),
         // Existing installs only: not offered for new machines.
         new("tinycore-17", "Tiny Core 17.1", "x86_64", "tce", 42, false),
         new("debian-13-proot", "Debian 13 (built in)", "aarch64", "apt", 100, false)

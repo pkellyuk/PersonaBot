@@ -28,7 +28,7 @@ public sealed partial class PersonaBotView
         var card = new StackPanel { Spacing = 12, Width = 320, HorizontalAlignment = HorizontalAlignment.Center };
         card.Children.Add(BrandMarks.HeaderMark(compact: false));
         card.Children.Add(new TextBlock { Text = "Shutting down…", FontSize = 22, FontWeight = FontWeight.SemiBold, Foreground = Brushes.White, HorizontalAlignment = HorizontalAlignment.Center });
-        card.Children.Add(new TextBlock { Text = "Please wait. Your chats are being saved and the Linux computer is powering off.", TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center, Foreground = Brush("#D7E0F0") });
+        card.Children.Add(new TextBlock { Text = "Please wait. Your chats are being saved and this computer is powering off.", TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center, Foreground = Brush("#D7E0F0") });
         // The same indeterminate bar and colour as "AI Busy" above the composer.
         card.Children.Add(new ProgressBar { IsIndeterminate = true, Height = 8, Foreground = Brush("#4F8CFF"), Margin = new Thickness(20, 6) });
         card.Children.Add(_shutdownStep);

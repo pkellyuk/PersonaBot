@@ -38,7 +38,7 @@ public static class SessionStore
     {
         if (path == null)
         {
-            return LoadFromDatabase();
+            return LoadFor(ActiveStore());
         }
         if (!File.Exists(path)) return null;
         var state = JsonSerializer.Deserialize<SessionState>(File.ReadAllText(path)) ?? throw new IOException("The saved session is empty.");
@@ -50,7 +50,7 @@ public static class SessionStore
         ArgumentNullException.ThrowIfNull(state);
         if (path == null)
         {
-            SaveToDatabase(state);
+            SaveFor(ActiveStore(), state);
             return;
         }
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
@@ -72,10 +72,10 @@ public static class SessionStore
     }
 
     /// <summary>The open chat and its VM checkpoint, or null if the app has never saved a session.</summary>
-    private static SessionState? LoadFromDatabase()
+    public static SessionState? LoadFor(ChatStore store)
     {
         System.Diagnostics.Trace.WriteLine("SessionStore.LoadFromDatabase enter");
-        var store = ActiveStore();
+        ArgumentNullException.ThrowIfNull(store);
         var row = store.Database.Query("SELECT * FROM PersonaBotSession WHERE ProjectId = @Project AND Saved = 1",
             ChatStore.P("@Project", store.ProjectId)).SingleOrDefault();
         if (row == null)
@@ -93,10 +93,11 @@ public static class SessionStore
     }
 
     /// <summary>Saves the open chat's content and the session row (checkpoint) in one transaction.</summary>
-    private static void SaveToDatabase(SessionState state)
+    public static void SaveFor(ChatStore store, SessionState state)
     {
         System.Diagnostics.Trace.WriteLine($"SessionStore.SaveToDatabase enter: checkpoint={state.SnapshotTag ?? "none"}");
-        var store = ActiveStore();
+        ArgumentNullException.ThrowIfNull(store);
+        ArgumentNullException.ThrowIfNull(state);
         var active = store.Find(store.ActiveId);
         store.Database.ExecuteInTransaction((_, _) =>
         {

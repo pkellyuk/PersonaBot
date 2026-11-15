@@ -65,12 +65,14 @@ public sealed class RecordingStore
     public static string Directory => Path.Combine(Settings.Root, "Recordings");
 
     /// <summary>The newest recordings, oldest first (the timeline's order), for one persona or for everyone.</summary>
-    public IReadOnlyList<Recording> List(string? personaId, int limit = 200)
+    public IReadOnlyList<Recording> List(string? personaId, int limit = 200, string? projectId = null)
     {
         if (limit < 1) throw new ArgumentOutOfRangeException(nameof(limit));
-        var rows = personaId == null
-            ? _db.Query("SELECT * FROM PersonaBotRecordings ORDER BY StartedAt DESC LIMIT @Limit", ChatStore.P("@Limit", limit))
-            : _db.Query("SELECT * FROM PersonaBotRecordings WHERE PersonaId = @Persona ORDER BY StartedAt DESC LIMIT @Limit", ChatStore.P("@Persona", personaId), ChatStore.P("@Limit", limit));
+        var rows = _db.Query(@"SELECT * FROM PersonaBotRecordings
+            WHERE (@Persona IS NULL OR PersonaId = @Persona)
+              AND (@Project IS NULL OR ChatId IN (SELECT Id FROM Threads WHERE ProjectId = @Project))
+            ORDER BY StartedAt DESC LIMIT @Limit", ChatStore.P("@Persona", personaId),
+            ChatStore.P("@Project", projectId), ChatStore.P("@Limit", limit));
         return rows.Select(Read).Reverse().ToList();
     }
 

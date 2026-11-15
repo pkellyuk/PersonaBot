@@ -8,7 +8,8 @@ namespace PersonaBot;
 /// <summary>The Windows window around the shared <see cref="PersonaBotView"/>. Closing saves the session first.</summary>
 public sealed class MainWindow : Window
 {
-    private readonly PersonaBotView _view;
+    private readonly VmWorkspace _view;
+    private WindowState _beforeFullscreen;
     private bool _allowClose;
 
     public MainWindow(bool preview = false, bool restartVm = false)
@@ -21,7 +22,19 @@ public sealed class MainWindow : Window
         Opened += (_, _) => FitToScreen();
         Background = new SolidColorBrush(Color.Parse("#0B1020"));
         Icon = AppIcon.Load();
-        _view = new PersonaBotView(new WindowsPlatform(restartVm), preview);
+        _view = new VmWorkspace(() => new WindowsPlatform(restartVm), preview);
+        _view.FullscreenChanged += fullscreen =>
+        {
+            if (fullscreen) { _beforeFullscreen = WindowState; WindowState = WindowState.FullScreen; }
+            else WindowState = _beforeFullscreen;
+        };
+        AddHandler(KeyDownEvent, (_, e) =>
+        {
+            if (e.Key == Avalonia.Input.Key.F11 && e.KeyModifiers == Avalonia.Input.KeyModifiers.None)
+            { _view.ToggleFullscreen(); e.Handled = true; }
+            else if (e.Key == Avalonia.Input.Key.Tab && e.KeyModifiers.HasFlag(Avalonia.Input.KeyModifiers.Control))
+            { _view.SelectNextTab(e.KeyModifiers.HasFlag(Avalonia.Input.KeyModifiers.Shift)); e.Handled = true; }
+        }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
         _view.ShutdownCompleted += () =>
         {
             _allowClose = true;

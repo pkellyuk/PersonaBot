@@ -50,10 +50,12 @@ public sealed partial class PersonaBotView : UserControl
     /// <summary>Raised when the view has shut down safely and the host may close.</summary>
     public event Action? ShutdownCompleted;
 
-    public PersonaBotView(IPersonaBotPlatform platform, bool preview = false)
+    public PersonaBotView(IPersonaBotPlatform platform, bool preview = false, string? machineId = null, bool machineTabs = false)
     {
         _platform = platform ?? throw new ArgumentNullException(nameof(platform));
         _preview = preview;
+        _nextMachineId = machineId;
+        _machineTabs = machineTabs;
         Background = Brush("#0B1020");
         Foreground = Brush("#F3F7FF");
         Resources["BgPrimaryBrush"] = Background;
@@ -196,12 +198,19 @@ public sealed partial class PersonaBotView : UserControl
         {
             _settings.Validate();
             _platform.ValidateMachine(_settings);
+            _machine = MachineToBoot();
             if (!_preview)
             {
-                _savedSession = SessionStore.Load();
+                if (_machineTabs)
+                {
+                    _personas ??= new PersonaStore(_machine.Id);
+                    _persona = _personas.Active;
+                    _chatStore = OpenChatStore(_persona);
+                }
+                _savedSession = LoadVmSession();
+                _machineLease = MachineLease.Acquire(_machine.Folder);
             }
             _frozen = false; _pauseReady = false;
-            _machine = MachineToBoot();
             if (_platform.CannotRun(_machine) is { } cannot) throw new InvalidOperationException(cannot);
             await _platform.PrepareAsync(_settings, _machine, SetStatus, _lifetime.Token);
             _vm = _platform.CreateRuntime(_settings, _machine);
@@ -240,7 +249,9 @@ public sealed partial class PersonaBotView : UserControl
             SetStatus("Ready · " + _machine.Name + " · " + _platform.MachineSummary(_vm) + (_preview ? " · Preview (AI disabled)" : ""));
             AddMessage("PersonaBot", _preview ? "Desktop preview: no provider calls are made. Close and reopen normally to configure your AI provider." : _savedSession != null ? (_vm.Restored
                 ? "Your desktop and chat are restored. Send a message when you're ready to continue."
-                : "Your chat is restored. The Linux desktop started afresh, so earlier browser tabs are closed; files in the guest's home folder remain. Send a message when you're ready to continue.") : Greeting());
+                : CurrentProfile.AccountStyle == GuestAccountStyle.Android
+                    ? "Your chat is restored. Android started afresh; installed apps and files remain on this computer's disk. Send a message when you're ready to continue."
+                    : "Your chat is restored. The Linux desktop started afresh, so earlier browser tabs are closed; files in the guest's home folder remain. Send a message when you're ready to continue.") : Greeting());
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
         {
@@ -254,6 +265,7 @@ public sealed partial class PersonaBotView : UserControl
                 await _vm.DisposeAsync();
                 _vm = null;
             }
+            _machineLease?.Dispose(); _machineLease = null;
         }
         finally
         {
@@ -277,6 +289,7 @@ public sealed partial class PersonaBotView : UserControl
                 var lastRecording = System.Diagnostics.Stopwatch.GetTimestamp();
                 await foreach (var frame in stream.StreamDisplayAsync(_lifetime.Token))
                 {
+                    await WaitForVisibleDisplayAsync();
                     if (!ReferenceEquals(_vm, vm)) break;
                     var received = System.Diagnostics.Stopwatch.GetTimestamp();
                     var shown = await Dispatcher.UIThread.InvokeAsync(() =>
@@ -306,6 +319,7 @@ public sealed partial class PersonaBotView : UserControl
             }
             while (!_lifetime.IsCancellationRequested && ReferenceEquals(_vm, vm))
             {
+                await WaitForVisibleDisplayAsync();
                 if (!_frozen)
                 {
                     var bytes = await vm.CaptureAsync(_lifetime.Token);
@@ -357,7 +371,7 @@ public sealed partial class PersonaBotView : UserControl
         {
             if (_booting)
             {
-                ShowShutdownStep("Stopping the Linux computer's start-up…");
+                ShowShutdownStep("Stopping this computer's start-up…");
                 _lifetime.Cancel();
                 if (_bootTask != null)
                 {
@@ -381,9 +395,10 @@ public sealed partial class PersonaBotView : UserControl
         _run?.Cancel(); _lifetime.Cancel(); _send.IsEnabled = false;
         if (_vm != null)
         {
-            ShowShutdownStep("Powering off the Linux computer…");
+            ShowShutdownStep("Powering off this computer…");
             await _vm.DisposeAsync();
         }
+        _machineLease?.Dispose(); _machineLease = null;
         ShowShutdownStep("Closing…");
         _tools?.Session.Dispose(); _chat?.Dispose();
         _screen.Dispose();
@@ -406,7 +421,7 @@ public sealed partial class PersonaBotView : UserControl
             var state = new SessionState { CpuCount = _vm.CpuCount, MemoryMb = _vm.MemoryMb, Draft = _prompt.Text ?? "", Attachment = _attachment, Interrupted = _run != null, AiPaused = _pauseReady || _pausePending, Transcript = _entries.ToList() };
             _chat.Capture(state); CaptureQueue(state);
             _chatStore?.Save(_chatStore.ActiveId, state);
-            await Task.Run(() => SessionStore.Save(state));
+            await Task.Run(() => SaveVmSession(state));
             _savedSession = state;
         }
         catch (Exception ex)

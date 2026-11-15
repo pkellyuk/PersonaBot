@@ -58,12 +58,15 @@ public sealed class WindowsPlatform : IPersonaBotPlatform
         ArgumentNullException.ThrowIfNull(status);
         BundledQemu.Validate();
         _status = status;
+        if (machine.Distribution == AndroidGuestInstaller.Distribution)
+            return AndroidGuestInstaller.PrepareAsync(machine, settings, status, token);
         return machine.IsOriginal ? VmImage.PrepareAsync(settings, status, token) : CloudInstaller.PrepareAsync(machine, settings, status, token);
     }
 
     public GuestProfile ProfileFor(Machine machine)
     {
         ArgumentNullException.ThrowIfNull(machine);
+        if (machine.Distribution == AndroidGuestInstaller.Distribution) return GuestProfile.AndroidGuest;
         // What the machine is really running with when it has started (after any fallback); else what CreateRuntime would choose.
         var emulated = _accelerators.TryGetValue(machine.Id, out var running)
             ? running != QemuAcceleration.Whpx
@@ -77,6 +80,7 @@ public sealed class WindowsPlatform : IPersonaBotPlatform
         ArgumentNullException.ThrowIfNull(settings);
         ArgumentNullException.ThrowIfNull(machine);
         if (CannotRun(machine) is { } reason) throw new InvalidOperationException(reason);
+        if (machine.Distribution == AndroidGuestInstaller.Distribution) return new AndroidGuestRuntime(machine, text => _status?.Invoke(text));
         var accelerator = QemuAcceleration.Choose(machine.Architecture, MachineCatalog.HostArchitecture, HasHypervisor, settings.UseHypervisor);
         System.Diagnostics.Trace.WriteLine($"WindowsPlatform.CreateRuntime: {machine.Id} with {accelerator}");
         _accelerators[machine.Id] = accelerator;
@@ -93,7 +97,8 @@ public sealed class WindowsPlatform : IPersonaBotPlatform
     {
         ArgumentNullException.ThrowIfNull(machine);
         if (machine.IsOriginal) return machine.Distribution == "tinycore-17" ? null : $"{machine.Name} isn't a Windows install.";
-        if (CloudImages.For(machine) == null) return $"{machine.Name} can't be installed on Windows.";
+        if (machine.Distribution == AndroidGuestInstaller.Distribution && machine.Architecture != "aarch64") return "This Android image requires ARM64.";
+        if (machine.Distribution != AndroidGuestInstaller.Distribution && CloudImages.For(machine) == null) return $"{machine.Name} can't be installed on Windows.";
         var qemuPath = BundledQemu.ExecutablePath;
         var qemu = CloudRuntime.QemuFor(qemuPath, machine.Architecture);
         if (!File.Exists(qemu)) return $"PersonaBot's bundled {Path.GetFileName(qemu)} is missing. Restore the complete app folder.";
@@ -128,7 +133,7 @@ public sealed class WindowsPlatform : IPersonaBotPlatform
         ArgumentNullException.ThrowIfNull(entry);
         if (!entry.Offered) return false;
         var candidate = new Machine { Id = "candidate", Name = entry.Name, Distribution = entry.Distribution, Architecture = entry.Architecture, Folder = Settings.VmDirectory };
-        return CloudImages.For(candidate) != null;
+        return CloudImages.For(candidate) != null || entry.Distribution == AndroidGuestInstaller.Distribution && entry.Architecture == "aarch64";
     }
 
     public bool SupportsResolutions => true;
@@ -136,11 +141,17 @@ public sealed class WindowsPlatform : IPersonaBotPlatform
     public bool IsInstalled(Machine machine)
     {
         ArgumentNullException.ThrowIfNull(machine);
+        if (machine.Distribution == AndroidGuestInstaller.Distribution) return AndroidGuestInstaller.IsInstalled(machine);
         return machine.IsOriginal ? File.Exists(Path.Combine(machine.Folder, "ready.txt")) : CloudInstaller.IsInstalled(machine);
     }
 
     public async Task AfterStartAsync(IGuestRuntime runtime, Settings settings, Action<string> status, CancellationToken token)
     {
+        if (runtime is AndroidGuestRuntime)
+        {
+            status("Android is ready · " + runtime.GraphicsStatus);
+            return;
+        }
         if (runtime is CloudRuntime cloud)
         {
             await AfterCloudStartAsync(cloud, status, token);
@@ -258,7 +269,7 @@ public sealed class WindowsPlatform : IPersonaBotPlatform
     }
 
     public string MachineSummary(IGuestRuntime runtime) => $"{runtime.CpuCount} CPUs · {runtime.ScreenBounds.Width} × {runtime.ScreenBounds.Height}"
-        + (runtime is CloudRuntime cloud ? $" · {cloud.GraphicsSummary}" : "");
+        + (runtime is CloudRuntime cloud ? $" · {cloud.GraphicsSummary}" : runtime is AndroidGuestRuntime ? " · " + runtime.GraphicsStatus : "");
 
     private static TextBlock Label(string text) => new() { Text = text, FontSize = 14, Margin = new Thickness(0, 8, 0, 3), Foreground = Brushes.LightGray };
 }

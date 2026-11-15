@@ -13,9 +13,9 @@ public sealed class CloudMachineTests
     };
 
     [Fact]
-    public void EveryOfferedMachineHasAnImage()
+    public void EveryOfferedLinuxMachineHasACloudImage()
     {
-        foreach (var entry in MachineCatalog.Entries.Where(e => e.Offered))
+        foreach (var entry in MachineCatalog.Entries.Where(e => e.Offered && e.Distribution != "android-16"))
         {
             var image = CloudImages.For(Make(entry.Distribution, entry.Architecture, Path.GetTempPath()));
             Assert.NotNull(image);

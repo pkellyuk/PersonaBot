@@ -37,7 +37,9 @@ public sealed partial class PersonaBotView
     private ChatStore OpenChatStore(Persona persona)
     {
         ArgumentNullException.ThrowIfNull(persona);
-        return new ChatStore(persona.ProjectId, persona.ProjectId == ChatStore.DefaultProjectId ? _savedSession : null, persona.Name);
+        var project = _machineTabs && _machine != null ? MachineSessions.ProjectId(_machine.Id, persona) : persona.ProjectId;
+        return new ChatStore(project, project == ChatStore.DefaultProjectId ? _savedSession : null,
+            _machineTabs && _machine != null ? $"{persona.Name} · {_machine.Name}" : persona.Name);
     }
 
     /// <summary>The persona's opening line in a new chat.</summary>
@@ -55,7 +57,9 @@ public sealed partial class PersonaBotView
             Content = _personaButtonContent, HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Left,
             Padding = new Thickness(8, 6), Background = Brush("#1B263B"), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(10)
         };
-        ToolTip.SetTip(_personaButton, "Switch persona: each bot has its own chats, Linux user and files");
+        ToolTip.SetTip(_personaButton, CurrentProfile.AccountStyle == GuestAccountStyle.Android
+            ? "Switch persona: each bot has its own chats and work folder in this Android computer"
+            : "Switch persona: each bot has its own chats, Linux user and files");
         _personaButton.Click += (_, _) => ShowPersonaMenu();
         UpdatePersonaButton();
         return _personaButton;
@@ -76,7 +80,7 @@ public sealed partial class PersonaBotView
         UpdateChatTitle();
     }
 
-    private string AccountLine(Persona persona) => persona.LinuxUser == null ? $"Linux user {CurrentProfile.DesktopUser}" : $"Linux user {persona.LinuxUser}";
+    private string AccountLine(Persona persona) => CurrentProfile.AccountStyle == GuestAccountStyle.Android ? "Android debug shell" : persona.LinuxUser == null ? $"Linux user {CurrentProfile.DesktopUser}" : $"Linux user {persona.LinuxUser}";
 
     /// <summary>What the bots are told about the machine that is running (or will run): Tiny Core, Debian, Ubuntu, or the built-in guest.</summary>
     private GuestProfile CurrentProfile => _machine != null ? _platform.ProfileFor(_machine) : _platform.Profile;
@@ -151,6 +155,11 @@ public sealed partial class PersonaBotView
         var user = new TextBlock { FontSize = 12, Foreground = Brush("#A9B5CC"), TextWrapping = TextWrapping.Wrap };
         void DescribeUser()
         {
+            if (CurrentProfile.AccountStyle == GuestAccountStyle.Android)
+            {
+                user.Text = "Android debug shell: bots share this computer's root identity, with separate work folders in /data/local/tmp/personabot. Installed Android apps are shared within this VM.";
+                return;
+            }
             if (existing != null)
             {
                 user.Text = existing.LinuxUser == null
@@ -247,6 +256,8 @@ public sealed partial class PersonaBotView
                     await SwitchPersonaAsync(_personas!.Get(DefaultPersonas.WebsiteTesterId));
                 }
                 if (persona.Id == _persona.Id) return; // the switch didn't happen (a run or boot in progress)
+                if (IsPersonaUsedInAnotherTab?.Invoke(persona.Id) == true)
+                    throw new InvalidOperationException("This persona is in use in another VM tab.");
                 _personas!.Delete(persona.Id);
                 _chat?.RefreshPersona(_personas.Get(_persona.Id), Household);
                 SetStatus($"Deleted {persona.Name}.");

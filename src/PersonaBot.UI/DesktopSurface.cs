@@ -24,6 +24,8 @@ public sealed class DesktopSurface : Control, IDisposable
 
     private Size _guestSize = DefaultGuestSize;
     private readonly List<ScreenMark> _aiMarks = [];
+    private IReadOnlyList<ScreenTag> _tags = [];
+    private string? _tagStatus;
 
     /// <summary>Raised when the bots' marks appear or are cleared, so the view can offer to clear them.</summary>
     public event Action? AiMarksChanged;
@@ -37,6 +39,21 @@ public sealed class DesktopSurface : Control, IDisposable
         if (replace) _aiMarks.Clear();
         _aiMarks.AddRange(marks);
         AiMarksChanged?.Invoke(); InvalidateVisual();
+    }
+
+    /// <summary>xidentify: the latest frame's tags, drawn thinly over the view, with a status line (null hides it).</summary>
+    public void ShowTags(IReadOnlyList<ScreenTag> tags, string? status)
+    {
+        _tags = tags ?? throw new ArgumentNullException(nameof(tags));
+        _tagStatus = status;
+        InvalidateVisual();
+    }
+
+    public void ClearTags()
+    {
+        _tags = [];
+        _tagStatus = null;
+        InvalidateVisual();
     }
 
     public void ClearAiMarks()
@@ -272,6 +289,7 @@ public sealed class DesktopSurface : Control, IDisposable
         using (context.PushTransform(Matrix.CreateScale(rect.Width / _guestSize.Width, rect.Height / _guestSize.Height) * Matrix.CreateTranslation(rect.X, rect.Y)))
         {
             var scale = Math.Max(0.0001, rect.Width / _guestSize.Width);
+            foreach (var tag in _tags) DrawTag(context, tag, scale);
             foreach (var mark in _aiMarks) DrawMark(context, mark, scale);
             var pen = new Pen(Brushes.HotPink, 4, lineCap: PenLineCap.Round, lineJoin: PenLineJoin.Round);
             foreach (var stroke in _strokes)
@@ -286,6 +304,12 @@ public sealed class DesktopSurface : Control, IDisposable
             var progress = Math.Clamp(Stopwatch.GetElapsedTime(ripple.Started).TotalMilliseconds / 500, 0, 1);
             var color = Color.Parse(ripple.Ai ? "#4F8CFF" : "#FBBF24");
             using (context.PushOpacity(1 - progress)) context.DrawEllipse(null, new Pen(new SolidColorBrush(color), 2.5), ToView(ripple.Point, Bounds.Size, _guestSize), 5 + progress * 28, 5 + progress * 28);
+        }
+        if (_tagStatus is { Length: > 0 } status)
+        {
+            var line = new FormattedText(status, System.Globalization.CultureInfo.CurrentCulture, FlowDirection.LeftToRight, new Typeface("Inter", FontStyle.Normal, FontWeight.SemiBold), 12, Brushes.White);
+            context.DrawRectangle(new SolidColorBrush(Colors.Black, 0.6), null, new RoundedRect(new Rect(rect.X + 8, rect.Y + 8, line.Width + 14, line.Height + 8), 5));
+            context.DrawText(line, new Point(rect.X + 15, rect.Y + 12));
         }
         Pointer(context, ToView(_ai, Bounds.Size, _guestSize), "AI", "#4F8CFF", rect);
         Pointer(context, ToView(_human, Bounds.Size, _guestSize), "YOU", "#FBBF24", rect);
@@ -360,6 +384,21 @@ public sealed class DesktopSurface : Control, IDisposable
             context.DrawRectangle(brush, new Pen(new SolidColorBrush(Colors.Black, 0.35), 1 / scale), new RoundedRect(bubble, 5 / scale));
             context.DrawText(text, new Point(anchor.X + pad, anchor.Y + pad * 0.7));
         }
+    }
+
+    /// <summary>One tag: controls a thin cyan box with their number, objects an orange box with their name and score.</summary>
+    private static void DrawTag(DrawingContext context, ScreenTag tag, double scale)
+    {
+        var ui = tag.Kind == "ui";
+        var colour = Color.Parse(ui ? "#22D3EE" : "#F59E0B");
+        var box = new Rect(tag.X, tag.Y, tag.Width, tag.Height);
+        context.DrawRectangle(null, new Pen(new SolidColorBrush(colour, ui ? 0.85 : 1), (ui ? 1.5 : 2.5) / scale), box);
+        var caption = ui ? tag.Id.ToString(System.Globalization.CultureInfo.InvariantCulture) : $"{tag.Label} {tag.Score * 100:F0}%";
+        var text = new FormattedText(caption, System.Globalization.CultureInfo.CurrentCulture, FlowDirection.LeftToRight, new Typeface("Inter", FontStyle.Normal, FontWeight.SemiBold), (ui ? 10 : 12) / scale, Brushes.Black);
+        var pad = 2 / scale;
+        var label = new Rect(box.X, Math.Max(0, box.Y - text.Height - pad * 2), text.Width + pad * 4, text.Height + pad * 2);
+        context.DrawRectangle(new SolidColorBrush(colour, 0.9), null, label);
+        context.DrawText(text, new Point(label.X + pad * 2, label.Y + pad));
     }
 
     private static void Pointer(DrawingContext context, Point point, string label, string color, Rect bounds)

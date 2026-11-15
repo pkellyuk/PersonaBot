@@ -33,6 +33,11 @@ public sealed class GuestTools
             new MarkTool(computer.GetVirtualDesktopBounds, (marks, replace) => MarksChanged?.Invoke(marks, replace))];
         _tools = tools.ToDictionary(t => t.Id, StringComparer.Ordinal);
         if (taskLists != null) _tools[TaskListToolInfo.ToolId] = new TaskListTool(() => taskLists);
+        // xidentify: a local model tags the screen. Always offered; it says so when this computer has none.
+        var tags = new ScreenTagTool(() => Tagger, token => computer.CaptureAsync(token), (marks, replace) => MarksChanged?.Invoke(marks, replace));
+        _tools[tags.Id] = tags;
+        var find = new FindInRecordingsTool(() => RecordingSearch);
+        _tools[find.Id] = find;
         System.Diagnostics.Trace.WriteLine($"GuestTools: {_tools.Count} tools, task lists {(taskLists == null ? "off" : "on")}");
     }
     public ComputerUseSession Session { get; }
@@ -55,6 +60,12 @@ public sealed class GuestTools
 
     /// <summary>Where cu_snapshot and cu_record save to: the app's timeline. Null where there is none (smoke checks).</summary>
     public IScreenRecorder? Recorder { get; set; }
+
+    /// <summary>The timeline find_in_recordings searches; null where there is none (smoke checks).</summary>
+    public IRecordingSearch? RecordingSearch { get; set; }
+
+    /// <summary>The host's local vision model for cu_tags; null where there is none.</summary>
+    public IScreenTagger? Tagger { get; set; }
 
     /// <summary>Raised when a bot draws on the person's view with cu_mark: the marks, and whether they replace those shown.</summary>
     public event Action<IReadOnlyList<ScreenMark>, bool>? MarksChanged;

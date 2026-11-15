@@ -23,6 +23,31 @@
     <Content Include="$(BundledQemuDirectory)\**\*" Link="qemu\%(RecursiveDir)%(Filename)%(Extension)"
              CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
+  <!--
+    xidentify: the screen tagger. The personabot-vision helper (its own process: DirectML's ONNX Runtime is 1.24.4,
+    Automaton's is 1.30) is published self-contained into "vision", and the detection models, when downloaded
+    into artifacts\vision-models (git-ignored), go into "vision\models". Without models the app has no tagger.
+  -->
+  <PropertyGroup>
+    <VisionModelsDirectory>$(MSBuildThisFileDirectory)..\..\artifacts\vision-models</VisionModelsDirectory>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="..\PersonaBot.Vision\VisionProtocol.cs" Link="Vision\VisionProtocol.cs" />
+    <Content Include="$(VisionModelsDirectory)\**\*" Link="vision\models\%(RecursiveDir)%(Filename)%(Extension)"
+             CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Condition="Exists('$(VisionModelsDirectory)')" />
+  </ItemGroup>
+  <Target Name="BundleVisionHelper" AfterTargets="Build" Condition="'$(DesignTimeBuild)' != 'true'">
+    <!-- Restore first, in its own evaluation (a Publish in the same call would still see the project as before restoring). -->
+    <MSBuild Projects="..\PersonaBot.Vision\PersonaBot.Vision.csproj" Targets="Restore" RemoveProperties="OutDir;OutputPath;BaseOutputPath;BaseIntermediateOutputPath" Properties="Configuration=$(Configuration);SelfContained=true;RuntimeIdentifier=win-x64;PersonaBotVisionRestore=true" />
+    <MSBuild Projects="..\PersonaBot.Vision\PersonaBot.Vision.csproj" Targets="Publish" RemoveProperties="OutDir;OutputPath;BaseOutputPath;BaseIntermediateOutputPath"
+             Properties="Configuration=$(Configuration);PublishDir=$(TargetDir)vision\;SelfContained=true;RuntimeIdentifier=win-x64" />
+  </Target>
+  <Target Name="BundleVisionHelperOnPublish" AfterTargets="Publish" Condition="'$(DesignTimeBuild)' != 'true'">
+    <!-- Restore first, in its own evaluation (a Publish in the same call would still see the project as before restoring). -->
+    <MSBuild Projects="..\PersonaBot.Vision\PersonaBot.Vision.csproj" Targets="Restore" RemoveProperties="OutDir;OutputPath;BaseOutputPath;BaseIntermediateOutputPath" Properties="Configuration=$(Configuration);SelfContained=true;RuntimeIdentifier=win-x64;PersonaBotVisionRestore=true" />
+    <MSBuild Projects="..\PersonaBot.Vision\PersonaBot.Vision.csproj" Targets="Publish" RemoveProperties="OutDir;OutputPath;BaseOutputPath;BaseIntermediateOutputPath"
+             Properties="Configuration=$(Configuration);PublishDir=$([System.IO.Path]::GetFullPath($([System.IO.Path]::Combine($(MSBuildProjectDirectory), $(PublishDir)))))vision\;SelfContained=true;RuntimeIdentifier=win-x64" />
+  </Target>
   <Target Name="RequireBundledQemu" BeforeTargets="PrepareForBuild" Condition="'$(DesignTimeBuild)' != 'true'">
     <Error Condition="!Exists('$(BundledQemuDirectory)\qemu-system-x86_64.exe') Or !Exists('$(BundledQemuDirectory)\qemu-system-aarch64.exe') Or !Exists('$(BundledQemuDirectory)\qemu-img.exe') Or !Exists('$(BundledQemuDirectory)\personabot-build.json')"
            Text="Build PersonaBot's bundled QEMU first: powershell -File scripts/qemu/Build-SharedGpuQemu.ps1. The Windows app always ships this custom runtime." />

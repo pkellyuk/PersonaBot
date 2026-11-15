@@ -72,4 +72,7 @@ public interface IPersonaBotPlatform
 
     /// <summary>One line for the status bar, e.g. "4 CPUs · 1280 × 800".</summary>
     string MachineSummary(IGuestRuntime runtime);
+
+    /// <summary>A local vision model that tags the desktop (xidentify), when this host has one; made on first use.</summary>
+    IScreenTagger? ScreenTagger => null;
 }

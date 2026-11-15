@@ -53,6 +53,7 @@ public sealed partial class PersonaBotView
     private void UpdateVmButtons()
     {
         var busy = _booting || _closing || _vmChanging;
+        UpdateTagsButton();
         _vmStart.IsEnabled = !busy && _vm == null;
         _vmStop.IsEnabled = _vmRestart.IsEnabled = !busy && _vm != null;
     }

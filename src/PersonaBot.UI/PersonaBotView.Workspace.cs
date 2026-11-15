@@ -88,7 +88,7 @@ public sealed partial class PersonaBotView
         Grid.SetRow(_screen, 1); desktop.Children.Add(_screen);
         var controls = new StackPanel { Spacing = 10, Margin = new Thickness(12) };
         var toolbar = new WrapPanel { Orientation = Orientation.Horizontal };
-        foreach (var control in new Control[] { _pause, _freeze, _draw, Button("Undo", () => _screen.UndoAnnotation()), Button("Clear", () => _screen.ClearAnnotations()), _attach, _snapshotButton, _recordButton })
+        foreach (var control in new Control[] { _pause, _freeze, _draw, Button("Undo", () => _screen.UndoAnnotation()), Button("Clear", () => _screen.ClearAnnotations()), _attach, _snapshotButton, _recordButton, _tagsButton })
         {
             control.Margin = new Thickness(0, 0, 6, 6);
             if (compact && control is ContentControl button)

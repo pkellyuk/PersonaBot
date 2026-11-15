@@ -1,0 +1,186 @@
+using Automaton.Core.Services.ComputerUse;
+using SkiaSharp;
+
+namespace PersonaBot;
+
+/// <summary>
+/// End-to-end check of bot displays (XMEETING.md §3) without the app's window or data:
+/// <c>PersonaBot.exe --smoke-vps ubuntu-24.04 x86_64 &lt;folder&gt; [desktop]</c> installs the machine into the
+/// folder if it isn't there, boots it, installs the display server and the desktop, starts a display each
+/// for two bots, and checks the picture, pointer, buttons and typing of the first through the same screen
+/// and input the tools use. Everything is logged to vps-smoke.log in the folder, with the screens as PNGs.
+/// </summary>
+public static class BotDisplaySmokeCheck
+{
+    public static async Task<int> RunAsync(string distribution, string architecture, string folder, string desktop = "gnome")
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(distribution);
+        ArgumentException.ThrowIfNullOrWhiteSpace(architecture);
+        ArgumentException.ThrowIfNullOrWhiteSpace(folder);
+        Directory.CreateDirectory(folder);
+        await using var log = new StreamWriter(Path.Combine(folder, "vps-smoke.log"), append: true) { AutoFlush = true };
+        var last = "";
+        void Write(string text)
+        {
+            if (text == last) return;
+            last = text;
+            log.WriteLine(DateTime.Now.ToString("HH:mm:ss") + " " + text);
+        }
+        try
+        {
+            BotDisplays.Desktop(desktop);
+            var entry = MachineCatalog.Find(distribution, architecture) ?? throw new ArgumentException($"{distribution}/{architecture} isn't in the catalogue.");
+            var machine = new Machine
+            {
+                Id = $"{distribution}-{architecture}", Name = $"{entry.Name} · {MachineCatalog.ArchitectureName(architecture)}",
+                Distribution = distribution, Architecture = architecture, Folder = Path.GetFullPath(folder)
+            };
+            var settings = new Settings { CpuCount = 4, MemoryMb = 6144, DiskGb = 20, Model = "unused-smoke-model", PlaySound = false };
+            using var timeout = new CancellationTokenSource(TimeSpan.FromHours(5));
+            var token = timeout.Token;
+            Write($"Bot display smoke check of {machine.Name} in {machine.Folder}, desktop {desktop}");
+            var platform = new WindowsPlatform();
+            await platform.PrepareAsync(settings, machine, Write, token);
+            await using var runtime = platform.CreateRuntime(settings, machine);
+            if (runtime is not CloudRuntime cloud) throw new IOException("Bot displays need a Debian or Ubuntu machine.");
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            await runtime.StartAsync(settings, token);
+            Write($"Booted in {watch.Elapsed:h\\:mm\\:ss}: {runtime.Description}");
+            await platform.AfterStartAsync(runtime, settings, Write, token);
+
+            watch.Restart();
+            Write(await runtime.Shell.ExecuteAsync(BotDisplays.InstallScript(desktop), token));
+            while (true)
+            {
+                var status = await runtime.Shell.ExecuteAsync(BotDisplays.InstallStatusScript, token);
+                if (status.Contains(BotDisplays.FailedMarker, StringComparison.Ordinal)) throw new IOException("Installing the display packages failed: " + status);
+                if (status.Contains(BotDisplays.InstalledMarker, StringComparison.Ordinal)) break;
+                if (watch.Elapsed > TimeSpan.FromHours(2)) throw new IOException("Installing the display packages took over two hours: " + status);
+                Write("Installing: " + status.Split('\n').FirstOrDefault(l => l.Trim().Length > 0)?.Trim());
+                await Task.Delay(10000, token);
+            }
+            Write($"Packages ready after {watch.Elapsed:h\\:mm\\:ss}");
+
+            var profile = platform.ProfileFor(machine);
+            var size = new GuestResolution(1280, 800);
+            var bots = new[] { "researcher", "coder" }.Select(id => GuestAccount.For(DefaultPersonas.All.Single(p => p.Id == id), profile)).ToArray();
+            var screens = new List<BotDisplayScreen>();
+            for (var i = 0; i < bots.Length; i++)
+            {
+                // The account's first command creates its Linux user.
+                Write($"As {bots[i].User}: " + (await new AccountShell(runtime.Shell, bots[i]).ExecuteAsync("whoami; pwd", token)).ReplaceLineEndings(" "));
+                watch.Restart();
+                var screen = await cloud.StartBotDisplayAsync(bots[i], i + 1, size, desktop, token);
+                screens.Add(screen);
+                Write($"Display :{screen.Number} for {bots[i].User} started in {watch.Elapsed.TotalSeconds:0.0}s");
+            }
+
+            foreach (var screen in screens)
+            {
+                watch.Restart();
+                var managed = false;
+                while (watch.Elapsed < TimeSpan.FromMinutes(3) && !managed)
+                {
+                    managed = (await runtime.Shell.ExecuteAsync(BotDisplays.OnDisplay(screen.Account, screen.Number, "xprop -root _NET_SUPPORTING_WM_CHECK"), token)).Contains("window id", StringComparison.Ordinal);
+                    if (!managed) await Task.Delay(1000, token);
+                }
+                Write($"Display :{screen.Number}: window manager {(managed ? "up" : "NOT up")} after {watch.Elapsed.TotalSeconds:0}s");
+                Write((await runtime.Shell.ExecuteAsync($"tail -n 12 {BotDisplays.LogFolder}/{screen.Number}.log", token)).Trim());
+                if (!managed) throw new IOException($"The desktop on display :{screen.Number} didn't start.");
+            }
+            // A desktop keeps drawing for a while after its window manager appears.
+            await Task.Delay(15000, token);
+
+            foreach (var screen in screens)
+            {
+                var png = await screen.CaptureAsync(token);
+                await File.WriteAllBytesAsync(Path.Combine(folder, $"vps-{screen.Number}-{screen.Account.User}.png"), png, token);
+                var colours = Colours(png);
+                Write($"Display :{screen.Number}: {WindowsPlatform.PngSize(png)}, {colours} colours sampled; saved vps-{screen.Number}-{screen.Account.User}.png");
+                if (colours < 8) throw new IOException($"Display :{screen.Number} is blank.");
+            }
+
+            await CheckInputAsync(runtime, screens[0], folder, Write, token);
+
+            var frames = 0;
+            using (var streaming = CancellationTokenSource.CreateLinkedTokenSource(token))
+            {
+                streaming.CancelAfter(TimeSpan.FromSeconds(4));
+                try { await foreach (var _ in screens[0].StreamDisplayAsync(streaming.Token)) frames++; }
+                catch (OperationCanceledException) when (!token.IsCancellationRequested) { }
+            }
+            Write($"Live stream of display :1: {frames} frame(s) in 4s");
+            if (frames < 1) throw new IOException("The live stream gave no frame.");
+
+            Write((await runtime.Shell.ExecuteAsync("free -m | sed -n 2p; for u in waiter researcher coder; do echo \"$u: $(ps -u $u -o rss= 2>/dev/null | awk '{s+=$1} END {printf \"%d MB in %d processes\", s/1024, NR}')\"; done; uptime", token)).Trim());
+            var main = await runtime.CaptureAsync(token);
+            await File.WriteAllBytesAsync(Path.Combine(folder, "vps-main.png"), main, token);
+            Write($"Main display still captures: {WindowsPlatform.PngSize(main)}; saved vps-main.png");
+
+            await cloud.StopBotDisplayAsync(2, token);
+            await Task.Delay(1500, token);
+            var left = (await runtime.Shell.ExecuteAsync("pgrep -a Xvnc | cut -c1-60", token)).Trim();
+            Write("Display servers after stopping :2: " + left.ReplaceLineEndings(" | "));
+            if (left.Contains("Xvnc :2 ", StringComparison.Ordinal)) throw new IOException("Display :2 didn't stop.");
+            Write("SMOKE_VPS_OK");
+            return 0;
+        }
+        catch (Exception ex)
+        {
+            Write("SMOKE_VPS_FAILED " + ex);
+            return 1;
+        }
+    }
+
+    /// <summary>The pointer, a click and typed text, through <see cref="GuestComputer"/> as the tools use it, checked from inside the guest.</summary>
+    private static async Task CheckInputAsync(IGuestRuntime runtime, BotDisplayScreen screen, string folder, Action<string> write, CancellationToken token)
+    {
+        var account = screen.Account;
+        string On(string command) => BotDisplays.OnDisplay(account, screen.Number, command);
+        var computer = new GuestComputer(screen);
+
+        await Task.Run(() => computer.MoveTo(new ScreenPoint(640, 400)), token);
+        await Task.Delay(500, token);
+        var pointer = await runtime.Shell.ExecuteAsync(On("xdotool getmouselocation"), token);
+        write("Pointer after MoveTo(640,400): " + pointer.ReplaceLineEndings(" "));
+        if (!pointer.Contains("x:640 y:400", StringComparison.Ordinal)) throw new IOException("The pointer didn't reach (640,400) on the bot's display.");
+
+        // A terminal that saves the one line typed into it, started as the bot on its own display.
+        var typed = $"{account.Home}/vps-typed.txt";
+        var start = $"rm -f {typed}; setsid /usr/sbin/runuser -u {account.User} -- env HOME={account.Home} LANG=C.UTF-8 DISPLAY=:{screen.Number} XAUTHORITY={BotDisplays.Authority(account, screen.Number)} " +
+            $"xterm -u8 -geometry 80x12+200+200 -T vps-smoke -e sh -c 'IFS= read -r line; printf \"%s\" \"$line\" > {typed}' >/dev/null 2>&1 < /dev/null &";
+        await runtime.Shell.ExecuteAsync(start, token);
+        var geometry = "";
+        for (var attempt = 0; attempt < 40 && !geometry.Contains("WIDTH=", StringComparison.Ordinal); attempt++)
+        {
+            await Task.Delay(500, token);
+            geometry = await runtime.Shell.ExecuteAsync(On("sh -c 'w=$(xdotool search --onlyvisible --name \"^vps-smoke$\" | head -1); test -n \"$w\" && xdotool getwindowgeometry --shell \"$w\"'"), token);
+        }
+        if (!geometry.Contains("WIDTH=", StringComparison.Ordinal)) throw new IOException("The test terminal didn't open on the bot's display: " + geometry);
+        int Value(string name) => int.Parse(geometry.Split('\n').Single(l => l.StartsWith(name + "=", StringComparison.Ordinal)).Split('=')[1].Trim(), System.Globalization.CultureInfo.InvariantCulture);
+        var centre = new ScreenPoint(Value("X") + Value("WIDTH") / 2, Value("Y") + Value("HEIGHT") / 2);
+        write($"Test terminal at {Value("X")},{Value("Y")} {Value("WIDTH")}x{Value("HEIGHT")}; clicking {centre.X},{centre.Y}");
+        await Task.Delay(1000, token);
+        await Task.Run(() => computer.Click(centre), token);
+        await Task.Delay(500, token);
+        const string text = "Hello Bot 42 £ € (ok)";
+        await Task.Run(() => computer.TypeText(text), token);
+        await Task.Delay(500, token);
+        await File.WriteAllBytesAsync(Path.Combine(folder, "vps-1-typing.png"), await screen.CaptureAsync(token), token);
+        await Task.Run(() => computer.PressKeys("enter"), token);
+        await Task.Delay(1500, token);
+        var saved = await runtime.Shell.ExecuteAsync($"cat {typed}; echo", token);
+        write("Typed line as saved in the guest: " + saved.ReplaceLineEndings(" "));
+        if (!saved.Contains(text, StringComparison.Ordinal)) throw new IOException($"The typed text didn't arrive intact (wanted \"{text}\").");
+    }
+
+    private static int Colours(byte[] png)
+    {
+        using var bitmap = SKBitmap.Decode(png);
+        var seen = new HashSet<SKColor>();
+        for (var y = 0; y < bitmap.Height; y += 9)
+            for (var x = 0; x < bitmap.Width; x += 9)
+                seen.Add(bitmap.GetPixel(x, y));
+        return seen.Count;
+    }
+}

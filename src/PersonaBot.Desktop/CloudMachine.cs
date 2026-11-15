@@ -74,6 +74,9 @@ public static class CloudImages
             packages:
               - xserver-xorg
               - xserver-xorg-video-all
+              - libgl1-mesa-dri
+              - libegl-mesa0
+              - mesa-utils
               - xinit
               - x11-xserver-utils
               - x11-utils
@@ -159,7 +162,7 @@ public static class CloudInstaller
             var variables = Path.Combine(machine.Folder, "uefi-vars.fd");
             if (!File.Exists(variables))
             {
-                File.Copy(Path.Combine(CloudRuntime.FirmwareDirectory(settings.QemuPath), "edk2-arm-vars.fd"), variables + ".partial", true);
+                File.Copy(Path.Combine(CloudRuntime.FirmwareDirectory(settings.QemuPath), "edk2-aarch64-vars.fd"), variables + ".partial", true);
                 File.Move(variables + ".partial", variables, true);
             }
         }
@@ -236,6 +239,9 @@ public sealed class CloudRuntime : IGuestRuntime, IQmpRuntime
     private Process? _process;
     private Task? _errorPump;
     private bool _disposed;
+    private bool _disableSharedGpu;
+    private QemuFramebuffer? _framebuffer;
+    internal bool RequireSharedGpu { get; set; }
 
     /// <param name="accelerator">QemuAcceleration.Whpx or .Tcg; WHPX falls back to TCG when QEMU can't start with it.</param>
     public CloudRuntime(Machine machine, Action<string>? progress = null, string accelerator = QemuAcceleration.Tcg)
@@ -256,12 +262,20 @@ public sealed class CloudRuntime : IGuestRuntime, IQmpRuntime
     /// <summary>Why WHPX was given up for this start, when it was; null otherwise.</summary>
     public string? AcceleratorFallback { get; private set; }
 
+    public bool SharedGpuEnabled { get; private set; }
+    public bool SharedGpuVerified { get; private set; }
+    public string? GraphicsFallback { get; private set; }
+    public string? GraphicsRenderer { get; private set; }
+    public string GraphicsSummary => SharedGpuVerified ? "Shared GPU · VirGL"
+        : SharedGpuEnabled ? "VirGL · GPU unverified" : "Basic graphics";
+    public string GraphicsStatus => GraphicsSummary + (GraphicsFallback is { } reason ? ": " + reason : "");
+
     public string Description => $"{_machine.Name} · QEMU/{(Accelerator == QemuAcceleration.Whpx ? "WHPX" : "TCG")}";
     public bool Restored => false;
     public ScreenRect ScreenBounds { get; private set; }
-    public QmpClient Qmp { get; } = new();
-    public GuestShell Transport { get; } = new();
-    public IGuestShell Shell { get; }
+    public QmpClient Qmp { get; private set; } = new();
+    public GuestShell Transport { get; private set; } = new();
+    public IGuestShell Shell { get; private set; }
     public ITextRecognizer? TextRecognizer => null;
     public bool SupportsCheckpoints => false;
     public int CpuCount { get; private set; }
@@ -294,11 +308,13 @@ public sealed class CloudRuntime : IGuestRuntime, IQmpRuntime
         return Path.Combine(folder, name);
     }
 
-    public static IReadOnlyList<string> BuildArguments(Machine machine, int cpus, int memoryMb, string firmwareDirectory, int qmpPort, int shellPort, string accelerator = QemuAcceleration.Tcg)
+    public static IReadOnlyList<string> BuildArguments(Machine machine, int cpus, int memoryMb, string firmwareDirectory, int qmpPort, int shellPort, string accelerator = QemuAcceleration.Tcg, bool sharedGpu = false, int? framebufferPort = null)
     {
         ArgumentNullException.ThrowIfNull(machine);
         var acceleration = QemuAcceleration.Arguments(accelerator, machine.Architecture);
         if (qmpPort is < 1 or > 65535 || shellPort is < 1 or > 65535 || qmpPort == shellPort) throw new ArgumentOutOfRangeException(nameof(qmpPort), "Use two different valid loopback ports.");
+        if (sharedGpu && (framebufferPort is null or < 5900 or > 65535 || framebufferPort == qmpPort || framebufferPort == shellPort))
+            throw new ArgumentOutOfRangeException(nameof(framebufferPort), "Shared graphics needs a separate loopback framebuffer port (5900–65535).");
         var arm = machine.Architecture == "aarch64";
         var args = new List<string> { "-name", "PersonaBot " + machine.Name, "-nodefaults" };
         if (arm)
@@ -316,13 +332,14 @@ public sealed class CloudRuntime : IGuestRuntime, IQmpRuntime
         args.AddRange(["-smp", cpus.ToString(System.Globalization.CultureInfo.InvariantCulture), "-m", memoryMb.ToString(System.Globalization.CultureInfo.InvariantCulture),
             "-drive", $"file={CloudInstaller.DiskName},format=qcow2,if=virtio",
             "-drive", "file=seed.iso,format=raw,if=virtio,readonly=on",
-            "-device", $"virtio-gpu-pci,xres={machine.ScreenWidth},yres={machine.ScreenHeight}", "-display", "none",
+            .. QemuGraphics.Arguments(machine.ScreenWidth, machine.ScreenHeight, sharedGpu),
             "-device", "qemu-xhci", "-device", "usb-tablet", "-device", "usb-kbd",
             "-device", "virtio-rng-pci", "-nic", "user,model=virtio-net-pci",
             "-qmp", $"tcp:127.0.0.1:{qmpPort},server=on,wait=off", "-monitor", "none",
             "-serial", "file:guest-boot.log", "-device", "virtio-serial-pci",
             "-chardev", $"socket,id=shell,host=127.0.0.1,port={shellPort},server=on,wait=off",
             "-device", "virtconsole,chardev=shell"]);
+        if (sharedGpu) args.AddRange(["-vnc", $"127.0.0.1:{framebufferPort!.Value - 5900}"]);
         return args;
     }
 
@@ -339,10 +356,23 @@ public sealed class CloudRuntime : IGuestRuntime, IQmpRuntime
         // Desktop Linux with Firefox needs about 2 GB; QEMU on Windows reserves all of it up front.
         MemoryMb = Math.Max(settings.MemoryMb, 2048);
         var firmware = _machine.Architecture == "aarch64" ? FirmwareDirectory(settings.QemuPath) : "";
+        if (settings.UseSharedGpu && !_disableSharedGpu)
+        {
+            _progress("Checking shared GPU support…");
+            var support = await QemuGraphics.ProbeAsync(QemuFor(settings.QemuPath, _machine.Architecture), _machine.Architecture, token);
+            SharedGpuEnabled = support.Available;
+            GraphicsFallback = support.Reason;
+            if (RequireSharedGpu && !support.Available) throw new IOException("Required GPU support is unavailable: " + support.Reason);
+            if (!support.Available) _progress($"Shared GPU unavailable ({support.Reason}); using basic graphics.");
+        }
+        var graphicsSupported = SharedGpuEnabled;
+        var framebufferPort = Port();
+        while (framebufferPort < 5900 || framebufferPort == qmpPort || framebufferPort == shellPort) framebufferPort = Port();
         ProcessStartInfo Launch()
         {
             var info = new ProcessStartInfo(QemuFor(settings.QemuPath, _machine.Architecture)) { WorkingDirectory = _machine.Folder, UseShellExecute = false, CreateNoWindow = true, RedirectStandardError = true };
-            foreach (var arg in BuildArguments(_machine, CpuCount, MemoryMb, firmware, qmpPort, shellPort, Accelerator)) info.ArgumentList.Add(arg);
+            QemuGraphics.ConfigureEnvironment(info, SharedGpuEnabled);
+            foreach (var arg in BuildArguments(_machine, CpuCount, MemoryMb, firmware, qmpPort, shellPort, Accelerator, SharedGpuEnabled, framebufferPort)) info.ArgumentList.Add(arg);
             Trace.WriteLine($"CloudRuntime.StartAsync: launching with {Accelerator}");
             return info;
         }
@@ -351,21 +381,34 @@ public sealed class CloudRuntime : IGuestRuntime, IQmpRuntime
         var firstBoot = !File.Exists(Path.Combine(_machine.Folder, "provisioned.txt"));
         try
         {
-            _process = Process.Start(Launch()) ?? throw new IOException("QEMU could not start.");
-            _errorPump = RecordErrorsAsync(_process);
-            await Task.Delay(1000, token);
-            if (_process.HasExited && Accelerator == QemuAcceleration.Whpx)
+            while (true)
             {
-                // QEMU couldn't run this machine with the hypervisor: say why, and carry on under emulation.
-                if (_errorPump != null) await _errorPump;
-                AcceleratorFallback = QemuLog.LastLine(Path.Combine(_machine.Folder, "qemu.log")) is { Length: > 0 } why ? why : $"QEMU stopped with code {_process.ExitCode}";
-                Trace.WriteLine($"CloudRuntime.StartAsync: WHPX failed ({AcceleratorFallback}); retrying with TCG");
-                _progress($"The {WindowsHypervisor.Name} didn't work for {_machine.Name} ({AcceleratorFallback}); using software emulation.");
-                Accelerator = QemuAcceleration.Tcg;
-                _process.Dispose();
                 _process = Process.Start(Launch()) ?? throw new IOException("QEMU could not start.");
                 _errorPump = RecordErrorsAsync(_process);
                 await Task.Delay(1000, token);
+                if (!_process.HasExited) break;
+                if (_errorPump != null) await _errorPump;
+                var reason = QemuLog.LastLine(Path.Combine(_machine.Folder, "qemu.log")) is { Length: > 0 } why ? why : $"QEMU stopped with code {_process.ExitCode}";
+                // Retry graphics independently: an EGL failure must not mark WHPX unavailable.
+                if (SharedGpuEnabled)
+                {
+                    if (RequireSharedGpu) throw new IOException("Required GPU launch failed: " + reason);
+                    GraphicsFallback = reason;
+                    SharedGpuEnabled = false;
+                    _progress($"Shared GPU couldn't start ({reason}); retrying with basic graphics.");
+                }
+                else if (Accelerator == QemuAcceleration.Whpx)
+                {
+                    AcceleratorFallback = reason;
+                    _progress($"The {WindowsHypervisor.Name} didn't work for {_machine.Name} ({reason}); using software emulation.");
+                    Accelerator = QemuAcceleration.Tcg;
+                    // The first failure may have been WHPX rather than graphics. Try the proven GPU
+                    // backend again with TCG before deciding that this machine needs basic graphics.
+                    SharedGpuEnabled = graphicsSupported;
+                    if (SharedGpuEnabled) GraphicsFallback = null;
+                }
+                else { ThrowIfExited(); }
+                _process.Dispose();
             }
             ThrowIfExited();
             for (var attempt = 0; ; attempt++)
@@ -424,6 +467,47 @@ public sealed class CloudRuntime : IGuestRuntime, IQmpRuntime
                 Trace.WriteLine($"CloudRuntime.StartAsync: couldn't check the login screens: {ex.Message}");
             }
             if (firstBoot) await File.WriteAllTextAsync(Path.Combine(_machine.Folder, "provisioned.txt"), DateTimeOffset.Now.ToString("O") + "\n", token);
+            var browser = await Shell.ExecuteAsync(CloudGuestRepair.BrowserStartupScript, bootTimeout.Token);
+            if (!browser.TrimEnd().EndsWith("Exit code: 0", StringComparison.Ordinal))
+                throw new IOException("Firefox didn't open its browser window: " + browser.Trim());
+            if (SharedGpuEnabled) await VerifyGraphicsAsync(bootTimeout.Token);
+            if (SharedGpuEnabled)
+            {
+                try
+                {
+                    _framebuffer = new QemuFramebuffer();
+                    await _framebuffer.ConnectAsync(framebufferPort, bootTimeout.Token);
+                    var visible = false;
+                    for (var attempt = 0; attempt < 6; attempt++)
+                    {
+                        var image = await CaptureAsync(bootTimeout.Token);
+                        WindowsPlatform.PngSize(image);
+                        if (QemuGraphics.HasDesktopContent(image)) { visible = true; break; }
+                        await Task.Delay(500, bootTimeout.Token);
+                    }
+                    if (!visible) throw new IOException("The accelerated framebuffer returned blank images after Firefox started.");
+                }
+                catch (Exception ex) when (ex is IOException or SocketException || ex is OperationCanceledException && !bootTimeout.IsCancellationRequested)
+                {
+                    GraphicsFallback = "The accelerated desktop couldn't be captured; using basic graphics. " + ex.Message;
+                    _progress(GraphicsFallback);
+                    Trace.WriteLine($"CloudRuntime: {GraphicsFallback}");
+                    try
+                    {
+                        await File.WriteAllTextAsync(Path.Combine(_machine.Folder, "qemu-gpu-failure.log"), ReadShared(Path.Combine(_machine.Folder, "qemu.log")), token);
+                    }
+                    catch (IOException logError) { Trace.WriteLine(logError.Message); }
+                    if (RequireSharedGpu) throw new IOException("Required GPU readback failed: " + ex.Message, ex);
+                    await StopProcessAsync();
+                    Qmp = new QmpClient();
+                    Transport = new GuestShell();
+                    Shell = new ConsoleShell(Transport);
+                    SharedGpuEnabled = SharedGpuVerified = false;
+                    _disableSharedGpu = true;
+                    await StartAsync(settings, token);
+                    return;
+                }
+            }
             DisplayReady?.Invoke();
             Trace.WriteLine($"CloudRuntime.StartAsync exit: ready after {watch.Elapsed.TotalSeconds:F0}s");
         }
@@ -439,21 +523,77 @@ public sealed class CloudRuntime : IGuestRuntime, IQmpRuntime
         }
     }
 
-    /// <summary>The newest "PERSONABOT_PROGRESS …" line, or the newest cloud-init line, for the status bar.</summary>
+    private async Task VerifyGraphicsAsync(CancellationToken token)
+    {
+        _progress("Checking the guest's shared GPU renderer…");
+        try
+        {
+            var output = await Shell.ExecuteAsync(SharedGraphicsScript, token);
+            GraphicsRenderer = output;
+            SharedGpuVerified = output.TrimEnd().EndsWith("Exit code: 0", StringComparison.Ordinal) && QemuGraphics.IsHardwareVirgl(output);
+            if (!SharedGpuVerified)
+            {
+                GraphicsFallback = "The guest did not confirm hardware VirGL rendering. See guest-gpu.log.";
+                _progress(GraphicsFallback);
+            }
+            await File.WriteAllTextAsync(Path.Combine(_machine.Folder, "guest-gpu.log"), output, token);
+        }
+        catch (IOException ex)
+        {
+            GraphicsFallback = "Couldn't verify the guest GPU: " + ex.Message;
+            _progress(GraphicsFallback);
+        }
+    }
+
+    /// <summary>Also upgrades existing cloud machines; never forces Firefox's driver blocklist off.</summary>
+    public const string SharedGraphicsScript = """
+        set -e
+        missing=0
+        for package in libgl1-mesa-dri libegl-mesa0 mesa-utils; do
+            dpkg-query -W -f='${Status}\n' "$package" 2>/dev/null | grep -qx 'install ok installed' || missing=1
+        done
+        if test "$missing" = 1; then
+            export DEBIAN_FRONTEND=noninteractive
+            apt-get update
+            apt-get install -y --no-install-recommends libgl1-mesa-dri libegl-mesa0 mesa-utils
+            systemctl restart personabot-desktop.service
+        fi
+        usermod -a -G video,render waiter
+        for n in $(seq 1 30); do
+            if xdotool search --onlyvisible --class firefox >/dev/null 2>&1; then
+                runuser -u waiter -- env DISPLAY=:0 glxinfo -B
+                break
+            fi
+            sleep 1
+        done
+        """;
+
+    private static readonly System.Text.RegularExpressions.Regex TerminalFormatting = new(
+        @"\x1B(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1B]*(?:\x07|\x1B\\))|[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]",
+        System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+    /// <summary>A human-readable startup stage. Raw terminal output stays in guest-boot.log.</summary>
     public static string? LatestProgress(string bootLog)
     {
         ArgumentNullException.ThrowIfNull(bootLog);
-        var lines = bootLog.Split('\n');
+        var lines = TerminalFormatting.Replace(bootLog, "").Split('\n');
         for (var i = lines.Length - 1; i >= 0; i--)
         {
             var line = lines[i].Trim();
             var at = line.IndexOf("PERSONABOT_PROGRESS ", StringComparison.Ordinal);
-            if (at >= 0) return line[(at + "PERSONABOT_PROGRESS ".Length)..].Trim();
-        }
-        for (var i = lines.Length - 1; i >= 0; i--)
-        {
-            var line = lines[i].Trim();
-            if (line.Contains("cloud-init", StringComparison.OrdinalIgnoreCase) && line.Length < 160) return line;
+            if (at >= 0)
+            {
+                var progress = System.Text.RegularExpressions.Regex.Replace(line[(at + "PERSONABOT_PROGRESS ".Length)..], @"\s+", " ").Trim();
+                if (progress.Length > 0) return progress.Length > 120 ? progress[..117] + "…" : progress;
+            }
+            if (line.Contains("WAITER_BOOT_READY", StringComparison.Ordinal)) return "Desktop ready";
+            if (line.Contains("reboot: Restarting system", StringComparison.Ordinal)
+                || line.Contains("provisioning done; restarting into the desktop", StringComparison.OrdinalIgnoreCase)) return "Restarting into the desktop";
+            if (line.Contains("personabot-desktop.service", StringComparison.Ordinal)
+                || line.Contains("cloud-init.target", StringComparison.Ordinal)
+                || line.Contains("cloud-init", StringComparison.OrdinalIgnoreCase) && line.Contains("finished at", StringComparison.Ordinal)) return "Starting the desktop and Firefox";
+            if (line.Contains("cloud-init", StringComparison.OrdinalIgnoreCase) && line.Contains("running 'modules:final'", StringComparison.Ordinal)) return "Installing desktop packages";
+            if (line.Contains("cloud-init", StringComparison.OrdinalIgnoreCase) && line.Contains("running '", StringComparison.Ordinal)) return "Preparing Linux";
         }
         return null;
     }
@@ -498,6 +638,7 @@ public sealed class CloudRuntime : IGuestRuntime, IQmpRuntime
         await _captureGate.WaitAsync(token);
         try
         {
+            if (_framebuffer != null) return await _framebuffer.CaptureAsync(token);
             var path = Path.Combine(_machine.Folder, "screen.png");
             await Qmp.ExecuteAsync("screendump", new { filename = path, format = "png" }, token);
             return await File.ReadAllBytesAsync(path, token);
@@ -517,6 +658,11 @@ public sealed class CloudRuntime : IGuestRuntime, IQmpRuntime
     {
         if (_disposed) return;
         _disposed = true;
+        await StopProcessAsync();
+    }
+
+    private async Task StopProcessAsync()
+    {
         Trace.WriteLine($"CloudRuntime.DisposeAsync enter: {_machine.Id}");
         try
         {
@@ -537,11 +683,15 @@ public sealed class CloudRuntime : IGuestRuntime, IQmpRuntime
             }
             await Transport.DisposeAsync();
             await Qmp.DisposeAsync();
+            if (_framebuffer != null) await _framebuffer.DisposeAsync();
             if (_errorPump != null) await _errorPump;
         }
         finally
         {
             _process?.Dispose();
+            _process = null;
+            _errorPump = null;
+            _framebuffer = null;
             Trace.WriteLine("CloudRuntime.DisposeAsync exit");
         }
     }

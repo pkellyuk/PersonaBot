@@ -59,12 +59,18 @@ public sealed class Settings
     public string? ReasoningEffort { get; set; }
     public List<string>? ReasoningEffortLevels { get; set; }
     public string ProtectedApiKey { get; set; } = "";
-    public string QemuPath { get; set; } = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "qemu", "qemu-system-x86_64.exe");
+    /// <summary>The Windows host pins its packaged runtime here, overriding legacy saved paths.</summary>
+    [JsonIgnore] public static string? QemuPathOverride { get; set; }
+    private string _qemuPath = Path.Combine(AppContext.BaseDirectory, "qemu", "qemu-system-x86_64.exe");
+    public string QemuPath { get => QemuPathOverride ?? _qemuPath; set => _qemuPath = value; }
     public int CpuCount { get; set; } = Environment.ProcessorCount;
     public int MemoryMb { get; set; } = 4096;
 
     /// <summary>Use the host's hypervisor (WHPX on Windows) for machines of its own architecture, when it is switched on. Applies at the next start.</summary>
     public bool UseHypervisor { get; set; } = true;
+
+    /// <summary>Try shared VirGL graphics for Windows Debian/Ubuntu machines at the next boot.</summary>
+    public bool UseSharedGpu { get; set; }
     public int DiskGb { get; set; } = 10;
     public int MaxModelTurns { get; set; } = 300;
     /// <summary>Automaton's "Max Context Tokens": how much the model can read. Blank uses Automaton's default.</summary>

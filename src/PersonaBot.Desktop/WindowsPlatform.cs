@@ -31,11 +31,11 @@ public sealed class WindowsPlatform : IPersonaBotPlatform
 {
     private bool _restartVm;
     public WindowsPlatform(bool restartVm = false) => _restartVm = restartVm;
-    private TextBox _qemu = new();
     private NumericUpDown _cpus = new() { Minimum = 1, Maximum = 256 };
     private NumericUpDown _ram = new() { Minimum = 1024, Maximum = 131072, Increment = 1024 };
     private NumericUpDown _disk = new() { Minimum = 4, Maximum = 512 };
     private CheckBox _useHypervisor = new();
+    private CheckBox _useSharedGpu = new();
 
     /// <summary>The accelerator each machine was last started with, so its bots are told the truth about its speed.</summary>
     private readonly Dictionary<string, string> _accelerators = [];
@@ -56,6 +56,7 @@ public sealed class WindowsPlatform : IPersonaBotPlatform
         ArgumentNullException.ThrowIfNull(settings);
         ArgumentNullException.ThrowIfNull(machine);
         ArgumentNullException.ThrowIfNull(status);
+        BundledQemu.Validate();
         _status = status;
         return machine.IsOriginal ? VmImage.PrepareAsync(settings, status, token) : CloudInstaller.PrepareAsync(machine, settings, status, token);
     }
@@ -93,9 +94,9 @@ public sealed class WindowsPlatform : IPersonaBotPlatform
         ArgumentNullException.ThrowIfNull(machine);
         if (machine.IsOriginal) return machine.Distribution == "tinycore-17" ? null : $"{machine.Name} isn't a Windows install.";
         if (CloudImages.For(machine) == null) return $"{machine.Name} can't be installed on Windows.";
-        var qemuPath = Settings.Load().QemuPath;
+        var qemuPath = BundledQemu.ExecutablePath;
         var qemu = CloudRuntime.QemuFor(qemuPath, machine.Architecture);
-        if (!File.Exists(qemu)) return $"QEMU's {Path.GetFileName(qemu)} isn't installed beside {qemuPath}.";
+        if (!File.Exists(qemu)) return $"PersonaBot's bundled {Path.GetFileName(qemu)} is missing. Restore the complete app folder.";
         if (machine.Architecture == "aarch64")
         {
             try { CloudRuntime.FirmwareDirectory(qemuPath); }
@@ -150,6 +151,7 @@ public sealed class WindowsPlatform : IPersonaBotPlatform
             throw new ArgumentException("The Windows platform runs only its QEMU guests.", nameof(runtime));
         }
         _accelerators[Machine.OriginalId] = vm.Accelerator;
+        if (settings.UseSharedGpu) status("Tiny Core uses basic graphics. Shared GPU acceleration is available for Debian and Ubuntu machines.");
         if (vm.AcceleratorFallback is { } fallback)
         {
             WindowsHypervisor.MarkFailed(fallback);
@@ -173,17 +175,15 @@ public sealed class WindowsPlatform : IPersonaBotPlatform
     public Control CreateMachineSettings(Settings settings)
     {
         ArgumentNullException.ThrowIfNull(settings);
-        _qemu = new TextBox();
         _cpus = new NumericUpDown { Minimum = 1, Maximum = 256 };
         _ram = new NumericUpDown { Minimum = 1024, Maximum = 131072, Increment = 1024 };
         _disk = new NumericUpDown { Minimum = 4, Maximum = 512 };
         _useHypervisor = new CheckBox { Content = $"Use the {WindowsHypervisor.Name} when it's switched on", IsChecked = settings.UseHypervisor };
-        _qemu.Text = settings.QemuPath;
+        _useSharedGpu = new CheckBox { Content = "Try shared GPU acceleration (Debian and Ubuntu)", IsChecked = settings.UseSharedGpu };
         _cpus.Value = settings.CpuCount;
         _ram.Value = settings.MemoryMb;
         _disk.Value = settings.DiskGb;
         var panel = new StackPanel { Spacing = 12 };
-        panel.Children.Add(Label("QEMU executable")); panel.Children.Add(_qemu);
         panel.Children.Add(Label("Virtual CPUs")); panel.Children.Add(_cpus);
         panel.Children.Add(Label("RAM · MB")); panel.Children.Add(_ram);
         panel.Children.Add(Label("Persistent disk · GB")); panel.Children.Add(_disk);
@@ -196,27 +196,30 @@ public sealed class WindowsPlatform : IPersonaBotPlatform
             TextWrapping = TextWrapping.Wrap, Foreground = WindowsHypervisor.IsPresent ? Brushes.LightGreen : Brushes.Khaki
         });
         panel.Children.Add(new TextBlock { Text = "The screen size is set per machine in the VM window. Setup downloads Linux and Firefox. No shared Windows folders or host tools. Standard VM networking supports public and local development sites.", TextWrapping = TextWrapping.Wrap, Foreground = Brushes.LightGray });
+        panel.Children.Add(Label("Graphics")); panel.Children.Add(_useSharedGpu);
+        panel.Children.Add(new TextBlock
+        {
+            Text = "Shares your GPU with Linux while Windows keeps using it, using PersonaBot's bundled QEMU. Applies at the next boot. If the graphics driver cannot support it, uses basic graphics. Tiny Core keeps its existing display and snapshots.",
+            TextWrapping = TextWrapping.Wrap, Foreground = Brushes.LightGray
+        });
         return panel;
     }
 
     public void ApplyMachineSettings(Settings settings)
     {
         ArgumentNullException.ThrowIfNull(settings);
-        settings.QemuPath = _qemu.Text?.Trim() ?? "";
         settings.CpuCount = (int)(_cpus.Value ?? 2);
         settings.MemoryMb = (int)(_ram.Value ?? 4096);
         settings.DiskGb = (int)(_disk.Value ?? 10);
         settings.UseHypervisor = _useHypervisor.IsChecked != false;
+        settings.UseSharedGpu = _useSharedGpu.IsChecked == true;
         ValidateMachine(settings);
     }
 
     public void ValidateMachine(Settings settings)
     {
         ArgumentNullException.ThrowIfNull(settings);
-        if (!File.Exists(settings.QemuPath) || !Path.GetFileName(settings.QemuPath).Equals("qemu-system-x86_64.exe", StringComparison.OrdinalIgnoreCase))
-        {
-            throw new ArgumentException("Choose the installed qemu-system-x86_64.exe executable.");
-        }
+        BundledQemu.Validate();
         if (settings.CpuCount < 1 || settings.CpuCount > 256 || settings.MemoryMb < 1024 || settings.MemoryMb > 131072 || settings.DiskGb < 4 || settings.DiskGb > 512)
         {
             throw new ArgumentException("Use 1–256 CPUs, 1024–131072 MB RAM and 4–512 GB disk.");
@@ -231,8 +234,9 @@ public sealed class WindowsPlatform : IPersonaBotPlatform
     {
         _accelerators[cloud.MachineId] = cloud.Accelerator;
         if (cloud.AcceleratorFallback is { } fallback) WindowsHypervisor.MarkFailed(fallback);
+        if (cloud.GraphicsFallback is { } graphicsFallback) status($"{cloud.GraphicsSummary}: {graphicsFallback}");
         status("Checking the desktop and Firefox…");
-        var check = await cloud.Shell.ExecuteAsync("test -f /opt/waiter/provisioned && xdotool search --onlyvisible --class firefox >/dev/null", token);
+        var check = await cloud.Shell.ExecuteAsync("test -f /opt/waiter/provisioned && xdotool search --onlyvisible --classname Navigator >/dev/null", token);
         if (!check.TrimEnd().EndsWith("Exit code: 0", StringComparison.Ordinal)) throw new IOException("The desktop isn't ready: " + check.Trim());
         var asked = new GuestResolution(cloud.ScreenBounds.Width, cloud.ScreenBounds.Height);
         var mode = $"{asked.Width}x{asked.Height}";
@@ -253,7 +257,8 @@ public sealed class WindowsPlatform : IPersonaBotPlatform
         return (System.Buffers.Binary.BinaryPrimitives.ReadInt32BigEndian(png.AsSpan(16, 4)), System.Buffers.Binary.BinaryPrimitives.ReadInt32BigEndian(png.AsSpan(20, 4)));
     }
 
-    public string MachineSummary(IGuestRuntime runtime) => $"{runtime.CpuCount} CPUs · {runtime.ScreenBounds.Width} × {runtime.ScreenBounds.Height}";
+    public string MachineSummary(IGuestRuntime runtime) => $"{runtime.CpuCount} CPUs · {runtime.ScreenBounds.Width} × {runtime.ScreenBounds.Height}"
+        + (runtime is CloudRuntime cloud ? $" · {cloud.GraphicsSummary}" : "");
 
     private static TextBlock Label(string text) => new() { Text = text, FontSize = 14, Margin = new Thickness(0, 8, 0, 3), Foreground = Brushes.LightGray };
 }

@@ -9,6 +9,7 @@ internal static class Program
     [STAThread]
     public static void Main(string[] args)
     {
+        Settings.QemuPathOverride = BundledQemu.ExecutablePath;
         // "--data-dir <folder>": a separate PersonaBot with its own settings, chats and machines, e.g. to
         // try the setup wizard without touching the normal install.
         var dataAt = Array.IndexOf(args, "--data-dir");
@@ -38,6 +39,11 @@ internal static class Program
         if (args.Length == 4 && args[0] == "--smoke-cloud")
         {
             Environment.ExitCode = CloudSmokeCheck.RunAsync(args[1], args[2], args[3]).GetAwaiter().GetResult();
+            return;
+        }
+        if (args.Length == 4 && args[0] == "--smoke-gpu")
+        {
+            Environment.ExitCode = CloudSmokeCheck.RunAsync(args[1], args[2], args[3], requireSharedGpu: true).GetAwaiter().GetResult();
             return;
         }
         if (args.SequenceEqual(new[] { "--smoke-vm" }))

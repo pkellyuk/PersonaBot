@@ -94,7 +94,11 @@ public sealed class CloudMachineTests
 
     [Theory]
     [InlineData("boot\nPERSONABOT_PROGRESS Installing Firefox\n[  12.3] cloud-init[812]: x\n", "Installing Firefox")]
-    [InlineData("[  5.0] cloud-init[1]: Cloud-init v. 24.1 running 'init'\n", "[  5.0] cloud-init[1]: Cloud-init v. 24.1 running 'init'")]
+    [InlineData("[  5.0] cloud-init[1]: Cloud-init v. 24.1 running 'init'\n", "Preparing Linux")]
+    [InlineData("[\u001b[0;32m OK \u001b[0m] Reached target \u001b[0;1;39mcloud-init.target\u001b[0m - Cloud-init target.\n", "Starting the desktop and Firefox")]
+    [InlineData("PERSONABOT_PROGRESS \u001b[32mInstalling Firefox\u001b[0m\r\n", "Installing Firefox")]
+    [InlineData("PERSONABOT_PROGRESS Preparing the desktop user\n[76.4] reboot: Restarting system\n", "Restarting into the desktop")]
+    [InlineData("[20] cloud-init[1]: finished at time\nWAITER_BOOT_READY\n", "Desktop ready")]
     [InlineData("nothing yet\n", null)]
     public void ProgressComesFromTheBootLog(string log, string? expected)
     {

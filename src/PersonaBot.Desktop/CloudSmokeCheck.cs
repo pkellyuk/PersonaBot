@@ -1,3 +1,5 @@
+using SkiaSharp;
+
 namespace PersonaBot;
 
 /// <summary>
@@ -8,7 +10,7 @@ namespace PersonaBot;
 /// </summary>
 public static class CloudSmokeCheck
 {
-    public static async Task<int> RunAsync(string distribution, string architecture, string folder)
+    public static async Task<int> RunAsync(string distribution, string architecture, string folder, bool requireSharedGpu = false)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(distribution);
         ArgumentException.ThrowIfNullOrWhiteSpace(architecture);
@@ -31,17 +33,27 @@ public static class CloudSmokeCheck
                 Distribution = distribution, Architecture = architecture, Folder = Path.GetFullPath(folder), ScreenWidth = 1600, ScreenHeight = 900
             };
             var settings = new Settings { CpuCount = 4, MemoryMb = 3072, DiskGb = 20, Model = "unused-smoke-model" };
+            settings.UseSharedGpu = requireSharedGpu;
             using var timeout = new CancellationTokenSource(TimeSpan.FromHours(5));
             Write($"Smoke check of {machine.Name} in {machine.Folder}");
             var platform = new WindowsPlatform();
             Write("Can run: " + (platform.CannotRun(machine) ?? "yes"));
             await platform.PrepareAsync(settings, machine, Write, timeout.Token);
             await using var runtime = platform.CreateRuntime(settings, machine);
+            if (requireSharedGpu && runtime is CloudRuntime gpuRuntime) gpuRuntime.RequireSharedGpu = true;
             var watch = System.Diagnostics.Stopwatch.StartNew();
             await runtime.StartAsync(settings, timeout.Token);
             Write($"Booted in {watch.Elapsed:h\\:mm\\:ss}");
             await platform.AfterStartAsync(runtime, settings, Write, timeout.Token);
             Write("Desktop ready: " + platform.MachineSummary(runtime));
+            if (requireSharedGpu)
+            {
+                if (runtime is not CloudRuntime { SharedGpuEnabled: true, SharedGpuVerified: true } accelerated)
+                    throw new IOException("The GPU smoke check requires verified hardware graphics; basic-graphics fallback is not a pass.");
+                Write(accelerated.GraphicsRenderer ?? "Guest renderer report missing");
+                Write(await runtime.Shell.ExecuteAsync("pgrep -a icewm; pgrep -a firefox; xprop -root _NET_SUPPORTING_WM_CHECK; xwininfo -root -tree | head -35; journalctl -u personabot-desktop.service -b --no-pager -n 35", timeout.Token));
+                await VerifyAnimationAsync(runtime, folder, Write, timeout.Token);
+            }
             Write(await runtime.Shell.ExecuteAsync(". /etc/os-release; echo \"$PRETTY_NAME $(uname -m) $(uname -r)\"; xrandr --query | grep '\\*'; command -v firefox-esr firefox xterm sudo", timeout.Token));
             var profile = platform.ProfileFor(machine);
             var researcher = GuestAccount.For(DefaultPersonas.All.Single(p => p.Id == "researcher"), profile);
@@ -49,13 +61,53 @@ public static class CloudSmokeCheck
             var png = await runtime.CaptureAsync(timeout.Token);
             await File.WriteAllBytesAsync(Path.Combine(folder, "smoke-screen.png"), png, timeout.Token);
             Write($"Screen {WindowsPlatform.PngSize(png)}; saved smoke-screen.png");
-            Write("SMOKE_CLOUD_OK");
+            Write(requireSharedGpu ? "SMOKE_GPU_OK" : "SMOKE_CLOUD_OK");
             return 0;
         }
         catch (Exception ex)
         {
-            Write("SMOKE_CLOUD_FAILED " + ex);
+            Write((requireSharedGpu ? "SMOKE_GPU_FAILED " : "SMOKE_CLOUD_FAILED ") + ex);
             return 1;
         }
+    }
+
+    private static async Task VerifyAnimationAsync(IGuestRuntime runtime, string folder, Action<string> write, CancellationToken token)
+    {
+        var output = await runtime.Shell.ExecuteAsync("""
+            runuser -u waiter -- sh -c 'nohup timeout 12s glxgears -info -geometry 400x300+40+40 > /tmp/personabot-gpu-smoke.log 2>&1 < /dev/null &'
+            for n in $(seq 1 20); do
+                window=$(xdotool search --onlyvisible --name '^glxgears$' 2>/dev/null | head -1)
+                if test -n "$window"; then
+                    xdotool getwindowgeometry --shell "$window"
+                    break
+                fi
+                sleep 0.2
+            done
+            test -n "$window"
+            """, token);
+        if (!output.TrimEnd().EndsWith("Exit code: 0", StringComparison.Ordinal))
+            throw new IOException("The GPU animation window didn't open: " + output);
+        int Coordinate(string name) => int.Parse(output.Split('\n').Single(line => line.StartsWith(name + "=", StringComparison.Ordinal)).Split('=')[1].Trim(), System.Globalization.CultureInfo.InvariantCulture);
+        var x = Coordinate("X");
+        var y = Coordinate("Y");
+        var width = Coordinate("WIDTH");
+        var height = Coordinate("HEIGHT");
+        await Task.Delay(1000, token);
+        var first = await runtime.CaptureAsync(token);
+        await Task.Delay(700, token);
+        var second = await runtime.CaptureAsync(token);
+        await File.WriteAllBytesAsync(Path.Combine(folder, "gpu-animation-a.png"), first, token);
+        await File.WriteAllBytesAsync(Path.Combine(folder, "gpu-animation-b.png"), second, token);
+        using var a = SKBitmap.Decode(first);
+        using var b = SKBitmap.Decode(second);
+        var changed = 0;
+        // Compare only the GL animation window, excluding clocks, cursors and chat overlays.
+        for (var row = Math.Max(0, y); row < Math.Min(a.Height, y + height); row += 3)
+            for (var col = Math.Max(0, x); col < Math.Min(a.Width, x + width); col += 3)
+                if (a.GetPixel(col, row) != b.GetPixel(col, row)) changed++;
+        if (changed < 100) throw new IOException($"GPU presentation isn't advancing ({changed} sampled pixels changed in the GL window).");
+        write($"GPU animation: {changed} sampled pixels changed in the {width}x{height} GL window; both frames saved.");
+        await Task.Delay(4000, token);
+        write(await runtime.Shell.ExecuteAsync("cat /tmp/personabot-gpu-smoke.log", token));
     }
 }

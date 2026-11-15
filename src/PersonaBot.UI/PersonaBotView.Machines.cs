@@ -109,6 +109,8 @@ public sealed partial class PersonaBotView
             FontSize = 12, Foreground = Brush("#A9B5CC")
         });
         var actions = new WrapPanel { Margin = new Thickness(0, 6, 0, 0) };
+        if (running && _vm?.GraphicsStatus is { } graphics)
+            details.Children.Add(new TextBlock { Text = graphics, FontSize = 12, Foreground = Brush("#A9B5CC"), TextWrapping = TextWrapping.Wrap });
         var cannot = _platform.CannotRun(machine);
         var installed = _platform.IsInstalled(machine);
         if (!installed && cannot == null)

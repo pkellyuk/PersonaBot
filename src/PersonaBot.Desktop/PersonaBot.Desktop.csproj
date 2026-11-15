@@ -8,8 +8,10 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <!-- The .exe's icon in Explorer, Start and the taskbar: the PersonaBot app icon. -->
     <ApplicationIcon>../PersonaBot.UI/Assets/personabot.ico</ApplicationIcon>
+    <BundledQemuDirectory>$(MSBuildThisFileDirectory)..\..\artifacts\qemu-shared-gpu</BundledQemuDirectory>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="PersonaBot.Tests" />
     <PackageReference Include="Avalonia.Desktop" Version="12.0.2" />
     <PackageReference Include="DiscUtils.Iso9660" Version="0.16.13" />
     <!-- First boot of Debian and Ubuntu machines (DISTROS.md phase 2), sent to the guest by cloud-init. -->
@@ -17,4 +19,12 @@
     <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="10.0.7" />
     <ProjectReference Include="../PersonaBot.UI/PersonaBot.UI.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <Content Include="$(BundledQemuDirectory)\**\*" Link="qemu\%(RecursiveDir)%(Filename)%(Extension)"
+             CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+  <Target Name="RequireBundledQemu" BeforeTargets="PrepareForBuild" Condition="'$(DesignTimeBuild)' != 'true'">
+    <Error Condition="!Exists('$(BundledQemuDirectory)\qemu-system-x86_64.exe') Or !Exists('$(BundledQemuDirectory)\qemu-system-aarch64.exe') Or !Exists('$(BundledQemuDirectory)\qemu-img.exe') Or !Exists('$(BundledQemuDirectory)\personabot-build.json')"
+           Text="Build PersonaBot's bundled QEMU first: powershell -File scripts/qemu/Build-SharedGpuQemu.ps1. The Windows app always ships this custom runtime." />
+  </Target>
 </Project>

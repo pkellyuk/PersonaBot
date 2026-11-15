@@ -1,0 +1,64 @@
+diff --git a/hw/display/virtio-gpu-virgl.c b/hw/display/virtio-gpu-virgl.c
+index f71f287..f0aee6f 100644
+--- a/hw/display/virtio-gpu-virgl.c
++++ b/hw/display/virtio-gpu-virgl.c
+@@ -1475,7 +1475,7 @@ static int virtio_gpu_virgl_init(VirtIOGPU *g)
+     VirtIOGPUGL *gl = VIRTIO_GPU_GL(g);
+ 
+ #if VIRGL_RENDERER_CALLBACKS_VERSION >= 4
+-    if (qemu_egl_display) {
++    if (qemu_egl_display && qemu_egl_external_contexts) {
+         virtio_gpu_3d_cbs.version = 4;
+         virtio_gpu_3d_cbs.get_egl_display = virgl_get_egl_display;
+ #if VIRGL_CHECK_VERSION(1, 1, 2)
+diff --git a/include/ui/egl-helpers.h b/include/ui/egl-helpers.h
+index 533d9af..04f0bb5 100644
+--- a/include/ui/egl-helpers.h
++++ b/include/ui/egl-helpers.h
+@@ -13,6 +13,7 @@ extern EGLDisplay qemu_egl_display;
+ extern EGLConfig qemu_egl_config;
+ extern DisplayGLMode qemu_egl_mode;
+ extern bool qemu_egl_angle_d3d;
++extern bool qemu_egl_external_contexts;
+ 
+ typedef struct egl_fb {
+     int width;
+diff --git a/ui/egl-headless.c b/ui/egl-headless.c
+index c3f319c..bc30686 100644
+--- a/ui/egl-headless.c
++++ b/ui/egl-headless.c
+@@ -228,6 +228,11 @@ static void early_egl_headless_init(DisplayOptions *opts)
+     }
+ 
+     egl_init(opts->u.egl_headless.rendernode, mode, &error_fatal);
++#ifdef WIN32
++    /* Keep virgl contexts in our GL share group for texture readback. */
++    qemu_egl_external_contexts = false;
++    qemu_egl_angle_d3d = false;
++#endif
+ }
+ 
+ static void egl_headless_init(DisplayState *ds, DisplayOptions *opts)
+diff --git a/ui/egl-helpers.c b/ui/egl-helpers.c
+index cb9c1e8..580107e 100644
+--- a/ui/egl-helpers.c
++++ b/ui/egl-helpers.c
+@@ -29,6 +29,7 @@ EGLDisplay qemu_egl_display;
+ EGLConfig qemu_egl_config;
+ DisplayGLMode qemu_egl_mode;
+ bool qemu_egl_angle_d3d;
++bool qemu_egl_external_contexts = true;
+ 
+ /* ------------------------------------------------------------------ */
+ 
+@@ -132,8 +133,9 @@ void egl_fb_setup_new_tex(egl_fb *fb, int width, int height)
+ 
+     glGenTextures(1, &texture);
+     glBindTexture(GL_TEXTURE_2D, texture);
++    /* GLES requires matching unsized internal and external formats. */
+     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, width, height,
+-                 0, GL_BGRA, GL_UNSIGNED_BYTE, 0);
++                 0, GL_RGBA, GL_UNSIGNED_BYTE, 0);
+ 
+     egl_fb_setup_for_tex(fb, width, height, texture, true);
+ }

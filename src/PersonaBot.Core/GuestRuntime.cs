@@ -12,6 +12,9 @@ public interface IGuestRuntime : IAsyncDisposable
     /// <summary>Short words for the status line and the model, e.g. "QEMU/TCG" or "proot on Android".</summary>
     string Description { get; }
 
+    /// <summary>The current graphics mode and any fallback reason, when the host offers a choice.</summary>
+    string? GraphicsStatus => null;
+
     /// <summary>True when the runtime came back from a saved RAM checkpoint rather than a fresh start.</summary>
     bool Restored { get; }
 

@@ -9,6 +9,27 @@ namespace PersonaBot;
 /// </summary>
 public static class CloudGuestRepair
 {
+    /// <summary>Keep repeated VM starts from substituting Firefox's crash-recovery dialog for a browser.</summary>
+    public const string BrowserStartupScript = """
+        set -e
+        mkdir -p /etc/systemd/system/personabot-desktop.service.d
+        if ! grep -qx 'Environment=MOZ_DISABLE_AUTO_SAFE_MODE=1' /etc/systemd/system/personabot-desktop.service.d/browser-startup.conf 2>/dev/null; then
+            printf '[Service]\nEnvironment=MOZ_DISABLE_AUTO_SAFE_MODE=1\n' > /etc/systemd/system/personabot-desktop.service.d/browser-startup.conf
+            systemctl daemon-reload
+        fi
+        if xdotool search --onlyvisible --name '^Open Firefox in Troubleshoot Mode' >/dev/null 2>&1; then
+            systemctl restart personabot-desktop.service
+        fi
+        ready=0
+        for n in $(seq 1 90); do
+            if xdotool search --onlyvisible --classname Navigator >/dev/null 2>&1; then
+                ready=1
+                break
+            fi
+            sleep 0.5
+        done
+        test "$ready" = 1
+        """;
     /// <summary>The login screens PersonaBot switches off.</summary>
     public const string DisplayManagers = "sddm gdm gdm3 lightdm lxdm xdm slim nodm";
 

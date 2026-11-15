@@ -37,6 +37,43 @@ public sealed class OwnScreenTests
     }
 
     [Fact]
+    public async Task APersonCanAskABotOntoTheMainDisplayAndBackAgain()
+    {
+        var (tools, main, own, shell, _) = Build();
+        using var _d = tools;
+        var researcher = Account("researcher");
+        Assert.True(tools.SetOnMainDisplay(researcher, onMain: true));
+        Assert.False(tools.SetOnMainDisplay(researcher, onMain: true));
+        Assert.True(tools.IsOnMainDisplay(researcher));
+        Assert.False(tools.UsesOwnScreen(researcher));
+        // Only this bot: the others keep their own screens.
+        Assert.True(tools.UsesOwnScreen(Account("coder")));
+
+        await tools.ExecuteAsync("cu_begin", """{"reason":"test"}""", CancellationToken.None, researcher);
+        await tools.ExecuteAsync("cu_key", """{"keys":"enter"}""", CancellationToken.None, researcher);
+        await tools.ExecuteAsync("bash", """{"command":"personabot-browser"}""", CancellationToken.None, researcher);
+        Assert.Contains("keys:enter", main.Input.Events);
+        Assert.DoesNotContain("keys:enter", own.Input.Events);
+        Assert.Contains("${DISPLAY:-:0}", shell.Scripts.Last());
+
+        // Its instructions no longer give it a screen of its own while it is on the main display.
+        var persona = DefaultPersonas.All.Single(p => p.Id == "researcher");
+        Assert.DoesNotContain("You have a screen of your own", Ubuntu.BuildSystemPrompt(persona, DefaultPersonas.All, tools.UsesOwnScreen(researcher)));
+        Assert.Contains("main display (:0)", GuestTools.MainDisplayMessage(onMain: true));
+
+        // It may open windows on :0 while there, and not once it is back.
+        Assert.Contains("xhost +si:localuser:researcher", researcher.MainDisplayAccessScript(allow: true));
+        Assert.Contains("xhost -si:localuser:researcher", researcher.MainDisplayAccessScript(allow: false));
+
+        Assert.True(tools.SetOnMainDisplay(researcher, onMain: false));
+        Assert.True(tools.UsesOwnScreen(researcher));
+        Assert.Contains("cu_begin", GuestTools.MainDisplayMessage(onMain: false));
+        await tools.ExecuteAsync("cu_begin", """{"reason":"back"}""", CancellationToken.None, researcher);
+        await tools.ExecuteAsync("cu_key", """{"keys":"tab"}""", CancellationToken.None, researcher);
+        Assert.Contains("keys:tab", own.Input.Events);
+    }
+
+    [Fact]
     public async Task ABotsShellOpensWindowsOnItsOwnDisplay()
     {
         var (tools, _, _, shell, _) = Build();

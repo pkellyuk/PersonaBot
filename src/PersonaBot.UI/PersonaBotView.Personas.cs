@@ -81,6 +81,8 @@ public sealed partial class PersonaBotView
         UpdateChatTitle();
         // The collapsed chat rail shows the bot's face.
         if (_settings.ChatListCollapsed && _chatSidebarContent.Content != null) BuildChatSidebarContent();
+        // The "Work on your display" button follows the open bot.
+        UpdateMainDisplayButton(ToolbarIconsOnly);
     }
 
     private string AccountLine(Persona persona) => CurrentProfile.AccountStyle == GuestAccountStyle.Android ? "Android debug shell" : $"Linux user {LinuxUserOf(persona)}";

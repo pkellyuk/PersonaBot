@@ -119,6 +119,17 @@ public sealed class GuestAccount
                "fi";
     }
 
+    /// <summary>
+    /// Run as root when the person moves this bot onto the main display (:0) or back: lets its user open windows
+    /// there, or takes that away again. Best effort: the main display may already let every local user on.
+    /// </summary>
+    public string MainDisplayAccessScript(bool allow)
+    {
+        var rule = (allow ? "+" : "-") + "si:localuser:" + User;
+        Trace.WriteLine($"GuestAccount.MainDisplayAccessScript: {User} {(allow ? "allowed on" : "taken off")} :0");
+        return $"(DISPLAY=:0 xhost {rule} || su {Profile.DesktopUser} -c 'DISPLAY=:0 xhost {rule}') >/dev/null 2>&1; echo PERSONABOT_MAIN_DISPLAY {User} {(allow ? "on" : "off")}";
+    }
+
     /// <summary>The X authority file for this account's own display: only its user may open windows there.</summary>
     public string DisplayAuthority(int number) => $"{Home}/.personabot-vps-{number}.Xauthority";
 

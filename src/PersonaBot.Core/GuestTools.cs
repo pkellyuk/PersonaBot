@@ -77,8 +77,39 @@ public sealed class GuestTools : IDisposable
     {
         ArgumentNullException.ThrowIfNull(account);
         // The desktop's own user (the Website Tester) lives on the main display: its Firefox is already open there.
-        return OwnScreens != null && !account.IsDesktopUser && account.Style == GuestAccountStyle.Debian;
+        // A bot the person asked onto the main display works there too.
+        return OwnScreens != null && !account.IsDesktopUser && account.Style == GuestAccountStyle.Debian && !IsOnMainDisplay(account);
     }
+
+    private readonly HashSet<string> _onMainDisplay = new(StringComparer.Ordinal);
+
+    /// <summary>Whether the person has asked this bot to work on the machine's main display instead of its own screen.</summary>
+    public bool IsOnMainDisplay(GuestAccount account)
+    {
+        ArgumentNullException.ThrowIfNull(account);
+        lock (_onMainDisplay) return _onMainDisplay.Contains(account.User);
+    }
+
+    /// <summary>
+    /// Moves a bot onto the machine's main display (the person's desktop), or back to its own screen. Its next tool
+    /// call uses the new screen: computer-use tools, shell, terminal and browser. Returns whether anything changed.
+    /// </summary>
+    public bool SetOnMainDisplay(GuestAccount account, bool onMain)
+    {
+        ArgumentNullException.ThrowIfNull(account);
+        bool changed;
+        lock (_onMainDisplay) changed = onMain ? _onMainDisplay.Add(account.User) : _onMainDisplay.Remove(account.User);
+        System.Diagnostics.Trace.WriteLine($"GuestTools.SetOnMainDisplay: {account.User} {(onMain ? "on the main display" : "on its own screen")}{(changed ? "" : " (already)")}");
+        return changed;
+    }
+
+    /// <summary>What a bot is told, mid-task, when the person moves it onto the main display or back.</summary>
+    public static string MainDisplayMessage(bool onMain) => onMain
+        ? "The person has asked you to work on the machine's main display (:0), their own desktop, instead of your own screen. " +
+          "From your next tool call, your computer-use tools see and control the main display, and your terminal and `personabot-browser` open there. " +
+          "Call cu_begin, then take a fresh screenshot. Work alongside the person's windows: don't close or change theirs unless the task needs it."
+        : "The person has moved you back to your own screen. From your next tool call, your computer-use tools, terminal and browser are on your own screen again; " +
+          "call cu_begin, then take a fresh screenshot. Leave the main display as it is.";
 
     /// <summary>Raised when a bot starts working on its own screen: at its first tool call there, and at each cu_begin.</summary>
     public event Action<IBotScreen, GuestAccount>? BotScreenInUse;

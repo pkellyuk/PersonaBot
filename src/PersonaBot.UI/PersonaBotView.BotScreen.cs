@@ -162,6 +162,78 @@ public sealed partial class PersonaBotView
         _ = RefreshScreenAsync();
     }
 
+    /// <summary>Lit while the open bot works on the main display (the person's desktop) instead of its own screen.</summary>
+    private readonly Avalonia.Controls.Primitives.ToggleButton _mainDisplayButton = new() { IsEnabled = false };
+    private bool _movingBot;
+
+    /// <summary>Whether the open bot has been asked onto the main display.</summary>
+    private bool OpenBotOnMainDisplay
+    {
+        get
+        {
+            if (_tools == null || !OpenBotHasOwnScreen) return false;
+            try { return _tools.IsOnMainDisplay(GuestAccount.For(_persona, CurrentProfile)); }
+            catch (ArgumentException) { return false; }
+        }
+    }
+
+    private void UpdateMainDisplayButton(bool iconsOnly)
+    {
+        var own = OpenBotHasOwnScreen;
+        var onMain = OpenBotOnMainDisplay;
+        // Only where bots have screens of their own: elsewhere every bot already works on the main display.
+        _mainDisplayButton.IsVisible = own;
+        _mainDisplayButton.IsEnabled = own && !_booting && !_closing && !_movingBot && _settings.BotsUseOwnScreens;
+        _mainDisplayButton.IsChecked = onMain;
+        UiKit.Look(_mainDisplayButton, UiIcons.Machine, onMain ? "Working on your display" : "Work on your display", iconsOnly,
+            onMain ? "#7DD3FC" : null,
+            tip: onMain
+                ? $"{_persona.Name} works on the main display, your own desktop. Click to send it back to its own screen"
+                : $"Ask {_persona.Name} to work on the main display, your own desktop, instead of its own screen: you see it work beside your windows");
+    }
+
+    /// <summary>
+    /// Moves the open bot onto the main display or back to its own screen: its tools follow from its next call, it
+    /// is let onto display :0 (or taken off it), its instructions say which screen is its, and a bot in the middle
+    /// of a task is told at once.
+    /// </summary>
+    private async Task ToggleBotOnMainDisplayAsync()
+    {
+        if (_tools == null || _vm == null || _movingBot || !OpenBotHasOwnScreen) return;
+        var persona = _persona;
+        GuestAccount account;
+        try { account = GuestAccount.For(persona, CurrentProfile); }
+        catch (ArgumentException ex) { SetStatus(ex.Message); return; }
+        var onMain = !_tools.IsOnMainDisplay(account);
+        Trace.WriteLine($"PersonaBotView.ToggleBotOnMainDisplayAsync enter: {persona.Id} -> {(onMain ? "main display" : "own screen")}");
+        _movingBot = true;
+        UpdateToolbarLooks();
+        try
+        {
+            var access = await _vm.Shell.ExecuteAsync(account.MainDisplayAccessScript(onMain), _lifetime.Token);
+            Trace.WriteLine($"PersonaBotView.ToggleBotOnMainDisplayAsync: {access.Trim()}");
+            if (!_tools.SetOnMainDisplay(account, onMain) || persona.Id != _persona.Id) return;
+            // Its instructions name its screen; a bot at work is told now rather than at its next message.
+            _chat?.RefreshPersona(_persona, Household);
+            if (_run != null) _chat?.QueueInstruction(GuestTools.MainDisplayMessage(onMain));
+            if (onMain) ShowScreen(null);
+            SetStatus(onMain
+                ? $"{persona.Name} will work on your main display{(_run != null ? " from its next step" : "")}."
+                : $"{persona.Name} is back on its own screen{(_run != null ? " from its next step" : "")}.");
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException || ex is OperationCanceledException && !_lifetime.IsCancellationRequested)
+        {
+            Trace.WriteLine("PersonaBotView.ToggleBotOnMainDisplayAsync: " + ex);
+            SetStatus($"{persona.Name} couldn't be moved: {ex.Message}");
+        }
+        finally
+        {
+            _movingBot = false;
+            UpdateToolbarLooks();
+            Trace.WriteLine("PersonaBotView.ToggleBotOnMainDisplayAsync exit");
+        }
+    }
+
     /// <summary>The machine is stopping: its bot screens go with it.</summary>
     private void ForgetBotScreen()
     {

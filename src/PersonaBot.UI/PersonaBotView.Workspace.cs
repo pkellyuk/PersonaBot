@@ -439,7 +439,8 @@ public sealed partial class PersonaBotView
         {
             if (_pausePending && _pauseCompletion != null) await _pauseCompletion.Task;
             if (_closing) return;
-            _send.IsEnabled = false;
+            // A pointer movement is too brief (and too frequent) to disable Send for: that made it flicker.
+            if (!hover) _send.IsEnabled = false;
             var execute = () => Task.Run(() => { if (!_closing) action(_humanComputer); }, _lifetime.Token);
             if (_chat != null) await _chat.Control.OperatorActAsync(execute, _lifetime.Token);
             else await execute();
@@ -447,7 +448,11 @@ public sealed partial class PersonaBotView
         }
         catch (OperationCanceledException) { }
         catch (Exception ex) { SetStatus("Guest input: " + ex.Message); }
-        finally { _manualInput.Release(); _pause.IsEnabled = _freeze.IsEnabled = _chat != null && !_pausePending && !_closing; UpdateSendEnabled(); }
+        finally
+        {
+            _manualInput.Release();
+            if (!hover) { _pause.IsEnabled = _freeze.IsEnabled = _chat != null && !_pausePending && !_closing; UpdateSendEnabled(); }
+        }
     }
 
     private void StageScreenshot()

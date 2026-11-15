@@ -3,6 +3,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 
 namespace PersonaBot;
@@ -28,6 +29,62 @@ public sealed partial class PersonaBotView
             DispatcherTimer.RunOnce(() => { if (generation == _recordingSearchGeneration) RefreshTimeline(); }, TimeSpan.FromMilliseconds(300));
         };
         return _recordingQuery;
+    }
+
+    /// <summary>
+    /// A screenshot's or recording's right-click menu on the timeline: the recording viewer's actions (open it, open its
+    /// folder, attach a frame, delete), with the frame shown on the thumbnail as the one attached.
+    /// </summary>
+    private ContextMenu RecordingMenu(Recording recording, string framePath, int frame = 0)
+    {
+        ArgumentNullException.ThrowIfNull(recording);
+        ArgumentNullException.ThrowIfNull(framePath);
+        MenuItem Item(string header, string icon, Action action, string? colour = null)
+        {
+            var item = new MenuItem { Header = header, Icon = UiIcons.Icon(icon, Brush(colour ?? UiKit.Text), 15) };
+            item.Click += (_, _) => action();
+            return item;
+        }
+        var kind = recording.Kind == RecordingKind.Screenshot ? "screenshot" : "recording";
+        var items = new List<Control>
+        {
+            Item(recording.Kind == RecordingKind.Screenshot ? "Open" : "Play", recording.Kind == RecordingKind.Screenshot ? UiIcons.Camera : UiIcons.Play, () => ShowRecording(recording.Id, frame)),
+            Item("Open folder", UiIcons.Folder, () => _ = OpenRecordingFolderAsync(recording))
+        };
+        if (File.Exists(framePath)) items.Add(Item("Attach to message", UiIcons.Attach, () => AttachRecordingFrame(framePath)));
+        items.Add(new Separator());
+        items.Add(Item($"Delete {kind}…", UiIcons.Delete, () => ConfirmDeleteRecording(recording), "#F87171"));
+        return new ContextMenu { ItemsSource = items };
+    }
+
+    private async Task OpenRecordingFolderAsync(Recording recording)
+    {
+        ArgumentNullException.ThrowIfNull(recording);
+        Trace.WriteLine($"PersonaBotView.OpenRecordingFolderAsync: {recording.Folder}");
+        var launcher = TopLevel.GetTopLevel(this)?.Launcher;
+        if (launcher != null) await launcher.LaunchDirectoryInfoAsync(new DirectoryInfo(recording.Folder));
+    }
+
+    /// <summary>Puts a recorded frame on the next message, to show the bot or ask about it.</summary>
+    private void AttachRecordingFrame(string framePath)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(framePath);
+        try
+        {
+            StageImageAttachment(File.ReadAllBytes(framePath));
+            SetStatus("Attached the screenshot to your next message.");
+        }
+        catch (IOException ex) { SetStatus("Couldn't attach it: " + ex.Message); }
+    }
+
+    /// <summary>A quiet icon-and-label button for an icon bar.</summary>
+    private static Button ToolButton(string icon, string label, string tip, Action action, string? colour = null)
+    {
+        ArgumentNullException.ThrowIfNull(action);
+        var button = new Button();
+        UiKit.Look(button, icon, label, iconOnly: false, colour, tip: tip);
+        button.Click += (_, _) => action();
+        return button;
     }
 
     /// <summary>Tags one saved screenshot or recording in the background, one recording at a time.</summary>
@@ -79,8 +136,9 @@ public sealed partial class PersonaBotView
         var store = _recordings;
         var query = _recordingQuery.Text ?? "";
         var persona = _persona.Id;
+        var project = _machineTabs ? _chatStore?.ProjectId : null;
         var generation = _recordingSearchGeneration;
-        var matches = await Task.Run(() => RecordingTags.Search(store.List(persona), query));
+        var matches = await Task.Run(() => RecordingTags.Search(store.List(persona, projectId: project), query));
         if (generation != _recordingSearchGeneration) return;
         Trace.WriteLine($"PersonaBotView.SearchRecordingsAsync: \"{query}\": {matches.Count} matches");
         _timeline.Children.Clear();
@@ -111,6 +169,7 @@ public sealed partial class PersonaBotView
                 var recordingId = match.Recording.Id;
                 var frame = span.Frame;
                 button.Click += (_, _) => ShowRecording(recordingId, frame);
+                button.ContextMenu = RecordingMenu(match.Recording, path, frame);
                 _timeline.Children.Add(button);
             }
         }

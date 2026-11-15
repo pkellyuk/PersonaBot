@@ -1,0 +1,7 @@
+# C# sources embed shell scripts (cloud-config, guest scripts) in raw strings, so they must stay LF on every
+# checkout: core.autocrlf=true would otherwise add CRs that end up in the guest and break those scripts.
+*.cs text eol=lf
+*.sh text eol=lf
+*.py text eol=lf
+*.csproj text eol=lf
+*.slnx text eol=lf

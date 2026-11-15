@@ -46,7 +46,9 @@ public sealed partial class PersonaBotView
         _wizardForm?.Children.Clear();
         if (_workspace != null) { Content = _workspace; return; }
         var root = new Grid { RowDefinitions = new RowDefinitions("Auto,*"), Margin = new Thickness(18) };
+        _workspaceRoot = root;
         var header = new DockPanel { Margin = new Thickness(0, 0, 0, 16) };
+        _workspaceHeader = header;
         var compact = _platform.PreferCompactLayout;
         // Calendar, the VM window (machines and snapshots, DISTROS.md §5) and Settings: one quiet bar of icon
         // buttons, like the desktop toolbar.
@@ -69,7 +71,11 @@ public sealed partial class PersonaBotView
         DockPanel.SetDock(appBarFrame, Dock.Right); header.Children.Add(appBarFrame);
         var brand = new StackPanel { Spacing = 4 };
         brand.Children.Add(BrandMarks.HeaderMark(compact));
-        brand.Children.Add(_status); header.Children.Add(brand); root.Children.Add(header);
+        brand.Children.Add(_status); header.Children.Add(brand);
+        // The header, then the machine tabs (VmWorkspace puts its tab bar in the open tab's slot), above the body.
+        var top = new StackPanel();
+        top.Children.Add(header); top.Children.Add(TabBarSlot);
+        root.Children.Add(top);
         if (compact)
         {
             // A phone needs the height for the desktop: a smaller header and status line.
@@ -79,6 +85,7 @@ public sealed partial class PersonaBotView
         var body = new Grid { ColumnDefinitions = new ColumnDefinitions("3*,Auto,2*"), ColumnSpacing = 10 }; Grid.SetRow(body, 1);
         // Header, the desktop, the timeline of screenshots and recordings, then the controls.
         var desktop = new Grid { RowDefinitions = new RowDefinitions("Auto,*,Auto,Auto") };
+        _desktopGrid = desktop;
         var desktopHeader = new DockPanel { Margin = new Thickness(14, 12) };
         var vmControls = BuildVmControls();
         DockPanel.SetDock(vmControls, Dock.Right); desktopHeader.Children.Add(vmControls);
@@ -95,6 +102,7 @@ public sealed partial class PersonaBotView
         _desktopState.PropertyChanged += (_, e) => { if (e.Property == TextBlock.TextProperty) _desktopState.IsVisible = (e.NewValue as string) != "LIVE"; };
         desktopHeader.Children.Add(_activity); desktop.Children.Add(desktopHeader);
         Grid.SetRow(_screen, 1); desktop.Children.Add(_screen);
+        var splash = BuildSplash(); Grid.SetRow(splash, 1); desktop.Children.Add(splash);
         var controls = new StackPanel { Spacing = 10, Margin = new Thickness(12) };
         var toolbar = BuildDesktopToolbar(compact);
         if (compact)
@@ -248,7 +256,8 @@ public sealed partial class PersonaBotView
             // Floating windows (the calendar) sit over the whole workspace below the header, above the chat.
             Grid.SetRow(_floatLayer, 1); Grid.SetColumnSpan(_floatLayer, Math.Max(1, root.ColumnDefinitions.Count)); root.Children.Add(_floatLayer);
         }
-        _workspace = root; Content = root;
+        _workspace = root; Content = root; ApplyDesktopFullscreen();
+        WorkspaceShown?.Invoke();
 
         _pause.Click += async (_, _) => { if (_pauseReady) ResumeDesktop(); else await PauseDesktopAsync(); };
         _freeze.Click += async (_, _) => { if (_frozen) SetScreenFrozen(false); else await PauseDesktopAsync(freeze: true); };
@@ -346,9 +355,7 @@ public sealed partial class PersonaBotView
         UpdateDesktopHint();
     }
 
-    private void UpdateDesktopHint() => _hint.Text = _personHasControl && !_screen.Annotating
-        ? "You have control: the bots can look but not touch. Switch Control off to give the desktop back."
-        : _screen.Annotating
+    private void UpdateDesktopHint() => _hint.Text = _screen.Annotating
         ? "Draw on the frozen screen, then attach it to your message."
         : _frozen ? "Frozen frame · unfreeze to see your desktop interactions. AI stays paused."
         : _pauseReady ? "AI paused · desktop is live. Hover, click, scroll or type; resume AI when ready."

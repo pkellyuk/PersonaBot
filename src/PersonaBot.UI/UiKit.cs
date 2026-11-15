@@ -33,6 +33,11 @@ public static class UiIcons
     public const string Calendar = "M4,6 H20 V20 H4 Z M4,10 H20 M8,3 V7 M16,3 V7 M8,14 H10 M14,14 H16 M8,17 H10";
     public const string Machine = "M3,5 H21 V16 H3 Z M9,20 H15 M12,16 V20";
     public const string Settings = "M12,15 A3,3 0 1 0 12,9 A3,3 0 1 0 12,15 Z M12,2 V5 M12,19 V22 M2,12 H5 M19,12 H22 M4.9,4.9 L7,7 M17,17 L19.1,19.1 M4.9,19.1 L7,17 M17,7 L19.1,4.9";
+    public const string Fullscreen = "M4,9 V4 H9 M20,9 V4 H15 M4,15 V20 H9 M20,15 V20 H15";
+    public const string ExitFullscreen = "M9,4 V9 H4 M15,4 V9 H20 M9,20 V15 H4 M15,20 V15 H20";
+    public const string Close = "M6,6 L18,18 M18,6 L6,18";
+    public const string Folder = "M3,6 H9 L11,8 H21 V19 H3 Z";
+    public const string Delete = "M5,7 H19 M10,7 V4 H14 V7 M7,7 L8,20 H16 L17,7 M10,11 V16 M14,11 V16";
     public const string Pin = "M12,16 V21 M8.5,3 H15.5 L14.5,8.5 L18,12.5 V13.5 H6 V12.5 L9.5,8.5 Z";
 
     /// <summary>An icon <paramref name="size"/> pixels square, stroked (or filled) in <paramref name="colour"/>.</summary>

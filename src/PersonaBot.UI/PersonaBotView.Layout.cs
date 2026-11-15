@@ -40,7 +40,7 @@ public sealed partial class PersonaBotView
         ToolTip.SetTip(dragHandle, "Drag to move the chat. Drag any edge or corner to resize it.");
         dragHandle.PointerPressed += (_, e) =>
         {
-            if (!_settings.ChatFloating || _layoutBody == null || _chatCard == null || !e.GetCurrentPoint(dragHandle).Properties.IsLeftButtonPressed) return;
+            if (!ChatFloats || _layoutBody == null || _chatCard == null || !e.GetCurrentPoint(dragHandle).Properties.IsLeftButtonPressed) return;
             _chatDragStart = e.GetPosition(_layoutBody); _chatDragBounds = _chatCard.Bounds;
             e.Pointer.Capture(dragHandle); e.Handled = true;
         };
@@ -62,10 +62,10 @@ public sealed partial class PersonaBotView
     private void InitializeChatLayout(Grid body, Control desktop, Border chat, GridSplitter splitter, Thumb resize)
     {
         _layoutBody = body; _desktopCard = desktop; _chatCard = chat; _chatSplitter = splitter; _chatResize = resize;
-        body.SizeChanged += (_, _) => { if (_settings.ChatFloating) { PlaceChatOverlay(); PlaceChatBubble(); } };
+        body.SizeChanged += (_, _) => { if (ChatFloats) { PlaceChatOverlay(); PlaceChatBubble(); } };
         resize.DragDelta += (_, e) =>
         {
-            if (!_settings.ChatFloating) return;
+            if (!ChatFloats) return;
             _settings.ChatOverlayWidth = _chatCard.Bounds.Width + e.Vector.X;
             _settings.ChatOverlayHeight = _chatCard.Bounds.Height + e.Vector.Y;
             PlaceChatOverlay();
@@ -73,6 +73,9 @@ public sealed partial class PersonaBotView
         resize.DragCompleted += (_, _) => SaveChatPreferences();
         ApplyChatLayout();
     }
+    /// <summary>Whether the chat floats now: the person's choice, or always in fullscreen (which never changes the choice).</summary>
+    private bool ChatFloats => _settings.ChatFloating || _desktopFullscreen;
+
     private void ApplyChatLayout()
     {
         if (_layoutBody == null || _desktopCard == null || _chatCard == null || _chatSplitter == null) return;
@@ -85,16 +88,16 @@ public sealed partial class PersonaBotView
             Grid.SetColumn(control, 0); Grid.SetRow(control, 0); Grid.SetColumnSpan(control, 1); Grid.SetRowSpan(control, 1);
         }
         chat.Width = chat.Height = double.NaN; chat.Margin = new Thickness(0); chat.HorizontalAlignment = HorizontalAlignment.Stretch; chat.VerticalAlignment = VerticalAlignment.Stretch;
-        chat.Opacity = _settings.ChatFloating ? Math.Clamp(double.IsFinite(_settings.ChatOverlayOpacity) ? _settings.ChatOverlayOpacity : .86, .4, 1) : 1;
+        chat.Opacity = ChatFloats ? Math.Clamp(double.IsFinite(_settings.ChatOverlayOpacity) ? _settings.ChatOverlayOpacity : .86, .4, 1) : 1;
         chat.ZIndex = 1;
-        _chatResize!.IsVisible = _settings.ChatFloating;
-        _floatChat!.Content = _settings.ChatFloating ? "Dock chat" : "Float chat";
-        ApplyChatWindowChrome(_settings.ChatFloating);
-        _chatDragHandle!.Cursor = new Cursor(_settings.ChatFloating ? StandardCursorType.SizeAll : StandardCursorType.Arrow);
+        _chatResize!.IsVisible = ChatFloats;
+        _floatChat!.Content = ChatFloats ? "Dock chat" : "Float chat";
+        ApplyChatWindowChrome(ChatFloats);
+        _chatDragHandle!.Cursor = new Cursor(ChatFloats ? StandardCursorType.SizeAll : StandardCursorType.Arrow);
         _updatingChatPosition = true;
         _chatPosition!.SelectedItem = _settings.ChatDockPosition;
         _updatingChatPosition = false;
-        if (_settings.ChatFloating)
+        if (ChatFloats)
         {
             body.ColumnDefinitions = new ColumnDefinitions("*"); body.RowDefinitions = new RowDefinitions("*");
             body.Children.Add(desktop);

@@ -8,6 +8,16 @@ public sealed partial class PersonaBotView
     private Task? _bootTask;
     private TaskCompletionSource? _runFinished;
 
+    private SessionState? LoadVmSession() => _machineTabs
+        ? SessionStore.LoadFor(_chatStore ?? throw new InvalidOperationException("The machine's chat store isn't ready."))
+        : SessionStore.Load();
+
+    private void SaveVmSession(SessionState state)
+    {
+        if (_machineTabs) SessionStore.SaveFor(_chatStore ?? throw new InvalidOperationException("The machine's chat store isn't ready."), state);
+        else SessionStore.Save(state);
+    }
+
     private async Task RestoreSessionAsync()
     {
         if (_preview || _savedSession == null || _chat == null) return;
@@ -60,14 +70,14 @@ public sealed partial class PersonaBotView
             if (state.SnapshotTag == null)
             {
                 SetStatus("Saving the chat and shutting down the Linux desktop…");
-                SessionStore.Save(state);
+                SaveVmSession(state);
             }
             else
             {
                 SetStatus("Saving the Linux desktop and chat. This can take a moment…");
                 await _vm.Shell.SynchronizeAsync(timeout.Token);
                 await _vm.SuspendAsync(state.SnapshotTag, timeout.Token);
-                try { SessionStore.Save(state); }
+                try { SaveVmSession(state); }
                 catch { await _vm.ResumeAsync(); throw; }
             }
             var previous = _savedSession?.SnapshotTag;

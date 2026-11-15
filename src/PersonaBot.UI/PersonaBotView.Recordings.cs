@@ -78,7 +78,7 @@ public sealed partial class PersonaBotView
     {
         if (_recordings == null) return;
         if (!string.IsNullOrWhiteSpace(_recordingQuery.Text)) { _ = SearchRecordingsAsync(); return; }
-        var items = _recordings.List(_persona.Id);
+        var items = _recordings.List(_persona.Id, projectId: _machineTabs ? _chatStore?.ProjectId : null);
         Trace.WriteLine($"PersonaBotView.RefreshTimeline: {items.Count} for {_persona.Id}");
         _timeline.Children.Clear();
         if (items.Count == 0) _timeline.Children.Add(_timelineEmpty);
@@ -115,6 +115,7 @@ public sealed partial class PersonaBotView
         var button = new Button { Content = item, Padding = new Thickness(2), Background = Brushes.Transparent, BorderThickness = new Thickness(0) };
         ToolTip.SetTip(button, $"{(recording.Kind == RecordingKind.Screenshot ? "Screenshot" : "Recording")} by {recording.MadeBy}, {recording.StartedAt.ToLocalTime():d MMM HH:mm:ss}\n{recording.Reason}" + (recording.Summary is { } summary ? "\n\n" + summary : ""));
         button.Click += (_, _) => ShowRecording(recording.Id);
+        button.ContextMenu = RecordingMenu(recording, frame);
         return button;
     }
 
@@ -141,6 +142,8 @@ public sealed partial class PersonaBotView
     private async Task<byte[]?> CaptureJpegAsync(byte[]? screenPng = null, GuestDisplayFrame? rawFrame = null)
     {
         // Stream buffers are borrowed: render an owned snapshot before the receiver advances.
+        if (screenPng == null && rawFrame == null && !_displayActive && _vm != null)
+            screenPng = await _vm.CaptureAsync(_lifetime.Token);
         var frame = Dispatcher.UIThread.CheckAccess()
             ? _screen.CaptureFrame(screenPng, rawFrame)
             : await Dispatcher.UIThread.InvokeAsync(() => _screen.CaptureFrame(screenPng, rawFrame));
@@ -191,6 +194,7 @@ public sealed partial class PersonaBotView
         var recording = store.StartVideo(reason, madeBy, _persona.Id, _chatStore?.ActiveId);
         recording.Stopped += finished => Dispatcher.UIThread.Post(() => RecordingStopped(finished));
         _recording = recording;
+        WakeDisplay();
         await Dispatcher.UIThread.InvokeAsync(() =>
         {
             UpdateToolbarLooks();
@@ -300,7 +304,11 @@ public sealed partial class PersonaBotView
         if (recording.IsLive) info.Children.Add(new TextBlock { Text = "Still recording: reopen it after it stops to see all of it.", FontSize = 12, Foreground = Brush("#FCA5A5") });
         DockPanel.SetDock(info, Dock.Top);
         content.Children.Add(info);
-        var actions = new WrapPanel { Margin = new Thickness(0, 8, 0, 0) };
+        // Open folder, Attach to message and Delete: a quiet icon bar like the rest of the app.
+        var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2 };
+        var actionBar = UiKit.Bar(actions);
+        actionBar.HorizontalAlignment = HorizontalAlignment.Left; actionBar.Margin = new Thickness(0, 8, 0, 0);
+        UiKit.QuietButtons(actionBar);
         var image = new Image { Stretch = Stretch.Uniform };
         // xidentify: what the local model saw in the frame on screen.
         var tagsByFrame = RecordingTags.Read(recording).GroupBy(f => f.Frame).ToDictionary(g => g.Key, g => g.Last().Tags);
@@ -361,7 +369,7 @@ public sealed partial class PersonaBotView
             DockPanel.SetDock(play, Dock.Left); controls.Children.Add(play);
             DockPanel.SetDock(time, Dock.Right); controls.Children.Add(time);
             controls.Children.Add(slider);
-            DockPanel.SetDock(actions, Dock.Bottom); content.Children.Add(actions);
+            DockPanel.SetDock(actionBar, Dock.Bottom); content.Children.Add(actionBar);
             DockPanel.SetDock(controls, Dock.Bottom); content.Children.Add(controls);
             var start = Math.Max(0, frames.FindIndex(f => f.Index == startFrame));
             ShowFrame(start);
@@ -369,32 +377,15 @@ public sealed partial class PersonaBotView
         }
         else
         {
-            DockPanel.SetDock(actions, Dock.Bottom); content.Children.Add(actions);
+            DockPanel.SetDock(actionBar, Dock.Bottom); content.Children.Add(actionBar);
             if (frames.Count == 1) { shownPath = recording.FramePath(frames[0].Index); image.Source = new Bitmap(shownPath); ShowSeen(frames[0].Index); }
             else info.Children.Add(new TextBlock { Text = "No frames were recorded.", Foreground = Brush("#FBBF24") });
         }
         content.Children.Add(new Border { Child = image, Background = Brushes.Black, CornerRadius = new CornerRadius(6), ClipToBounds = true });
-        actions.Children.Add(Spaced(Button("Open folder", async () =>
-        {
-            var launcher = TopLevel.GetTopLevel(this)?.Launcher;
-            if (launcher != null) await launcher.LaunchDirectoryInfoAsync(new DirectoryInfo(recording.Folder));
-        })));
-        if (frames.Count >= 1)
-        {
-            actions.Children.Add(Spaced(Button("Attach to message", () =>
-            {
-                try
-                {
-                    // The frame on screen now (a recording's current frame), to show the bot or ask about it.
-                    if (shownPath == null) return;
-                    StageImageAttachment(File.ReadAllBytes(shownPath));
-                    SetStatus("Attached the screenshot to your next message.");
-                }
-                catch (IOException ex) { SetStatus("Couldn't attach it: " + ex.Message); }
-            })));
-        }
-        var delete = Button("Delete…", () => ConfirmDeleteRecording(recording));
-        actions.Children.Add(Spaced(delete));
+        actions.Children.Add(ToolButton(UiIcons.Folder, "Open folder", "Open this recording's folder in Explorer", async () => await OpenRecordingFolderAsync(recording)));
+        // The frame on screen now (a recording's current frame), to show the bot or ask about it.
+        if (frames.Count >= 1) actions.Children.Add(ToolButton(UiIcons.Attach, "Attach to message", "Attach the frame on screen to your next message", () => { if (shownPath != null) AttachRecordingFrame(shownPath); }));
+        actions.Children.Add(ToolButton(UiIcons.Delete, "Delete…", "Delete this recording and its frames", () => ConfirmDeleteRecording(recording), "#F87171"));
         _recordingWindow ??= new FloatingWindow(_floatLayer, "Recording", _settings.RecordingWindowWidth, _settings.RecordingWindowHeight,
             _settings.RecordingWindowX, _settings.RecordingWindowY, () =>
             {

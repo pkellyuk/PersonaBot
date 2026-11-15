@@ -70,7 +70,7 @@ public sealed partial class PersonaBotView
     private Rect _botPressBounds;
     private bool _botDragged;
 
-    private bool ChatMinimised => _settings.ChatFloating && _settings.ChatMinimized;
+    private bool ChatMinimised => ChatFloats && _settings.ChatMinimized;
 
     /// <summary>The "–" in the floating chat's title bar.</summary>
     private Button BuildMinimiseButton()

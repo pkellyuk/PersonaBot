@@ -56,6 +56,15 @@ public sealed class DesktopSurface : Control, IDisposable
         InvalidateVisual();
     }
 
+    private bool _showPersonPointer;
+
+    /// <summary>The person's yellow "YOU" pointer: shown only while they have control of the desktop (the Control switch).</summary>
+    public bool ShowPersonPointer
+    {
+        get => _showPersonPointer;
+        set { if (_showPersonPointer == value) return; _showPersonPointer = value; InvalidateVisual(); }
+    }
+
     public void ClearAiMarks()
     {
         if (_aiMarks.Count == 0) return;
@@ -312,7 +321,7 @@ public sealed class DesktopSurface : Control, IDisposable
             context.DrawText(line, new Point(rect.X + 15, rect.Y + 12));
         }
         Pointer(context, ToView(_ai, Bounds.Size, _guestSize), "AI", "#4F8CFF", rect);
-        Pointer(context, ToView(_human, Bounds.Size, _guestSize), "YOU", "#FBBF24", rect);
+        if (ShowPersonPointer) Pointer(context, ToView(_human, Bounds.Size, _guestSize), "YOU", "#FBBF24", rect);
     }
     /// <summary>
     /// One bot mark, in guest pixels. Line widths are divided by the view's scale so marks stay as bold on

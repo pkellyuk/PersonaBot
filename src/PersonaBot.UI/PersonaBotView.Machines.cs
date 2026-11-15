@@ -94,7 +94,8 @@ public sealed partial class PersonaBotView
 
     private Control MachineRow(Machine machine, bool isDefault)
     {
-        var running = _vm != null && _machine?.Id == machine.Id;
+        var tabOpen = IsMachineTabOpen?.Invoke(machine.Id) == true;
+        var running = (_vm != null && _machine?.Id == machine.Id) || IsMachineRunning?.Invoke(machine.Id) == true;
         var details = new StackPanel { Spacing = 3 };
         var title = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         title.Children.Add(new TextBlock { Text = machine.Name, FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center });
@@ -109,7 +110,7 @@ public sealed partial class PersonaBotView
             FontSize = 12, Foreground = Brush("#A9B5CC")
         });
         var actions = new WrapPanel { Margin = new Thickness(0, 6, 0, 0) };
-        if (running && _vm?.GraphicsStatus is { } graphics)
+        if (_machine?.Id == machine.Id && _vm?.GraphicsStatus is { } graphics)
             details.Children.Add(new TextBlock { Text = graphics, FontSize = 12, Foreground = Brush("#A9B5CC"), TextWrapping = TextWrapping.Wrap });
         var cannot = _platform.CannotRun(machine);
         var installed = _platform.IsInstalled(machine);
@@ -119,9 +120,9 @@ public sealed partial class PersonaBotView
             install.IsEnabled = !_installing;
             actions.Children.Add(Spaced(install));
         }
-        if (!running)
+        if (!running || _machine?.Id != machine.Id)
         {
-            var start = Button(_vm != null ? "Switch to this" : "Start", async () => await SwitchMachineAsync(machine));
+            var start = Button(_machineTabs ? (tabOpen ? "Show tab" : "Open in tab") : _vm != null ? "Switch to this" : "Start", async () => await SwitchMachineAsync(machine));
             start.IsEnabled = cannot == null && !_booting && !_closing && !_vmChanging;
             if (cannot != null) ToolTip.SetTip(start, cannot);
             actions.Children.Add(Spaced(start));
@@ -153,8 +154,8 @@ public sealed partial class PersonaBotView
         if (_machines!.All.Count > 1)
         {
             var remove = Button("Remove…", () => ConfirmRemoveMachine(machine));
-            remove.IsEnabled = !running;
-            if (running) ToolTip.SetTip(remove, "Switch to another machine before removing this one.");
+            remove.IsEnabled = !running && !tabOpen;
+            if (running || tabOpen) ToolTip.SetTip(remove, "Close this machine’s tab before removing it.");
             actions.Children.Add(Spaced(remove));
         }
         details.Children.Add(actions);
@@ -227,6 +228,7 @@ public sealed partial class PersonaBotView
     {
         ArgumentNullException.ThrowIfNull(machine);
         if (_platform.CannotRun(machine) is { } reason) { SetStatus(reason); return; }
+        if (OpenMachineInTab != null) { OpenMachineInTab(machine); return; }
         Trace.WriteLine($"PersonaBotView.SwitchMachineAsync enter: to {machine.Id}");
         _nextMachineId = machine.Id;
         if (_vm != null && !await StopVmAsync())
@@ -255,7 +257,7 @@ public sealed partial class PersonaBotView
             CloseModal();
             try
             {
-                _machines!.Remove(machine.Id, _vm != null ? _machine?.Id : null);
+                _machines!.Remove(machine.Id, IsMachineTabOpen?.Invoke(machine.Id) == true ? machine.Id : _vm != null ? _machine?.Id : null);
                 SetStatus($"Removed {machine.Name}.");
             }
             catch (Exception ex) when (ex is InvalidOperationException or ArgumentException or IOException or UnauthorizedAccessException)
@@ -277,7 +279,7 @@ public sealed partial class PersonaBotView
         var content = new StackPanel { Spacing = 10 };
         content.Children.Add(new TextBlock
         {
-            Text = "Choose a Linux distribution and processor. Each machine gets its own disk; your chats carry over when you switch, but files stay on the machine they were made on.",
+            Text = "Choose an operating system and processor. Each machine has its own disk and chats. Open machines in separate tabs to keep them running together.",
             TextWrapping = TextWrapping.Wrap, Foreground = Brush("#A9B5CC")
         });
         foreach (var entry in MachineCatalog.Entries.Where(e => e.Offered && _platform.CanInstall(e)))

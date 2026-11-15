@@ -68,6 +68,7 @@ public sealed partial class PersonaBotView
         _personHasControl = take;
         Trace.WriteLine($"PersonaBotView.SetPersonControl: the person {(take ? "takes" : "gives back")} control; running={_run != null}, refused chat={_refusedChat ?? "none"}");
         if (_tools != null) _tools.PersonHasControl = take;
+        _screen.ShowPersonPointer = take;
         if (take)
         {
             _refusedChat = null;

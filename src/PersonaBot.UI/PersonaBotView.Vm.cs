@@ -14,9 +14,9 @@ namespace PersonaBot;
 /// </summary>
 public sealed partial class PersonaBotView
 {
-    private readonly Button _vmStart = VmButton("▶", "Start the Linux computer");
-    private readonly Button _vmStop = VmButton("■", "Shut the Linux computer down (your chats are saved)");
-    private readonly Button _vmRestart = VmButton("↻", "Restart the Linux computer");
+    private readonly Button _vmStart = VmButton("▶", "Start this computer");
+    private readonly Button _vmStop = VmButton("■", "Shut this computer down (your chats are saved)");
+    private readonly Button _vmRestart = VmButton("↻", "Restart this computer");
     private bool _vmChanging;
 
     private static Button VmButton(string glyph, string tip)
@@ -54,6 +54,8 @@ public sealed partial class PersonaBotView
     {
         var busy = _booting || _closing || _vmChanging;
         UpdateTagsButton();
+        UpdateSplash();
+        MachineStateChanged?.Invoke();
         _vmStart.IsEnabled = !busy && _vm == null;
         _vmStop.IsEnabled = _vmRestart.IsEnabled = !busy && _vm != null;
     }
@@ -107,7 +109,7 @@ public sealed partial class PersonaBotView
                 // The open chat, with no RAM checkpoint: the next start boots fresh and reopens it.
                 var state = CaptureChat();
                 state.SnapshotTag = null; state.CpuCount = _vm.CpuCount; state.MemoryMb = _vm.MemoryMb;
-                if (!_preview) SessionStore.Save(state);
+                if (!_preview) SaveVmSession(state);
                 _savedSession = state;
             }
             catch (Exception ex) when (ex is IOException or InvalidOperationException or ArgumentException or Microsoft.Data.Sqlite.SqliteException)
@@ -125,6 +127,7 @@ public sealed partial class PersonaBotView
             _screen.ClearAiMarks();
             _chat?.Dispose(); _chat = null;
             await vm.DisposeAsync();
+            _machineLease?.Dispose(); _machineLease = null;
             // ▶ and ↻ bring back the machine that was running, unless a switch chose another.
             _nextMachineId ??= _machine?.Id;
             _desktopState.Text = "STOPPED"; _desktopState.Foreground = Brush("#F87171");

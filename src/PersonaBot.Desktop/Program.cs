@@ -31,6 +31,11 @@ internal static class Program
         // Automaton's database and files go in PersonaBot's folder, never %USERPROFILE%\.automaton.
         PersonaBotDatabase.ConfigureAutomatonHome();
         Settings.KeyStore = new DpapiKeyStore();
+        if (args.Length == 2 && args[0] == "--smoke-android")
+        {
+            Environment.ExitCode = AndroidGuestSmokeCheck.RunAsync(args[1]).GetAwaiter().GetResult();
+            return;
+        }
         if (args.SequenceEqual(new[] { "--smoke-resume" }))
         {
             SessionSmokeCheck.RunAsync().GetAwaiter().GetResult();

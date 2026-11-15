@@ -20,6 +20,7 @@
     <ProjectReference Include="../PersonaBot.UI/PersonaBot.UI.csproj" />
   </ItemGroup>
   <ItemGroup>
+    <Content Include="Guest\Android\*.py;Guest\Android\LICENSE.*;Guest\Android\NOTICE.txt" Link="android\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="$(BundledQemuDirectory)\**\*" Link="qemu\%(RecursiveDir)%(Filename)%(Extension)"
              CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>

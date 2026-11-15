@@ -104,7 +104,7 @@ public sealed partial class PersonaBotView
     {
         handle.PointerPressed += (_, e) =>
         {
-            if (!_settings.ChatFloating || _layoutBody == null || _chatCard == null || !e.GetCurrentPoint(handle).Properties.IsLeftButtonPressed) return;
+            if (!ChatFloats || _layoutBody == null || _chatCard == null || !e.GetCurrentPoint(handle).Properties.IsLeftButtonPressed) return;
             _resizeStart = e.GetPosition(_layoutBody); _resizeBounds = _chatCard.Bounds;
             Trace.WriteLine($"PersonaBotView: chat resize start from {(left ? "left " : "")}{(top ? "top " : "")}{(right ? "right " : "")}{(bottom ? "bottom" : "")} at {_resizeBounds}");
             e.Pointer.Capture(handle); e.Handled = true;

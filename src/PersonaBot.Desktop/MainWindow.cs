@@ -8,7 +8,10 @@ namespace PersonaBot;
 /// <summary>The Windows window around the shared <see cref="PersonaBotView"/>. Closing saves the session first.</summary>
 public sealed class MainWindow : Window
 {
-    private readonly PersonaBotView _view;
+    private readonly VmWorkspace _view;
+    private WindowState _beforeFullscreen;
+    private WindowTitleBar? _titleBar;
+    private Border? _frame;
     private bool _allowClose;
 
     public MainWindow(bool preview = false, bool restartVm = false)
@@ -21,7 +24,22 @@ public sealed class MainWindow : Window
         Opened += (_, _) => FitToScreen();
         Background = new SolidColorBrush(Color.Parse("#0B1020"));
         Icon = AppIcon.Load();
-        _view = new PersonaBotView(new WindowsPlatform(restartVm), preview);
+        _view = new VmWorkspace(() => new WindowsPlatform(restartVm), preview);
+        _view.FullscreenChanged += fullscreen =>
+        {
+            if (fullscreen) { _beforeFullscreen = WindowState; WindowState = WindowState.FullScreen; }
+            else WindowState = _beforeFullscreen;
+            // Fullscreen is the machine's screen only: no title bar or window edge.
+            _titleBar!.IsVisible = !fullscreen;
+            _frame!.BorderThickness = new Thickness(fullscreen || WindowState == WindowState.Maximized ? 0 : 1);
+        };
+        AddHandler(KeyDownEvent, (_, e) =>
+        {
+            if (e.Key == Avalonia.Input.Key.F11 && e.KeyModifiers == Avalonia.Input.KeyModifiers.None)
+            { _view.ToggleFullscreen(); e.Handled = true; }
+            else if (e.Key == Avalonia.Input.Key.Tab && e.KeyModifiers.HasFlag(Avalonia.Input.KeyModifiers.Control))
+            { _view.SelectNextTab(e.KeyModifiers.HasFlag(Avalonia.Input.KeyModifiers.Shift)); e.Handled = true; }
+        }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
         _view.ShutdownCompleted += () =>
         {
             _allowClose = true;
@@ -33,9 +51,11 @@ public sealed class MainWindow : Window
         ExtendClientAreaTitleBarHeightHint = 32;
         WindowDecorations = WindowDecorations.BorderOnly;
         var layout = new Grid { RowDefinitions = new RowDefinitions("Auto,*") };
-        layout.Children.Add(new WindowTitleBar(this));
+        _titleBar = new WindowTitleBar(this);
+        layout.Children.Add(_titleBar);
         Grid.SetRow(_view, 1); layout.Children.Add(_view);
         var frame = new Border { Child = layout, BorderThickness = new Thickness(1), BorderBrush = new SolidColorBrush(Color.Parse("#2A3B57")) };
+        _frame = frame;
         Content = frame;
         // Maximised, Windows pushes the frame past the screen's edges: keep the content on screen and drop the edge.
         PropertyChanged += (_, e) =>
@@ -43,7 +63,7 @@ public sealed class MainWindow : Window
             if (e.Property != WindowStateProperty && e.Property != OffScreenMarginProperty) return;
             var maximised = WindowState == WindowState.Maximized;
             frame.Padding = maximised ? OffScreenMargin : default;
-            frame.BorderThickness = new Thickness(maximised ? 0 : 1);
+            frame.BorderThickness = new Thickness(maximised || WindowState == WindowState.FullScreen ? 0 : 1);
         };
         Closing += (_, args) =>
         {

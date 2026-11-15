@@ -142,8 +142,11 @@ public sealed class PersonaStore
     private static readonly Regex HexColour = new("^#[0-9A-Fa-f]{6}$", RegexOptions.CultureInvariant);
     private readonly Automaton.Core.Services.ConfigDatabase _db;
 
-    public PersonaStore()
+    private readonly string _activePreference;
+
+    public PersonaStore(string? machineId = null)
     {
+        _activePreference = machineId == null ? "ActivePersona" : "ActivePersona:" + machineId;
         Trace.WriteLine("PersonaStore ctor enter");
         _db = PersonaBotDatabase.EnsureReady();
         _db.ExecuteInTransaction((_, _) =>
@@ -172,7 +175,8 @@ public sealed class PersonaStore
     {
         get
         {
-            var id = _db.ExecuteScalar<string>("SELECT Value FROM PersonaBotPreferences WHERE Key = 'ActivePersona'");
+            var id = _db.ExecuteScalar<string>("SELECT Value FROM PersonaBotPreferences WHERE Key = @Key", ChatStore.P("@Key", _activePreference))
+                ?? _db.ExecuteScalar<string>("SELECT Value FROM PersonaBotPreferences WHERE Key = 'ActivePersona'");
             return id != null && All.Any(p => p.Id == id) ? id : DefaultPersonas.WebsiteTesterId;
         }
     }
@@ -189,8 +193,8 @@ public sealed class PersonaStore
     {
         Get(id);
         Trace.WriteLine($"PersonaStore.Activate: {id}");
-        _db.Execute(@"INSERT INTO PersonaBotPreferences (Key, Value) VALUES ('ActivePersona', @Id)
-                ON CONFLICT(Key) DO UPDATE SET Value = excluded.Value", ChatStore.P("@Id", id));
+        _db.Execute(@"INSERT INTO PersonaBotPreferences (Key, Value) VALUES (@Key, @Id)
+                ON CONFLICT(Key) DO UPDATE SET Value = excluded.Value", ChatStore.P("@Key", _activePreference), ChatStore.P("@Id", id));
     }
 
     /// <summary>A new persona of the user's own, with its own Automaton project and Linux user.</summary>

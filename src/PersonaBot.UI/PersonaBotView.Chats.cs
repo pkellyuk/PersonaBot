@@ -108,12 +108,12 @@ public sealed partial class PersonaBotView
         root.ColumnDefinitions = new ColumnDefinitions("Auto,*"); root.ColumnSpacing = 10;
         Grid.SetColumnSpan(root.Children[0], 2);
         Grid.SetColumn(body, 1);
-        var sidebar = BuildChatList(); Grid.SetRow(sidebar, 1); root.Children.Add(sidebar);
+        var sidebar = BuildChatList(); _workspaceSidebar = sidebar; Grid.SetRow(sidebar, 1); root.Children.Add(sidebar);
     }
     private void InitializeChatList()
     {
         if (_preview) return;
-        _personas = new PersonaStore();
+        _personas ??= new PersonaStore(_machineTabs ? _machine?.Id : null);
         _persona = _personas.Active;
         _chatStore = OpenChatStore(_persona);
         UpdatePersonaButton();

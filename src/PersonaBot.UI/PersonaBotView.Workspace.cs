@@ -33,7 +33,7 @@ public sealed partial class PersonaBotView
     private readonly StackPanel _attachmentPreview = new() { IsVisible = false, Spacing = 8, Margin = new Thickness(12, 10, 12, 0) };
     private readonly Grid _busy = new() { ColumnDefinitions = new ColumnDefinitions("Auto,*"), ColumnSpacing = 8, Margin = new Thickness(12, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center, IsVisible = false };
     private readonly CheckBox _multiline = new() { Content = "ML", FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
-    private readonly TextBlock _composerHint = new() { VerticalAlignment = VerticalAlignment.Center, FontSize = 11, Foreground = Brush("#76839D"), TextWrapping = TextWrapping.Wrap };
+    private readonly TextBlock _composerHint = new() { VerticalAlignment = VerticalAlignment.Center, FontSize = 11, Foreground = Brush("#76839D"), TextWrapping = TextWrapping.NoWrap, TextTrimming = TextTrimming.CharacterEllipsis };
     private readonly ComboBox _verbosity = new() { ItemsSource = ResponseVerbosity.Options, MinWidth = 110, FontSize = 12 };
     private readonly Button _thinking = new() { Background = Brushes.Transparent, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8), Padding = new Thickness(10, 6), FontSize = 12, MinWidth = 110 };
 
@@ -90,7 +90,8 @@ public sealed partial class PersonaBotView
         var vmControls = BuildVmControls();
         DockPanel.SetDock(vmControls, Dock.Right); desktopHeader.Children.Add(vmControls);
         // The bots' marks stay until cleared here, or until the person sends a message.
-        var clearMarks = new Button { Content = "✕ Clear marks", FontSize = 11, Padding = new Thickness(8, 3), Margin = new Thickness(10, 0, 0, 0), IsVisible = false, VerticalAlignment = VerticalAlignment.Center };
+        var clearMarks = UiKit.TextButton("Clear marks", icon: UiIcons.Close, small: true);
+        clearMarks.Margin = new Thickness(10, 0, 0, 0); clearMarks.IsVisible = false; clearMarks.VerticalAlignment = VerticalAlignment.Center;
         ToolTip.SetTip(clearMarks, "Remove what the bot drew over the desktop");
         clearMarks.Click += (_, _) => _screen.ClearAiMarks();
         _screen.AiMarksChanged += () => clearMarks.IsVisible = _screen.HasAiMarks;
@@ -149,15 +150,18 @@ public sealed partial class PersonaBotView
         body.Children.Add(desktopCard);
         var splitter = new GridSplitter { Width = 4, ResizeDirection = GridResizeDirection.Columns, Background = Brush("#2A3853") }; Grid.SetColumn(splitter, 1); body.Children.Add(splitter);
         var chat = new Grid { RowDefinitions = new RowDefinitions("Auto,*,Auto") };
-        var chatHeader = new DockPanel { Margin = new Thickness(14, 12) };
-        // The issue report: this chat's request, screenshots, recordings and steps, as one page to share.
-        var report = Button("Export report", async () => await ExportReportAsync());
-        ToolTip.SetTip(report, "Make a report of this chat to share: what was asked, each screenshot and recording with why, and the steps taken");
-        report.Padding = new Thickness(10, 4); DockPanel.SetDock(report, Dock.Right); chatHeader.Children.Add(report);
+        var chatHeader = new DockPanel { Margin = new Thickness(14, 10, 10, 8) };
+        var chatActions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
         // Empties this chat (after asking) and starts it again; the chat list keeps it.
-        var clearChat = Button("Clear", () => ConfirmClearChat());
-        ToolTip.SetTip(clearChat, "Clear this chat: its messages and what the bot remembers of it. The chat stays in the list.");
-        clearChat.Padding = new Thickness(10, 4); clearChat.Margin = new Thickness(0, 0, 6, 0); DockPanel.SetDock(clearChat, Dock.Right); chatHeader.Children.Add(clearChat);
+        var clearChat = new Button();
+        clearChat.Click += (_, _) => ConfirmClearChat();
+        AddChatHeaderLook(clearChat, UiIcons.ClearChat, "Clear", "Clear this chat: its messages and what the bot remembers of it. The chat stays in the list.");
+        // The issue report: this chat's request, screenshots, recordings and steps, as one page to share.
+        var report = new Button();
+        report.Click += async (_, _) => await ExportReportAsync();
+        AddChatHeaderLook(report, UiIcons.Report, "Export report", "Make a report of this chat to share: what was asked, each screenshot and recording with why, and the steps taken");
+        chatActions.Children.Add(clearChat); chatActions.Children.Add(report);
+        DockPanel.SetDock(chatActions, Dock.Right); chatHeader.Children.Add(chatActions);
         var title = new StackPanel { Spacing = 3 };
         _chatTitle = new TextBlock { Text = "Testing chat", FontWeight = FontWeight.SemiBold };
         title.Children.Add(_chatTitle);
@@ -172,15 +176,22 @@ public sealed partial class PersonaBotView
         var toggles = BuildChatVisibilityToggles();
         if (!compact)
         {
-            var chatToolbar = BuildChatLayoutToolbar(titleBar);
-            if (chatToolbar is Panel toolbarPanel) toolbarPanel.Children.Add(toggles);
-            chatHeading.Children.Add(chatToolbar);
+            // Layout on the left, what the chat shows on the right, in one rounded bar.
+            var chatToolbar = new DockPanel();
+            DockPanel.SetDock(toggles, Dock.Right); chatToolbar.Children.Add(toggles);
+            chatToolbar.Children.Add(BuildChatLayoutToolbar(titleBar));
+            var toolbarBar = UiKit.Bar(chatToolbar);
+            toolbarBar.Margin = new Thickness(10, 0, 10, 10);
+            chatHeading.Children.Add(toolbarBar);
         }
         else
         {
             toggles.Margin = new Thickness(12, 0, 12, 8);
             chatHeading.Children.Add(toggles);
         }
+        // Every header button is quiet, lit when on; labels join the icons when the chat is wide enough.
+        UiKit.QuietButtons(chatHeading);
+        chatHeading.SizeChanged += (_, e) => FitChatHeader(e.NewSize.Width);
         chat.Children.Add(chatHeading);
         _scroll = new ScrollViewer { Content = _messages, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
         var transcript = BuildTranscriptWithNavigation(_scroll);
@@ -471,7 +482,7 @@ public sealed partial class PersonaBotView
             _attachmentPreview.Children.Add(new Image { Source = new Bitmap(new MemoryStream(_attachment)), Height = _platform.PreferCompactLayout ? 48 : 100, HorizontalAlignment = HorizontalAlignment.Left });
             var line = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
             line.Children.Add(new TextBlock { Text = label, FontSize = 12, VerticalAlignment = VerticalAlignment.Center });
-            line.Children.Add(Button("Remove", () => { ClearAttachment(); _screen.ClearAnnotations(); })); _attachmentPreview.Children.Add(line); _attachmentPreview.IsVisible = true;
+            line.Children.Add(Button("Remove", () => { ClearAttachment(); _screen.ClearAnnotations(); }, ButtonKind.Danger)); _attachmentPreview.Children.Add(line); _attachmentPreview.IsVisible = true;
     }
     private void ClearAttachment()
     {

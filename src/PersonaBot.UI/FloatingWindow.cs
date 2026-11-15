@@ -41,8 +41,7 @@ internal sealed class FloatingWindow
         (Width, Height, X, Y) = (width, height, x, y);
         _title.Text = title ?? "";
         var bar = new DockPanel { Margin = new Thickness(10, 0, 6, 0) };
-        var close = new Button { Content = "✕", FontSize = 12, Padding = new Thickness(9, 2), Background = Brushes.Transparent, VerticalAlignment = VerticalAlignment.Center };
-        ToolTip.SetTip(close, "Close");
+        var close = UiKit.IconButton(UiIcons.Close, "Close", small: true);
         close.Click += (_, _) => Close();
         DockPanel.SetDock(close, Dock.Right); bar.Children.Add(close);
         var grip = new TextBlock { Text = "⠿", FontSize = 15, Foreground = new SolidColorBrush(Color.Parse("#76839D")), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) };

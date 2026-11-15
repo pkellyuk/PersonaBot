@@ -14,20 +14,18 @@ namespace PersonaBot;
 /// </summary>
 public sealed partial class PersonaBotView
 {
-    private readonly Button _vmStart = VmButton("▶", "Start this computer");
-    private readonly Button _vmStop = VmButton("■", "Shut this computer down (your chats are saved)");
-    private readonly Button _vmRestart = VmButton("↻", "Restart this computer");
+    private readonly Button _vmStart = VmButton(UiIcons.Play, "Start this computer", filled: true);
+    private readonly Button _vmStop = VmButton(UiIcons.Stop, "Shut this computer down (your chats are saved)", filled: true);
+    private readonly Button _vmRestart = VmButton(UiIcons.Restart, "Restart this computer");
     private bool _vmChanging;
 
-    private static Button VmButton(string glyph, string tip)
+    /// <summary>One of the start, shut down and restart icons at the right of the desktop's header (disabled until the machine allows it).</summary>
+    private static Button VmButton(string icon, string tip, bool filled = false)
     {
-        var button = new Button
-        {
-            Content = new TextBlock { Text = glyph, FontSize = 12, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center },
-            Width = 30, Height = 26, Padding = new Thickness(0), CornerRadius = new CornerRadius(6), IsEnabled = false,
-            Background = Brush("#1B263B"), BorderBrush = Brush("#2A3853"), BorderThickness = new Thickness(1)
-        };
-        ToolTip.SetTip(button, tip);
+        ArgumentException.ThrowIfNullOrWhiteSpace(icon);
+        ArgumentException.ThrowIfNullOrWhiteSpace(tip);
+        var button = UiKit.IconButton(icon, tip, small: true, filled: filled);
+        button.IsEnabled = false;
         return button;
     }
 
@@ -78,7 +76,7 @@ public sealed partial class PersonaBotView
             CloseModal();
             _ = restart ? RestartVmAsync() : StopVmAsync();
         });
-        confirm.Background = Brush(restart ? "#2C5EE8" : "#B4232F"); confirm.Foreground = Brushes.White;
+        UiKit.Kind(confirm, restart ? ButtonKind.Primary : ButtonKind.Destroy);
         buttons.Children.Add(confirm);
         buttons.Children.Add(Button("Cancel", CloseModal));
         form.Children.Add(buttons);

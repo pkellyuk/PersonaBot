@@ -75,7 +75,7 @@ public sealed partial class PersonaBotView
     /// <summary>The "–" in the floating chat's title bar.</summary>
     private Button BuildMinimiseButton()
     {
-        var minimise = new Button { Content = "–", FontSize = 13, Padding = new Thickness(9, 0, 9, 2), VerticalAlignment = VerticalAlignment.Center, Background = Brushes.Transparent };
+        var minimise = UiKit.IconButton(UiIcons.Minus, "Minimise", small: true);
         ToolTip.SetTip(minimise, "Minimise the chat to the bot: its replies show as speech bubbles, and clicking it lets you send a message");
         minimise.Click += (_, _) => SetChatMinimised(true);
         return minimise;
@@ -134,11 +134,11 @@ public sealed partial class PersonaBotView
             if (e.Key == Key.Escape) { e.Handled = true; CloseQuickInput(); }
             else if (e.Key == Key.Enter) { e.Handled = true; await SendQuickAsync(); }
         };
-        var send = new Button { Content = "➤", Padding = new Thickness(9, 4), FontSize = 13, VerticalAlignment = VerticalAlignment.Center };
+        var send = UiKit.Kind(new Button(), ButtonKind.Primary);
+        UiKit.SetIcon(send, UiIcons.Send, small: true, filled: true, colour: "#FFFFFF");
         ToolTip.SetTip(send, "Send (Enter)");
         send.Click += async (_, _) => await SendQuickAsync();
-        var open = new Button { Content = "↗", Padding = new Thickness(9, 4), FontSize = 13, VerticalAlignment = VerticalAlignment.Center, Background = Brushes.Transparent };
-        ToolTip.SetTip(open, "Open the chat");
+        var open = UiKit.IconButton(UiIcons.OpenOut, "Open the chat", small: true);
         open.Click += (_, _) => SetChatMinimised(false);
         var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
         row.Children.Add(_quickPrompt); row.Children.Add(send); row.Children.Add(open);

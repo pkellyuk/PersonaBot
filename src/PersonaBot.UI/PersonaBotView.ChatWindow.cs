@@ -18,6 +18,7 @@ public sealed partial class PersonaBotView
     private readonly TextBlock _windowTitle = new() { FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
     private readonly ContentControl _windowAvatar = new() { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) };
     private Border? _chatTitleBar;
+    private Button? _chatTitleDock;
     private readonly List<Control> _resizeHandles = [];
     private Point? _resizeStart;
     private Rect _resizeBounds;
@@ -26,9 +27,10 @@ public sealed partial class PersonaBotView
     private Border BuildChatTitleBar()
     {
         var bar = new DockPanel { Margin = new Thickness(10, 0, 6, 0) };
-        var dock = new Button { Content = "Dock", FontSize = 11, Padding = new Thickness(8, 2), VerticalAlignment = VerticalAlignment.Center, Background = Brushes.Transparent };
-        ToolTip.SetTip(dock, "Dock the chat beside the desktop");
+        // Shows the side it will dock to (the last one chosen).
+        var dock = UiKit.IconButton(UiIcons.DockFor(_settings.ChatDockPosition), "Dock the chat beside the desktop", small: true);
         dock.Click += (_, _) => { _settings.ChatFloating = false; ApplyChatLayout(); SaveChatPreferences(); };
+        _chatTitleDock = dock;
         DockPanel.SetDock(dock, Dock.Right); bar.Children.Add(dock);
         var minimise = BuildMinimiseButton();
         DockPanel.SetDock(minimise, Dock.Right); bar.Children.Add(minimise);

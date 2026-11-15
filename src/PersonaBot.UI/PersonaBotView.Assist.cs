@@ -140,8 +140,7 @@ public sealed partial class PersonaBotView
         ToolTip.SetTip(toggle, _taskListExpanded ? "Hide the steps" : "Show the steps");
         toggle.Click += (_, _) => { _taskListExpanded = !_taskListExpanded; ShowTaskList(_taskItems); };
         header.Children.Add(toggle);
-        var clear = new Button { Content = "✕", FontSize = 11, Padding = new Thickness(6, 2), Background = Brushes.Transparent, Foreground = Brush("#76839D") };
-        ToolTip.SetTip(clear, "Clear this chat's task list. The bot can write a new one.");
+        var clear = UiKit.IconButton(UiIcons.Close, "Clear this chat's task list. The bot can write a new one.", small: true, colour: UiKit.Muted);
         clear.Click += (_, _) => ClearTaskList();
         Grid.SetColumn(clear, 1); header.Children.Add(clear);
         panel.Children.Add(header);

@@ -31,8 +31,8 @@ public sealed partial class PersonaBotView : UserControl
     private GuestDisplayFrame? _frozenDisplayFrame;
     private readonly StackPanel _messages = new() { Spacing = 8, Margin = new Thickness(12) };
     private readonly TextBox _prompt = new() { PlaceholderText = DefaultPromptPlaceholder, AcceptsReturn = false, MinHeight = 52, MaxHeight = 180, TextWrapping = TextWrapping.Wrap, Background = Brush("#182235"), BorderThickness = new Thickness(0), Padding = new Thickness(12), FontSize = 14 };
-    private readonly Button _send = new() { Content = "Send ↑", IsEnabled = false, Background = Brush("#2C5EE8"), Foreground = Brushes.White };
-    private readonly Button _stop = new() { Content = "Stop", IsEnabled = false };
+    private readonly Button _send = UiKit.TextButton("Send", ButtonKind.Primary, UiIcons.Send, filledIcon: true, enabled: false);
+    private readonly Button _stop = UiKit.TextButton("Stop", ButtonKind.Danger, UiIcons.Stop, filledIcon: true, enabled: false);
     private ScrollViewer? _scroll;
     private int _wizardPage;
     private StackPanel? _wizardForm;
@@ -109,9 +109,23 @@ public sealed partial class PersonaBotView : UserControl
 
     private static SolidColorBrush Brush(string color) => new(Color.Parse(color));
     private static TextBlock Label(string text) => new() { Text = text, FontSize = 14, Margin = new Thickness(0, 8, 0, 3), Foreground = Brushes.LightGray };
-    private static Button Button(string text, Action action)
+    /// <summary>A text button in one of the app's looks (Secondary unless said), running <paramref name="action"/> when clicked.</summary>
+    private static Button Button(string text, Action action, ButtonKind kind = ButtonKind.Secondary, string? icon = null)
     {
-        var button = new Button { Content = text, Padding = new Thickness(20, 10) };
+        ArgumentException.ThrowIfNullOrWhiteSpace(text);
+        ArgumentNullException.ThrowIfNull(action);
+        var button = UiKit.TextButton(text, kind, icon);
+        button.Click += (_, _) => action();
+        return button;
+    }
+
+    /// <summary>A quiet icon-only button (its tip says what it does), running <paramref name="action"/> when clicked.</summary>
+    private static Button IconAction(string icon, string tip, Action action, bool small = false)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(icon);
+        ArgumentException.ThrowIfNullOrWhiteSpace(tip);
+        ArgumentNullException.ThrowIfNull(action);
+        var button = UiKit.IconButton(icon, tip, small);
         button.Click += (_, _) => action();
         return button;
     }
@@ -141,7 +155,7 @@ public sealed partial class PersonaBotView : UserControl
             form.Children.Add(Label("API key")); form.Children.Add(_apiKey);
             form.Children.Add(Label("Model turns per instruction")); form.Children.Add(_turnLimit);
             form.Children.Add(new TextBlock { Text = $"PersonaBot calls your provider from {_platform.HostName}. Screenshots and tool results are sent to that provider; all agent actions stay inside Linux. Provider usage is billed by your provider.", TextWrapping = TextWrapping.Wrap, Foreground = Brushes.LightGray });
-            form.Children.Add(Button("Continue →", () => { _wizardPage = 1; _error.Text = ""; Content = null; ShowWizard(); }));
+            form.Children.Add(Button("Continue →", () => { _wizardPage = 1; _error.Text = ""; Content = null; ShowWizard(); }, ButtonKind.Primary));
         }
         else
         {
@@ -178,7 +192,7 @@ public sealed partial class PersonaBotView : UserControl
                 {
                     _error.Text = ex.Message;
                 }
-            }));
+            }, ButtonKind.Primary));
             form.Children.Add(buttons);
         }
         form.Children.Add(_error);

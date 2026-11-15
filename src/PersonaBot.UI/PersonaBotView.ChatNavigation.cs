@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Layout;
 using Avalonia.Media;
 
@@ -13,20 +14,18 @@ namespace PersonaBot;
 /// </summary>
 public sealed partial class PersonaBotView
 {
-    private readonly Button _previousMine = NavigationButton("↑", "Previous message you sent");
-    private readonly Button _nextMine = NavigationButton("↓", "Next message you sent, or the latest reply");
-    private readonly CheckBox _showThinking = new() { Content = "Thinking", FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
-    private readonly CheckBox _showToolCalls = new() { Content = "Tool calls", FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
+    private readonly Button _previousMine = NavigationButton(UiIcons.ChevronUp, "Previous message you sent");
+    private readonly Button _nextMine = NavigationButton(UiIcons.ChevronDown, "Next message you sent, or the latest reply");
+    private readonly ToggleButton _showThinking = new();
+    private readonly ToggleButton _showToolCalls = new();
 
     /// <summary>Automaton's round 40px scroll button.</summary>
-    private static Button NavigationButton(string glyph, string tip)
+    private static Button NavigationButton(string icon, string tip)
     {
-        var button = new Button
-        {
-            Width = 40, Height = 40, CornerRadius = new CornerRadius(20), Padding = new Thickness(0), IsVisible = false,
-            Background = Brush("#1B263B"), BorderBrush = Brush("#76839D"), BorderThickness = new Thickness(1),
-            Content = new TextBlock { Text = glyph, FontSize = 20, Foreground = Brushes.White, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center }
-        };
+        var button = UiKit.Kind(new Button(), ButtonKind.Secondary);
+        button.Width = 36; button.Height = 36; button.CornerRadius = new CornerRadius(18); button.Padding = new Thickness(0); button.IsVisible = false;
+        button.HorizontalContentAlignment = HorizontalAlignment.Center;
+        button.Content = UiIcons.Icon(icon, Brushes.White, 16);
         ToolTip.SetTip(button, tip);
         return button;
     }
@@ -75,16 +74,17 @@ public sealed partial class PersonaBotView
         _nextMine.IsVisible = _scroll.Offset.Y < bottom - 1;
     }
 
-    /// <summary>The Thinking and Tool calls checkboxes, kept in Settings for every chat and persona.</summary>
+    /// <summary>The Thinking and Tool calls toggles (lit while shown), kept in Settings for every chat and persona.</summary>
     private Control BuildChatVisibilityToggles()
     {
+        Trace.WriteLine($"PersonaBotView.BuildChatVisibilityToggles: thinking={_settings.ShowThinking}, tools={_settings.ShowToolCalls}");
         _showThinking.IsChecked = _settings.ShowThinking;
         _showToolCalls.IsChecked = _settings.ShowToolCalls;
-        ToolTip.SetTip(_showThinking, "Show the model's thinking in the chat");
-        ToolTip.SetTip(_showToolCalls, "Show tool calls and their results in the chat");
+        AddChatHeaderLook(_showThinking, UiIcons.Thinking, "Thinking", "Show the model's thinking in the chat");
+        AddChatHeaderLook(_showToolCalls, UiIcons.ToolCalls, "Tool calls", "Show tool calls and their results in the chat");
         _showThinking.IsCheckedChanged += (_, _) => { _settings.ShowThinking = _showThinking.IsChecked == true; ApplyChatVisibility(); SaveChatPreferences(); };
         _showToolCalls.IsCheckedChanged += (_, _) => { _settings.ShowToolCalls = _showToolCalls.IsChecked == true; ApplyChatVisibility(); SaveChatPreferences(); };
-        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, VerticalAlignment = VerticalAlignment.Center };
+        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
         row.Children.Add(_showThinking); row.Children.Add(_showToolCalls);
         return row;
     }

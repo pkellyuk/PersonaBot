@@ -48,7 +48,7 @@ public sealed partial class PersonaBotView
     {
         _send.IsEnabled = ComposerReady;
         var queues = _run != null && !_pauseReady;
-        _send.Content = queues ? "Queue +" : "Send ↑";
+        if (queues) UiKit.SetText(_send, "Queue", UiIcons.Plus, iconColour: "#FFFFFF"); else UiKit.SetText(_send, "Send", UiIcons.Send, filledIcon: true, iconColour: "#FFFFFF");
         ToolTip.SetTip(_send, queues ? "PersonaBot is busy: this message waits in the queue and runs next." : null);
         ApplyComposerHint();
     }
@@ -104,11 +104,11 @@ public sealed partial class PersonaBotView
         };
         ToolTip.SetTip(preview, item.Text);
         Grid.SetColumn(preview, 1); row.Children.Add(preview);
-        var cancel = new Button { Content = "Cancel", FontSize = 11, Padding = new Thickness(8, 2) };
+        var cancel = UiKit.TextButton("Cancel", small: true);
         cancel.Click += (_, _) => CancelQueued(item.Id);
         ToolTip.SetTip(cancel, "Remove this message from the queue");
         Grid.SetColumn(cancel, 2); row.Children.Add(cancel);
-        var immediate = new Button { Content = "Immediate", FontSize = 11, Padding = new Thickness(8, 2), Background = Brush("#3B2A6B") };
+        var immediate = UiKit.TextButton("Immediate", ButtonKind.Primary, small: true);
         immediate.Click += async (_, _) => await MakeQueuedImmediateAsync(item.Id);
         ToolTip.SetTip(immediate, "Send this next: moves it to the front and stops the current run");
         Grid.SetColumn(immediate, 3); row.Children.Add(immediate);

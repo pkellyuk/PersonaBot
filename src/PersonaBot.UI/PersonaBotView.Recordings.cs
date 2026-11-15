@@ -329,7 +329,7 @@ public sealed partial class PersonaBotView
         {
             var slider = new Slider { Minimum = 0, Maximum = frames.Count - 1, Value = 0, SmallChange = 1, LargeChange = 10, MinWidth = 200, VerticalAlignment = VerticalAlignment.Center };
             var time = new TextBlock { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0), FontSize = 12 };
-            var play = Button("▶ Play", () => { });
+            var play = Button("Play", () => { }, ButtonKind.Primary, UiIcons.Play);
             var position = 0;
             void ShowFrame(int index)
             {
@@ -348,14 +348,14 @@ public sealed partial class PersonaBotView
                 var now = startOffset + started.Elapsed;
                 var next = frames.FindLastIndex(f => f.Offset <= now);
                 if (next != position && next >= 0) { ShowFrame(next); slider.Value = next; }
-                if (position >= frames.Count - 1) { _playback!.Stop(); play.Content = "▶ Play"; }
+                if (position >= frames.Count - 1) { _playback!.Stop(); UiKit.SetText(play, "Play", UiIcons.Play, iconColour: "#FFFFFF"); }
             };
             play.Click += (_, _) =>
             {
-                if (_playback.IsEnabled) { _playback.Stop(); play.Content = "▶ Play"; return; }
+                if (_playback.IsEnabled) { _playback.Stop(); UiKit.SetText(play, "Play", UiIcons.Play, iconColour: "#FFFFFF"); return; }
                 if (position >= frames.Count - 1) ShowFrame(0);
                 startOffset = frames[position].Offset; started.Restart();
-                _playback.Start(); play.Content = "❚❚ Pause";
+                _playback.Start(); UiKit.SetText(play, "Pause", UiIcons.Pause, iconColour: "#FFFFFF");
             };
             slider.PropertyChanged += (_, e) =>
             {
@@ -469,7 +469,7 @@ public sealed partial class PersonaBotView
             }
             RefreshTimeline();
         });
-        delete.Background = Brush("#B4232F"); delete.Foreground = Brushes.White;
+        UiKit.Kind(delete, ButtonKind.Destroy);
         buttons.Children.Add(delete);
         buttons.Children.Add(Button("Cancel", CloseModal));
         form.Children.Add(buttons);

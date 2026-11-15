@@ -41,6 +41,32 @@ public static class UiIcons
     public const string Folder = "M3,6 H9 L11,8 H21 V19 H3 Z";
     public const string Delete = "M5,7 H19 M10,7 V4 H14 V7 M7,7 L8,20 H16 L17,7 M10,11 V16 M14,11 V16";
     public const string Pin = "M12,16 V21 M8.5,3 H15.5 L14.5,8.5 L18,12.5 V13.5 H6 V12.5 L9.5,8.5 Z";
+    public const string Minus = "M6,12 H18";
+    public const string Restart = "M19.5,12 A7.5,7.5 0 1 1 16.8,6.2 M17,2.5 V6.5 H13";
+    /// <summary>Filled.</summary>
+    public const string Send = "M4,4.5 L20.5,12 L4,19.5 L6.5,12 Z";
+    /// <summary>Out of a box: open the full window, export.</summary>
+    public const string OpenOut = "M14,4 H20 V10 M20,4 L11,13 M18,14 V20 H4 V6 H10";
+    public const string Export = "M12,15 V3.5 M7.5,8 L12,3.5 L16.5,8 M5,13 V20 H19 V13";
+    public const string ClearChat = "M4,5 H20 V16 H10 L6,20 V16 H4 Z M9.5,8 L14.5,13 M14.5,8 L9.5,13";
+    public const string Thinking = "M9,17.5 H15 M10,20.5 H14 M12,3 A6,6 0 0 0 8.2,13.6 C9,14.3 9,15 9,15.5 H15 C15,15 15,14.3 15.8,13.6 A6,6 0 0 0 12,3 Z";
+    public const string ToolCalls = "M8,7 L3.5,12 L8,17 M16,7 L20.5,12 L16,17 M13.5,5 L10.5,19";
+    /// <summary>A window lifted off the page: float the chat.</summary>
+    public const string Float = "M8,8 H20 V19 H8 Z M4,15 V4 H16";
+    public const string DockLeft = "M3,5 H21 V19 H3 Z M9,5 V19";
+    public const string DockRight = "M3,5 H21 V19 H3 Z M15,5 V19";
+    public const string DockTop = "M3,5 H21 V19 H3 Z M3,10 H21";
+    public const string DockBottom = "M3,5 H21 V19 H3 Z M3,14 H21";
+    public const string Report = "M6,3 H14 L19,8 V21 H6 Z M14,3 V8 H19 M9,12 H16 M9,15.5 H16 M9,19 H13";
+
+    /// <summary>The dock icon for a chat position (Left, Right, Top or Bottom).</summary>
+    public static string DockFor(string position) => position switch
+    {
+        "Left" => DockLeft,
+        "Top" => DockTop,
+        "Bottom" => DockBottom,
+        _ => DockRight
+    };
 
     /// <summary>An icon <paramref name="size"/> pixels square, stroked (or filled) in <paramref name="colour"/>.</summary>
     public static Control Icon(string data, IBrush colour, double size = 16, bool filled = false)
@@ -57,6 +83,21 @@ public static class UiIcons
         canvas.Children.Add(path);
         return new Viewbox { Width = size, Height = size, Child = canvas, VerticalAlignment = VerticalAlignment.Center };
     }
+}
+
+/// <summary>The app's button looks.</summary>
+public enum ButtonKind
+{
+    /// <summary>A page's or dialog's main action: filled blue.</summary>
+    Primary,
+    /// <summary>Every other action: a quiet filled button with a faint edge.</summary>
+    Secondary,
+    /// <summary>Deleting or removing, offered among other actions: red text, red when pointed at.</summary>
+    Danger,
+    /// <summary>The confirming button of a "this can't be undone" dialog: filled red.</summary>
+    Destroy,
+    /// <summary>Headers, title bars and toolbars: no fill until pointed at.</summary>
+    Quiet
 }
 
 /// <summary>
@@ -90,6 +131,110 @@ public static class UiKit
         r["ToggleButtonBorderBrushChecked"] = transparent; r["ToggleButtonBorderBrushCheckedPointerOver"] = transparent; r["ToggleButtonBorderBrushDisabled"] = transparent;
         r["ToggleButtonForeground"] = B(Text); r["ToggleButtonForegroundPointerOver"] = Brushes.White; r["ToggleButtonForegroundChecked"] = Brushes.White;
         r["ToggleButtonForegroundCheckedPointerOver"] = Brushes.White; r["ToggleButtonForegroundDisabled"] = B(Text);
+    }
+
+    public const string Accent = "#3D6FE0";
+    public const string AccentHover = "#4C7EF0";
+    public const string AccentPressed = "#3260C8";
+    public const string Field = "#17213A";
+    public const string FieldBorder = "#2A3853";
+    public const string Danger = "#F08A8A";
+    public const string DangerFill = "#7F1D1D";
+
+    /// <summary>
+    /// Gives a button one of the app's four looks (see <see cref="ButtonKind"/>) by overriding Fluent's resources on the
+    /// button itself, so hover, pressed and disabled follow, and rounds and sizes it like the toolbars.
+    /// </summary>
+    public static T Kind<T>(T button, ButtonKind kind) where T : Button
+    {
+        ArgumentNullException.ThrowIfNull(button);
+        IBrush B(string colour) => new SolidColorBrush(Color.Parse(colour));
+        var r = button.Resources;
+        var transparent = Brushes.Transparent;
+        var (fill, hover, pressed, border, text, hoverText) = kind switch
+        {
+            ButtonKind.Primary => (B(Accent), B(AccentHover), B(AccentPressed), (IBrush)transparent, (IBrush)Brushes.White, (IBrush)Brushes.White),
+            ButtonKind.Danger => (B(Field), B(DangerFill), B("#6A1818"), B(FieldBorder), B(Danger), Brushes.White),
+            ButtonKind.Destroy => (B("#B4232F"), B("#C83440"), B("#9A1E28"), transparent, Brushes.White, Brushes.White),
+            ButtonKind.Quiet => (transparent, B(Hover), B(Pressed), transparent, B(Text), Brushes.White),
+            _ => (B(Field), B(Hover), B(Pressed), B(FieldBorder), B(Text), Brushes.White)
+        };
+        r["ButtonBackground"] = fill; r["ButtonBackgroundPointerOver"] = hover; r["ButtonBackgroundPressed"] = pressed;
+        r["ButtonBackgroundDisabled"] = kind == ButtonKind.Quiet ? transparent : B(Field);
+        r["ButtonBorderBrush"] = border; r["ButtonBorderBrushPointerOver"] = kind is ButtonKind.Primary or ButtonKind.Quiet or ButtonKind.Destroy ? transparent : B("#3A4C70");
+        r["ButtonBorderBrushPressed"] = border; r["ButtonBorderBrushDisabled"] = kind is ButtonKind.Primary or ButtonKind.Quiet or ButtonKind.Destroy ? transparent : B(FieldBorder);
+        r["ButtonForeground"] = text; r["ButtonForegroundPointerOver"] = hoverText; r["ButtonForegroundPressed"] = hoverText; r["ButtonForegroundDisabled"] = B(Muted);
+        button.CornerRadius = new CornerRadius(7);
+        button.BorderThickness = new Thickness(kind is ButtonKind.Secondary or ButtonKind.Danger ? 1 : 0);
+        button.FontWeight = FontWeight.Medium;
+        button.VerticalContentAlignment = VerticalAlignment.Center;
+        // Opacity shows disabled for every kind, as on the toolbars.
+        if (button.Tag is not "dims")
+        {
+            button.Tag = "dims";
+            button.Opacity = button.IsEnabled ? 1 : 0.45;
+            button.PropertyChanged += (_, e) => { if (e.Property == Avalonia.Input.InputElement.IsEnabledProperty) button.Opacity = button.IsEnabled ? 1 : 0.45; };
+        }
+        return button;
+    }
+
+    /// <summary>A text button of the given kind, optionally with an icon before the label.</summary>
+    public static Button TextButton(string label, ButtonKind kind = ButtonKind.Secondary, string? icon = null, bool filledIcon = false, bool small = false, bool enabled = true)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(label);
+        var button = Kind(new Button { IsEnabled = enabled }, kind);
+        SetText(button, label, icon, filledIcon, small, IconColour(kind));
+        Trace.WriteLineIf(Debugger.IsAttached, $"UiKit.TextButton: {label} ({kind})");
+        return button;
+    }
+
+    /// <summary>The colour an icon is drawn in on a button of this kind (matching its text).</summary>
+    public static string IconColour(ButtonKind kind) => kind switch
+    {
+        ButtonKind.Primary or ButtonKind.Destroy => "#FFFFFF",
+        ButtonKind.Danger => Danger,
+        _ => Text
+    };
+
+    /// <summary>Changes a text button's label (and icon) keeping its kind and size.</summary>
+    public static void SetText(ContentControl button, string label, string? icon = null, bool filledIcon = false, bool small = false, string? iconColour = null)
+    {
+        ArgumentNullException.ThrowIfNull(button);
+        ArgumentException.ThrowIfNullOrWhiteSpace(label);
+        var text = new TextBlock { Text = label, FontSize = small ? 12 : 13, FontWeight = FontWeight.Medium, VerticalAlignment = VerticalAlignment.Center };
+        if (icon == null) button.Content = text;
+        else
+        {
+            var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7 };
+            row.Children.Add(UiIcons.Icon(icon, new SolidColorBrush(Color.Parse(iconColour ?? Text)), small ? 13 : 15, filledIcon));
+            row.Children.Add(text);
+            button.Content = row;
+        }
+        button.Padding = small ? new Thickness(10, 4) : new Thickness(14, 7);
+        button.MinHeight = small ? 26 : 34;
+    }
+
+    /// <summary>A quiet icon-only button, with its label as the tip.</summary>
+    public static Button IconButton(string icon, string tip, bool small = false, bool filled = false, string? colour = null)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(icon);
+        ArgumentException.ThrowIfNullOrWhiteSpace(tip);
+        var button = Kind(new Button(), ButtonKind.Quiet);
+        SetIcon(button, icon, small, filled, colour);
+        ToolTip.SetTip(button, tip);
+        return button;
+    }
+
+    /// <summary>Changes an icon button's icon.</summary>
+    public static void SetIcon(ContentControl button, string icon, bool small = false, bool filled = false, string? colour = null)
+    {
+        ArgumentNullException.ThrowIfNull(button);
+        ArgumentException.ThrowIfNullOrWhiteSpace(icon);
+        button.Content = UiIcons.Icon(icon, new SolidColorBrush(Color.Parse(colour ?? Text)), small ? 14 : 16, filled);
+        button.Padding = small ? new Thickness(6, 5) : new Thickness(8, 7);
+        button.MinHeight = small ? 26 : 32;
+        button.CornerRadius = new CornerRadius(small ? 6 : 7);
+        button.VerticalAlignment = VerticalAlignment.Center;
     }
 
     /// <summary>The rounded bar a toolbar sits in.</summary>

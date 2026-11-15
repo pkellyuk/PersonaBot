@@ -140,6 +140,10 @@ public sealed partial class PersonaBotView
         var report = Button("Export report", async () => await ExportReportAsync());
         ToolTip.SetTip(report, "Make a report of this chat to share: what was asked, each screenshot and recording with why, and the steps taken");
         report.Padding = new Thickness(10, 4); DockPanel.SetDock(report, Dock.Right); chatHeader.Children.Add(report);
+        // Empties this chat (after asking) and starts it again; the chat list keeps it.
+        var clearChat = Button("Clear", () => ConfirmClearChat());
+        ToolTip.SetTip(clearChat, "Clear this chat: its messages and what the bot remembers of it. The chat stays in the list.");
+        clearChat.Padding = new Thickness(10, 4); clearChat.Margin = new Thickness(0, 0, 6, 0); DockPanel.SetDock(clearChat, Dock.Right); chatHeader.Children.Add(clearChat);
         var title = new StackPanel { Spacing = 3 };
         _chatTitle = new TextBlock { Text = "Testing chat", FontWeight = FontWeight.SemiBold };
         title.Children.Add(_chatTitle);

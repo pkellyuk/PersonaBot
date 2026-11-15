@@ -116,7 +116,8 @@ public static class CloudImages
               delay: now
               timeout: 120
               condition: test -f /opt/waiter/provisioned
-            """ + "\n";
+            """.Replace("\r\n", "\n", StringComparison.Ordinal) + "\n";
+        // Unix line endings whatever git checked this file out with (core.autocrlf gives CRLF on Windows).
     }
 }
 

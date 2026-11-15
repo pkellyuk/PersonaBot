@@ -91,6 +91,65 @@ public sealed class ChatStoreTests
     }
 
     [Fact]
+    public void ClearingAChatEmptiesItButKeepsTheChatAndWhatIsTyped()
+    {
+        var project = NewProject();
+        var store = new ChatStore(project);
+        var id = store.ActiveId;
+        var other = store.Create().Id;
+        store.Activate(id);
+        var time = DateTimeOffset.Parse("2026-11-15T13:00:00+00:00");
+        store.Save(id, new SessionState
+        {
+            Draft = "next question", Attachment = [1, 2], AiPaused = true, Interrupted = true,
+            History = [new Message { Role = "user", Content = "Test the basket" }, new Message { Role = "assistant", Content = "On it" }],
+            PendingInstructions = [TestingChat.CreateInstruction("Mind the cookie banner")],
+            Transcript = [new("You", "Test the basket", null, time), new("PersonaBot", "On it", null, time.AddSeconds(1))],
+            Queue = [new QueuedMessage("q1", "then the checkout", null, time)]
+        });
+        store.Save(other, new SessionState { Transcript = [new("You", "Leave me alone", null, time)] });
+        Assert.Equal("Test the basket", store.Chats.Single(c => c.Id == id).Title);
+
+        store.Clear(id);
+        store = new ChatStore(project);
+        var cleared = store.Load(id);
+        Assert.Empty(cleared.Transcript);
+        Assert.Empty(cleared.History);
+        Assert.Empty(cleared.PendingInstructions);
+        Assert.Empty(cleared.Queue);
+        Assert.False(cleared.AiPaused);
+        Assert.False(cleared.Interrupted);
+        // What is typed in the box, and its attachment, stay; the chat stays open, with its automatic name gone.
+        Assert.Equal("next question", cleared.Draft);
+        Assert.Equal(new byte[] { 1, 2 }, cleared.Attachment);
+        Assert.Equal(id, store.ActiveId);
+        Assert.Equal(2, store.Chats.Count);
+        Assert.Equal(new SavedChat().Title, store.Chats.Single(c => c.Id == id).Title);
+        // Other chats are untouched.
+        Assert.Equal("Leave me alone", store.Load(other).Transcript.Single().Text);
+        // The next message names it again.
+        store.Save(id, new SessionState { Transcript = [new("You", "Try the search box", null, time)] });
+        Assert.Equal("Try the search box", store.Chats.Single(c => c.Id == id).Title);
+    }
+
+    [Fact]
+    public void ClearingKeepsANameThePersonGaveAndThePin()
+    {
+        var project = NewProject();
+        var store = new ChatStore(project);
+        var id = store.ActiveId;
+        store.Rename(id, "Checkout regression"); store.Pin(id, true);
+        store.Save(id, new SessionState { Transcript = [new("You", "Something", null, DateTimeOffset.Now)] });
+        store.Clear(id);
+        store = new ChatStore(project);
+        var chat = store.Chats.Single(c => c.Id == id);
+        Assert.Equal("Checkout regression", chat.Title);
+        Assert.True(chat.Pinned);
+        Assert.Empty(store.Load(id).Transcript);
+        Assert.Throws<ArgumentException>(() => store.Clear(Guid.NewGuid().ToString("N")));
+    }
+
+    [Fact]
     public void TranscriptOnlyAppendsNewEntries()
     {
         var store = new ChatStore(NewProject());

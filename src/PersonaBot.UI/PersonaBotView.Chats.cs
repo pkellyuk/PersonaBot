@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
@@ -63,9 +64,11 @@ public sealed partial class PersonaBotView
             rename.Click += (_, _) => RenameChat(chat);
             var pin = new MenuItem { Header = chat.Pinned ? "Unpin" : "Pin to top" };
             pin.Click += (_, _) => ChangeChat(() => { _chatStore.Pin(chat.Id, !chat.Pinned); RefreshChatList(); });
+            var clear = new MenuItem { Header = "Clear…" };
+            clear.Click += (_, _) => ConfirmClearChat(chat);
             var delete = new MenuItem { Header = "Delete…" };
             delete.Click += (_, _) => ConfirmDeleteChat(chat);
-            button.ContextMenu = new ContextMenu { ItemsSource = new[] { rename, pin, delete } };
+            button.ContextMenu = new ContextMenu { ItemsSource = new[] { rename, pin, clear, delete } };
             _chatItems.Children.Add(button);
         }
     }
@@ -86,11 +89,13 @@ public sealed partial class PersonaBotView
     /// <summary>
     /// Opens another chat: <paramref name="id"/>, a new one when null, the next after <paramref name="deleting"/>,
     /// or, given a <paramref name="persona"/>, that persona's open chat (its own chats replace the list).
+    /// With <paramref name="clear"/>, the open chat is emptied (ChatStore.Clear) and opened again, empty.
     /// </summary>
-    private async Task SwitchChatAsync(string? id, string? deleting = null, Persona? persona = null)
+    private async Task SwitchChatAsync(string? id, string? deleting = null, Persona? persona = null, bool clear = false)
     {
         if (_chatStore == null || _tools == null || _booting || _closing || _switchingChat) return;
-        if (persona == null && id == _chatStore.ActiveId && deleting == null) return;
+        if (persona == null && id == _chatStore.ActiveId && deleting == null && !clear) return;
+        Trace.WriteLine($"PersonaBotView.SwitchChatAsync enter: {id ?? "(new)"}{(deleting != null ? ", deleting " + deleting : "")}{(clear ? ", clearing " + _chatStore.ActiveId : "")}");
         _pointerGesture?.Writer.TryComplete();
         _switchingChat = true; _send.IsEnabled = false;
         ClearSuggestion("switching chats");
@@ -113,6 +118,14 @@ public sealed partial class PersonaBotView
                 UpdatePersonaButton();
             }
             else if (deleting != null) { _chatStore.Delete(deleting); ForgetTaskList(deleting); next = _chatStore.ActiveId; }
+            else if (clear)
+            {
+                // Its run has stopped and its screen marks go below; what's typed in the box stays. A recording
+                // in progress belongs to the bot, not the chat, so it carries on.
+                next = _chatStore.ActiveId;
+                _chatStore.Clear(next);
+                ForgetTaskList(next);
+            }
             else if (next == null) next = _chatStore.Create().Id;
             var state = _chatStore.Load(next!);
             _chatStore.Activate(next!);
@@ -133,10 +146,34 @@ public sealed partial class PersonaBotView
             RestoreQueue(state);
             RefreshChatList(); _prompt.Focus();
             SetStatus("Ready · " + _persona.Name + " · " + _platform.MachineSummary(_vm!) + " · Bots share this desktop");
-            if (persona != null && state.Transcript.Count == 0) AddMessage("PersonaBot", Greeting());
+            if ((persona != null || clear) && state.Transcript.Count == 0) AddMessage("PersonaBot", Greeting());
+            if (clear) SetStatus("Chat cleared · " + _persona.Name + " · " + _platform.MachineSummary(_vm!));
+            Trace.WriteLine($"PersonaBotView.SwitchChatAsync exit: {next}");
         }
-        catch (Exception ex) { SetStatus("Chat could not be switched: " + ex.Message); }
+        catch (Exception ex) { SetStatus((clear ? "Chat could not be cleared: " : "Chat could not be switched: ") + ex.Message); }
         finally { _switchingChat = false; UpdateSendEnabled(); }
+    }
+    /// <summary>Asks before emptying a chat; the open one is stopped and reopened empty, another is emptied in place.</summary>
+    private void ConfirmClearChat(SavedChat? chat = null)
+    {
+        if (_chatStore == null) return;
+        var id = chat?.Id ?? _chatStore.ActiveId;
+        var title = chat?.Title ?? _chatStore.Chats.FirstOrDefault(c => c.Id == id)?.Title ?? "this chat";
+        var running = id == _chatStore.ActiveId && _run != null;
+        var form = new StackPanel { Spacing = 12 };
+        form.Children.Add(new TextBlock
+        {
+            Text = $"Clear every message in “{title}”, and what the bot remembers of it?{(running ? " The bot's current task stops." : "")} The chat stays in the list, ready to start again. The shared desktop and guest files remain.",
+            TextWrapping = TextWrapping.Wrap
+        });
+        form.Children.Add(Button("Clear chat", async () =>
+        {
+            CloseModal();
+            Trace.WriteLine($"PersonaBotView.ConfirmClearChat: clearing {id}");
+            if (_chatStore.ActiveId == id) await SwitchChatAsync(null, clear: true);
+            else ChangeChat(() => { _chatStore.Clear(id); ForgetTaskList(id); RefreshChatList(); });
+        }));
+        ShowModal("Clear chat", form);
     }
     private void RenameChat(SavedChat chat)
     {

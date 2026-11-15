@@ -247,6 +247,29 @@ public sealed class ChatStore
         _db.Execute("UPDATE PersonaBotChats SET Pinned = @Pinned WHERE ThreadId = @Id", P("@Pinned", pinned ? 1 : 0), P("@Id", id));
     }
 
+    /// <summary>
+    /// Empties a chat, keeping the chat itself: its messages, the model's history (and its compaction archives),
+    /// queued messages and paused/interrupted state go. A name the person gave it and its pin stay; an automatic
+    /// name goes back to "New chat". Whatever is typed in its message box, and its attachment, are kept.
+    /// </summary>
+    public void Clear(string id)
+    {
+        var chat = Find(id);
+        Trace.WriteLine($"ChatStore.Clear enter: {id}");
+        var row = _db.Query("SELECT Draft, Attachment FROM PersonaBotChats WHERE ThreadId = @Id", P("@Id", id)).Single();
+        var kept = new SessionState { Draft = (string)row["Draft"]!, Attachment = row["Attachment"] as byte[] };
+        if (!chat.Renamed)
+        {
+            chat.Title = new SavedChat().Title;
+        }
+        _db.ExecuteInTransaction((_, _) =>
+        {
+            new ConversationPersistenceService(StateId(id), _projectId).DeleteStateAndArchives();
+            SaveContent(chat, kept);
+        });
+        Trace.WriteLine($"ChatStore.Clear exit: {id} is now \"{chat.Title}\"");
+    }
+
     public void Delete(string id)
     {
         Find(id);

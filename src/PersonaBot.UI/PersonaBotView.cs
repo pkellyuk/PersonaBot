@@ -27,6 +27,8 @@ public sealed partial class PersonaBotView : UserControl
     private readonly TextBlock _status = new() { Text = "Let's set up your testing computer", Foreground = Brushes.LightGray, TextWrapping = TextWrapping.Wrap };
     private readonly TextBlock _error = new() { Foreground = Brushes.Salmon, TextWrapping = TextWrapping.Wrap };
     private readonly DesktopSurface _screen = new();
+    private byte[]? _frozenDisplayPixels;
+    private GuestDisplayFrame? _frozenDisplayFrame;
     private readonly StackPanel _messages = new() { Spacing = 8, Margin = new Thickness(12) };
     private readonly TextBox _prompt = new() { PlaceholderText = "Message PersonaBot…", AcceptsReturn = false, MinHeight = 52, MaxHeight = 180, TextWrapping = TextWrapping.Wrap, Background = Brush("#182235"), BorderThickness = new Thickness(0), Padding = new Thickness(12), FontSize = 14 };
     private readonly Button _send = new() { Content = "Send ↑", IsEnabled = false, Background = Brush("#2C5EE8"), Foreground = Brushes.White };
@@ -269,6 +271,39 @@ public sealed partial class PersonaBotView : UserControl
         }
         try
         {
+            if (vm is IGuestDisplayStream stream)
+            {
+                var metrics = new DisplayStreamMetrics();
+                var lastRecording = System.Diagnostics.Stopwatch.GetTimestamp();
+                await foreach (var frame in stream.StreamDisplayAsync(_lifetime.Token))
+                {
+                    if (!ReferenceEquals(_vm, vm)) break;
+                    var received = System.Diagnostics.Stopwatch.GetTimestamp();
+                    var shown = await Dispatcher.UIThread.InvokeAsync(() =>
+                    {
+                        if (!ReferenceEquals(_vm, vm)) return false;
+                        if (!_frozen) _screen.SetDisplayFrame(frame);
+                        else
+                        {
+                            // Keep one latest image while showing the frozen bitmap. Unfreezing an
+                            // idle desktop must not wait for another guest change to catch up.
+                            if (_frozenDisplayPixels?.Length != frame.Pixels.Length)
+                                _frozenDisplayPixels = new byte[frame.Pixels.Length];
+                            frame.Pixels.CopyTo(_frozenDisplayPixels);
+                            _frozenDisplayFrame = new(frame.Width, frame.Height, _frozenDisplayPixels);
+                        }
+                        // Sample recordings independently; never throttle the live display.
+                        if (System.Diagnostics.Stopwatch.GetElapsedTime(lastRecording).TotalMilliseconds >= 500)
+                        {
+                            lastRecording = System.Diagnostics.Stopwatch.GetTimestamp();
+                            _ = RecordFrameAsync(rawFrame: _frozen ? frame : null);
+                        }
+                        return !_frozen;
+                    });
+                    if (shown) metrics.Presented(frame.Width, frame.Height, System.Diagnostics.Stopwatch.GetElapsedTime(received));
+                }
+                return;
+            }
             while (!_lifetime.IsCancellationRequested && ReferenceEquals(_vm, vm))
             {
                 if (!_frozen)
@@ -295,6 +330,13 @@ public sealed partial class PersonaBotView : UserControl
                 SetStatus("Desktop feed stopped: " + ex.Message);
             }
         }
+    }
+
+    private void RestoreLiveDisplayFrame()
+    {
+        if (_frozenDisplayFrame is { } frame) _screen.SetDisplayFrame(frame);
+        _frozenDisplayFrame = null;
+        _frozenDisplayPixels = null;
     }
 
     /// <summary>

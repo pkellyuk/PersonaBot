@@ -231,7 +231,7 @@ public static class CloudInstaller
 /// input. x86-64 uses q35 with SeaBIOS; ARM64 uses the virt machine with UEFI. Both run in software
 /// emulation (TCG) on Windows until WHPX is supported.
 /// </summary>
-public sealed class CloudRuntime : IGuestRuntime, IQmpRuntime
+public sealed class CloudRuntime : IGuestRuntime, IGuestDisplayStream, IQmpRuntime
 {
     private readonly Machine _machine;
     private readonly Action<string> _progress;
@@ -253,6 +253,8 @@ public sealed class CloudRuntime : IGuestRuntime, IQmpRuntime
         ScreenBounds = new ScreenRect(0, 0, machine.ScreenWidth, machine.ScreenHeight);
         Shell = new ConsoleShell(Transport);
     }
+
+    private int _displayPort;
 
     public string MachineId => _machine.Id;
 
@@ -313,7 +315,7 @@ public sealed class CloudRuntime : IGuestRuntime, IQmpRuntime
         ArgumentNullException.ThrowIfNull(machine);
         var acceleration = QemuAcceleration.Arguments(accelerator, machine.Architecture);
         if (qmpPort is < 1 or > 65535 || shellPort is < 1 or > 65535 || qmpPort == shellPort) throw new ArgumentOutOfRangeException(nameof(qmpPort), "Use two different valid loopback ports.");
-        if (sharedGpu && (framebufferPort is null or < 5900 or > 65535 || framebufferPort == qmpPort || framebufferPort == shellPort))
+        if (sharedGpu && framebufferPort == null || framebufferPort != null && (framebufferPort is < 5900 or > 65535 || framebufferPort == qmpPort || framebufferPort == shellPort))
             throw new ArgumentOutOfRangeException(nameof(framebufferPort), "Shared graphics needs a separate loopback framebuffer port (5900–65535).");
         var arm = machine.Architecture == "aarch64";
         var args = new List<string> { "-name", "PersonaBot " + machine.Name, "-nodefaults" };
@@ -339,7 +341,7 @@ public sealed class CloudRuntime : IGuestRuntime, IQmpRuntime
             "-serial", "file:guest-boot.log", "-device", "virtio-serial-pci",
             "-chardev", $"socket,id=shell,host=127.0.0.1,port={shellPort},server=on,wait=off",
             "-device", "virtconsole,chardev=shell"]);
-        if (sharedGpu) args.AddRange(["-vnc", $"127.0.0.1:{framebufferPort!.Value - 5900}"]);
+        if (framebufferPort is { } port) args.AddRange(["-vnc", $"127.0.0.1:{port - 5900}"]);
         return args;
     }
 
@@ -368,6 +370,7 @@ public sealed class CloudRuntime : IGuestRuntime, IQmpRuntime
         var graphicsSupported = SharedGpuEnabled;
         var framebufferPort = Port();
         while (framebufferPort < 5900 || framebufferPort == qmpPort || framebufferPort == shellPort) framebufferPort = Port();
+        _displayPort = framebufferPort;
         ProcessStartInfo Launch()
         {
             var info = new ProcessStartInfo(QemuFor(settings.QemuPath, _machine.Architecture)) { WorkingDirectory = _machine.Folder, UseShellExecute = false, CreateNoWindow = true, RedirectStandardError = true };
@@ -644,6 +647,21 @@ public sealed class CloudRuntime : IGuestRuntime, IQmpRuntime
             return await File.ReadAllBytesAsync(path, token);
         }
         finally { _captureGate.Release(); }
+    }
+
+    public async IAsyncEnumerable<GuestDisplayFrame> StreamDisplayAsync(
+        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken token)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        // Dedicated RFB client: an idle incremental read must never block an AI screenshot.
+        await using var display = new QemuFramebuffer();
+        await display.ConnectAsync(_displayPort, token);
+        var incremental = false;
+        while (!token.IsCancellationRequested)
+        {
+            yield return await display.ReadFrameAsync(incremental, token);
+            incremental = true;
+        }
     }
 
     public IGuestInput CreateInput() => new QemuInput(this);

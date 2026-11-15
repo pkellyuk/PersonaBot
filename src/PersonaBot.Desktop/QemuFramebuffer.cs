@@ -14,9 +14,10 @@ namespace PersonaBot;
 /// </summary>
 internal sealed class QemuFramebuffer : IAsyncDisposable
 {
-    private readonly TcpClient _client = new();
+    private readonly TcpClient _client = new() { NoDelay = true };
     private NetworkStream? _stream;
     private byte[] _pixels = [];
+    private byte[] _rectangle = [];
     private int _width;
     private int _height;
 
@@ -59,11 +60,23 @@ internal sealed class QemuFramebuffer : IAsyncDisposable
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
         timeout.CancelAfter(TimeSpan.FromSeconds(15));
         token = timeout.Token;
-        // A full update each time also recovers pixels after a guest mode switch.
-        for (var attempt = 0; attempt < 4; attempt++)
+        var frame = await ReadFrameAsync(incremental: false, token);
+        using var bitmap = new SKBitmap(new SKImageInfo(frame.Width, frame.Height, SKColorType.Bgra8888, SKAlphaType.Opaque));
+        Marshal.Copy(_pixels, 0, bitmap.GetPixels(), _pixels.Length);
+        using var image = SKImage.FromBitmap(bitmap);
+        using var png = image.Encode(SKEncodedImageFormat.Png, 100);
+        return png.ToArray();
+    }
+
+    /// <summary>One outstanding update request. The first frame and every resize request all pixels.</summary>
+    internal async Task<GuestDisplayFrame> ReadFrameAsync(bool incremental, CancellationToken token)
+    {
+        if (_stream == null) throw new InvalidOperationException("QEMU's framebuffer isn't connected.");
+        for (var attempt = 0; incremental || attempt < 4; attempt++)
         {
             var request = new byte[10];
             request[0] = 3;
+            request[1] = incremental ? (byte)1 : (byte)0;
             BinaryPrimitives.WriteUInt16BigEndian(request.AsSpan(6), (ushort)_width);
             BinaryPrimitives.WriteUInt16BigEndian(request.AsSpan(8), (ushort)_height);
             await _stream.WriteAsync(request, token);
@@ -95,23 +108,32 @@ internal sealed class QemuFramebuffer : IAsyncDisposable
                     if (encoding == -223)
                     {
                         Resize(width, height);
+                        incremental = false;
                         resized = true;
                         continue;
                     }
                     if (encoding != 0 || width == 0 || height == 0 || x + width > _width || y + height > _height)
                         throw new IOException("QEMU sent an invalid framebuffer rectangle.");
-                    for (var row = 0; row < height; row++)
-                        await _stream.ReadExactlyAsync(_pixels.AsMemory(((y + row) * _width + x) * 4, width * 4), token);
+                    if (x == 0 && width == _width)
+                        await _stream.ReadExactlyAsync(_pixels.AsMemory(y * _width * 4, height * _width * 4), token);
+                    else
+                    {
+                        // Receive a rectangle in bulk, then scatter its rows into the desktop.
+                        // Reading each row from NetworkStream separately costs thousands of recv
+                        // calls per frame when a browser animates inside a larger guest display.
+                        var rowBytes = width * 4;
+                        var length = rowBytes * height;
+                        if (_rectangle.Length < length) _rectangle = new byte[length];
+                        await _stream.ReadExactlyAsync(_rectangle.AsMemory(0, length), token);
+                        for (var row = 0; row < height; row++)
+                            _rectangle.AsSpan(row * rowBytes, rowBytes).CopyTo(_pixels.AsSpan(((y + row) * _width + x) * 4, rowBytes));
+                    }
                     updated = true;
                 }
                 break;
             }
             if (resized || !updated) continue;
-            using var bitmap = new SKBitmap(new SKImageInfo(_width, _height, SKColorType.Bgra8888, SKAlphaType.Opaque));
-            Marshal.Copy(_pixels, 0, bitmap.GetPixels(), _pixels.Length);
-            using var image = SKImage.FromBitmap(bitmap);
-            using var png = image.Encode(SKEncodedImageFormat.Png, 100);
-            return png.ToArray();
+            return new GuestDisplayFrame(_width, _height, _pixels);
         }
         throw new IOException("QEMU's framebuffer did not provide a complete desktop image.");
     }

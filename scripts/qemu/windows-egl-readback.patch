@@ -62,3 +62,28 @@ index cb9c1e8..580107e 100644
  
      egl_fb_setup_for_tex(fb, width, height, texture, true);
  }
+diff --git a/ui/vnc.c b/ui/vnc.c
+index 10acb3e..f39ca15 100644
+--- a/ui/vnc.c
++++ b/ui/vnc.c
+@@ -58,7 +58,7 @@
+ #include "io/dns-resolver.h"
+ #include "monitor/monitor.h"
+ 
+-#define VNC_REFRESH_INTERVAL_BASE GUI_REFRESH_INTERVAL_DEFAULT
++#define VNC_REFRESH_INTERVAL_BASE 16 /* Interactive PersonaBot display: approximately 60 Hz. */
+ #define VNC_REFRESH_INTERVAL_INC  50
+ #define VNC_REFRESH_INTERVAL_MAX  GUI_REFRESH_INTERVAL_IDLE
+ static const struct timeval VNC_REFRESH_STATS = { 0, 500000 };
+@@ -657,6 +657,11 @@ static void vnc_dpy_update(DisplayChangeListener *dcl,
+     struct VncSurface *s = &vd->guest;
+ 
+     vnc_set_area_dirty(s->dirty, vd, x, y, w, h);
++    /* Input arrives through QMP, not RFB. Wake an idle viewer on real damage. */
++    if (!QTAILQ_EMPTY(&vd->clients) &&
++        vd->dcl.update_interval > VNC_REFRESH_INTERVAL_BASE) {
++        qemu_console_listener_set_refresh(&vd->dcl, VNC_REFRESH_INTERVAL_BASE);
++    }
+ }
+ 
+ void vnc_framebuffer_update(VncState *vs, int x, int y, int w, int h,

@@ -131,22 +131,25 @@ public sealed partial class PersonaBotView
     /// One frame as the person sees it, as a JPEG: rendered on the UI thread, encoded off it. While the
     /// view is frozen, <paramref name="screenPng"/> is the live capture to draw instead.
     /// </summary>
-    private async Task<byte[]?> CaptureJpegAsync(byte[]? screenPng = null)
+    private async Task<byte[]?> CaptureJpegAsync(byte[]? screenPng = null, GuestDisplayFrame? rawFrame = null)
     {
-        var frame = await Dispatcher.UIThread.InvokeAsync(() => _screen.CaptureFrame(screenPng));
+        // Stream buffers are borrowed: render an owned snapshot before the receiver advances.
+        var frame = Dispatcher.UIThread.CheckAccess()
+            ? _screen.CaptureFrame(screenPng, rawFrame)
+            : await Dispatcher.UIThread.InvokeAsync(() => _screen.CaptureFrame(screenPng, rawFrame));
         if (frame is not { } pixels) return null;
         return await Task.Run(() => DesktopSurface.EncodeFrameJpeg(pixels));
     }
 
     /// <summary>Called by the screen feed for every new capture: adds it to the recording, if one is running.</summary>
-    private async Task RecordFrameAsync(byte[] screenPng)
+    private async Task RecordFrameAsync(byte[]? screenPng = null, GuestDisplayFrame? rawFrame = null)
     {
         var recording = _recording;
         if (recording == null || recording.IsStopped || _capturingFrame) return;
         _capturingFrame = true;
         try
         {
-            if (await CaptureJpegAsync(screenPng) is { } jpeg) await Task.Run(() => recording.AddFrame(jpeg));
+            if (await CaptureJpegAsync(screenPng, rawFrame) is { } jpeg) await Task.Run(() => recording.AddFrame(jpeg));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
         {

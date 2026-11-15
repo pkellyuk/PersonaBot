@@ -91,7 +91,7 @@ Copy-Item -LiteralPath $PSCommandPath -Destination $InstallDirectory
     SourceRepository = 'https://github.com/qemu/qemu'
     SourceCommit = $sourceCommit
     RequiredFix = '02e8b5ecfe9abdab88a156f6e9370d22b8436a47'
-    LocalBuildChange = 'Windows headless EGL shared contexts and GLES framebuffer allocation; skip build-tree symlinks'
+    LocalBuildChange = 'Windows headless EGL shared contexts and GLES framebuffer allocation; 60 Hz VNC with damage wakeup; skip build-tree symlinks'
     RuntimePatchSha256 = (Get-FileHash -LiteralPath $runtimePatch -Algorithm SHA256).Hash
     BuiltUtc = [DateTimeOffset]::UtcNow.ToString('O')
     Target = 'x86_64-softmmu,aarch64-softmmu'

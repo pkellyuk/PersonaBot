@@ -107,7 +107,42 @@ public static class CloudSmokeCheck
                 if (a.GetPixel(col, row) != b.GetPixel(col, row)) changed++;
         if (changed < 100) throw new IOException($"GPU presentation isn't advancing ({changed} sampled pixels changed in the GL window).");
         write($"GPU animation: {changed} sampled pixels changed in the {width}x{height} GL window; both frames saved.");
-        await Task.Delay(4000, token);
+        await VerifyDisplayStreamAsync(runtime, x, y, width, height, write, token);
         write(await runtime.Shell.ExecuteAsync("cat /tmp/personabot-gpu-smoke.log", token));
+    }
+
+    private static async Task VerifyDisplayStreamAsync(IGuestRuntime runtime, int x, int y, int width, int height,
+        Action<string> write, CancellationToken token)
+    {
+        if (runtime is not IGuestDisplayStream display) throw new IOException("The desktop has no live display stream.");
+        using var duration = CancellationTokenSource.CreateLinkedTokenSource(token);
+        duration.CancelAfter(TimeSpan.FromSeconds(5));
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        var frames = 0;
+        var changes = 0;
+        ulong previous = 0;
+        Task<byte[]>? screenshot = null;
+        try
+        {
+            await foreach (var frame in display.StreamDisplayAsync(duration.Token))
+            {
+                ulong signature = 14695981039346656037;
+                for (var row = Math.Max(0, y); row < Math.Min(frame.Height, y + height); row += 7)
+                    for (var col = Math.Max(0, x); col < Math.Min(frame.Width, x + width); col += 7)
+                        signature = unchecked((signature ^ System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(
+                            frame.Pixels.Span.Slice((row * frame.Width + col) * 4, 4))) * 1099511628211);
+                if (frames > 0 && signature != previous) changes++;
+                previous = signature;
+                frames++;
+                // A tool screenshot must remain usable while the viewer is streaming.
+                if (frames == 10) screenshot = runtime.CaptureAsync(token);
+            }
+        }
+        catch (OperationCanceledException) when (duration.IsCancellationRequested && !token.IsCancellationRequested) { }
+        var fps = frames / watch.Elapsed.TotalSeconds;
+        if (screenshot == null) throw new IOException("Display stream stopped before ten frames.");
+        WindowsPlatform.PngSize(await screenshot.WaitAsync(TimeSpan.FromSeconds(15), token));
+        write($"Live display stream: {frames} raw frames in {watch.Elapsed.TotalSeconds:F2}s = {fps:F1} updates/s; {changes} changing animation frames; concurrent PNG screenshot succeeded.");
+        if (fps < 15 || changes < 15) throw new IOException("The live display stream isn't updating smoothly.");
     }
 }

@@ -336,6 +336,7 @@ public sealed partial class PersonaBotView
             _draw.IsChecked = false; _screen.Annotating = false; _screen.ClearAnnotations();
         }
         _frozen = frozen;
+        if (!frozen) RestoreLiveDisplayFrame();
         _freeze.Content = frozen ? "Unfreeze screen" : "Freeze & annotate";
         _draw.IsEnabled = _attach.IsEnabled = frozen && _pauseReady;
         _desktopState.Text = frozen ? "FROZEN" : _pauseReady ? "AI PAUSED · LIVE" : "LIVE";
@@ -354,6 +355,7 @@ public sealed partial class PersonaBotView
         if (_pauseReady && _screen.HasAnnotations) StageScreenshot();
         _draw.IsChecked = false; _screen.Annotating = false;
         _screen.ClearAnnotations(); _frozen = false; _pauseReady = false;
+        RestoreLiveDisplayFrame();
         _draw.IsEnabled = false; _attach.IsEnabled = false; _pause.Content = "Ⅱ Pause AI"; _freeze.Content = "Freeze & annotate";
         _desktopState.Text = "LIVE"; _desktopState.Foreground = Brush("#34D399");
         UpdateDesktopHint();

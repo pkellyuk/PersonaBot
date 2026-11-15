@@ -92,6 +92,43 @@ public sealed class DesktopSurface : Control, IDisposable
         var next = new Bitmap(new MemoryStream(bytes));
         _frame?.Dispose(); _frame = next; _bytes = bytes; InvalidateVisual();
     }
+    /// <summary>Copy raw display pixels into one reusable bitmap; no image codec in the live path.</summary>
+    public void SetDisplayFrame(GuestDisplayFrame frame)
+    {
+        if (_frame is not WriteableBitmap bitmap || bitmap.PixelSize != new PixelSize(frame.Width, frame.Height))
+        {
+            var next = CreateDisplayBitmap(frame);
+            _frame?.Dispose();
+            _frame = next;
+        }
+        else CopyDisplayPixels(bitmap, frame);
+        _bytes = null; // Export encodes a PNG only when requested.
+        InvalidateVisual();
+    }
+
+    private static WriteableBitmap CreateDisplayBitmap(GuestDisplayFrame frame)
+    {
+        var bitmap = new WriteableBitmap(new PixelSize(frame.Width, frame.Height), new Vector(96, 96),
+            Avalonia.Platform.PixelFormats.Bgra8888, Avalonia.Platform.AlphaFormat.Opaque);
+        try { CopyDisplayPixels(bitmap, frame); return bitmap; }
+        catch { bitmap.Dispose(); throw; }
+    }
+
+    private static void CopyDisplayPixels(WriteableBitmap bitmap, GuestDisplayFrame frame)
+    {
+        var stride = checked(frame.Width * 4);
+        if (frame.Pixels.Length != checked(stride * frame.Height)) throw new ArgumentException("Incomplete display frame.", nameof(frame));
+        if (!System.Runtime.InteropServices.MemoryMarshal.TryGetArray(frame.Pixels, out var data))
+            data = new ArraySegment<byte>(frame.Pixels.ToArray());
+        using var target = bitmap.Lock();
+        if (target.RowBytes == stride)
+            System.Runtime.InteropServices.Marshal.Copy(data.Array!, data.Offset, target.Address, frame.Pixels.Length);
+        else
+            for (var row = 0; row < frame.Height; row++)
+                System.Runtime.InteropServices.Marshal.Copy(data.Array!, data.Offset + row * stride,
+                    target.Address + row * target.RowBytes, stride);
+    }
+
     public void SetAiPointer(ScreenPoint point) { _ai = new Point(point.X, point.Y); InvalidateVisual(); }
     public void ClearAnnotations() { _strokes.Clear(); _stroke = null; AnnotationsChanged?.Invoke(); InvalidateVisual(); }
     public void UndoAnnotation() { if (_strokes.Count > 0) _strokes.RemoveAt(_strokes.Count - 1); _stroke = null; AnnotationsChanged?.Invoke(); InvalidateVisual(); }
@@ -352,11 +389,12 @@ public sealed class DesktopSurface : Control, IDisposable
     /// frame. <paramref name="screenPng"/> draws that capture instead of the shown one (recording while
     /// the view is frozen).
     /// </summary>
-    public (byte[] Pixels, int Width, int Height, bool Rgba)? CaptureFrame(byte[]? screenPng = null)
+    public (byte[] Pixels, int Width, int Height, bool Rgba)? CaptureFrame(byte[]? screenPng = null, GuestDisplayFrame? rawFrame = null)
     {
-        if (_frame == null && screenPng == null) return null;
+        if (_frame == null && screenPng == null && rawFrame == null) return null;
         using var other = screenPng != null ? new Bitmap(new MemoryStream(screenPng)) : null;
-        var source = other ?? _frame!;
+        using var raw = rawFrame != null ? CreateDisplayBitmap(rawFrame) : null;
+        var source = raw ?? other ?? _frame!;
         var width = (int)_guestSize.Width;
         var height = (int)_guestSize.Height;
         using var target = new RenderTargetBitmap(new PixelSize(width, height), new Vector(96, 96));
@@ -399,7 +437,13 @@ public sealed class DesktopSurface : Control, IDisposable
 
     public byte[] ExportAnnotatedPng()
     {
-        if (_bytes == null) throw new InvalidOperationException("Wait for the desktop to appear.");
+        if (_frame == null) throw new InvalidOperationException("Wait for the desktop to appear.");
+        if (_bytes == null)
+        {
+            using var encoded = new MemoryStream();
+            _frame.Save(encoded);
+            _bytes = encoded.ToArray();
+        }
         return RenderAnnotatedPng(_bytes, _strokes, _guestSize);
     }
     /// <param name="guest">The guest screen size the strokes are in; the default 1280 × 800 when not given.</param>

@@ -51,7 +51,11 @@ public sealed partial class PersonaBotView
         ToolTip.SetTip(_recordButton, "Record the desktop to the timeline");
         _snapshotButton.IsEnabled = _recordButton.IsEnabled = false;
         Trace.WriteLine("PersonaBotView.BuildTimelineStrip exit");
-        return new Border { Child = _timelineScroll, Margin = new Thickness(12, 6, 12, 0), Padding = new Thickness(6, 6, 6, 0), CornerRadius = new CornerRadius(8), Background = Brush("#0E1628") };
+        var strip = new DockPanel();
+        var find = BuildRecordingSearch();
+        DockPanel.SetDock(find, Dock.Left); strip.Children.Add(find);
+        strip.Children.Add(_timelineScroll);
+        return new Border { Child = strip, Margin = new Thickness(12, 6, 12, 0), Padding = new Thickness(6, 6, 6, 0), CornerRadius = new CornerRadius(8), Background = Brush("#0E1628") };
     }
 
     /// <summary>Connects the bots' tools to the timeline once the desktop is running.</summary>
@@ -62,6 +66,8 @@ public sealed partial class PersonaBotView
         Trace.WriteLine("PersonaBotView.InitializeRecordings enter");
         _recordings ??= new RecordingStore();
         tools.Recorder = new ViewRecorder(this);
+        tools.RecordingSearch = new ViewRecordingSearch(this);
+        _ = TagUntaggedRecordingsAsync();
         _snapshotButton.IsEnabled = _recordButton.IsEnabled = true;
         RefreshTimeline();
         Trace.WriteLine("PersonaBotView.InitializeRecordings exit");
@@ -71,6 +77,7 @@ public sealed partial class PersonaBotView
     private void RefreshTimeline()
     {
         if (_recordings == null) return;
+        if (!string.IsNullOrWhiteSpace(_recordingQuery.Text)) { _ = SearchRecordingsAsync(); return; }
         var items = _recordings.List(_persona.Id);
         Trace.WriteLine($"PersonaBotView.RefreshTimeline: {items.Count} for {_persona.Id}");
         _timeline.Children.Clear();
@@ -169,6 +176,7 @@ public sealed partial class PersonaBotView
         var persona = _persona.Id;
         var chat = _chatStore?.ActiveId;
         var saved = await Task.Run(() => store.AddScreenshot(jpeg, reason, madeBy, persona, chat));
+        _ = TagRecordingAsync(saved);
         await Dispatcher.UIThread.InvokeAsync(RefreshTimeline);
         Trace.WriteLine($"PersonaBotView.SnapshotAsync exit: {saved.Id}");
         return saved;
@@ -218,6 +226,7 @@ public sealed partial class PersonaBotView
     {
         Trace.WriteLine($"PersonaBotView.RecordingStopped: {finished.Id}, {finished.FrameCount} frames");
         if (ReferenceEquals(_recording?.Recording.Id, finished.Id) || _recording?.Recording.Id == finished.Id) _recording = null;
+        _ = TagRecordingAsync(finished);
         _recordingTicker?.Stop();
         UpdateToolbarLooks();
         RefreshTimeline();
@@ -266,9 +275,10 @@ public sealed partial class PersonaBotView
     }
 
     /// <summary>The viewer: the screenshot, or the recording with play, pause and a scrubber; why it was made; and its actions.</summary>
-    private void ShowRecording(string id)
+    /// <param name="startFrame">The recording's frame number to open at (a search result's); the first when 0.</param>
+    private void ShowRecording(string id, int startFrame = 0)
     {
-        Trace.WriteLine($"PersonaBotView.ShowRecording enter: {id}");
+        Trace.WriteLine($"PersonaBotView.ShowRecording enter: {id} at frame {startFrame}");
         _playback?.Stop();
         var recording = _recordings?.Get(id);
         if (recording == null)
@@ -292,6 +302,20 @@ public sealed partial class PersonaBotView
         content.Children.Add(info);
         var actions = new WrapPanel { Margin = new Thickness(0, 8, 0, 0) };
         var image = new Image { Stretch = Stretch.Uniform };
+        // xidentify: what the local model saw in the frame on screen.
+        var tagsByFrame = RecordingTags.Read(recording).GroupBy(f => f.Frame).ToDictionary(g => g.Key, g => g.Last().Tags);
+        var seen = new TextBlock { FontSize = 12, Foreground = Brush("#F59E0B"), TextWrapping = TextWrapping.Wrap, IsVisible = tagsByFrame.Count > 0 };
+        info.Children.Add(seen);
+        void ShowSeen(int frameIndex)
+        {
+            if (tagsByFrame.Count == 0) return;
+            var tags = tagsByFrame.TryGetValue(frameIndex, out var found) ? found : [];
+            var objects = tags.Where(t => t.Kind == "object").GroupBy(t => t.Label).Select(g => g.Count() > 1 ? $"{g.Key} ×{g.Count()}" : g.Key);
+            var controls = tags.Count(t => t.Kind == "ui");
+            seen.Text = tagsByFrame.ContainsKey(frameIndex)
+                ? $"Seen here: {string.Join(", ", objects.DefaultIfEmpty("no objects"))} · {controls} controls"
+                : "This frame isn't tagged yet.";
+        }
         string? shownPath = null;
         if (frames.Count > 1)
         {
@@ -306,6 +330,7 @@ public sealed partial class PersonaBotView
                 try { shownPath = recording.FramePath(frames[position].Index); image.Source = new Bitmap(shownPath); }
                 catch (Exception ex) when (ex is IOException or ArgumentException) { Trace.WriteLine($"ShowRecording: frame {position}: {ex.Message}"); }
                 time.Text = $"{Clock(frames[position].Offset)} / {Clock(frames[^1].Offset)}";
+                ShowSeen(frames[position].Index);
             }
             _playback = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(100) };
             var started = Stopwatch.StartNew();
@@ -338,12 +363,14 @@ public sealed partial class PersonaBotView
             controls.Children.Add(slider);
             DockPanel.SetDock(actions, Dock.Bottom); content.Children.Add(actions);
             DockPanel.SetDock(controls, Dock.Bottom); content.Children.Add(controls);
-            ShowFrame(0);
+            var start = Math.Max(0, frames.FindIndex(f => f.Index == startFrame));
+            ShowFrame(start);
+            slider.Value = start;
         }
         else
         {
             DockPanel.SetDock(actions, Dock.Bottom); content.Children.Add(actions);
-            if (frames.Count == 1) { shownPath = recording.FramePath(frames[0].Index); image.Source = new Bitmap(shownPath); }
+            if (frames.Count == 1) { shownPath = recording.FramePath(frames[0].Index); image.Source = new Bitmap(shownPath); ShowSeen(frames[0].Index); }
             else info.Children.Add(new TextBlock { Text = "No frames were recorded.", Foreground = Brush("#FBBF24") });
         }
         content.Children.Add(new Border { Child = image, Background = Brushes.Black, CornerRadius = new CornerRadius(6), ClipToBounds = true });
@@ -456,6 +483,14 @@ public sealed partial class PersonaBotView
         buttons.Children.Add(Button("Cancel", CloseModal));
         form.Children.Add(buttons);
         ShowModal("Delete?", form);
+    }
+
+    /// <summary>find_in_recordings searches the active bot's recordings, or everyone's.</summary>
+    private sealed class ViewRecordingSearch(PersonaBotView view) : IRecordingSearch
+    {
+        public IReadOnlyList<Recording> Recordings(bool everyone) => view._recordings?.List(everyone ? null : view._persona.Id) ?? [];
+
+        public IScreenTagger? Tagger => view._platform.ScreenTagger;
     }
 
     /// <summary>The bots' tools reach the timeline through this; it hops to the view's own methods.</summary>

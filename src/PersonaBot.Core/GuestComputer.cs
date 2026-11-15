@@ -22,6 +22,9 @@ public sealed class GuestComputer : IComputerScreen, IComputerInput
         _pointer = new ScreenPoint(bounds.X + bounds.Width / 2, bounds.Y + bounds.Height / 2);
     }
 
+    /// <summary>The screen as a PNG, straight from the runtime (cu_tags decodes it once, itself).</summary>
+    public Task<byte[]> CaptureAsync(CancellationToken token) => _runtime.CaptureAsync(token);
+
     public event Action<ScreenPoint>? PointerMoved;
 
     public event Action<ScreenPoint>? PointerClicked;

@@ -1,0 +1,119 @@
+using System.Diagnostics;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Layout;
+using Avalonia.Media;
+using Avalonia.Threading;
+
+namespace PersonaBot;
+
+/// <summary>
+/// xidentify on the timeline: screenshots and recordings are tagged by the local vision model as they are saved
+/// (RecordingTags), and the strip can be searched for what they show; each result opens at the frame it was seen.
+/// </summary>
+public sealed partial class PersonaBotView
+{
+    private readonly SemaphoreSlim _recordingTagGate = new(1);
+    private readonly TextBox _recordingQuery = new() { Watermark = "Find in recordings…", Width = 150, FontSize = 12, VerticalAlignment = VerticalAlignment.Top };
+    private int _recordingSearchGeneration;
+
+    private Control BuildRecordingSearch()
+    {
+        ToolTip.SetTip(_recordingQuery, "Search the screenshots and recordings for what they show, e.g. person, dog, car, laptop (the local vision model's tags)");
+        _recordingQuery.Margin = new Thickness(0, 0, 8, 0);
+        _recordingQuery.TextChanged += (_, _) =>
+        {
+            var generation = ++_recordingSearchGeneration;
+            // Search once typing pauses.
+            DispatcherTimer.RunOnce(() => { if (generation == _recordingSearchGeneration) RefreshTimeline(); }, TimeSpan.FromMilliseconds(300));
+        };
+        return _recordingQuery;
+    }
+
+    /// <summary>Tags one saved screenshot or recording in the background, one recording at a time.</summary>
+    private async Task TagRecordingAsync(Recording recording)
+    {
+        ArgumentNullException.ThrowIfNull(recording);
+        if (_platform.ScreenTagger is not { } tagger) return;
+        try
+        {
+            await _recordingTagGate.WaitAsync(_lifetime.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+        try
+        {
+            var count = await RecordingTags.TagAsync(recording, tagger, _lifetime.Token);
+            Trace.WriteLine($"PersonaBotView.TagRecordingAsync: {recording.Id} tagged {count} frames");
+        }
+        catch (Exception ex) when (ex is IOException or OperationCanceledException or ArgumentException or UnauthorizedAccessException)
+        {
+            Trace.WriteLine($"PersonaBotView.TagRecordingAsync: {recording.Id}: {ex.Message}");
+        }
+        finally
+        {
+            _recordingTagGate.Release();
+        }
+    }
+
+    /// <summary>At start: recordings saved before tagging existed, or left part-tagged when the app closed; newest first.</summary>
+    private async Task TagUntaggedRecordingsAsync()
+    {
+        if (_platform.ScreenTagger == null || _recordings == null) return;
+        var store = _recordings;
+        var pending = await Task.Run(() => store.List(null, 500).Where(r => !r.IsLive && !RecordingTags.IsComplete(r)).OrderByDescending(r => r.StartedAt).ToList());
+        Trace.WriteLine($"PersonaBotView.TagUntaggedRecordingsAsync: {pending.Count} to tag");
+        foreach (var recording in pending)
+        {
+            if (_lifetime.IsCancellationRequested) return;
+            await TagRecordingAsync(recording);
+        }
+    }
+
+    /// <summary>The strip shows the search's results: the frame of each sighting, with its label and times.</summary>
+    private async Task SearchRecordingsAsync()
+    {
+        if (_recordings == null) return;
+        var store = _recordings;
+        var query = _recordingQuery.Text ?? "";
+        var persona = _persona.Id;
+        var generation = _recordingSearchGeneration;
+        var matches = await Task.Run(() => RecordingTags.Search(store.List(persona), query));
+        if (generation != _recordingSearchGeneration) return;
+        Trace.WriteLine($"PersonaBotView.SearchRecordingsAsync: \"{query}\": {matches.Count} matches");
+        _timeline.Children.Clear();
+        if (matches.Count == 0)
+        {
+            _timeline.Children.Add(new TextBlock
+            {
+                Text = _platform.ScreenTagger == null ? "Searching needs the local vision model, which isn't installed." : $"No recordings show \"{query}\". Recordings are tagged as they are saved.",
+                Foreground = Brush("#A9B5CC"), FontSize = 12, VerticalAlignment = VerticalAlignment.Center
+            });
+            return;
+        }
+        foreach (var match in matches)
+        {
+            foreach (var span in match.Spans)
+            {
+                var image = new Image { Width = 112, Height = 63, Stretch = Stretch.UniformToFill };
+                var path = match.Recording.FramePath(span.Frame);
+                if (File.Exists(path)) image.Source = Thumbnail(path);
+                var when = match.Recording.Kind == RecordingKind.Screenshot ? "📷"
+                    : span.From == span.To ? RecordingTags.Clock(span.From) : $"{RecordingTags.Clock(span.From)}–{RecordingTags.Clock(span.To)}";
+                var item = new StackPanel { Spacing = 2 };
+                item.Children.Add(new Border { Child = image, BorderThickness = new Thickness(1.5), BorderBrush = Brush("#F59E0B"), CornerRadius = new CornerRadius(4), ClipToBounds = true });
+                item.Children.Add(new TextBlock { Text = $"{match.Label}{(span.Most > 1 ? " ×" + span.Most : "")} · {when}", FontSize = 10, Width = 112, TextTrimming = TextTrimming.CharacterEllipsis });
+                item.Children.Add(new TextBlock { Text = $"{match.Recording.StartedAt.ToLocalTime():HH:mm} · {match.Recording.Reason}", FontSize = 10, Width = 112, Foreground = Brush("#A9B5CC"), TextTrimming = TextTrimming.CharacterEllipsis });
+                var button = new Button { Content = item, Padding = new Thickness(2), Background = Brushes.Transparent, BorderThickness = new Thickness(0) };
+                ToolTip.SetTip(button, $"{match.Label} in {(match.Recording.Kind == RecordingKind.Screenshot ? "a screenshot" : "a recording")} by {match.Recording.MadeBy}: {match.Recording.Reason}");
+                var recordingId = match.Recording.Id;
+                var frame = span.Frame;
+                button.Click += (_, _) => ShowRecording(recordingId, frame);
+                _timeline.Children.Add(button);
+            }
+        }
+        Dispatcher.UIThread.Post(() => _timelineScroll?.ScrollToHome(), DispatcherPriority.Background);
+    }
+}

@@ -119,6 +119,11 @@ public sealed class WindowsPlatform : IPersonaBotPlatform
 
     public bool CanChooseVmFolder => true;
 
+    private readonly Lazy<VisionClient?> _tagger = new(VisionClient.TryCreate);
+
+    /// <summary>The personabot-vision helper with its models, when they ship with the app.</summary>
+    public IScreenTagger? ScreenTagger => _tagger.Value;
+
     public string? HypervisorAdvice => WindowsHypervisor.Failure is { } failure
         ? $"QEMU couldn't use the {WindowsHypervisor.Name} ({failure}), so machines use software emulation until PersonaBot restarts."
         : WindowsHypervisor.IsPresent ? null : WindowsHypervisor.Advice;

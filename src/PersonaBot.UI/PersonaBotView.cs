@@ -80,6 +80,7 @@ public sealed partial class PersonaBotView : UserControl
         InitializeQueue();
         InitializeAttachments();
         InitializeAssist();
+        InitializeTags();
         AttachedToVisualTree += async (_, _) =>
         {
             if (_started)
@@ -218,6 +219,7 @@ public sealed partial class PersonaBotView : UserControl
             _humanComputer = new GuestComputer(_vm);
             _tools = new GuestTools(_computer, _vm.Shell, _vm.TextRecognizer, CreateTaskListStore());
             // A bot's cu_mark shapes are drawn over the person's view, never in the guest.
+            _tools.Tagger = _platform.ScreenTagger;
             _tools.MarksChanged += (marks, replace) => Dispatcher.UIThread.Post(() => _screen.ShowAiMarks(marks, replace));
             // cu_snapshot and cu_record save to the timeline under the desktop.
             InitializeRecordings(_tools);
@@ -231,7 +233,7 @@ public sealed partial class PersonaBotView : UserControl
             RefreshTaskList();
             await RestoreSessionAsync();
             _transcriptRestored = true;
-            _pause.IsEnabled = _freeze.IsEnabled = true;
+            _pause.IsEnabled = _freeze.IsEnabled = true; UpdateTagsButton();
             _settings.SetupComplete = true;
             if (!_preview)
             {
@@ -283,7 +285,7 @@ public sealed partial class PersonaBotView : UserControl
                     var shown = await Dispatcher.UIThread.InvokeAsync(() =>
                     {
                         if (!ReferenceEquals(_vm, vm)) return false;
-                        if (!_frozen) _screen.SetDisplayFrame(frame);
+                        if (!_frozen) { _screen.SetDisplayFrame(frame); TagLiveFrame(frame); }
                         else
                         {
                             // Keep one latest image while showing the frozen bitmap. Unfreezing an
@@ -310,7 +312,7 @@ public sealed partial class PersonaBotView : UserControl
                 if (!_frozen)
                 {
                     var bytes = await vm.CaptureAsync(_lifetime.Token);
-                    await Dispatcher.UIThread.InvokeAsync(() => { if (!_frozen && ReferenceEquals(_vm, vm)) _screen.SetFrame(bytes); });
+                    await Dispatcher.UIThread.InvokeAsync(() => { if (!_frozen && ReferenceEquals(_vm, vm)) { _screen.SetFrame(bytes); TagLivePng(bytes); } });
                     _ = RecordFrameAsync(bytes);
                 }
                 else if (_recording is { IsStopped: false })

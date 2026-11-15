@@ -2,5 +2,6 @@
   <Project Path="src/PersonaBot.Core/PersonaBot.Core.csproj" />
   <Project Path="src/PersonaBot.UI/PersonaBot.UI.csproj" />
   <Project Path="src/PersonaBot.Desktop/PersonaBot.Desktop.csproj" />
+  <Project Path="src/PersonaBot.Vision/PersonaBot.Vision.csproj" />
   <Project Path="src/PersonaBot.Tests/PersonaBot.Tests.csproj" />
 </Solution>

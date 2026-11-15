@@ -63,6 +63,22 @@ public sealed class GuestAccount
 
     public GuestAccountStyle Style => Profile.AccountStyle;
 
+    /// <summary>
+    /// The bot's own display its programs open windows on (XMEETING.md §3); null for the machine's main
+    /// display. Set with <see cref="OnDisplay"/>.
+    /// </summary>
+    public int? Display { get; private init; }
+
+    /// <summary>This account with its commands, terminal and browser opening on its own display.</summary>
+    public GuestAccount OnDisplay(int number)
+    {
+        if (number is < 1 or > 99) throw new ArgumentOutOfRangeException(nameof(number));
+        return new GuestAccount(User, Uid, Home, IsDesktopUser, Profile, DisplayName) { Display = number };
+    }
+
+    /// <summary>The X authority file for this account's own display: only its user may open windows there.</summary>
+    public string DisplayAuthority(int number) => $"{Home}/.personabot-vps-{number}.Xauthority";
+
     /// <summary>The Firefox profile this account's browser uses.</summary>
     public string BrowserProfile => IsDesktopUser ? Profile.DesktopBrowserProfile : Home + "/.mozilla/firefox/persona";
 
@@ -101,7 +117,8 @@ public sealed class GuestAccount
             return $"mkdir -p {home} && cd {home} && HOME={home} /system/bin/sh -c {GuestShellText.Quote(script.Replace("\r\n", "\n"))}";
         var check = $"if ! id -u {User} >/dev/null 2>&1 || ! test -d {home} || ! test -x {BrowserHelper} || ! test -x {BotTerminal.Helper}; then echo {MissingMarker}; exit {MissingExitCode}; fi\n";
         var environment = $"export HOME={home} USER={User} LOGNAME={User} PATH={BinFolder}:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin " +
-                          $"PERSONABOT_BROWSER_PROFILE={GuestShellText.Quote(BrowserProfile)} PERSONABOT_BROWSER_SHARED={(IsDesktopUser ? 1 : 0)} DISPLAY=\"${{DISPLAY:-:0}}\"\n" +
+                          $"PERSONABOT_BROWSER_PROFILE={GuestShellText.Quote(BrowserProfile)} PERSONABOT_BROWSER_SHARED={(IsDesktopUser ? 1 : 0)} " +
+                          (Display is { } own ? $"DISPLAY=:{own} XAUTHORITY={GuestShellText.Quote(DisplayAuthority(own))}\n" : "DISPLAY=\"${DISPLAY:-:0}\"\n") +
                           "cd \"$HOME\" || exit 1\n";
         if (Style == GuestAccountStyle.SharedRoot || User == "root")
         {

@@ -247,10 +247,11 @@ public sealed partial class PersonaBotView : UserControl
             _tools.PersonHasControl = _personHasControl;
             _tools.InputRefused += chat => Dispatcher.UIThread.Post(() => NoteInputRefused(chat));
             _tools.ControlTakenBack += (reason, chat) => Dispatcher.UIThread.Post(() => NoteControlTakenBack(reason, chat));
-            _tools.MarksChanged += (marks, replace) => Dispatcher.UIThread.Post(() => _screen.ShowAiMarks(marks, replace));
+            _tools.MarksChanged += (marks, replace) => Dispatcher.UIThread.Post(() => { if (_botScreen == null) _screen.ShowAiMarks(marks, replace); });
+            ConnectBotScreens(_tools);
             // cu_snapshot and cu_record save to the timeline under the desktop.
             InitializeRecordings(_tools);
-            // The bots still work on the main display: their pointer and clicks aren't drawn over a bot's own screen.
+            // The main display's pointer and clicks aren't drawn over a bot's own screen (ConnectBotScreens draws that screen's).
             _computer.PointerMoved += point => Dispatcher.UIThread.Post(() => { if (!_frozen && _botScreen == null) _screen.SetAiPointer(point); });
             _computer.PointerClicked += point => Dispatcher.UIThread.Post(() => { if (_botScreen == null) _screen.ShowClick(point, ai: true); });
             _humanComputer.PointerClicked += point => Dispatcher.UIThread.Post(() => _screen.ShowClick(point, ai: false));
@@ -428,7 +429,7 @@ public sealed partial class PersonaBotView : UserControl
         }
         _machineLease?.Dispose(); _machineLease = null;
         ShowShutdownStep("Closing…");
-        _tools?.Session.Dispose(); _chat?.Dispose();
+        _tools?.Dispose(); _chat?.Dispose();
         _screen.Dispose();
         ShutdownCompleted?.Invoke();
         return true;

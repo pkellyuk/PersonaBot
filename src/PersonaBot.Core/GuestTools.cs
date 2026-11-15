@@ -7,10 +7,29 @@ using Automaton.Tools.Tools;
 
 namespace PersonaBot;
 
-public sealed class GuestTools
+public sealed class GuestTools : IDisposable
 {
     private readonly Dictionary<string, ITool> _tools;
     private readonly IGuestShell _shell;
+    private readonly ITextRecognizer? _recognizer;
+    private readonly Dictionary<IBotScreen, ScreenTools> _botTools = [];
+
+    /// <summary>The computer-use tools bound to one screen: the main display's, or one bot's own.</summary>
+    private sealed record ScreenTools(GuestComputer Computer, ComputerUseSession Session, IReadOnlyList<ITool> Tools);
+
+    private ScreenTools BuildScreenTools(GuestComputer computer, Action<IReadOnlyList<ScreenMark>, bool> marks)
+    {
+        var session = new ComputerUseSession((IComputerScreen)computer, new GridOverlayRenderer(), computer, _recognizer);
+        ITool[] tools = [new BeginGuest(session), new ComputerUseEndTool(session), new ComputerUseScreensTool(session),
+            new ComputerUseGridTool(session), new ComputerUseZoomOutTool(session), new ComputerUseScreenshotTool(session),
+            new ComputerUseClickTool(session), new ComputerUseClickAtTool(session), new ComputerUseMoveTool(session),
+            new ComputerUseDragTool(session), new ComputerUseScrollTool(session), new ComputerUseTypeTool(session),
+            new ComputerUseKeyTool(session), new ComputerUseFindTextTool(session), new ComputerUsePeekTool(session),
+            new MarkTool(computer.GetVirtualDesktopBounds, marks),
+            // xidentify: a local model tags the screen. Always offered; it says so when this computer has none.
+            new ScreenTagTool(() => Tagger, token => computer.CaptureAsync(token), marks)];
+        return new ScreenTools(computer, session, tools);
+    }
     public IReadOnlyCollection<string> Ids => _tools.Keys;
     /// <param name="taskLists">
     /// Where each chat's task list is kept (Automaton's <see cref="ChatTaskListStore"/>); with one, bots get the
@@ -21,21 +40,14 @@ public sealed class GuestTools
         ArgumentNullException.ThrowIfNull(computer);
         ArgumentNullException.ThrowIfNull(shell);
         _shell = shell;
+        _recognizer = recognizer;
         TaskLists = taskLists;
-        Session = new ComputerUseSession((IComputerScreen)computer, new GridOverlayRenderer(), computer, recognizer);
-        ITool[] tools = [new BeginGuest(Session), new ComputerUseEndTool(Session), new ComputerUseScreensTool(Session),
-            new ComputerUseGridTool(Session), new ComputerUseZoomOutTool(Session), new ComputerUseScreenshotTool(Session),
-            new ComputerUseClickTool(Session), new ComputerUseClickAtTool(Session), new ComputerUseMoveTool(Session),
-            new ComputerUseDragTool(Session), new ComputerUseScrollTool(Session), new ComputerUseTypeTool(Session),
-            new ComputerUseKeyTool(Session), new ComputerUseFindTextTool(Session), new ComputerUsePeekTool(Session),
-            new ShellTool(shell), new ReadTool(shell), new WriteTool(shell),
-            new SnapshotTool(() => Recorder), new RecordTool(() => Recorder),
-            new MarkTool(computer.GetVirtualDesktopBounds, (marks, replace) => MarksChanged?.Invoke(marks, replace))];
+        var main = BuildScreenTools(computer, (marks, replace) => MarksChanged?.Invoke(marks, replace));
+        Session = main.Session;
+        ITool[] tools = [.. main.Tools, new ShellTool(shell), new ReadTool(shell), new WriteTool(shell),
+            new SnapshotTool(() => Recorder), new RecordTool(() => Recorder)];
         _tools = tools.ToDictionary(t => t.Id, StringComparer.Ordinal);
         if (taskLists != null) _tools[TaskListToolInfo.ToolId] = new TaskListTool(() => taskLists);
-        // xidentify: a local model tags the screen. Always offered; it says so when this computer has none.
-        var tags = new ScreenTagTool(() => Tagger, token => computer.CaptureAsync(token), (marks, replace) => MarksChanged?.Invoke(marks, replace));
-        _tools[tags.Id] = tags;
         // Take control / give back: a bot may take the desktop back itself, saying why (TakeControlTool).
         var take = new TakeControlTool(() => PersonHasControl, (reason, chat) =>
         {
@@ -50,7 +62,61 @@ public sealed class GuestTools
         _tools[find.Id] = find;
         System.Diagnostics.Trace.WriteLine($"GuestTools: {_tools.Count} tools, task lists {(taskLists == null ? "off" : "on")}");
     }
+    /// <summary>The main display's computer-use session.</summary>
     public ComputerUseSession Session { get; }
+
+    /// <summary>
+    /// Gives a bot its own screen (XMEETING.md §3), starting it if need be; null leaves every bot on the main
+    /// display. With it set, a bot that has a Linux user of its own (<see cref="UsesOwnScreen"/>) gets
+    /// computer-use tools bound to its screen, and its shell, terminal and browser open there too.
+    /// </summary>
+    public Func<GuestAccount, CancellationToken, Task<IBotScreen>>? OwnScreens { get; set; }
+
+    /// <summary>Whether this account's tools work on a screen of its own rather than the main display.</summary>
+    public bool UsesOwnScreen(GuestAccount account)
+    {
+        ArgumentNullException.ThrowIfNull(account);
+        // The desktop's own user (the Website Tester) lives on the main display: its Firefox is already open there.
+        return OwnScreens != null && !account.IsDesktopUser && account.Style == GuestAccountStyle.Debian;
+    }
+
+    /// <summary>Raised when a bot starts working on its own screen: at its first tool call there, and at each cu_begin.</summary>
+    public event Action<IBotScreen, GuestAccount>? BotScreenInUse;
+
+    /// <summary>A bot's pointer moved on its own screen.</summary>
+    public event Action<IBotScreen, ScreenPoint>? BotPointerMoved;
+
+    /// <summary>A bot clicked on its own screen.</summary>
+    public event Action<IBotScreen, ScreenPoint>? BotPointerClicked;
+
+    /// <summary>A bot drew on its own screen with cu_mark or cu_tags: the marks, and whether they replace those shown.</summary>
+    public event Action<IBotScreen, IReadOnlyList<ScreenMark>, bool>? BotMarksChanged;
+
+    private (ScreenTools Tools, bool Created) ToolsFor(IBotScreen screen)
+    {
+        lock (_botTools)
+        {
+            if (_botTools.TryGetValue(screen, out var existing)) return (existing, false);
+            var computer = new GuestComputer(screen);
+            computer.PointerMoved += point => BotPointerMoved?.Invoke(screen, point);
+            computer.PointerClicked += point => BotPointerClicked?.Invoke(screen, point);
+            var made = BuildScreenTools(computer, (marks, replace) => BotMarksChanged?.Invoke(screen, marks, replace));
+            _botTools[screen] = made;
+            System.Diagnostics.Trace.WriteLine($"GuestTools.ToolsFor: computer-use tools for display :{screen.DisplayNumber}");
+            return (made, true);
+        }
+    }
+
+    /// <summary>Ends every computer-use session: the main display's and each bot's.</summary>
+    public void Dispose()
+    {
+        Session.Dispose();
+        lock (_botTools)
+        {
+            foreach (var bot in _botTools.Values) bot.Session.Dispose();
+            _botTools.Clear();
+        }
+    }
 
     /// <summary>The tools that press keys or move the guest's pointer, which take turns with the person's input (RunControl).</summary>
     public static readonly IReadOnlySet<string> InputToolIds = new HashSet<string>(StringComparer.Ordinal)
@@ -120,6 +186,16 @@ public sealed class GuestTools
             System.Diagnostics.Trace.WriteLine($"GuestTools.ExecuteAsync: {id} refused: the person has control (chat {chatId ?? "?"})");
             InputRefused?.Invoke(chatId);
             return new ToolResult { Title = "The person has control", Output = PersonHasControlMessage };
+        }
+        if (account != null && UsesOwnScreen(account))
+        {
+            // This bot works on its own screen: its computer-use tools are that screen's, and its shell, terminal
+            // and browser open there.
+            var screen = await OwnScreens!(account, token);
+            var (own, created) = ToolsFor(screen);
+            account = account.OnDisplay(screen.DisplayNumber);
+            if (own.Tools.FirstOrDefault(t => t.Id == id) is { } screenTool) tool = screenTool;
+            if (created || id == "cu_begin") BotScreenInUse?.Invoke(screen, account);
         }
         if (account != null && tool is ShellTool or ReadTool or WriteTool)
         {

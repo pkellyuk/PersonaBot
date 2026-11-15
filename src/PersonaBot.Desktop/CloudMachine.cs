@@ -307,7 +307,7 @@ public sealed class CloudRuntime : IGuestRuntime, IGuestDisplayStream, IQmpRunti
     /// time (minutes on a slow link), makes sure the bot's Linux user exists, and gives the bot the lowest
     /// free display number. One at a time, so two bots never race for a number or the installer.
     /// </summary>
-    public async Task<IGuestScreen> OpenBotDisplayAsync(GuestAccount account, Action<string> status, CancellationToken token)
+    public async Task<IBotScreen> OpenBotDisplayAsync(GuestAccount account, Action<string> status, CancellationToken token)
     {
         ArgumentNullException.ThrowIfNull(account);
         ArgumentNullException.ThrowIfNull(status);

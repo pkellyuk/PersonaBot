@@ -121,6 +121,8 @@ public static class BotDisplaySmokeCheck
             await File.WriteAllBytesAsync(Path.Combine(folder, "vps-main.png"), main, token);
             Write($"Main display still captures: {WindowsPlatform.PngSize(main)}; saved vps-main.png");
 
+            await CheckToolsAsync(cloud, bots[1], screens[1], folder, Write, token);
+
             await cloud.StopBotDisplayAsync(2, token);
             await Task.Delay(1500, token);
             var left = (await runtime.Shell.ExecuteAsync("pgrep -a Xvnc | cut -c1-60", token)).Trim();
@@ -176,6 +178,52 @@ public static class BotDisplaySmokeCheck
         var saved = await runtime.Shell.ExecuteAsync($"cat {typed}; echo", token);
         write("Typed line as saved in the guest: " + saved.ReplaceLineEndings(" "));
         if (!saved.Contains(text, StringComparison.Ordinal)) throw new IOException($"The typed text didn't arrive intact (wanted \"{text}\").");
+    }
+
+    /// <summary>
+    /// A bot's tools, as a chat runs them (<see cref="GuestTools"/> with the bot's account): its shell sees its own
+    /// display, its browser and terminal open there, and its clicks land there, not on the main display.
+    /// </summary>
+    private static async Task CheckToolsAsync(CloudRuntime cloud, GuestAccount bot, BotDisplayScreen screen, string folder, Action<string> write, CancellationToken token)
+    {
+        using var tools = new GuestTools(new GuestComputer(cloud), cloud.Shell) { OwnScreens = (account, cancel) => cloud.OpenBotDisplayAsync(account, write, cancel) };
+        if (!tools.UsesOwnScreen(bot)) throw new IOException($"{bot.User} should work on its own screen.");
+        var inUse = 0;
+        tools.BotScreenInUse += (used, _) => { if (ReferenceEquals(used, screen)) inUse++; };
+        string On(string command) => BotDisplays.OnDisplay(bot, screen.Number, command);
+
+        var shell = (await tools.ExecuteAsync("bash", """{"command":"echo display=$DISPLAY; personabot-browser about:blank"}""", token, bot)).Output ?? "";
+        write($"{bot.User}'s bash: " + shell.ReplaceLineEndings(" "));
+        if (!shell.Contains($"display=:{screen.Number}", StringComparison.Ordinal)) throw new IOException($"{bot.User}'s shell isn't on its own display.");
+
+        var browser = "";
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        while (watch.Elapsed < TimeSpan.FromMinutes(2) && !browser.Any(char.IsDigit))
+        {
+            await Task.Delay(1000, token);
+            browser = (await cloud.Shell.ExecuteAsync(On("xdotool search --onlyvisible --class firefox | head -1"), token)).Split('\n')[0].Trim();
+        }
+        write($"{bot.User}'s Firefox on display :{screen.Number}: {(browser.Any(char.IsDigit) ? $"window {browser} after {watch.Elapsed.TotalSeconds:0}s" : "NOT there")}");
+        if (!browser.Any(char.IsDigit)) throw new IOException($"{bot.User}'s Firefox didn't open on its own display.");
+        var terminal = (await cloud.Shell.ExecuteAsync(On($"xdotool search --classname {BotTerminal.WindowName} | head -1"), token)).Split('\n')[0].Trim();
+        write($"{bot.User}'s terminal window on display :{screen.Number}: {(terminal.Any(char.IsDigit) ? terminal : "NOT there")}");
+        if (!terminal.Any(char.IsDigit)) throw new IOException($"{bot.User}'s terminal didn't open on its own display.");
+
+        var mainBefore = (await cloud.Shell.ExecuteAsync("DISPLAY=:0 xdotool getmouselocation", token)).Split('\n')[0];
+        await tools.ExecuteAsync("cu_begin", """{"reason":"smoke check"}""", token, bot);
+        var click = await tools.ExecuteAsync("cu_click_at", """{"at":"700,450"}""", token, bot);
+        write("cu_click_at: " + (click.Output ?? "").ReplaceLineEndings(" "));
+        await Task.Delay(500, token);
+        var pointer = await cloud.Shell.ExecuteAsync(On("xdotool getmouselocation"), token);
+        var mainAfter = (await cloud.Shell.ExecuteAsync("DISPLAY=:0 xdotool getmouselocation", token)).Split('\n')[0];
+        write($"{bot.User}'s pointer after cu_click_at 700,450: {pointer.Split('\n')[0]}; main display pointer {(mainBefore == mainAfter ? "unmoved" : "MOVED")}");
+        if (!pointer.Contains("x:700 y:450", StringComparison.Ordinal)) throw new IOException("The bot's click didn't land on its own display.");
+        if (mainBefore != mainAfter) throw new IOException("The bot's click moved the main display's pointer.");
+        if (inUse < 2) throw new IOException("The app wasn't told the bot started work on its screen.");
+
+        await Task.Delay(3000, token);
+        await File.WriteAllBytesAsync(Path.Combine(folder, $"vps-{screen.Number}-tools.png"), await screen.CaptureAsync(token), token);
+        write($"Saved vps-{screen.Number}-tools.png");
     }
 
     private static int Colours(byte[] png)

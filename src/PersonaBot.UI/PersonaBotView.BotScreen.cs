@@ -5,9 +5,10 @@ using Avalonia.Threading;
 namespace PersonaBot;
 
 /// <summary>
-/// The open bot's own screen (XMEETING.md §3): a toolbar button switches the desktop view between the
-/// machine's main display and the display that belongs to the bot whose chat is open. The person's mouse
-/// and keyboard follow the view. The bots' tools still work on the main display.
+/// Bots' own screens (XMEETING.md §3). Each bot with a Linux user of its own works on a display of its own:
+/// its computer-use tools, terminal and browser are there. A toolbar button switches the desktop view
+/// between the machine's main display and the open bot's screen, and the view follows the open bot when it
+/// starts work. The person's mouse and keyboard follow the view.
 /// </summary>
 public sealed partial class PersonaBotView
 {
@@ -28,16 +29,63 @@ public sealed partial class PersonaBotView
     /// <summary>Cancelled when the view switches to another screen, and when the app closes.</summary>
     private CancellationToken ViewToken() => (_viewCancel ??= CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token)).Token;
 
+    /// <summary>
+    /// Whether the open bot has a screen of its own on this machine: the machine can give it one, and the bot
+    /// has its own Linux user. The Website Tester is the desktop's own user, so the main display is its screen.
+    /// </summary>
+    private bool OpenBotHasOwnScreen
+    {
+        get
+        {
+            if (_vm is not IBotDisplayHost || _machine == null) return false;
+            try { return !GuestAccount.For(_persona, CurrentProfile).IsDesktopUser; }
+            catch (ArgumentException) { return false; }
+        }
+    }
+
     private void UpdateBotScreenButton(bool iconsOnly)
     {
         var can = _vm is IBotDisplayHost;
+        var own = OpenBotHasOwnScreen;
         _botScreenButton.IsVisible = _vm == null || can;
-        _botScreenButton.IsEnabled = can && !_booting && !_closing && !_openingBotScreen && !_frozen;
+        _botScreenButton.IsEnabled = (own || _botScreen != null) && !_booting && !_closing && !_openingBotScreen && !_frozen;
         if (_botScreen != null)
             UiKit.Look(_botScreenButton, UiIcons.Machine, "Main display", iconsOnly, "#7DD3FC", tip: $"You are looking at {_persona.Name}'s own screen. Go back to the machine's main display");
         else
             UiKit.Look(_botScreenButton, UiIcons.Machine, "Bot's screen", iconsOnly,
-                tip: _frozen ? "Unfreeze the screen first" : $"Show {_persona.Name}'s own screen: a separate desktop inside this machine that belongs to this bot");
+                tip: _frozen ? "Unfreeze the screen first"
+                    : can && !own ? $"{_persona.Name} works on the main display, which is its screen"
+                    : $"Show {_persona.Name}'s own screen: a separate desktop inside this machine that belongs to this bot");
+    }
+
+    /// <summary>
+    /// Gives the tools each bot's own screen, when the setting is on and the machine has them, and draws a bot's
+    /// pointer, clicks and marks over its screen while that screen is on show.
+    /// </summary>
+    private void ConnectBotScreens(GuestTools tools)
+    {
+        ArgumentNullException.ThrowIfNull(tools);
+        if (_vm is not IBotDisplayHost host) return;
+        if (_settings.BotsUseOwnScreens) tools.OwnScreens = (account, token) => host.OpenBotDisplayAsync(account, SetStatus, token);
+        Trace.WriteLine($"PersonaBotView.ConnectBotScreens: bots {(tools.OwnScreens != null ? "work on their own screens" : "share the main display")}");
+        tools.BotScreenInUse += (screen, account) => Dispatcher.UIThread.Post(() => FollowBotScreen(screen, account));
+        tools.BotPointerMoved += (screen, point) => Dispatcher.UIThread.Post(() => { if (!_frozen && ReferenceEquals(_botScreen, screen)) _screen.SetAiPointer(point); });
+        tools.BotPointerClicked += (screen, point) => Dispatcher.UIThread.Post(() => { if (ReferenceEquals(_botScreen, screen)) _screen.ShowClick(point, ai: true); });
+        tools.BotMarksChanged += (screen, marks, replace) => Dispatcher.UIThread.Post(() => { if (ReferenceEquals(_botScreen, screen)) _screen.ShowAiMarks(marks, replace); });
+    }
+
+    /// <summary>The open bot has started work on its own screen: put that screen on show, so the person sees it.</summary>
+    private void FollowBotScreen(IBotScreen screen, GuestAccount account)
+    {
+        if (_vm == null || _closing || ReferenceEquals(_botScreen, screen)) return;
+        GuestAccount open;
+        try { open = GuestAccount.For(_persona, CurrentProfile); }
+        catch (ArgumentException) { return; }
+        // Another bot's screen stays in the background; a frozen view is the person's to unfreeze.
+        if (open.User != account.User || _frozen) return;
+        Trace.WriteLine($"PersonaBotView.FollowBotScreen: {account.User} started work on display :{screen.DisplayNumber}");
+        ShowScreen(screen);
+        SetStatus($"Showing {_persona.Name}'s own screen, where it is working.");
     }
 
     private async Task ToggleBotScreenAsync()
@@ -61,7 +109,7 @@ public sealed partial class PersonaBotView
             // The machine stopped, or another bot's chat was opened, while it started.
             if (!ReferenceEquals(_vm, vm) || persona.Id != _persona.Id || _closing) return;
             ShowScreen(screen);
-            SetStatus($"Showing {persona.Name}'s own screen. The bots still work on the main display.");
+            SetStatus($"Showing {persona.Name}'s own screen.");
         }
         catch (OperationCanceledException) { }
         catch (Exception ex)

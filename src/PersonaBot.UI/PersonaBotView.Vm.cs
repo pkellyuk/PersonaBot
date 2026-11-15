@@ -123,7 +123,7 @@ public sealed partial class PersonaBotView
             ForgetBotScreen();
             _vm = null; _computer = null; _humanComputer = null;
             StopRecordingFor("the Linux computer was stopped.");
-            _tools?.Session.Dispose(); _tools = null;
+            _tools?.Dispose(); _tools = null;
             _screen.ClearAiMarks();
             _chat?.Dispose(); _chat = null;
             await vm.DisposeAsync();

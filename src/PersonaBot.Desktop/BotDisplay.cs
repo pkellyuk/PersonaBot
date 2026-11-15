@@ -47,7 +47,7 @@ public static class BotDisplays
     public static string Authority(GuestAccount account, int number)
     {
         ArgumentNullException.ThrowIfNull(account);
-        return $"{account.Home}/.personabot-vps-{Checked(number)}.Xauthority";
+        return account.DisplayAuthority(Checked(number));
     }
 
     /// <summary>The QEMU user-network options that forward a loopback port on this PC to each display's port.</summary>
@@ -216,7 +216,7 @@ public static class BotDisplays
 /// One running bot display, as the app sees it: a screen the computer-use tools can be given, with a live
 /// stream for the viewer. Every capture, stream and input channel has its own RFB connection.
 /// </summary>
-public sealed class BotDisplayScreen : IGuestScreen, IGuestDisplayStream, IAsyncDisposable
+public sealed class BotDisplayScreen : IBotScreen, IGuestDisplayStream, IAsyncDisposable
 {
     private readonly int _port;
     private readonly SemaphoreSlim _captureGate = new(1);
@@ -239,6 +239,8 @@ public sealed class BotDisplayScreen : IGuestScreen, IGuestDisplayStream, IAsync
 
     /// <summary>The X display number inside the guest.</summary>
     public int Number { get; }
+
+    public int DisplayNumber => Number;
 
     public ScreenRect ScreenBounds { get; }
 

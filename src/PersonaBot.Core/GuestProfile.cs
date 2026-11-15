@@ -111,7 +111,7 @@ public sealed class GuestProfile
     /// What one persona is told: who it is and who else lives in the computer, PersonaBot's shared rules
     /// (which a persona can't remove), its Linux account, and its own instructions.
     /// </summary>
-    public string BuildSystemPrompt(Persona persona, IReadOnlyList<Persona> household)
+    public string BuildSystemPrompt(Persona persona, IReadOnlyList<Persona> household, bool ownScreen = false)
     {
         ArgumentNullException.ThrowIfNull(persona);
         ArgumentNullException.ThrowIfNull(household);
@@ -171,7 +171,19 @@ public sealed class GuestProfile
             ? "You are the desktop's own user, so the Firefox already on the desktop is yours. "
             : "Your browser logins are your own: open your Firefox window with `personabot-browser [url]` in bash rather than using another bot's window. ");
         builder.Append(PackageHint).Append('\n');
-        if (others.Count > 0)
+        // Only a bot with a Linux user of its own gets a screen of its own (XMEETING.md §3).
+        if (ownScreen && !account.IsDesktopUser)
+        {
+            builder.Append("You have a screen of your own in this computer: a separate desktop that belongs to your Linux user. Your computer-use tools see and control only that screen, " +
+                "your terminal window and `personabot-browser` open on it, and the person watches it. It starts empty: open your Firefox with `personabot-browser [url]` when you need the web. " +
+                "The machine's main display (:0) is not yours: never open windows on it, and don't run personabot-set-desktop, which changes the main display only.\n");
+            if (others.Count > 0)
+            {
+                builder.Append("Other bots live in this computer too, each with its own Linux user, screen, chats and files. Leave their files and work alone:\n");
+                builder.Append(string.Join("\n", others)).Append('\n');
+            }
+        }
+        else if (others.Count > 0)
         {
             builder.Append("You share this computer and its one desktop with other bots, each with its own Linux user, chats and files. Leave their windows, files and work alone:\n");
             builder.Append(string.Join("\n", others)).Append('\n');

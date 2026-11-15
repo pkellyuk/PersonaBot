@@ -75,6 +75,8 @@ public sealed partial class PersonaBotView
         _personaButtonContent.Content = row;
         if (_personaButton != null) _personaButton.BorderBrush = Brush(_persona.Colour);
         UpdateChatTitle();
+        // The collapsed chat rail shows the bot's face.
+        if (_settings.ChatListCollapsed && _chatSidebarContent.Content != null) BuildChatSidebarContent();
     }
 
     private string AccountLine(Persona persona) => persona.LinuxUser == null ? $"Linux user {CurrentProfile.DesktopUser}" : $"Linux user {persona.LinuxUser}";

@@ -42,6 +42,15 @@ public sealed class Settings
     public double ChatOverlayX { get; set; } = .95;
     public double ChatOverlayY { get; set; } = .12;
 
+    /// <summary>The floating chat minimised to the bot (speech bubbles only); and where the bot sits, as shares of the free space.</summary>
+    public bool ChatMinimized { get; set; }
+
+    /// <summary>The desktop toolbar shows icons only; the chat list is collapsed to a narrow rail.</summary>
+    public bool ToolbarCollapsed { get; set; }
+    public bool ChatListCollapsed { get; set; }
+    public double ChatBubbleX { get; set; } = .97;
+    public double ChatBubbleY { get; set; } = .9;
+
     /// <summary>The floating calendar window: size, and position as a share of the free space (like the floating chat).</summary>
     public double CalendarWindowWidth { get; set; } = 940;
     public double CalendarWindowHeight { get; set; } = 680;

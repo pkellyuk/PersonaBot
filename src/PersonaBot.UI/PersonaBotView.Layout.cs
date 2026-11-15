@@ -62,7 +62,7 @@ public sealed partial class PersonaBotView
     private void InitializeChatLayout(Grid body, Control desktop, Border chat, GridSplitter splitter, Thumb resize)
     {
         _layoutBody = body; _desktopCard = desktop; _chatCard = chat; _chatSplitter = splitter; _chatResize = resize;
-        body.SizeChanged += (_, _) => { if (_settings.ChatFloating) PlaceChatOverlay(); };
+        body.SizeChanged += (_, _) => { if (_settings.ChatFloating) { PlaceChatOverlay(); PlaceChatBubble(); } };
         resize.DragDelta += (_, e) =>
         {
             if (!_settings.ChatFloating) return;
@@ -97,7 +97,16 @@ public sealed partial class PersonaBotView
         if (_settings.ChatFloating)
         {
             body.ColumnDefinitions = new ColumnDefinitions("*"); body.RowDefinitions = new RowDefinitions("*");
-            body.Children.Add(desktop); body.Children.Add(chat); PlaceChatOverlay();
+            body.Children.Add(desktop);
+            if (_settings.ChatMinimized)
+            {
+                // Minimised: only the bot and its speech bubbles over the desktop.
+                var bubble = BuildChatBubble();
+                Grid.SetColumn(bubble, 0); Grid.SetRow(bubble, 0);
+                body.Children.Add(bubble); PlaceChatBubble();
+                ShowWorkingSpeech(null);
+            }
+            else { body.Children.Add(chat); PlaceChatOverlay(); }
         }
         else
         {

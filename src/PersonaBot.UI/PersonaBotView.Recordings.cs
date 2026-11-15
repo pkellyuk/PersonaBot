@@ -185,7 +185,7 @@ public sealed partial class PersonaBotView
         _recording = recording;
         await Dispatcher.UIThread.InvokeAsync(() =>
         {
-            _recordButton.Content = "■ Stop 0:00";
+            UpdateToolbarLooks();
             _recordingTicker ??= new DispatcherTimer(TimeSpan.FromSeconds(1), DispatcherPriority.Background, (_, _) => TickRecording());
             _recordingTicker.Start();
             RefreshTimeline();
@@ -219,7 +219,7 @@ public sealed partial class PersonaBotView
         Trace.WriteLine($"PersonaBotView.RecordingStopped: {finished.Id}, {finished.FrameCount} frames");
         if (ReferenceEquals(_recording?.Recording.Id, finished.Id) || _recording?.Recording.Id == finished.Id) _recording = null;
         _recordingTicker?.Stop();
-        _recordButton.Content = "⏺ Record";
+        UpdateToolbarLooks();
         RefreshTimeline();
     }
 
@@ -230,7 +230,7 @@ public sealed partial class PersonaBotView
             _recordingTicker?.Stop();
             return;
         }
-        _recordButton.Content = "■ Stop " + Clock(recording.Elapsed);
+        UpdateToolbarLooks();
     }
 
     private async Task PersonSnapshotAsync()

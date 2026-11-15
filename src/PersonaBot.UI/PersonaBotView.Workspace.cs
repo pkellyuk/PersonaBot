@@ -87,17 +87,7 @@ public sealed partial class PersonaBotView
         desktopHeader.Children.Add(_activity); desktop.Children.Add(desktopHeader);
         Grid.SetRow(_screen, 1); desktop.Children.Add(_screen);
         var controls = new StackPanel { Spacing = 10, Margin = new Thickness(12) };
-        var toolbar = new WrapPanel { Orientation = Orientation.Horizontal };
-        foreach (var control in new Control[] { _pause, _freeze, _draw, Button("Undo", () => _screen.UndoAnnotation()), Button("Clear", () => _screen.ClearAnnotations()), _attach, _snapshotButton, _recordButton })
-        {
-            control.Margin = new Thickness(0, 0, 6, 6);
-            if (compact && control is ContentControl button)
-            {
-                button.Padding = new Thickness(10, 5);
-                button.FontSize = 12;
-            }
-            toolbar.Children.Add(control);
-        }
+        var toolbar = BuildDesktopToolbar(compact);
         if (compact)
         {
             // Typing comes first on a phone: the desktop view gets no on-screen keyboard of its own.
@@ -323,7 +313,7 @@ public sealed partial class PersonaBotView
             await _chat.Control.PauseAsync(_lifetime.Token);
             _pauseReady = true; _draw.IsEnabled = _frozen; _attach.IsEnabled = _frozen;
             UpdateBusyIndicator();
-            _desktopState.Text = _frozen ? "FROZEN" : "AI PAUSED · LIVE"; _pause.Content = "▶ Resume AI";
+            _desktopState.Text = _frozen ? "FROZEN" : "AI PAUSED · LIVE"; UpdateToolbarLooks();
             UpdateDesktopHint();
             UpdateSendEnabled();
         }
@@ -340,7 +330,7 @@ public sealed partial class PersonaBotView
         }
         _frozen = frozen;
         if (!frozen) RestoreLiveDisplayFrame();
-        _freeze.Content = frozen ? "Unfreeze screen" : "Freeze & annotate";
+        UpdateToolbarLooks();
         _draw.IsEnabled = _attach.IsEnabled = frozen && _pauseReady;
         _desktopState.Text = frozen ? "FROZEN" : _pauseReady ? "AI PAUSED · LIVE" : "LIVE";
         _desktopState.Foreground = Brush(_pauseReady || frozen ? "#FBBF24" : "#34D399");
@@ -359,7 +349,7 @@ public sealed partial class PersonaBotView
         _draw.IsChecked = false; _screen.Annotating = false;
         _screen.ClearAnnotations(); _frozen = false; _pauseReady = false;
         RestoreLiveDisplayFrame();
-        _draw.IsEnabled = false; _attach.IsEnabled = false; _pause.Content = "Ⅱ Pause AI"; _freeze.Content = "Freeze & annotate";
+        _draw.IsEnabled = false; _attach.IsEnabled = false; UpdateToolbarLooks();
         _desktopState.Text = "LIVE"; _desktopState.Foreground = Brush("#34D399");
         UpdateDesktopHint();
         if (_computer != null) _screen.SetAiPointer(_computer.GetCursorPosition());
@@ -457,6 +447,8 @@ public sealed partial class PersonaBotView
         // Tagged with its role: the ↑/↓ arrows find your messages, and the Thinking / Tool calls boxes hide theirs.
         _messages.Children.Add(new Border { Tag = role, IsVisible = IsShown(role), Background = Brush(role switch { "You" => "#2C5EE8", "Tool" or "Result" => "#17382E", "Thinking" => "#221A3D", "Error" => "#4A1F28", _ => "#1B263B" }), BorderBrush = Brush("#2A3853"), BorderThickness = new Thickness(1), Padding = new Thickness(14, 10), Child = panel });
         if (wasAtEnd || role == "You") Dispatcher.UIThread.Post(() => _scroll?.ScrollToEnd(), DispatcherPriority.Loaded);
+        // Minimised to the bot: new replies (not a reopened chat's history) pop up beside it.
+        if (time == null && role is "PersonaBot" or "Error") ShowSpeech(role, text);
     }
     /// <summary>
     /// The composer's Send: idle, it starts an instruction; while the AI runs it queues the message

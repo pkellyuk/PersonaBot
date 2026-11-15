@@ -30,5 +30,6 @@ public sealed partial class PersonaBotView
         Trace.WriteLine($"PersonaBotView.ShowActivity: {_persona.Name}: {capped}");
         _activity.Inlines = [new Run(_persona.Name + ": ") { Foreground = Brush(_persona.Colour) }, new Run(capped) { Foreground = Brush("#E6ECF7"), FontWeight = FontWeight.Normal }];
         ToolTip.SetTip(_activity, $"{_persona.Name}: {capped}");
+        ShowWorkingSpeech(text);
     }
 }

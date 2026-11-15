@@ -110,6 +110,9 @@ public static class BrandMarks
         return text;
     }
 
+    /// <summary>The mascot's head on its own (the minimised chat's bot); null if the asset is missing.</summary>
+    public static Bitmap? Head() => LoadBitmap(HeadResource);
+
     private static Bitmap? LoadBitmap(Uri resource)
     {
         if (!AssetLoader.Exists(resource))

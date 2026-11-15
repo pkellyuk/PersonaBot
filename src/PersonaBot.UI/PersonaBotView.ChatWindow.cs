@@ -30,6 +30,8 @@ public sealed partial class PersonaBotView
         ToolTip.SetTip(dock, "Dock the chat beside the desktop");
         dock.Click += (_, _) => { _settings.ChatFloating = false; ApplyChatLayout(); SaveChatPreferences(); };
         DockPanel.SetDock(dock, Dock.Right); bar.Children.Add(dock);
+        var minimise = BuildMinimiseButton();
+        DockPanel.SetDock(minimise, Dock.Right); bar.Children.Add(minimise);
         var grip = new TextBlock { Text = "⠿", FontSize = 15, Foreground = Brush("#76839D"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) };
         DockPanel.SetDock(grip, Dock.Left); bar.Children.Add(grip);
         DockPanel.SetDock(_windowAvatar, Dock.Left); bar.Children.Add(_windowAvatar);

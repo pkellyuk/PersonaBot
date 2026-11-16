@@ -28,6 +28,18 @@ internal static class Program
             System.Diagnostics.Trace.WriteLine($"Program.Main: data directory {Settings.DataDirectory}");
             args = args.Where((_, i) => i != dataAt && i != dataAt + 1).ToArray();
         }
+        // One PersonaBot per data folder (smoke checks included: they start QEMU in the same machine folder). A second
+        // copy brings the running one's window forward and leaves.
+        using var instance = SingleInstance.TryAcquire(Settings.Root);
+        if (instance == null)
+        {
+            var asked = SingleInstance.AskRunningToShow(Settings.Root);
+            System.Diagnostics.Trace.WriteLine($"Program.Main exit: PersonaBot is already running on {Settings.Root}; {(asked ? "brought it forward" : "it isn't answering yet")}");
+            Console.Error.WriteLine($"PersonaBot is already running (data folder {Settings.Root}).");
+            Environment.ExitCode = 3;
+            return;
+        }
+        PersonaBotApp.Instance = instance;
         // Automaton's database and files go in PersonaBot's folder, never %USERPROFILE%\.automaton.
         PersonaBotDatabase.ConfigureAutomatonHome();
         System.Diagnostics.Trace.WriteLine($"Program.Main: Automaton home configured; QEMU {BundledQemu.ExecutablePath}");
@@ -86,6 +98,8 @@ public sealed class PersonaBotApp : Application
 {
     public static bool Preview { get; set; }
     public static bool RestartVm { get; set; }
+    /// <summary>The data folder's lock this copy holds (see <see cref="SingleInstance"/>).</summary>
+    internal static SingleInstance? Instance { get; set; }
     public override void Initialize()
     {
         RequestedThemeVariant = Avalonia.Styling.ThemeVariant.Dark;
@@ -98,7 +112,16 @@ public sealed class PersonaBotApp : Application
         System.Diagnostics.Trace.WriteLine($"PersonaBotApp.OnFrameworkInitializationCompleted: lifetime {ApplicationLifetime?.GetType().Name ?? "none"}");
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
-            desktop.MainWindow = new MainWindow(Preview, RestartVm);
+            var window = new MainWindow(Preview, RestartVm);
+            desktop.MainWindow = window;
+            // Started again on the same data folder: come to the front (restored if minimised) instead.
+            Instance?.OnShowRequested(() => Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+            {
+                System.Diagnostics.Trace.WriteLine($"PersonaBotApp: showing the window for a second copy (state {window.WindowState})");
+                if (window.WindowState == Avalonia.Controls.WindowState.Minimized) window.WindowState = Avalonia.Controls.WindowState.Normal;
+                window.Show();
+                window.Activate();
+            }));
         }
         base.OnFrameworkInitializationCompleted();
     }

@@ -280,7 +280,11 @@ public sealed class MascotLayer : Control, ICustomHitTest
     /// </summary>
     private void DrawBubble(DrawingContext context, MascotActor actor)
     {
-        if (actor.Speech is not { Length: > 0 } words) return;
+        if (actor.Speech is not { Length: > 0 } words)
+        {
+            actor.BubbleBounds = null;
+            return;
+        }
         var text = new FormattedText(words, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight,
             new Typeface(FontFamily.Default, FontStyle.Normal, FontWeight.SemiBold), BubbleFontSize, BubbleText)
         { MaxTextWidth = BubbleMaxWidth, TextAlignment = TextAlignment.Left };
@@ -297,6 +301,8 @@ public sealed class MascotLayer : Control, ICustomHitTest
         var y = above ? headTop - height - 14 : feet + 14;
         var x = Math.Clamp(centre.X - width * 0.3, 4, Math.Max(4, Bounds.Width - width - 4));
         var box = new Rect(x, y, width, height);
+        // Where it is, so the companion can hold still while the pointer is on it.
+        actor.BubbleBounds = box;
         var radius = Math.Min(16, height / 2);
         // The tail leaves the bubble's edge nearest the bot and points at its head (or feet).
         // (A very short bubble has no room between its rounded ends: then the tail leaves from its middle.)

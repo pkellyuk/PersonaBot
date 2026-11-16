@@ -90,8 +90,11 @@ public sealed partial class PersonaBotView
 
         // 3b The helper bot.
         var helperMode = UiKit.FieldLook(new ComboBox { ItemsSource = Mascot.HelperBotMode.All, SelectedItem = Mascot.HelperBotMode.Normalize(candidate.HelperBot), HorizontalAlignment = HorizontalAlignment.Stretch });
+        var helperWatches = new CheckBox { Content = "In Helpful mode, it glances at what you're doing now and then and offers help (it remembers places you've been)", IsChecked = candidate.HelperWatches };
         var helperBody = Fields();
         helperBody.Children.Add(Label("Bot control")); helperBody.Children.Add(helperMode);
+        helperBody.Children.Add(helperWatches);
+        helperBody.Children.Add(UiKit.Hint("It reads the text near your pointer on the desktop (on this PC) and, only when something has changed, sends that text to your AI provider for a remark, at most about once a minute. No pictures are sent."));
         helperBody.Children.Add(UiKit.Hint("Helpful: it keeps you company by the pointer and tells you what things do as you go near them. Quiet: it stays in its corner, watching, and says nothing. Off: no bot. It dresses as the persona you have open; the Bot control switch beside Control and Shift+F1 change it too, and F1 gives the tour."));
 
         // 3c Voice: the bots speak and listen (on this computer).
@@ -173,6 +176,7 @@ public sealed partial class PersonaBotView
                 candidate.MaxModelTurns = (int)(turns.Value ?? 300);
                 candidate.SuggestReplies = suggest.IsChecked == true;
                 candidate.HelperBot = Mascot.HelperBotMode.Normalize(helperMode.SelectedItem as string);
+                candidate.HelperWatches = helperWatches.IsChecked == true;
                 applyVoice(candidate);
                 candidate.MaxContextTokens = ParseOptionalTokens(maxContext.Text, "Max context tokens");
                 candidate.MaxOutputTokens = ParseOptionalTokens(maxOutput.Text, "Max output tokens");

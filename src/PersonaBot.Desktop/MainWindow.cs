@@ -20,14 +20,25 @@ public sealed class MainWindow : Window
     /// Guide Me pressed: the open persona's bot flies to the button and asks how it can help (Mascot.GuideSession). The
     /// helper bot steps aside for the session and comes back as Bot control says when it ends.
     /// </summary>
-    private void StartGuide()
+    private void StartGuide() => StartGuide(null);
+
+    /// <param name="request">What the person wants, when already known (a reply to the helper bot's remark).</param>
+    private void StartGuide(string? request)
     {
         var view = _view.ActiveView;
         Trace.WriteLine($"MainWindow.StartGuide enter: session open={_guide != null}, view={view != null}, can guide={view?.CanGuide == true}, bots taken away={_mascots.Broken}");
-        if (_guide != null || view is not { CanGuide: true } || _mascots.Broken) return;
+        // While guiding, the button is Stop.
+        if (_guide != null)
+        {
+            Trace.WriteLine("MainWindow.StartGuide: Stop pressed; ending the session");
+            _guide.End("stopped with the Guide Me button");
+            return;
+        }
+        if (view is not { CanGuide: true } || _mascots.Broken) return;
+        _observer?.Dismiss();
         _companionAfterTour = false;
         _companion?.Stop();
-        _guide = new Mascot.GuideSession(_mascots, _guideOverlay, view);
+        _guide = new Mascot.GuideSession(_mascots, _guideOverlay, view, request);
         _guide.Ended += () =>
         {
             Trace.WriteLine("MainWindow: the guide session ended");
@@ -37,13 +48,15 @@ public sealed class MainWindow : Window
         Trace.WriteLine("MainWindow.StartGuide exit: session started");
     }
 
-    /// <summary>Keeps the Guide Me button on the desktop's bottom-right while a machine is ready and no session is open.</summary>
+    /// <summary>Keeps the Guide Me button on the desktop's bottom-right while a machine is ready: Guide Me, or Stop while guiding.</summary>
     private void PlaceGuideButton()
     {
         var view = _view.ActiveView;
-        _guideOverlay.PlaceButton(_guide == null && view is { CanGuide: true } && !_mascots.Broken ? view.DesktopBounds(_guideOverlay) : null);
+        _guideOverlay.ShowGuiding(_guide != null);
+        _guideOverlay.PlaceButton((_guide != null || view is { CanGuide: true }) && !_mascots.Broken ? view?.DesktopBounds(_guideOverlay) : null);
     }
     private Mascot.MascotCompanion? _companion;
+    private Mascot.MascotObserver? _observer;
     private int _tours;
     private bool _companionAfterTour;
 
@@ -179,6 +192,16 @@ public sealed class MainWindow : Window
         _guideOverlay.GuideMePressed += StartGuide;
         // When the app speaks (a reply read aloud) and no guide is out, the helper bot's mouth moves.
         PersonaBotView.HelperBotActor = () => _companion?.Bot;
+        // Helpful mode's observer: the helper bot glances around the pointer and offers help (Mascot.MascotObserver).
+        _observer = new Mascot.MascotObserver(Companion, _guideOverlay, _mascots, () => _view.ActiveView,
+            () => Mascot.HelperBotMode.Current != Mascot.HelperBotMode.Helpful ? $"Bot control is {Mascot.HelperBotMode.Current}, not Helpful"
+                : _view.ActiveView?.ObserverEnabled != true ? "watching is turned off in Settings"
+                : _guide != null ? "Guide Me is on"
+                : _tours > 0 ? "a tour is running"
+                : !IsActive ? "the PersonaBot window isn't in front"
+                : _companion?.Running != true ? "the helper bot isn't out"
+                : null,
+            request => StartGuide(request));
         var guideButtonTimer = new Avalonia.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
         guideButtonTimer.Tick += (_, _) => PlaceGuideButton();
         guideButtonTimer.Start();

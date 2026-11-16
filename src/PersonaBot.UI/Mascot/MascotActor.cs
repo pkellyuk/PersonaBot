@@ -250,6 +250,12 @@ public sealed class MascotActor
                 MascotModel.PointArm(Model.ArmRight, new Vector3(0.28f, -0.3f - tap, 0.9f));
                 _yawTarget = 0.1f;
             }
+            if (Pondering)
+            {
+                // Thinking: hand to its chin, a slow sway.
+                MascotModel.PointArm(Model.ArmRight, new Vector3(-0.45f, 0.75f, 0.5f));
+                Model.Body.Rotation = new Vector3(0, 0, MathF.Sin(Time * 1.6f) * 0.06f);
+            }
             if (Speech != null) Model.SetMouthOpen((Time - SpeechStarted) * 45 < Speech.Length && MathF.Sin(Time * 18) > 0);
         }
         // Speaking aloud: the mouth follows the voice's loudness, over any bubble-talk.
@@ -263,6 +269,19 @@ public sealed class MascotActor
 
     private bool _voiceMouth;
     private float _typing;
+    private bool _pondering;
+
+    /// <summary>Thinking something over (Helpful mode's remarks): hand to chin, looking up, swaying a little.</summary>
+    public bool Pondering
+    {
+        get => _pondering;
+        set
+        {
+            if (_pondering == value) return;
+            _pondering = value;
+            if (!value) Model.Body.Rotation = Vector3.Zero;
+        }
+    }
 
     /// <summary>
     /// The AI clicked at <paramref name="at"/> (layer coordinates; null where it is pointing already): a quick jab
@@ -286,6 +305,9 @@ public sealed class MascotActor
         if (_current != null) return;
         _typing = Math.Max(_typing, Math.Clamp(seconds, 0.1f, 5f));
     }
+
+    /// <summary>Where its speech bubble was last drawn (layer coordinates), or null when it isn't saying anything.</summary>
+    public Avalonia.Rect? BubbleBounds { get; set; }
 
     /// <summary>How loud (0–1) this bot's voice is right now, while it speaks aloud; its mouth opens with it.</summary>
     public float VoiceLevel { get; set; }

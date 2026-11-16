@@ -69,10 +69,13 @@ public sealed class GuestTools : IDisposable
         var find = new FindInRecordingsTool(() => RecordingSearch);
         _tools[find.Id] = find;
         // Guide Me: pointing, offering, and Automaton's question tool (answered in the guide's bubble).
-        _tools[GuidePointTool.ToolId] = new GuidePointTool(() => Guide, computer.GetVirtualDesktopBounds, botMayTouch => SetGuideControl(personHasIt: !botMayTouch));
-        _tools[GuideOfferTool.ToolId] = new GuideOfferTool(() => Guide, botMayTouch => SetGuideControl(personHasIt: !botMayTouch));
+        _tools[GuidePointTool.ToolId] = new GuidePointTool(() => Guide, computer.GetVirtualDesktopBounds);
+        _tools[GuideOfferTool.ToolId] = new GuideOfferTool(() => Guide);
         var question = new QuestionTool(new Automaton.Core.Services.InboxService());
         _tools[question.Id] = question;
+        // The personas' calendar (the Calendar window): the bots book, move and cancel their time.
+        _tools[CalendarTool.ToolId] = new CalendarTool(() => CalendarSource?.Invoke(), () => PersonaSource?.Invoke(),
+            chat => PersonaForChat?.Invoke(chat), () => CalendarChanged?.Invoke());
         System.Diagnostics.Trace.WriteLine($"GuestTools: {_tools.Count} tools, task lists {(taskLists == null ? "off" : "on")}");
     }
     /// <summary>The main display's computer-use session.</summary>
@@ -129,6 +132,18 @@ public sealed class GuestTools : IDisposable
 
     /// <summary>A bot's pointer moved on its own screen.</summary>
     public event Action<IBotScreen, ScreenPoint>? BotPointerMoved;
+
+    /// <summary>The personas' calendar, for the calendar tool; null (or returning null) until the app has one.</summary>
+    public Func<PersonaCalendar?>? CalendarSource { get; set; }
+
+    /// <summary>The personas, for the calendar tool (booking by name).</summary>
+    public Func<PersonaStore?>? PersonaSource { get; set; }
+
+    /// <summary>The persona a chat belongs to (chat id → persona id): calendar bookings default to the calling bot.</summary>
+    public Func<string?, string?>? PersonaForChat { get; set; }
+
+    /// <summary>A bot made, changed or removed a booking.</summary>
+    public event Action? CalendarChanged;
 
     /// <summary>A bot is about to use the mouse or keyboard (the tool's id), so the app can act it out.</summary>
     public event Action<string>? InputUsed;
@@ -238,7 +253,10 @@ public sealed class GuestTools : IDisposable
     /// <summary>Whatever shows Guide Me (the 3D bot); null when no guide is on screen.</summary>
     public IGuide? Guide { get; set; }
 
-    /// <summary>True while a Guide Me session runs: the person has the desktop except during an offer they accepted.</summary>
+    /// <summary>
+    /// True while a Guide Me session runs. Who may use the desktop is still the person's Control switch: the guide asks
+    /// them to change it when it's wrong for a step, and never changes it itself.
+    /// </summary>
     public bool GuideActive { get; set; }
 
     /// <summary>
@@ -248,17 +266,6 @@ public sealed class GuestTools : IDisposable
     /// </summary>
     public bool GuideOnMainDisplay { get; set; } = true;
 
-    /// <summary>Raised when Guide Me hands the desktop to the person (true) or, for an accepted offer, to the bot (false).</summary>
-    public event Action<bool>? GuideControlChanged;
-
-    /// <summary>Gives the desktop to the person (true) or the bot (false) within a guide session, and says so.</summary>
-    public void SetGuideControl(bool personHasIt)
-    {
-        if (PersonHasControl == personHasIt) return;
-        System.Diagnostics.Trace.WriteLine($"GuestTools.SetGuideControl: the {(personHasIt ? "person" : "bot")} has the desktop (guide active={GuideActive})");
-        PersonHasControl = personHasIt;
-        GuideControlChanged?.Invoke(personHasIt);
-    }
     /// <summary>
     /// Runs one tool. With an <paramref name="account"/> (a persona's), bash, read and write run as that
     /// Linux user in its home folder; without one they run as root (the platform smoke checks).
@@ -278,8 +285,6 @@ public sealed class GuestTools : IDisposable
             System.Diagnostics.Trace.TraceWarning($"GuestTools.ExecuteAsync: unknown tool {id} (chat {chatId ?? "?"})");
             throw new ArgumentException("This tool is unavailable in PersonaBot: " + id);
         }
-        // A guide pointing at the next step hands the desktop back to the person after an accepted offer.
-        if (id == GuidePointTool.ToolId && GuideActive) SetGuideControl(personHasIt: true);
         if (PersonHasControl && UsesInput(id))
         {
             // Take control / give back (as Automaton's VPS handover): the bot may look, not touch.

@@ -71,24 +71,25 @@ public sealed class GuideTests
     }
 
     [Fact]
-    public async Task DoItForMeLendsTheDesktopUntilTheNextPointingStep()
+    public async Task DoItForMeTellsTheBotToDoTheStepAndLeavesControlAlone()
     {
+        // The Control switch is the person's: the guide never changes it (the bubble points at it when it's wrong).
         var guide = new FakeGuide { Reply = new GuideReply(GuideOutcome.DoIt) };
-        var (output, lent, back) = await WithTools(async tools =>
+        var (output, afterDoIt, afterNext) = await WithTools(async tools =>
         {
             tools.Guide = guide;
             tools.GuideActive = true;
-            tools.PersonHasControl = true;
+            tools.PersonHasControl = false;
             var result = await tools.ExecuteAsync(GuidePointTool.ToolId, """{ "at": "100,100", "say": "Click Next" }""", CancellationToken.None);
-            var lentNow = tools.PersonHasControl;
+            var now = tools.PersonHasControl;
             guide.Reply = new GuideReply(GuideOutcome.Done);
             await tools.ExecuteAsync(GuidePointTool.ToolId, """{ "at": "100,100", "say": "Now check it" }""", CancellationToken.None);
-            return (result.Output, lentNow, tools.PersonHasControl);
+            return (result.Output, now, tools.PersonHasControl);
         });
         Assert.Contains("Do it for me", output);
         Assert.Contains("never type passwords", output);
-        Assert.False(lent);
-        Assert.True(back);
+        Assert.False(afterDoIt);
+        Assert.False(afterNext);
     }
 
     [Fact]
@@ -108,27 +109,28 @@ public sealed class GuideTests
     }
 
     [Fact]
-    public async Task AnAcceptedOfferLendsTheDesktopUntilTheNextPointingStep()
+    public async Task AnAcceptedOfferLeavesControlAsThePersonSetIt()
     {
         var guide = new FakeGuide { SayYes = true };
-        var changes = new List<bool>();
         var (afterOffer, afterPoint) = await WithTools(async tools =>
         {
             tools.Guide = guide;
             tools.GuideActive = true;
-            tools.PersonHasControl = true;
-            tools.GuideControlChanged += changes.Add;
+            tools.PersonHasControl = false;
             var offer = await tools.ExecuteAsync(GuideOfferTool.ToolId, """{ "step": "fill in the address" }""", CancellationToken.None);
             Assert.Equal("Yes: do it", offer.Title);
-            var lent = tools.PersonHasControl;
+            var now = tools.PersonHasControl;
             await tools.ExecuteAsync(GuidePointTool.ToolId, """{ "at": "100,100", "say": "Now check it" }""", CancellationToken.None);
-            return (lent, tools.PersonHasControl);
+            return (now, tools.PersonHasControl);
         });
         Assert.Equal("fill in the address", guide.Offered);
         Assert.False(afterOffer);
-        Assert.True(afterPoint);
-        Assert.Equal(new[] { false, true }, changes);
+        Assert.False(afterPoint);
     }
+
+    [Fact]
+    public void TheGuideNeverAsksForTheSwitchInWords() =>
+        Assert.Contains("never ask them to change it in words", System.Text.RegularExpressions.Regex.Replace(GuideRules.Prompt, @"\s+", " "));
 
     [Fact]
     public async Task ADeclinedOfferKeepsTheDesktopWithThePerson()

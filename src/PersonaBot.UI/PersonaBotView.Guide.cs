@@ -6,9 +6,10 @@ namespace PersonaBot;
 
 /// <summary>
 /// Guide Me, the view's side (PersonaBot.Core/Guide.cs has the tools). A guide session runs in a chat of its own
-/// ("Guide: …"), with the chat in guide mode and the desktop in the person's hands (Control On), except for a step they
-/// let the bot do. Whatever shows the guide (the 3D bot, Mascot/GuideSession) is given the screen-to-window mapping,
-/// the person's clicks on the desktop, and the bot's replies.
+/// ("Guide: …"), with the chat in guide mode; pressing Guide Me again soon after carries on in the same chat, so the
+/// guide remembers. The Control switch stays the person's: the guide never changes it, and whatever shows the guide
+/// (the 3D bot, Mascot/GuideSession) points at it when it's wrong for a step. It is also given the screen-to-window
+/// mapping, the person's clicks on the desktop, and the bot's replies.
 /// </summary>
 public sealed partial class PersonaBotView
 {
@@ -49,10 +50,36 @@ public sealed partial class PersonaBotView
         return _screen.TranslatePoint(default, to) is { } topLeft ? new Rect(topLeft, _screen.Bounds.Size) : null;
     }
 
+    /// <summary>How long a guide chat is carried on by the next Guide Me, rather than a new one started.</summary>
+    public static readonly TimeSpan GuideMemory = TimeSpan.FromHours(12);
+
+    /// <summary>The person can use the desktop now (Control On or Shared).</summary>
+    public bool PersonMayAct => PersonCanUseDesktop;
+
+    /// <summary>The bots can use the desktop now (Control Off or Shared).</summary>
+    public bool BotMayAct => !BotsMustNotTouch;
+
+    /// <summary>The Control switch changed.</summary>
+    public event Action? ControlChanged;
+
+    /// <summary>The Control switch's bounds in <paramref name="to"/>'s coordinates, or null when it isn't showing.</summary>
+    public Rect? ControlSwitchBounds(Visual to)
+    {
+        ArgumentNullException.ThrowIfNull(to);
+        if (_controlSwitch is not { IsEffectivelyVisible: true } control || control.Bounds.Width < 1) return null;
+        return control.TranslatePoint(default, to) is { } topLeft ? new Rect(topLeft, control.Bounds.Size) : null;
+    }
+
+    /// <summary>The newest guide chat used within <see cref="GuideMemory"/>, to carry on in; null for none.</summary>
+    private SavedChat? RecentGuideChat() => _chatStore?.Chats
+        .Where(c => c.Title.StartsWith("Guide: ", StringComparison.Ordinal) && DateTimeOffset.UtcNow - c.Updated < GuideMemory)
+        .OrderByDescending(c => c.Updated)
+        .FirstOrDefault();
+
     /// <summary>
-    /// Starts a guide session for <paramref name="question"/>: a new "Guide: …" chat in guide mode, the desktop handed to
-    /// the person, <paramref name="guide"/> on screen for the bot's pointing and questions, and the question sent.
-    /// Returns false when Guide Me can't start now.
+    /// Starts a guide session for <paramref name="question"/>: the recent guide chat carried on (so the guide remembers),
+    /// or a new "Guide: …" chat, in guide mode, <paramref name="guide"/> on screen for the bot's pointing and questions,
+    /// and the question sent. The Control switch is left as the person has it. Returns false when Guide Me can't start now.
     /// </summary>
     public async Task<bool> StartGuideAsync(string question, IGuide guide)
     {
@@ -69,7 +96,9 @@ public sealed partial class PersonaBotView
         var strokes = _screen.Strokes.Select(s => (IReadOnlyList<Point>)s.ToList()).ToList();
         var drawn = strokes.Count > 0 ? _screen.ExportAnnotatedPng() : null;
         var pen = _screen.Annotating;
-        await SwitchChatAsync(null);
+        var recent = RecentGuideChat();
+        Trace.WriteLine($"PersonaBotView.StartGuideAsync: {(recent == null ? "a new guide chat" : $"carrying on guide chat {recent.Id} (\"{recent.Title}\", {recent.Updated:HH:mm})")}");
+        if (recent == null || recent.Id != _chatStore?.ActiveId) await SwitchChatAsync(recent?.Id);
         if (strokes.Count > 0) _screen.SetAnnotations(strokes);
         _screen.Annotating = pen;
         if (_chatStore?.ActiveId is not { } chatId || _chat == null || _tools == null)
@@ -77,17 +106,16 @@ public sealed partial class PersonaBotView
             Trace.TraceWarning("PersonaBotView.StartGuideAsync exit: no chat to guide in");
             return false;
         }
-        _chatStore.Rename(chatId, GuideRules.ChatTitle(question));
+        if (recent == null) _chatStore.Rename(chatId, GuideRules.ChatTitle(question));
+        else _chat.QueueInstruction("The person pressed Guide Me again with a new request. This is the same guide chat as before, so use what you already know about them and what they were doing.");
         RefreshChatList();
         _guiding = true;
         _chat.Guide = true;
         _tools.Guide = guide;
         _tools.GuideActive = true;
-        // The desktop is the person's: the bot looks, points and asks, at the screen they have on show.
-        SetControl(ControlMode.On, announce: false);
-        _tools.PersonHasControl = true;
+        // The bot looks, points and asks, at the screen they have on show; Control stays as they have it.
         UpdateGuideScreen(announce: true);
-        SetStatus("Guide Me: the desktop is yours, and the bot will show you what to do.");
+        SetStatus("Guide Me: the bot will show you what to do.");
         Trace.WriteLine($"PersonaBotView.StartGuideAsync: chat {chatId} is a guide session, drawing {(drawn == null ? "none" : strokes.Count + " strokes")}");
         if (TakeNewDrawing() is { } drawing) _chat.QueueInstruction(drawing);
         _ = StartRunAsync(question, drawn);
@@ -182,23 +210,14 @@ public sealed partial class PersonaBotView
             _tools.Guide = null;
             _tools.GuideActive = false;
         }
-        SetControl(ControlMode.On, announce: false);
         _screen.ClearAiMarks();
         GuidePen = false;
         _drawingSent = null;
         GuideEnded?.Invoke();
     }
 
-    /// <summary>The guide gave the desktop to the person (true) or to the bot for an accepted offer (false): the switch follows.</summary>
-    private void OnGuideControlChanged(bool personHasIt)
-    {
-        Trace.WriteLine($"PersonaBotView.OnGuideControlChanged: the {(personHasIt ? "person" : "bot")} has the desktop");
-        Dispatcher.UIThread.Post(() =>
-        {
-            SetControl(personHasIt ? ControlMode.On : ControlMode.Off, announce: false);
-            SetStatus(personHasIt ? "Guide Me: the desktop is yours again." : "Guide Me: the bot is doing that step for you.");
-        });
-    }
+    /// <summary>Tells the guide the Control switch changed.</summary>
+    private void NoteControlChanged() => ControlChanged?.Invoke();
 
     /// <summary>Tells a waiting guide the person clicked the desktop.</summary>
     private void NotePersonClicked(double x, double y)

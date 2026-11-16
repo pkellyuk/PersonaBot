@@ -56,6 +56,12 @@ public sealed class Settings
     /// </summary>
     public string HelperBot { get; set; } = "Helpful";
 
+    /// <summary>
+    /// In Helpful mode the helper bot glances around the pointer now and then and, when something's new, makes a
+    /// remark (Observer): it sends the text read near the pointer to the AI provider.
+    /// </summary>
+    public bool HelperWatches { get; set; } = true;
+
     /// <summary>The first helper bot setting (16 Nov 2026 builds): read once (false meant Off), never written.</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public bool? MascotCompanion

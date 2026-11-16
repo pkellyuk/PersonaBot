@@ -6,6 +6,7 @@ using Xunit;
 /// The personas' calendar over Automaton's CalendarTasks: bookings per bot, and desktop bookings that
 /// never overlap (PERSONAS.md §5). Each test books in its own far-future week so tests can't collide.
 /// </summary>
+[Collection(SessionCollection.Name)]
 public sealed class CalendarTests
 {
     private static readonly PersonaStore Personas = new();

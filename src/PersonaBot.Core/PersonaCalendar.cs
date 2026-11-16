@@ -116,6 +116,29 @@ public sealed class PersonaCalendar
         return result.OrderBy(b => b.Start).ToList();
     }
 
+    /// <summary>One booking by its id, as it was set up (a repeating one at its first time); null when there's no such booking.</summary>
+    public async Task<Booking?> GetAsync(string taskId)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(taskId);
+        Trace.WriteLine($"PersonaCalendar.GetAsync enter: {taskId}");
+        var extra = _db.Query("SELECT TaskId, PersonaId, DurationMinutes, NeedsDesktop FROM PersonaBotBookings WHERE TaskId = @Id", ChatStore.P("@Id", taskId)).FirstOrDefault();
+        var task = extra == null ? null : await _calendar.GetTaskAsync(taskId);
+        if (extra == null || task == null || task.Status is CalendarTaskStatus.Cancelled ||
+            !TimeSpan.TryParseExact(task.DueTime, @"hh\:mm", CultureInfo.InvariantCulture, out var time))
+        {
+            Trace.WriteLine($"PersonaCalendar.GetAsync exit: {taskId} not found (extras={extra != null}, task={task != null})");
+            return null;
+        }
+        var booking = new Booking
+        {
+            TaskId = task.Id, PersonaId = (string)extra["PersonaId"]!, Title = task.Title, Instructions = task.Description ?? "",
+            Start = task.DueDate.Date + time, DurationMinutes = Convert.ToInt32(extra["DurationMinutes"]),
+            NeedsDesktop = Convert.ToInt64(extra["NeedsDesktop"]) != 0, Repeat = RepeatOf(task)
+        };
+        Trace.WriteLine($"PersonaCalendar.GetAsync exit: {taskId} at {booking.Start:yyyy-MM-dd HH:mm}");
+        return booking;
+    }
+
     /// <summary>Books time for a persona; refused with <see cref="BookingClashException"/> when it would share the desktop.</summary>
     public async Task<Booking> CreateAsync(Booking booking)
     {

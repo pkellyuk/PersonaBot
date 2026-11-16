@@ -158,6 +158,7 @@ public sealed partial class PersonaBotView
         Trace.WriteLine($"PersonaBotView.SetControl: {before} -> {mode}; running={_run != null}, refused chat={_refusedChat ?? "none"}");
         if (_tools != null) _tools.PersonHasControl = BotsMustNotTouch;
         UpdateDesktopCursor();
+        NoteControlChanged();
         if (mode == ControlMode.On)
         {
             _refusedChat = null;

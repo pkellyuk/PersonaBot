@@ -49,6 +49,15 @@ public sealed class MascotCompanion
 
     private readonly AiFollow? _ai;
 
+    /// <summary>Thinking about what it saw (Helpful mode's observer): hand to chin, "Hmm…", staying near the pointer.</summary>
+    public bool Thinking { get; set; }
+
+    /// <summary>Making a remark in the observer's bubble: it stays near the pointer and doesn't talk about controls.</summary>
+    public bool Remarking { get; set; }
+
+    private Vector2? _remarkSpot;
+    private Vector2? _readingSpot;
+
     public bool Running { get; private set; }
 
     /// <summary>
@@ -171,6 +180,30 @@ public sealed class MascotCompanion
             bot.SayNow(null);
             return;
         }
+        if (!Remarking) _remarkSpot = null;
+        if (Remarking)
+        {
+            // Saying its piece in the observer's bubble: it holds still where it is (wherever the pointer goes), so
+            // the bubble's buttons stay put while the person reaches for them.
+            SetTarget(null);
+            _remarkSpot ??= bot.Position;
+            bot.Goal = _remarkSpot;
+            bot.PointTarget = null;
+            bot.Pondering = false;
+            bot.LookAt = _pointerIn ? _pointer : null;
+            bot.SayNow(null);
+            return;
+        }
+        // The pointer is on its speech bubble (reading it, or reaching past it): it holds still and keeps saying the
+        // same thing, so the bubble doesn't slide away under the pointer.
+        if (_pointerIn && bot.BubbleBounds is { } said && said.Inflate(16).Contains(new Point(_pointer.X, _pointer.Y)))
+        {
+            if (_readingSpot == null) Trace.WriteLine($"MascotCompanion.OnFrame: the pointer is on {bot.Name}'s bubble; holding still");
+            _readingSpot ??= bot.Position;
+            bot.Goal = _readingSpot;
+            return;
+        }
+        _readingSpot = null;
         if (!_pointerIn || width < 100)
         {
             // Off in the corner until the pointer comes back.
@@ -187,6 +220,18 @@ public sealed class MascotCompanion
         else if (_pointer.X < width * 0.38f) _side = 1;
         var rest = Keep(_pointer + new Vector2(_side * bot.Height * RestDistance, -bot.Height * 0.35f), bot, width, height);
         if (_restGoal is not { } current || Vector2.Distance(current, rest) > bot.Height * 0.6f) _restGoal = rest;
+        if (Thinking)
+        {
+            // Thinking about what it saw: resting by the pointer, hand to chin, "Hmm…", no remarks on controls.
+            SetTarget(null);
+            bot.Goal = _restGoal;
+            bot.PointTarget = null;
+            bot.Pondering = true;
+            bot.LookAt = bot.Position + new Vector2(-bot.Height * 0.6f, -bot.Height * 2f);
+            bot.SayNow("Hmm" + new string('.', 1 + (int)(_time * 2.5f) % 3));
+            return;
+        }
+        bot.Pondering = false;
         var previous = _target;
         SetTarget(FindTarget());
         Rect? bounds = _target != null ? _layer.BoundsOf(_target) : null;

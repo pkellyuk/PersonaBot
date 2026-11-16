@@ -274,6 +274,7 @@ public sealed class DesktopSurface : Control, IDisposable
         }
         if ((_mouseDown ? DragPoint(e) : GuestPoint(e)) is not { } point) return;
         _human = point;
+        PersonPointerMovedAt = Environment.TickCount64;
         if (_stroke != null) _stroke.Add(point);
         else if (!Annotating && _frame != null) GuestHover?.Invoke(new ScreenPoint((int)point.X, (int)point.Y));
         InvalidateVisual();
@@ -558,6 +559,23 @@ public sealed class DesktopSurface : Control, IDisposable
         using var bitmap = new SKBitmap(new SKImageInfo(frame.Width, frame.Height, frame.Rgba ? SKColorType.Rgba8888 : SKColorType.Bgra8888, SKAlphaType.Premul));
         System.Runtime.InteropServices.Marshal.Copy(frame.Pixels, 0, bitmap.GetPixels(), frame.Width * frame.Height * 4);
         return SkiaImages.EncodeJpeg(bitmap, quality);
+    }
+
+    /// <summary>The person's pointer on the desktop (guest pixels), as last seen over it.</summary>
+    public Point PersonPointer => _human;
+
+    /// <summary>When (Environment.TickCount64) the person's pointer last moved over the desktop; 0 if never.</summary>
+    public long PersonPointerMovedAt { get; private set; }
+
+    /// <summary>The frame on show as PNG (encoded once per frame), or null before the desktop appears.</summary>
+    public byte[]? FramePng()
+    {
+        if (_frame == null) return null;
+        if (_bytes != null) return _bytes;
+        using var encoded = new MemoryStream();
+        _frame.Save(encoded);
+        _bytes = encoded.ToArray();
+        return _bytes;
     }
 
     public byte[] ExportAnnotatedPng()

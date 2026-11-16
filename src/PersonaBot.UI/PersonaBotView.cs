@@ -308,10 +308,17 @@ public sealed partial class PersonaBotView : UserControl
             _tools = new GuestTools(_computer, _vm.Shell, _vm.TextRecognizer, CreateTaskListStore());
             // A bot's cu_mark shapes are drawn over the person's view, never in the guest.
             _tools.Tagger = _platform.ScreenTagger;
+            // The calendar tool: the bots' bookings are the Calendar window's, which refreshes when a bot changes one.
+            _tools.CalendarSource = () => Calendar;
+            _tools.PersonaSource = () => _personas;
+            _tools.PersonaForChat = _ => _persona.Id;
+            _tools.CalendarChanged += () => Dispatcher.UIThread.Post(() =>
+            {
+                if (_calendarWindow?.IsOpen == true) ShowCalendarPanel();
+            });
             _tools.PersonHasControl = BotsMustNotTouch;
             _tools.InputRefused += chat => Dispatcher.UIThread.Post(() => NoteInputRefused(chat));
             _tools.ControlTakenBack += (reason, chat) => Dispatcher.UIThread.Post(() => NoteControlTakenBack(reason, chat));
-            _tools.GuideControlChanged += OnGuideControlChanged;
             _screen.AnnotatingChanged -= OnAnnotatingChanged;
             _screen.AnnotatingChanged += OnAnnotatingChanged;
             _tools.MarksChanged += (marks, replace) => Dispatcher.UIThread.Post(() => { if (_botScreen == null) _screen.ShowAiMarks(marks, replace); });

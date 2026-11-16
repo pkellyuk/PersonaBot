@@ -251,6 +251,7 @@ public sealed class GuideSession : IGuide
     private TaskCompletionSource<GuideReply>? _waitingPoint;
     private bool _waitForClick;
     private bool _ended;
+    private readonly AiFollow _ai;
 
     /// <summary>The session ended (closed by the person, or its chat left).</summary>
     public event Action? Ended;
@@ -278,6 +279,8 @@ public sealed class GuideSession : IGuide
         _view.GuideEnded += OnViewEnded;
         // Its voice: it says what's in its bubble (mouth moving), and listens through the bubble's microphone.
         _view.GuideBot = _bot;
+        // When it does a step itself (Do it for me, or an accepted offer), it goes with the AI's pointer and acts it out.
+        _ai = new AiFollow(layer, () => _view, () => _bot);
         _overlay.BubbleShown += OnBubbleShown;
         if (_view.Voice != null) _overlay.SetMic(_view.MicButton(OnHeard, "Talk to me: press, speak, and I'll listen until you pause", small: true));
         AskHowToHelp();
@@ -341,7 +344,11 @@ public sealed class GuideSession : IGuide
     {
         if (_ended) return;
         var height = _bot.Height;
-        if (_pointAt is { } at && _view.GuestToVisual(at.X, at.Y, _layer) is { } p)
+        if (_ai.Drive(_bot))
+        {
+            // Doing the step itself: with the AI's pointer (AiFollow), its bubble still beside it.
+        }
+        else if (_pointAt is { } at && _view.GuestToVisual(at.X, at.Y, _layer) is { } p)
         {
             // Beside the thing, on the side with more room, pointing at it.
             var target = new Vector2((float)p.X, (float)p.Y);
@@ -369,16 +376,18 @@ public sealed class GuideSession : IGuide
         Dispatcher.UIThread.Post(() =>
         {
             if (_ended) { done.TrySetResult(new GuideReply(GuideOutcome.TimedOut)); return; }
-            Trace.WriteLine($"GuideSession.PointAsync: at {request.X:0},{request.Y:0}, wait for click={request.WaitForClick}");
+            Trace.WriteLine($"GuideSession.PointAsync: at {request.X:0},{request.Y:0}, wait for click={request.WaitForClick}, {request.Options?.Count ?? 0} option(s)");
             _waitingPoint?.TrySetResult(new GuideReply(GuideOutcome.TimedOut));
             _waitingPoint = done;
             _waitForClick = request.WaitForClick;
             _pointAt = (request.X, request.Y);
-            _overlay.ShowBubble(request.Say,
+            // The guide's clickable replies, then Done, Do it for me (the bot does this step) and Close.
+            var options = (request.Options ?? []).Select(o => new GuideOverlay.Choice(o, () => Finish(done, new GuideReply(GuideOutcome.Said, WithDrawing(o))))).ToList();
+            _overlay.ShowBubble(request.Say, options,
                 onText: text => Finish(done, new GuideReply(GuideOutcome.Said, WithDrawing(text))),
                 placeholder: "Ask me, or tell me what happened",
                 actions: [new("Done", () => Finish(done, new GuideReply(GuideOutcome.Done)), ButtonKind.Primary),
-                          new("I'm stuck", () => Finish(done, new GuideReply(GuideOutcome.Stuck))),
+                          new("Do it for me", () => Finish(done, new GuideReply(GuideOutcome.DoIt))),
                           new("Close", () => End("closed by the person"), ButtonKind.Quiet)]);
         });
         return Wait(done, token, TimeSpan.FromMinutes(10), new GuideReply(GuideOutcome.TimedOut));
@@ -390,7 +399,12 @@ public sealed class GuideSession : IGuide
         Trace.WriteLine($"GuideSession: step ended: {reply.Outcome}");
         if (ReferenceEquals(_waitingPoint, waiting)) _waitingPoint = null;
         _pointAt = null;
-        _overlay.ShowBubble(reply.Outcome == GuideOutcome.Stuck ? "Let me look again…" : "Got it…", actions: CloseOnly);
+        _overlay.ShowBubble(reply.Outcome switch
+        {
+            GuideOutcome.Stuck => "Let me look again…",
+            GuideOutcome.DoIt => "On it, watch me…",
+            _ => "Got it…"
+        }, actions: CloseOnly);
     }
 
     private void OnPersonClicked(double x, double y)
@@ -501,6 +515,7 @@ public sealed class GuideSession : IGuide
         _view.GuideRunFinished -= OnRunFinished;
         _view.GuideEnded -= OnViewEnded;
         _overlay.BubbleShown -= OnBubbleShown;
+        _ai.Dispose();
         _overlay.SetMic(null);
         _view.StopSaying();
         _view.GuideBot = null;

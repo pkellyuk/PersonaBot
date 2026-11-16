@@ -48,7 +48,7 @@ public sealed class MainWindow : Window
     private bool _companionAfterTour;
 
     /// <summary>The open persona's bot following the pointer (Shift+F1).</summary>
-    private Mascot.MascotCompanion Companion => _companion ??= new Mascot.MascotCompanion(_mascots, this, () => _view.ActiveView?.CurrentPersona)
+    private Mascot.MascotCompanion Companion => _companion ??= new Mascot.MascotCompanion(_mascots, this, () => _view.ActiveView?.CurrentPersona, () => _view.ActiveView)
     {
         // Resting in its corner, it keeps clear of the Guide Me button (both span the window, so their coordinates agree).
         KeepClearOf = () => _guideOverlay.ButtonBounds

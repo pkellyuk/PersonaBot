@@ -53,6 +53,53 @@ public sealed class GuideTests
         Assert.Contains("screenshot", result.Output);
     }
 
+    [Theory]
+    [InlineData("""{ "at": "500,300", "say": "Pick a colour", "options": "Blue | Black |  | Blue | A very long option that goes on and on and on well past sixty characters" }""")]
+    [InlineData("""{ "at": "500,300", "say": "Pick a colour", "options": ["Blue", "Black", "", "Blue", "A very long option that goes on and on and on well past sixty characters"] }""")]
+    public async Task PointingCanOfferClickableReplies(string args)
+    {
+        var guide = new FakeGuide();
+        await WithTools(tools =>
+        {
+            tools.Guide = guide;
+            return tools.ExecuteAsync(GuidePointTool.ToolId, args, CancellationToken.None);
+        });
+        Assert.Equal(3, guide.Pointed!.Options!.Count);
+        Assert.Equal("Blue", guide.Pointed.Options[0]);
+        Assert.Equal("Black", guide.Pointed.Options[1]);
+        Assert.True(guide.Pointed.Options[2].Length <= 60);
+    }
+
+    [Fact]
+    public async Task DoItForMeLendsTheDesktopUntilTheNextPointingStep()
+    {
+        var guide = new FakeGuide { Reply = new GuideReply(GuideOutcome.DoIt) };
+        var (output, lent, back) = await WithTools(async tools =>
+        {
+            tools.Guide = guide;
+            tools.GuideActive = true;
+            tools.PersonHasControl = true;
+            var result = await tools.ExecuteAsync(GuidePointTool.ToolId, """{ "at": "100,100", "say": "Click Next" }""", CancellationToken.None);
+            var lentNow = tools.PersonHasControl;
+            guide.Reply = new GuideReply(GuideOutcome.Done);
+            await tools.ExecuteAsync(GuidePointTool.ToolId, """{ "at": "100,100", "say": "Now check it" }""", CancellationToken.None);
+            return (result.Output, lentNow, tools.PersonHasControl);
+        });
+        Assert.Contains("Do it for me", output);
+        Assert.Contains("never type passwords", output);
+        Assert.False(lent);
+        Assert.True(back);
+    }
+
+    [Fact]
+    public void TheGuideAsksWithClickableChoices()
+    {
+        var prompt = GuideRules.Prompt.ReplaceLineEndings(" ");
+        Assert.Contains("clickable options", prompt);
+        Assert.Contains("never ask an open question when you can offer choices", prompt);
+        Assert.Contains("Do it for me", prompt);
+    }
+
     [Fact]
     public async Task WithoutAGuideOnScreenPointingSaysSo()
     {

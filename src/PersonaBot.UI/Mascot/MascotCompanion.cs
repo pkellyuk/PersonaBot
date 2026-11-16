@@ -34,7 +34,8 @@ public sealed class MascotCompanion
     /// <summary>How close (pixels) the pointer must come to a control for the bot to talk about it.</summary>
     public const float Reach = 60;
 
-    public MascotCompanion(MascotLayer layer, Visual root, Func<Persona?> persona)
+    /// <param name="view">The view on show: while its AI works the mouse and keyboard, the bot goes with the AI's pointer.</param>
+    public MascotCompanion(MascotLayer layer, Visual root, Func<Persona?> persona, Func<PersonaBotView?>? view = null)
     {
         ArgumentNullException.ThrowIfNull(layer);
         ArgumentNullException.ThrowIfNull(root);
@@ -42,7 +43,11 @@ public sealed class MascotCompanion
         _layer = layer;
         _root = root;
         _persona = persona;
+        // Helpful only: a quiet bot stays in its corner (it still turns to watch the AI's pointer).
+        if (view != null) _ai = new AiFollow(layer, view, () => Quiet ? null : _bot);
     }
+
+    private readonly AiFollow? _ai;
 
     public bool Running { get; private set; }
 
@@ -151,11 +156,18 @@ public sealed class MascotCompanion
         var height = (float)_layer.Bounds.Height;
         if (Quiet && width >= 100)
         {
-            // In its corner, keeping an eye on the pointer, saying nothing.
+            // In its corner, keeping an eye on the pointer (or the AI's, while it works), saying nothing.
             SetTarget(null);
             bot.Goal = Corner(bot, width, height);
             bot.PointTarget = null;
-            bot.LookAt = _pointerIn ? _pointer : null;
+            bot.LookAt = _ai is { Active: true, Pointer: { } ai } ? ai : _pointerIn ? _pointer : null;
+            bot.SayNow(null);
+            return;
+        }
+        // The AI is working the mouse and keyboard: the bot goes with its pointer and acts it out.
+        if (_ai != null && width >= 100 && _ai.Drive(bot))
+        {
+            SetTarget(null);
             bot.SayNow(null);
             return;
         }

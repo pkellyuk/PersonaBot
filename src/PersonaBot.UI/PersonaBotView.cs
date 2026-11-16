@@ -319,8 +319,19 @@ public sealed partial class PersonaBotView : UserControl
             // cu_snapshot and cu_record save to the timeline under the desktop.
             InitializeRecordings(_tools);
             // The main display's pointer and clicks aren't drawn over a bot's own screen (ConnectBotScreens draws that screen's).
-            _computer.PointerMoved += point => Dispatcher.UIThread.Post(() => { if (!_frozen && _botScreen == null) _screen.SetAiPointer(point); });
-            _computer.PointerClicked += point => Dispatcher.UIThread.Post(() => { if (_botScreen == null) _screen.ShowClick(point, ai: true); });
+            _computer.PointerMoved += point => Dispatcher.UIThread.Post(() =>
+            {
+                if (_frozen || _botScreen != null) return;
+                _screen.SetAiPointer(point);
+                NoteAiAction("move", point);
+            });
+            _computer.PointerClicked += point => Dispatcher.UIThread.Post(() =>
+            {
+                if (_botScreen != null) return;
+                _screen.ShowClick(point, ai: true);
+                NoteAiAction("click", point);
+            });
+            _tools.InputUsed += OnBotInput;
             _humanComputer.PointerClicked += point => Dispatcher.UIThread.Post(() => _screen.ShowClick(point, ai: false));
             System.Diagnostics.Trace.WriteLine($"PersonaBotView.BootAsync: tools wired (screen {_vm.ScreenBounds.Width}x{_vm.ScreenBounds.Height}); opening chats");
             InitializeChatList();

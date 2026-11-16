@@ -77,8 +77,18 @@ public sealed partial class PersonaBotView
         if (_settings.BotsUseOwnScreens) tools.OwnScreens = (account, token) => host.OpenBotDisplayAsync(account, SetStatus, token);
         Trace.WriteLine($"PersonaBotView.ConnectBotScreens: bots {(tools.OwnScreens != null ? "work on their own screens" : "share the main display")}");
         tools.BotScreenInUse += (screen, account) => Dispatcher.UIThread.Post(() => FollowBotScreen(screen, account));
-        tools.BotPointerMoved += (screen, point) => Dispatcher.UIThread.Post(() => { if (!_frozen && ReferenceEquals(_botScreen, screen)) _screen.SetAiPointer(point); });
-        tools.BotPointerClicked += (screen, point) => Dispatcher.UIThread.Post(() => { if (ReferenceEquals(_botScreen, screen)) _screen.ShowClick(point, ai: true); });
+        tools.BotPointerMoved += (screen, point) => Dispatcher.UIThread.Post(() =>
+        {
+            if (_frozen || !ReferenceEquals(_botScreen, screen)) return;
+            _screen.SetAiPointer(point);
+            NoteAiAction("move", point);
+        });
+        tools.BotPointerClicked += (screen, point) => Dispatcher.UIThread.Post(() =>
+        {
+            if (!ReferenceEquals(_botScreen, screen)) return;
+            _screen.ShowClick(point, ai: true);
+            NoteAiAction("click", point);
+        });
         tools.BotMarksChanged += (screen, marks, replace) => Dispatcher.UIThread.Post(() => { if (ReferenceEquals(_botScreen, screen)) _screen.ShowAiMarks(marks, replace); });
     }
 

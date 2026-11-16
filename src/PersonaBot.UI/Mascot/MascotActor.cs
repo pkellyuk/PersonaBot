@@ -241,6 +241,15 @@ public sealed class MascotActor
             if (Goal is { } goal) Steer(goal, dt, MaxSpeed * 0.85f);
             else Hold(Position, dt);
             Aim(PointTarget);
+            if (_typing > 0)
+            {
+                // Typing: both hands forward and down, tapping in turn.
+                _typing -= dt;
+                var tap = MathF.Sin(Time * 30) * 0.22f;
+                MascotModel.PointArm(Model.ArmLeft, new Vector3(-0.28f, -0.3f + tap, 0.9f));
+                MascotModel.PointArm(Model.ArmRight, new Vector3(0.28f, -0.3f - tap, 0.9f));
+                _yawTarget = 0.1f;
+            }
             if (Speech != null) Model.SetMouthOpen((Time - SpeechStarted) * 45 < Speech.Length && MathF.Sin(Time * 18) > 0);
         }
         // Speaking aloud: the mouth follows the voice's loudness, over any bubble-talk.
@@ -253,6 +262,30 @@ public sealed class MascotActor
     }
 
     private bool _voiceMouth;
+    private float _typing;
+
+    /// <summary>
+    /// The AI clicked at <paramref name="at"/> (layer coordinates; null where it is pointing already): a quick jab
+    /// towards it with the pointing hand, and a pleased face.
+    /// </summary>
+    public void Press(Vector2? at)
+    {
+        if (_current != null) return;
+        var target = at ?? PointTarget;
+        if (target is { } t && t != Position)
+        {
+            PointTarget = t;
+            Velocity += Vector2.Normalize(t - Position) * 320;
+        }
+        Face(MascotFace.Happy, 0.5f);
+    }
+
+    /// <summary>The AI is typing: the bot taps away with both hands for <paramref name="seconds"/>.</summary>
+    public void TypeFor(float seconds)
+    {
+        if (_current != null) return;
+        _typing = Math.Max(_typing, Math.Clamp(seconds, 0.1f, 5f));
+    }
 
     /// <summary>How loud (0–1) this bot's voice is right now, while it speaks aloud; its mouth opens with it.</summary>
     public float VoiceLevel { get; set; }

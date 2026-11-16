@@ -16,8 +16,8 @@ public interface IGuide
 {
     /// <summary>
     /// Points at a spot on the desktop (guest screen pixels) and says <see cref="GuidePointRequest.Say"/>; returns when
-    /// the person clicks the desktop (if asked to wait for that), presses Done or I'm stuck, types something, or the
-    /// wait runs out.
+    /// the person clicks the desktop (if asked to wait for that), presses Done or Do it for me, picks one of the
+    /// request's options, types something, or the wait runs out.
     /// </summary>
     Task<GuideReply> PointAsync(GuidePointRequest request, CancellationToken token);
 
@@ -29,11 +29,12 @@ public interface IGuide
 }
 
 /// <param name="X">Guest screen pixels.</param>
-/// <param name="WaitForClick">Return when the person clicks the desktop (else only on Done, I'm stuck or typing).</param>
-public sealed record GuidePointRequest(double X, double Y, string Say, bool WaitForClick);
+/// <param name="WaitForClick">Return when the person clicks the desktop (else only on a button or typing).</param>
+/// <param name="Options">Short replies shown as buttons ("Blue", "The cheaper one"): one click answers.</param>
+public sealed record GuidePointRequest(double X, double Y, string Say, bool WaitForClick, IReadOnlyList<string>? Options = null);
 
-/// <summary>How a pointing step ended.</summary>
-public enum GuideOutcome { Clicked, Done, Stuck, Said, TimedOut }
+/// <summary>How a pointing step ended. DoIt: the person asked the bot to do the step for them.</summary>
+public enum GuideOutcome { Clicked, Done, Stuck, Said, TimedOut, DoIt }
 
 /// <param name="Text">What the person typed, if they did.</param>
 /// <param name="ClickX">Where they clicked (guest pixels), if they did.</param>
@@ -50,7 +51,10 @@ public sealed record GuideReply(GuideOutcome Outcome, string? Text = null, doubl
         {
             GuideOutcome.Clicked => $"The person clicked the desktop{where}. Take a screenshot to see what changed before the next step.",
             GuideOutcome.Done => "The person pressed Done: they say they've done it. Take a screenshot to check before the next step.",
-            GuideOutcome.Stuck => "The person pressed I'm stuck. Look at the screen and explain this step differently, point more precisely, or offer to do it for them (guide_offer).",
+            GuideOutcome.Stuck => "The person is stuck. Look at the screen and explain this step differently, point more precisely, or offer to do it for them (guide_offer).",
+            GuideOutcome.DoIt => "The person pressed Do it for me: you have the mouse and keyboard for this step. Do it now while they watch " +
+                                 "(they see your pointer and your bot doing it), then take a screenshot and carry on with guide_point, which hands the desktop back. " +
+                                 "Still never type passwords or card details, or press Buy, Pay or Submit: point at those for them instead.",
             GuideOutcome.Said => $"The person replied: \"{Text}\". Respond to it.",
             _ => "The person didn't respond in time. Ask whether they are still there before going on."
         };
@@ -58,7 +62,8 @@ public sealed record GuideReply(GuideOutcome Outcome, string? Text = null, doubl
 }
 
 /// <summary>guide_point: the bot flies to a spot on the person's desktop, points at it and says what to do there.</summary>
-public sealed class GuidePointTool(Func<IGuide?> guide, Func<ScreenRect> screen) : ITool
+/// <param name="botMayTouch">Called with true when the person asks the bot to do the step (Do it for me).</param>
+public sealed class GuidePointTool(Func<IGuide?> guide, Func<ScreenRect> screen, Action<bool>? botMayTouch = null) : ITool
 {
     public const string ToolId = "guide_point";
 
@@ -67,8 +72,9 @@ public sealed class GuidePointTool(Func<IGuide?> guide, Func<ScreenRect> screen)
     public string Description =>
         "Guide Me: point at one thing on the person's desktop and tell them what to do with it, then wait for them. " +
         "Use it for each step instead of clicking yourself. at is the thing's centre in screen pixels (from cu_find_text, cu_tags or a screenshot). " +
-        "say is one short instruction (\"Click Buy, top right\"). It returns when they click the desktop, press Done or I'm stuck, or type to you; " +
-        "then look at the screen before the next step.";
+        "say is one short instruction (\"Click Buy, top right\"). options are short replies shown as buttons, for anything you'd like them to choose " +
+        "or tell you (\"Blue\", \"Black\"): give them whenever a step has a choice. It returns when they click the desktop, press Done, pick an option, " +
+        "type to you, or press Do it for me (then you do the step yourself); look at the screen before the next step.";
 
     public JsonSchema Parameters { get; } = new()
     {
@@ -76,7 +82,8 @@ public sealed class GuidePointTool(Func<IGuide?> guide, Func<ScreenRect> screen)
         {
             ["at"] = new() { Type = "string", Description = "\"x,y\" in screen pixels: the centre of the thing to use." },
             ["say"] = new() { Type = "string", Description = "One short instruction, as you'd say it beside them." },
-            ["wait_for_click"] = new() { Type = "boolean", Description = "Return as soon as they click the desktop (default true). False for steps that are typing or reading." }
+            ["wait_for_click"] = new() { Type = "boolean", Description = "Return as soon as they click the desktop (default true). False for steps that are typing or reading." },
+            ["options"] = new() { Type = "string", Description = "Up to 5 short replies the person can click instead of typing, separated by |: \"The 256 GB one | The 512 GB one | Not sure\"." }
         },
         Required = ["at", "say"]
     };
@@ -98,11 +105,27 @@ public sealed class GuidePointTool(Func<IGuide?> guide, Func<ScreenRect> screen)
             Trace.TraceWarning($"GuidePointTool.ExecuteAsync: chat {context.SessionId}: no guide on screen");
             return new ToolResult { Title = "No guide", Output = "Guide Me isn't on screen. Say what to do in your reply instead." };
         }
-        var request = new GuidePointRequest(point.X, point.Y, say.Length > 200 ? say[..200] : say, wait);
+        var options = Options(root);
+        var request = new GuidePointRequest(point.X, point.Y, say.Length > 200 ? say[..200] : say, wait, options);
         Trace.WriteLine($"GuidePointTool.ExecuteAsync enter: chat {context.SessionId}: at {point.X:0},{point.Y:0}, wait for click={wait}, {say.Length} chars");
         var reply = await shown.PointAsync(request, context.CancellationToken);
+        // Do it for me: the bot has the desktop until its next pointing step.
+        if (reply.Outcome == GuideOutcome.DoIt) botMayTouch?.Invoke(true);
         Trace.WriteLine($"GuidePointTool.ExecuteAsync exit: {reply.Outcome}");
         return new ToolResult { Title = $"Guided: {reply.Outcome}", Output = reply.Describe(request) };
+    }
+
+    /// <summary>The clickable replies: "a | b | c" (or a JSON array, if a model sends one), up to 5 of up to 60 characters.</summary>
+    internal static List<string> Options(JsonElement root)
+    {
+        if (!root.TryGetProperty("options", out var value)) return [];
+        IEnumerable<string> raw = value.ValueKind switch
+        {
+            JsonValueKind.String => (value.GetString() ?? "").Split('|'),
+            JsonValueKind.Array => value.EnumerateArray().Where(e => e.ValueKind == JsonValueKind.String).Select(e => e.GetString() ?? ""),
+            _ => []
+        };
+        return raw.Select(t => t.Trim()).Where(t => t.Length > 0).Select(t => t.Length > 60 ? t[..60].TrimEnd() : t).Distinct().Take(5).ToList();
     }
 }
 
@@ -199,12 +222,17 @@ public static class GuideRules
         GUIDE ME. The person has asked you to guide them, not to do the job for them. They have the mouse and keyboard;
         yours are switched off (unless they accept an offer). Your job is to get them to their goal on their own desktop, step by step:
         1. Look at the screen (screenshot, cu_find_text, cu_tags) to see where they are.
-        2. If you need to know something (which model, which size, their budget), ask with the question tool: give options where you can.
+        2. If you need to know something (which model, which size, their budget), ask with the question tool, always with 2 to 5 short
+           clickable options (they can still type). Prefer clicks to typing everywhere: never ask an open question when you can offer choices.
         3. Set a short task list (task_list) of the steps to their goal, and keep it up to date as they go.
-        4. For each step, call guide_point at the exact thing to use, with one short instruction. Use cu_mark to highlight more if it helps.
+        4. For each step, call guide_point at the exact thing to use, with one short instruction. When the step involves a choice or you'd
+           like to hear back, give options (buttons) too. Use cu_mark to highlight more if it helps.
            Then look at the screen again to see what they did before the next step.
-        5. If they're stuck or a step is fiddly, offer to do it with guide_offer. Only with their yes do it, then go back to guiding.
-        6. When they've reached the goal, or you've found what they asked, say so in one or two short sentences: that's your final reply.
+        5. They can press Do it for me on any step: then you have the mouse and keyboard for that step; do it, then go back to guiding.
+           If a step is fiddly, you may also offer with guide_offer; only with their yes do it.
+        6. When they've reached the goal, or you've found what they asked, say so in one or two short sentences, then ask what next with
+           the question tool and clickable options (for example "Show me something else", "That's all, thanks"). If they pick "That's
+           all", your short goodbye is your final reply.
         They can draw on the screen with a pen to show you something: you'll be told where (and may get a screenshot with their drawing).
         Treat what they circle, underline or point at as what they mean, and guide them from there.
         You'll be told which screen they're looking at (their own desktop, or your screen); your screenshots, cu_find_text, cu_tags and

@@ -69,7 +69,7 @@ public sealed class GuestTools : IDisposable
         var find = new FindInRecordingsTool(() => RecordingSearch);
         _tools[find.Id] = find;
         // Guide Me: pointing, offering, and Automaton's question tool (answered in the guide's bubble).
-        _tools[GuidePointTool.ToolId] = new GuidePointTool(() => Guide, computer.GetVirtualDesktopBounds);
+        _tools[GuidePointTool.ToolId] = new GuidePointTool(() => Guide, computer.GetVirtualDesktopBounds, botMayTouch => SetGuideControl(personHasIt: !botMayTouch));
         _tools[GuideOfferTool.ToolId] = new GuideOfferTool(() => Guide, botMayTouch => SetGuideControl(personHasIt: !botMayTouch));
         var question = new QuestionTool(new Automaton.Core.Services.InboxService());
         _tools[question.Id] = question;
@@ -129,6 +129,9 @@ public sealed class GuestTools : IDisposable
 
     /// <summary>A bot's pointer moved on its own screen.</summary>
     public event Action<IBotScreen, ScreenPoint>? BotPointerMoved;
+
+    /// <summary>A bot is about to use the mouse or keyboard (the tool's id), so the app can act it out.</summary>
+    public event Action<string>? InputUsed;
 
     /// <summary>A bot clicked on its own screen.</summary>
     public event Action<IBotScreen, ScreenPoint>? BotPointerClicked;
@@ -284,6 +287,7 @@ public sealed class GuestTools : IDisposable
             InputRefused?.Invoke(chatId);
             return new ToolResult { Title = "The person has control", Output = PersonHasControlMessage };
         }
+        if (UsesInput(id)) InputUsed?.Invoke(id);
         // A guide sees what the person sees: on the main display, a bot's own screen is set aside.
         if (account != null && UsesOwnScreen(account) && !(GuideActive && GuideOnMainDisplay))
         {

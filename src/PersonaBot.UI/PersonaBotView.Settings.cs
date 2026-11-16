@@ -64,6 +64,7 @@ public sealed partial class PersonaBotView
         var maxContext = new TextBox { Text = candidate.MaxContextTokens?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "", PlaceholderText = $"Blank uses {Settings.DefaultContextTokens:N0}" };
         var maxOutput = new TextBox { Text = candidate.MaxOutputTokens?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "", PlaceholderText = $"Blank uses {Settings.DefaultOutputTokens:N0}" };
         var providerBody = Fields();
+        providerBody.Children.Add(RecommendedProvidersPanel(provider, url, model, key));
         providerBody.Children.Add(Label("Provider")); providerBody.Children.Add(provider);
         providerBody.Children.Add(Label("API base URL")); providerBody.Children.Add(url);
         providerBody.Children.Add(Label("Model")); providerBody.Children.Add(model);
@@ -86,6 +87,12 @@ public sealed partial class PersonaBotView
             chatBody.Children.Add(Label("Floating chat opacity · 40–100%")); chatBody.Children.Add(opacity);
         }
         chatBody.Children.Add(suggest);
+
+        // 3b The helper bot.
+        var companion = new CheckBox { Content = "Your bot flies beside the pointer and tells you what things do as you go near them", IsChecked = candidate.MascotCompanion };
+        var helperBody = Fields();
+        helperBody.Children.Add(companion);
+        helperBody.Children.Add(UiKit.Hint("It dresses as the persona you have open. Shift+F1 turns it on and off; F1 gives the tour."));
 
         // 4 Linux computer.
         var machineBody = Fields();
@@ -137,6 +144,7 @@ public sealed partial class PersonaBotView
             account == null ? "Not made yet" : $"{account.Name} · {account.LinuxUser}"));
         sections.Children.Add(Section("provider", "AI provider", providerBody, openByDefault: true, $"{candidate.Model} · {(candidate.ProviderType == "openai-responses" ? "OpenAI Responses" : "OpenAI-compatible")}"));
         sections.Children.Add(Section("chat", "Chat", chatBody, openByDefault: false, candidate.ChatFloating ? "Floating" : $"Docked {ChatLayout.NormalizePosition(candidate.ChatDockPosition).ToLowerInvariant()}"));
+        sections.Children.Add(Section("helper", "Helper bot", helperBody, openByDefault: false, candidate.MascotCompanion ? "Following the pointer" : "Off"));
         sections.Children.Add(Section("machine", "Linux computer", machineBody, openByDefault: false, _vm == null ? "Not running" : $"{_vm.CpuCount} cores · {_vm.MemoryMb} MB"));
         sections.Children.Add(Section("logging", "Logging", loggingBody, openByDefault: false,
             log.SyslogEnabled ? $"Syslog to {log.SyslogServer}:{log.SyslogPort}{(log.MachineLogs ? ", with the machines' logs" : "")}" : "Syslog off"));
@@ -160,6 +168,8 @@ public sealed partial class PersonaBotView
                 candidate.BaseUrl = url.Text?.Trim() ?? ""; candidate.Model = model.Text?.Trim() ?? "";
                 candidate.MaxModelTurns = (int)(turns.Value ?? 300);
                 candidate.SuggestReplies = suggest.IsChecked == true;
+                var companionChanged = candidate.MascotCompanion != (companion.IsChecked == true);
+                candidate.MascotCompanion = companion.IsChecked == true;
                 candidate.MaxContextTokens = ParseOptionalTokens(maxContext.Text, "Max context tokens");
                 candidate.MaxOutputTokens = ParseOptionalTokens(maxOutput.Text, "Max output tokens");
                 if (!string.IsNullOrEmpty(key.Text)) candidate.ApiKey = key.Text;
@@ -177,6 +187,11 @@ public sealed partial class PersonaBotView
                 // TestingChat holds this settings instance; update it after validation and saving.
                 foreach (var property in typeof(Settings).GetProperties().Where(p => p.CanWrite && p.GetMethod?.IsStatic == false && p.Name != nameof(Settings.ApiKey))) property.SetValue(_settings, property.GetValue(candidate));
                 PersonaBotLogging.Apply(_settings.Logging);
+                if (companionChanged)
+                {
+                    Trace.WriteLine($"PersonaBotView.ShowSettingsPanel: helper bot {(_settings.MascotCompanion ? "on" : "off")}");
+                    CompanionPreferenceChanged?.Invoke(_settings.MascotCompanion);
+                }
                 _modelLabel.Text = _settings.Model; ApplyChatLayout();
                 if (_chat != null) UpdateContextRing(_chat.ContextUsage);
                 CloseModal(); SetStatus("Settings saved · Desktop is still running");

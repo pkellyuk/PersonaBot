@@ -49,6 +49,9 @@ public sealed class Settings
     public bool ToolbarCollapsed { get; set; }
     public bool ChatListCollapsed { get; set; }
 
+    /// <summary>The open persona's bot flies beside the pointer and explains what it's near, as on personabot.uk (Shift+F1). On unless turned off.</summary>
+    public bool MascotCompanion { get; set; } = true;
+
     /// <summary>The bottom panel (recordings strip and toolbar) folded down to a slim icon row.</summary>
     public bool BottomPanelCollapsed { get; set; }
     public double ChatBubbleX { get; set; } = .97;

@@ -12,6 +12,39 @@ public sealed class MainWindow : Window
     private WindowState _beforeFullscreen;
     private WindowTitleBar? _titleBar;
     private Border? _frame;
+    private readonly Mascot.MascotLayer _mascots = new();
+    private Mascot.MascotCompanion? _companion;
+    private int _tours;
+    private bool _companionAfterTour;
+
+    /// <summary>The open persona's bot following the pointer (Shift+F1).</summary>
+    private Mascot.MascotCompanion Companion => _companion ??= new Mascot.MascotCompanion(_mascots, this, () => _view.ActiveView?.CurrentPersona);
+
+    /// <summary>
+    /// The mascot's tour (F1), guided by the open persona's bot, with the rest of its team at the end. The companion
+    /// steps aside for it and comes back after.
+    /// </summary>
+    private async Task RunTourAsync()
+    {
+        var view = _view.ActiveView;
+        Trace.WriteLine($"MainWindow.RunTourAsync enter: guide {view?.CurrentPersona.Name ?? "(none)"}, companion on={_companion?.Running == true}, tours running={_tours}");
+        // F1 again mid-tour starts it over: the companion comes back only when the last tour ends.
+        if (_companion?.Running == true) { _companion.Stop(); _companionAfterTour = true; }
+        _tours++;
+        try
+        {
+            await Mascot.MascotTour.RunAsync(_mascots, this, view?.CurrentPersona, view?.AllPersonas);
+        }
+        finally
+        {
+            if (--_tours == 0 && _companionAfterTour)
+            {
+                _companionAfterTour = false;
+                _companion!.Start();
+            }
+            Trace.WriteLine($"MainWindow.RunTourAsync exit: tours running={_tours}");
+        }
+    }
     private bool _allowClose;
 
     public MainWindow(bool preview = false, bool restartVm = false)
@@ -23,6 +56,22 @@ public sealed class MainWindow : Window
         // 940 plus the title bar is taller than a 1080-line screen less its taskbar: the bottom (the
         // wizard's buttons, the chat box) went under the taskbar. Shrink to the screen's free space.
         Opened += (_, _) => FitToScreen();
+        // PERSONABOT_MASCOT_TOUR=1 starts the mascot's tour once the window has laid out (for trying it out).
+        if (Environment.GetEnvironmentVariable("PERSONABOT_MASCOT_TOUR") == "1")
+            Opened += (_, _) => Avalonia.Threading.DispatcherTimer.RunOnce(() => _ = RunTourAsync(), TimeSpan.FromSeconds(2));
+        // The helper bot follows the pointer from the start, unless it was turned off (Settings → Helper bot, or Shift+F1).
+        Opened += (_, _) => Avalonia.Threading.DispatcherTimer.RunOnce(() =>
+        {
+            var on = _view.SharedSettings?.MascotCompanion ?? true;
+            Trace.WriteLine($"MainWindow: helper bot {(on ? "starting" : "off by setting")}");
+            if (on && _tours == 0) Companion.Start();
+        }, TimeSpan.FromSeconds(2));
+        PersonaBotView.CompanionPreferenceChanged += on =>
+        {
+            Trace.WriteLine($"MainWindow: helper bot switched {(on ? "on" : "off")} in Settings");
+            if (on && !Companion.Running && _tours == 0) Companion.Start();
+            else if (!on) { _companionAfterTour = false; Companion.Stop(); }
+        };
         Background = new SolidColorBrush(Color.Parse("#0B1020"));
         Icon = AppIcon.Load();
         _view = new VmWorkspace(() => new WindowsPlatform(restartVm), preview);
@@ -41,6 +90,26 @@ public sealed class MainWindow : Window
             { _view.ToggleFullscreen(); e.Handled = true; }
             else if (e.Key == Avalonia.Input.Key.Tab && e.KeyModifiers.HasFlag(Avalonia.Input.KeyModifiers.Control))
             { _view.SelectNextTab(e.KeyModifiers.HasFlag(Avalonia.Input.KeyModifiers.Shift)); e.Handled = true; }
+            else if (e.Key == Avalonia.Input.Key.F1 && e.KeyModifiers == Avalonia.Input.KeyModifiers.None)
+            {
+                Trace.WriteLine("MainWindow: F1, the mascot's tour");
+                _ = RunTourAsync();
+                e.Handled = true;
+            }
+            else if (e.Key == Avalonia.Input.Key.F1 && e.KeyModifiers == Avalonia.Input.KeyModifiers.Shift)
+            {
+                var on = !Companion.Running;
+                Trace.WriteLine($"MainWindow: Shift+F1, the helper bot {(on ? "on" : "off")}");
+                if (on) Companion.Start(); else Companion.Stop();
+                // Remembered, as the Settings switch is.
+                if (_view.SharedSettings is { } settings)
+                {
+                    settings.MascotCompanion = on;
+                    try { settings.Save(); }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Trace.TraceWarning($"MainWindow: couldn't save the helper bot switch: {ex.Message}"); }
+                }
+                e.Handled = true;
+            }
         }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
         _view.ShutdownCompleted += () =>
         {
@@ -57,7 +126,11 @@ public sealed class MainWindow : Window
         _titleBar = new WindowTitleBar(this);
         layout.Children.Add(_titleBar);
         Grid.SetRow(_view, 1); layout.Children.Add(_view);
-        var frame = new Border { Child = layout, BorderThickness = new Thickness(1), BorderBrush = new SolidColorBrush(Color.Parse("#2A3B57")) };
+        // The mascots fly over everything (title bar included); the layer passes clicks through except on a bot.
+        var stage = new Panel();
+        stage.Children.Add(layout);
+        stage.Children.Add(_mascots);
+        var frame = new Border { Child = stage, BorderThickness = new Thickness(1), BorderBrush = new SolidColorBrush(Color.Parse("#2A3B57")) };
         _frame = frame;
         Content = frame;
         // Maximised, Windows pushes the frame past the screen's edges: keep the content on screen and drop the edge.

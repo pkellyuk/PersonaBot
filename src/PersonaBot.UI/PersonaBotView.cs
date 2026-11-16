@@ -159,10 +159,12 @@ public sealed partial class PersonaBotView : UserControl
         build.HorizontalAlignment = HorizontalAlignment.Right;
         build.Margin = new Thickness(0, -10, 0, 0);
         form.Children.Add(build);
-        form.Children.Add(new TextBlock { Text = _wizardPage switch { 0 => "Your AI bots, ready to work.", 1 => "Your own account on its Linux computers.", _ => "Your own separate Linux computer." }, FontSize = 22, TextWrapping = TextWrapping.Wrap });
+        form.Children.Add(new TextBlock { Text = _wizardPage switch { 0 => Brand.Tagline + ".", 1 => "Your own account on its Linux computers.", _ => "Your own separate Linux computer." }, FontSize = 22, TextWrapping = TextWrapping.Wrap });
         if (_wizardPage == 0)
         {
             form.Children.Add(Label("1 / 3 · Connect your AI provider"));
+            form.Children.Add(RecommendedProvidersPanel(_provider, _url, _model, _apiKey));
+            form.Children.Add(Label("Or any provider"));
             form.Children.Add(_provider); form.Children.Add(Label("API base URL")); form.Children.Add(_url);
             form.Children.Add(Label("Vision-capable model")); form.Children.Add(_model);
             form.Children.Add(Label("API key")); form.Children.Add(_apiKey);

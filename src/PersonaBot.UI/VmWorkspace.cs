@@ -167,6 +167,12 @@ public sealed class VmWorkspace : UserControl
         }
     }
 
+    /// <summary>The settings every tab shares (null in preview): the window reads and saves the mascot companion's switch here.</summary>
+    public Settings? SharedSettings => _settings;
+
+    /// <summary>The open tab's view (its persona is the one the mascot dresses as), or null before any.</summary>
+    public PersonaBotView? ActiveView => _open.FirstOrDefault(t => ReferenceEquals(t.Item, _strip.SelectedItem))?.View;
+
     private void SelectTab()
     {
         foreach (var tab in _open) tab.View.SetDisplayActive(ReferenceEquals(_strip.SelectedItem, tab.Item));
@@ -182,6 +188,7 @@ public sealed class VmWorkspace : UserControl
     {
         var selected = _open.FirstOrDefault(t => ReferenceEquals(t.Item, _strip.SelectedItem))?.View;
         var host = selected is { HasWorkspace: true } ? selected.TabBarSlot : _ownSlot;
+        ShowTabBar(host);
         if (ReferenceEquals(host, _tabBarHost) && ReferenceEquals(host.Content, _tabBar)) return;
         try
         {
@@ -203,6 +210,20 @@ public sealed class VmWorkspace : UserControl
             // Never let moving the tab bar stop a tab closing or the app shutting down.
             Trace.WriteLine($"VmWorkspace.PlaceTabBar: {ex.Message}");
         }
+    }
+
+    /// <summary>
+    /// The bar shows unless the desktop is fullscreen, or setup isn't finished: onboarding has no machines to tab
+    /// between, add or show fullscreen, so its "Setup" tab, "+ VM" and "Fullscreen" are only clutter. It appears with
+    /// the first machine's workspace (which moves it into that tab).
+    /// </summary>
+    private void ShowTabBar(ContentControl host)
+    {
+        var onboarding = _settings is { SetupComplete: false } && ReferenceEquals(host, _ownSlot);
+        var show = !_fullscreen && !onboarding;
+        if (_tabBar.IsVisible == show) return;
+        _tabBar.IsVisible = show;
+        Trace.WriteLine($"VmWorkspace.ShowTabBar: {(show ? "shown" : onboarding ? "hidden during setup" : "hidden in fullscreen")}");
     }
 
     private void ShowMachines(Control anchor)
@@ -265,7 +286,7 @@ public sealed class VmWorkspace : UserControl
     {
         _fullscreen = !_fullscreen;
         Trace.WriteLine($"VmWorkspace.ToggleFullscreen: {_fullscreen}");
-        _tabBar.IsVisible = !_fullscreen;
+        ShowTabBar(_tabBarHost ?? _ownSlot);
         _notice.IsVisible = !_fullscreen && !string.IsNullOrEmpty(_notice.Text);
         _exitFullscreen.IsVisible = _fullscreen;
         foreach (var tab in _open) tab.View.SetDesktopFullscreen(_fullscreen);

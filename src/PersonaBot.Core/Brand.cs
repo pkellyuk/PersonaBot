@@ -10,4 +10,7 @@ public static class Brand
     public const string Name = "PersonaBot";
     /// <summary>The window's title: the name alone (the bots do more than test websites now).</summary>
     public const string WindowTitle = Name;
+
+    /// <summary>PersonaBot's tagline (chosen 16 Nov 2026), also on personabot.uk.</summary>
+    public const string Tagline = "The Next Generation AI Worker";
 }

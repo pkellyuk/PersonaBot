@@ -39,6 +39,22 @@ public sealed class CloudMachineTests
     }
 
     [Fact]
+    public void AMachineThatStopsByItselfSaysWhy()
+    {
+        // The end of the Ubuntu machine's log on 16 Nov 2026, when systemd crashed and took the kernel with it.
+        const string panic = """
+            [ 1218.477] systemd[1]: segfault at 70b6883fffb0 ip 00005fc37a02efdf sp 00007ffed872ac40 error 46 in systemd[5fc37a025000+b000]
+            [ 1218.696] Kernel panic - not syncing: Attempted to kill init! exitcode=0x0000008b
+            [ 1218.698] CPU: 11 PID: 1 Comm: systemd Not tainted 6.8.0-147-generic #147-Ubuntu
+            """;
+        Assert.Equal("its Linux kernel crashed (a kernel panic)", CloudRuntime.WhyStopped(panic, "WHPX: Failed to set register 00002095", 0));
+        Assert.Contains("restarted itself", CloudRuntime.WhyStopped("[ 9.1] reboot: Restarting system\n", null, 0));
+        Assert.Equal("it was shut down from inside", CloudRuntime.WhyStopped("[ 9.1] reboot: Power down\n", null, 0));
+        Assert.Equal("QEMU stopped: qemu: out of memory", CloudRuntime.WhyStopped("booting\n", "qemu: out of memory", 1));
+        Assert.Equal("QEMU stopped with code -1", CloudRuntime.WhyStopped("booting\n", null, -1));
+    }
+
+    [Fact]
     public void EveryOfferedLinuxMachineHasACloudImage()
     {
         foreach (var entry in MachineCatalog.Entries.Where(e => e.Offered && e.Distribution != "android-16"))

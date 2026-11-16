@@ -29,6 +29,12 @@ internal static class Program
         // Automaton's database and files go in PersonaBot's folder, never %USERPROFILE%\.automaton.
         PersonaBotDatabase.ConfigureAutomatonHome();
         Settings.KeyStore = new DpapiKeyStore();
+        // Syslog, before anything else logs: everything PersonaBot and Automaton write, and the machines' logs if chosen.
+        try { PersonaBotLogging.Apply(Settings.Load().Logging ?? new LogSettings()); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
+        {
+            System.Diagnostics.Trace.WriteLine("Program.Main: logging settings unreadable, syslog stays off: " + ex.Message);
+        }
         if (args.Length == 2 && args[0] == "--smoke-android")
         {
             Environment.ExitCode = AndroidGuestSmokeCheck.RunAsync(args[1]).GetAwaiter().GetResult();

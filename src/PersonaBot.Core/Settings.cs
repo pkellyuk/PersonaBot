@@ -95,6 +95,12 @@ public sealed class Settings
 
     /// <summary>Give Windows Debian/Ubuntu machines a sound card played on this PC, at the next boot.</summary>
     public bool PlaySound { get; set; } = true;
+
+    /// <summary>Syslog, and whether the machines' own logs go there too (PersonaBotLogging).</summary>
+    public LogSettings Logging { get; set; } = new();
+
+    /// <summary>Which sections of the Settings window are open, by name; missing ones use their default.</summary>
+    public Dictionary<string, bool> SettingsSections { get; set; } = [];
     public int DiskGb { get; set; } = 10;
     public int MaxModelTurns { get; set; } = 300;
     /// <summary>Automaton's "Max Context Tokens": how much the model can read. Blank uses Automaton's default.</summary>

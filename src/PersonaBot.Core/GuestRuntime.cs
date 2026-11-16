@@ -46,6 +46,13 @@ public interface IGuestRuntime : IGuestScreen, IAsyncDisposable
     /// <summary>Raised once the framebuffer can be captured.</summary>
     event Action? DisplayReady;
 
+    /// <summary>
+    /// Raised, with a reason for the person, when the running machine stops without being asked to (its kernel
+    /// crashed, it shut itself down, QEMU ended). Never raised for a stop the app asked for. Hosts that can't
+    /// tell never raise it.
+    /// </summary>
+    event Action<string>? Stopped { add { } remove { } }
+
     Task StartAsync(Settings settings, CancellationToken token, SessionState? resume = null);
 
     /// <summary>Whether <see cref="SuspendAsync"/> can save RAM and devices, not just files.</summary>

@@ -262,6 +262,8 @@ public sealed partial class PersonaBotView : UserControl
             _vm = _platform.CreateRuntime(_settings, _machine);
             _screen.GuestSize = new Avalonia.Size(_vm.ScreenBounds.Width, _vm.ScreenBounds.Height);
             _vm.DisplayReady += () => _ = RefreshScreenAsync();
+            var started = _vm;
+            started.Stopped += why => Dispatcher.UIThread.Post(() => _ = MachineStoppedAsync(started, why));
             SetStatus(_savedSession?.SnapshotTag != null && _vm.SupportsCheckpoints
                 ? "Restoring your saved desktop… loading its memory can take a few minutes."
                 : "Booting your Linux testing computer…");

@@ -1,57 +1,138 @@
+using System.Diagnostics;
 using System.Text.Json;
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
 
 namespace PersonaBot;
 
+/// <summary>
+/// Settings, in collapsible sections after VRX's Expert settings: your account, the AI provider, the chat, the Linux
+/// computer and logging. Which sections are open is remembered.
+/// </summary>
 public sealed partial class PersonaBotView
 {
     private readonly TextBlock _modelLabel = new() { Foreground = Brush("#A9B5CC"), FontSize = 11 };
+
     private void ShowSettingsPanel()
     {
+        Trace.WriteLine("PersonaBotView.ShowSettingsPanel enter");
         var candidate = JsonSerializer.Deserialize<Settings>(JsonSerializer.Serialize(_settings))!;
+        candidate.Logging ??= new LogSettings();
+        candidate.SettingsSections ??= [];
+        var error = new TextBlock { Foreground = Brushes.Salmon, TextWrapping = TextWrapping.Wrap };
+
+        // Opening or closing a section is remembered at once, whether or not the rest is saved.
+        Border Section(string name, string title, Control body, bool openByDefault, string? summary = null)
+        {
+            var open = _settings.SettingsSections != null && _settings.SettingsSections.TryGetValue(name, out var saved) ? saved : openByDefault;
+            return UiKit.Section(title, body, open, isOpen =>
+            {
+                _settings.SettingsSections ??= [];
+                _settings.SettingsSections[name] = isOpen;
+                candidate.SettingsSections[name] = isOpen;
+                SaveChatPreferences();
+            }, summary);
+        }
+
+        StackPanel Fields() => new() { Spacing = 6 };
+
+        // 1 Your account: its own dialog, as it is saved apart from the settings file.
+        var account = PersonAccounts.Load();
+        var accountBody = Fields();
+        accountBody.Children.Add(UiKit.Hint(account == null
+            ? "Your own user, with sudo that never asks for your password, on every Linux computer."
+            : $"{account.Name} · Linux user {account.LinuxUser} · sudo without a password. Computers installed after you made it run their desktop as you."));
+        var accountButton = Button(account == null ? "Make your account…" : "Change your account…", () => ShowPersonAccountDialog(firstTime: false));
+        accountButton.HorizontalAlignment = HorizontalAlignment.Left;
+        accountBody.Children.Add(accountButton);
+
+        // 2 AI provider.
         var provider = new ComboBox { ItemsSource = new[] { "OpenAI-compatible", "OpenAI Responses" }, SelectedIndex = candidate.ProviderType == "openai-responses" ? 1 : 0, HorizontalAlignment = HorizontalAlignment.Stretch };
         var url = new TextBox { Text = candidate.BaseUrl };
         var model = new TextBox { Text = candidate.Model };
         var key = new TextBox { PasswordChar = '●', PlaceholderText = "Leave blank to keep the saved key" };
         var turns = new NumericUpDown { Minimum = 1, Maximum = 10000, Value = candidate.MaxModelTurns };
-        var error = new TextBlock { Foreground = Brushes.Salmon, TextWrapping = TextWrapping.Wrap };
-        var dock = new ComboBox { ItemsSource = ChatLayout.Positions, SelectedItem = ChatLayout.NormalizePosition(candidate.ChatDockPosition), HorizontalAlignment = HorizontalAlignment.Stretch };
-        var floating = new CheckBox { Content = "Float chat over the desktop", IsChecked = candidate.ChatFloating };
-        var opacity = new Slider { Minimum = 40, Maximum = 100, Value = candidate.ChatOverlayOpacity * 100 };
-        var suggest = new CheckBox { Content = "Suggest my next reply after the bot answers (Tab takes it)", IsChecked = candidate.SuggestReplies };
-        var form = new StackPanel { Spacing = 8 };
-        if (!_platform.PreferCompactLayout)
-        {
-            form.Children.Add(Label("Chat dock position")); form.Children.Add(dock); form.Children.Add(floating);
-            form.Children.Add(Label("Floating chat opacity · 40–100%")); form.Children.Add(opacity);
-        }
-        form.Children.Add(new TextBlock { Text = _vm == null ? "Testing computer is starting." : $"Running: {_vm.CpuCount} cores · {_vm.MemoryMb} MB RAM · {_settings.Model}", TextWrapping = TextWrapping.Wrap, Foreground = Brushes.LightGray });
-        // The person's own Linux account: its own dialog, as it is saved apart from the settings file.
-        var account = PersonAccounts.Load();
-        form.Children.Add(Label("Your Linux account"));
-        form.Children.Add(new TextBlock
-        {
-            Text = account == null ? "Not made yet: your own user, with sudo, on every Linux computer." : $"{account.Name} · user {account.LinuxUser} · sudo without a password",
-            TextWrapping = TextWrapping.Wrap, FontSize = 12, Foreground = Brush("#A9B5CC")
-        });
-        form.Children.Add(Button(account == null ? "Make your account…" : "Change your account…", () => ShowPersonAccountDialog(firstTime: false)));
-        form.Children.Add(Label("LLM provider")); form.Children.Add(provider);
-        form.Children.Add(Label("API base URL")); form.Children.Add(url);
-        form.Children.Add(Label("Model")); form.Children.Add(model);
-        form.Children.Add(Label("API key")); form.Children.Add(key);
-        form.Children.Add(Label("Model turns per instruction")); form.Children.Add(turns);
-        form.Children.Add(suggest);
         // Automaton's per-model "Max Context Tokens" and "Max Output Tokens"; blank uses Automaton's defaults.
         var maxContext = new TextBox { Text = candidate.MaxContextTokens?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "", PlaceholderText = $"Blank uses {Settings.DefaultContextTokens:N0}" };
         var maxOutput = new TextBox { Text = candidate.MaxOutputTokens?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "", PlaceholderText = $"Blank uses {Settings.DefaultOutputTokens:N0}" };
-        form.Children.Add(Label("Max context tokens")); form.Children.Add(maxContext);
-        form.Children.Add(new TextBlock { Text = "How much the model can read. The chat is compacted (older messages summarised) as it nears this.", TextWrapping = TextWrapping.Wrap, FontSize = 12, Foreground = Brushes.LightGray });
-        form.Children.Add(Label("Max output tokens")); form.Children.Add(maxOutput);
-        form.Children.Add(new TextBlock { Text = "The longest reply the model may write in one go. Raise it for reasoning models that think before answering.", TextWrapping = TextWrapping.Wrap, FontSize = 12, Foreground = Brushes.LightGray });
-        form.Children.Add(_platform.CreateMachineSettings(candidate));
-        form.Children.Add(new TextBlock { Text = "Provider changes apply to the next instruction. CPU and RAM changes apply to a fresh VM boot; a saved RAM checkpoint keeps its original size. Disk size applies when creating a new disk.", TextWrapping = TextWrapping.Wrap, Foreground = Brushes.LightGray });
+        var providerBody = Fields();
+        providerBody.Children.Add(Label("Provider")); providerBody.Children.Add(provider);
+        providerBody.Children.Add(Label("API base URL")); providerBody.Children.Add(url);
+        providerBody.Children.Add(Label("Model")); providerBody.Children.Add(model);
+        providerBody.Children.Add(Label("API key")); providerBody.Children.Add(key);
+        providerBody.Children.Add(Label("Model turns per instruction")); providerBody.Children.Add(turns);
+        providerBody.Children.Add(Label("Max context tokens")); providerBody.Children.Add(maxContext);
+        providerBody.Children.Add(UiKit.Hint("How much the model can read. The chat is compacted (older messages summarised) as it nears this."));
+        providerBody.Children.Add(Label("Max output tokens")); providerBody.Children.Add(maxOutput);
+        providerBody.Children.Add(UiKit.Hint("The longest reply the model may write in one go. Raise it for reasoning models that think before answering. Provider changes apply to the next instruction."));
+
+        // 3 Chat.
+        var dock = new ComboBox { ItemsSource = ChatLayout.Positions, SelectedItem = ChatLayout.NormalizePosition(candidate.ChatDockPosition), HorizontalAlignment = HorizontalAlignment.Stretch };
+        var floating = new CheckBox { Content = "Float the chat over the desktop", IsChecked = candidate.ChatFloating };
+        var opacity = new Slider { Minimum = 40, Maximum = 100, Value = candidate.ChatOverlayOpacity * 100 };
+        var suggest = new CheckBox { Content = "Suggest my next reply after the bot answers (Tab takes it)", IsChecked = candidate.SuggestReplies };
+        var chatBody = Fields();
+        if (!_platform.PreferCompactLayout)
+        {
+            chatBody.Children.Add(Label("Dock position")); chatBody.Children.Add(dock); chatBody.Children.Add(floating);
+            chatBody.Children.Add(Label("Floating chat opacity · 40–100%")); chatBody.Children.Add(opacity);
+        }
+        chatBody.Children.Add(suggest);
+
+        // 4 Linux computer.
+        var machineBody = Fields();
+        machineBody.Children.Add(new TextBlock { Text = _vm == null ? "The Linux computer isn't running." : $"Running: {_vm.CpuCount} cores · {_vm.MemoryMb} MB RAM", TextWrapping = TextWrapping.Wrap });
+        machineBody.Children.Add(_platform.CreateMachineSettings(candidate));
+        machineBody.Children.Add(UiKit.Hint("CPU and RAM changes apply when the computer next starts; a saved RAM checkpoint keeps its original size. Disk size applies when a new disk is made."));
+
+        // 5 Logging: Automaton's syslog settings, and whether the machines' own logs go there too.
+        var log = candidate.Logging;
+        var syslog = new CheckBox { Content = "Send the log to a syslog server", IsChecked = log.SyslogEnabled, FontWeight = FontWeight.SemiBold };
+        var server = new TextBox { Text = log.SyslogServer, PlaceholderText = "Server address, e.g. 192.168.1.10" };
+        var port = new NumericUpDown { Minimum = 1, Maximum = 65535, Value = log.SyslogPort, FormatString = "0" };
+        var severity = UiKit.FieldLook(new ComboBox { ItemsSource = LogSettings.Severities, SelectedItem = LogSettings.Severities.FirstOrDefault(s => string.Equals(s, log.MinimumSeverity, StringComparison.OrdinalIgnoreCase)) ?? "Debug", HorizontalAlignment = HorizontalAlignment.Stretch });
+        var machineLogs = new CheckBox { Content = "Include the machines' own logs: QEMU, and each Linux computer's console (kernel, systemd, desktop)", IsChecked = log.MachineLogs };
+        var asyncLog = new CheckBox { Content = "Send in the background, so logging never slows PersonaBot", IsChecked = log.AsyncLogging };
+        var timestamp = new CheckBox { Content = "Timestamp (UTC)", IsChecked = log.IncludeTimestamp };
+        var level = new CheckBox { Content = "Severity", IsChecked = log.IncludeSeverity };
+        var host = new CheckBox { Content = "Host name", IsChecked = log.IncludeHostname };
+        var thread = new CheckBox { Content = "Thread id", IsChecked = log.IncludeThreadId };
+        var syslogFields = Fields();
+        var serverRow = new Grid { ColumnDefinitions = new ColumnDefinitions("*,12,130") };
+        var serverColumn = new StackPanel { Spacing = 4 }; serverColumn.Children.Add(Label("Server")); serverColumn.Children.Add(server);
+        var portColumn = new StackPanel { Spacing = 4 }; portColumn.Children.Add(Label("Port (UDP)")); portColumn.Children.Add(port);
+        Grid.SetColumn(portColumn, 2);
+        serverRow.Children.Add(serverColumn); serverRow.Children.Add(portColumn);
+        syslogFields.Children.Add(serverRow);
+        syslogFields.Children.Add(Label("Lowest severity sent")); syslogFields.Children.Add(severity);
+        syslogFields.Children.Add(machineLogs);
+        syslogFields.Children.Add(UiKit.Hint("When a Linux computer goes down, its last words (a kernel panic, a crash) arrive here with the reason, tagged [guest …] and [qemu …]."));
+        syslogFields.Children.Add(asyncLog);
+        syslogFields.Children.Add(Label("Each line carries"));
+        var carries = new WrapPanel();
+        foreach (var box in new[] { timestamp, level, host, thread }) { box.Margin = new Thickness(0, 0, 16, 0); carries.Children.Add(box); }
+        syslogFields.Children.Add(carries);
+        void ShowSyslogFields() => syslogFields.IsEnabled = syslog.IsChecked == true;
+        syslog.IsCheckedChanged += (_, _) => ShowSyslogFields();
+        ShowSyslogFields();
+        var loggingBody = Fields();
+        loggingBody.Children.Add(UiKit.Hint("Everything PersonaBot and Automaton log, as Automaton's syslog does. Off by default."));
+        loggingBody.Children.Add(syslog);
+        loggingBody.Children.Add(syslogFields);
+
+        var sections = new StackPanel();
+        sections.Children.Add(Section("account", "Your account", accountBody, openByDefault: false,
+            account == null ? "Not made yet" : $"{account.Name} · {account.LinuxUser}"));
+        sections.Children.Add(Section("provider", "AI provider", providerBody, openByDefault: true, $"{candidate.Model} · {(candidate.ProviderType == "openai-responses" ? "OpenAI Responses" : "OpenAI-compatible")}"));
+        sections.Children.Add(Section("chat", "Chat", chatBody, openByDefault: false, candidate.ChatFloating ? "Floating" : $"Docked {ChatLayout.NormalizePosition(candidate.ChatDockPosition).ToLowerInvariant()}"));
+        sections.Children.Add(Section("machine", "Linux computer", machineBody, openByDefault: false, _vm == null ? "Not running" : $"{_vm.CpuCount} cores · {_vm.MemoryMb} MB"));
+        sections.Children.Add(Section("logging", "Logging", loggingBody, openByDefault: false,
+            log.SyslogEnabled ? $"Syslog to {log.SyslogServer}:{log.SyslogPort}{(log.MachineLogs ? ", with the machines' logs" : "")}" : "Syslog off"));
+
+        var form = new StackPanel { Spacing = 8 };
+        form.Children.Add(sections);
         form.Children.Add(error);
         form.Children.Add(Button("Save settings", () =>
         {
@@ -67,17 +148,33 @@ public sealed partial class PersonaBotView
                 candidate.MaxContextTokens = ParseOptionalTokens(maxContext.Text, "Max context tokens");
                 candidate.MaxOutputTokens = ParseOptionalTokens(maxOutput.Text, "Max output tokens");
                 if (!string.IsNullOrEmpty(key.Text)) candidate.ApiKey = key.Text;
+                candidate.Logging = new LogSettings
+                {
+                    SyslogEnabled = syslog.IsChecked == true, SyslogServer = server.Text?.Trim() ?? "", SyslogPort = (int)(port.Value ?? 514),
+                    MinimumSeverity = severity.SelectedItem as string ?? "Debug", MachineLogs = machineLogs.IsChecked == true,
+                    AsyncLogging = asyncLog.IsChecked == true, IncludeTimestamp = timestamp.IsChecked == true, IncludeSeverity = level.IsChecked == true,
+                    IncludeHostname = host.IsChecked == true, IncludeThreadId = thread.IsChecked == true
+                };
+                if (candidate.Logging.Problem() is { } logProblem) throw new ArgumentException(logProblem);
                 _platform.ApplyMachineSettings(candidate); candidate.Validate();
                 if (!_preview) candidate.Save();
                 // TestingChat holds this settings instance; update it after validation and saving.
                 foreach (var property in typeof(Settings).GetProperties().Where(p => p.CanWrite && p.GetMethod?.IsStatic == false && p.Name != nameof(Settings.ApiKey))) property.SetValue(_settings, property.GetValue(candidate));
+                PersonaBotLogging.Apply(_settings.Logging);
                 _modelLabel.Text = _settings.Model; ApplyChatLayout();
                 if (_chat != null) UpdateContextRing(_chat.ContextUsage);
                 CloseModal(); SetStatus("Settings saved · Desktop is still running");
+                Trace.WriteLine("PersonaBotView.ShowSettingsPanel: saved");
             }
-            catch (Exception ex) { error.Text = ex.Message; }
+            catch (Exception ex)
+            {
+                // As before: any problem with the values is shown here, never a crash.
+                Trace.WriteLine("PersonaBotView.ShowSettingsPanel: not saved: " + ex);
+                error.Text = ex.Message;
+            }
         }, ButtonKind.Primary));
-        ShowModal("Settings", form);
+        ShowModal("Settings", form, maxWidth: 780);
+        Trace.WriteLine("PersonaBotView.ShowSettingsPanel exit");
     }
 
     /// <summary>A whole number of tokens typed in Settings (commas and spaces allowed), or null when blank.</summary>

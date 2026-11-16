@@ -90,11 +90,40 @@ public sealed partial class PersonaBotView
         Trace.WriteLine("PersonaBotView.RestartVmAsync exit");
     }
 
-    /// <summary>Saves the open chat and shuts the guest down cleanly. False if it was not running or could not be saved.</summary>
-    private async Task<bool> StopVmAsync()
+    /// <summary>
+    /// The machine stopped by itself (its kernel crashed, it shut itself down): the app catches up, as if it had been
+    /// shut down, says why, and offers to start it again. Without this the view kept the last picture of a dead machine.
+    /// </summary>
+    private async Task MachineStoppedAsync(IGuestRuntime vm, string why)
+    {
+        ArgumentNullException.ThrowIfNull(vm);
+        ArgumentException.ThrowIfNullOrWhiteSpace(why);
+        Trace.WriteLine($"PersonaBotView.MachineStoppedAsync enter: {why}");
+        // Only the machine that is on show, and not while the app is already stopping or starting it.
+        if (!ReferenceEquals(_vm, vm) || _closing) return;
+        for (var i = 0; i < 100 && (_booting || _vmChanging || _switchingChat); i++) await Task.Delay(200);
+        if (!ReferenceEquals(_vm, vm) || _closing) return;
+        if (!await StopVmAsync(unexpected: why)) return;
+        var log = _machine == null ? "guest-boot.log" : System.IO.Path.Combine(_machine.Folder, "guest-boot.log");
+        var form = new StackPanel { Spacing = 12 };
+        form.Children.Add(new TextBlock { Text = $"The Linux computer stopped by itself: {why}. Your chats are saved.", TextWrapping = TextWrapping.Wrap });
+        form.Children.Add(new TextBlock { Text = "What it said last is in " + log, TextWrapping = TextWrapping.Wrap, FontSize = 12, Foreground = Brush("#A9B5CC") });
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
+        buttons.Children.Add(Button("Start it again", () => { CloseModal(); _ = StartVmAsync(); }, ButtonKind.Primary));
+        buttons.Children.Add(Button("Not now", CloseModal));
+        form.Children.Add(buttons);
+        ShowModal("The Linux computer stopped", form);
+        Trace.WriteLine("PersonaBotView.MachineStoppedAsync exit");
+    }
+
+    /// <summary>
+    /// Saves the open chat and shuts the guest down cleanly. False if it was not running or could not be saved.
+    /// With <paramref name="unexpected"/>, the guest has already stopped by itself, for that reason.
+    /// </summary>
+    private async Task<bool> StopVmAsync(string? unexpected = null)
     {
         if (_vm == null || _booting || _closing || _vmChanging || _switchingChat) return false;
-        Trace.WriteLine("PersonaBotView.StopVmAsync enter");
+        Trace.WriteLine($"PersonaBotView.StopVmAsync enter{(unexpected != null ? ": it stopped by itself, " + unexpected : "")}");
         _vmChanging = true; UpdateVmButtons();
         try
         {
@@ -116,7 +145,7 @@ public sealed partial class PersonaBotView
                 SetStatus("The chat could not be saved, so the Linux computer was left running: " + ex.Message);
                 return false;
             }
-            SetStatus("Shutting down the Linux computer…");
+            SetStatus(unexpected != null ? "The Linux computer stopped by itself; tidying up…" : "Shutting down the Linux computer…");
             _desktopState.Text = "STOPPING"; _desktopState.Foreground = Brush("#FBBF24");
             _send.IsEnabled = false; _pause.IsEnabled = _freeze.IsEnabled = false;
             var vm = _vm;
@@ -131,8 +160,10 @@ public sealed partial class PersonaBotView
             // ▶ and ↻ bring back the machine that was running, unless a switch chose another.
             _nextMachineId ??= _machine?.Id;
             _desktopState.Text = "STOPPED"; _desktopState.Foreground = Brush("#F87171");
-            ShowActivity("The Linux computer is off.");
-            SetStatus("The Linux computer is off. Your chats are saved; press ▶ to start it again.");
+            ShowActivity(unexpected != null ? "The Linux computer stopped by itself." : "The Linux computer is off.");
+            SetStatus(unexpected != null
+                ? $"The Linux computer stopped by itself: {unexpected}. Your chats are saved; press ▶ to start it again."
+                : "The Linux computer is off. Your chats are saved; press ▶ to start it again.");
             Trace.WriteLine("PersonaBotView.StopVmAsync exit: stopped");
             return true;
         }

@@ -261,6 +261,74 @@ public static class UiKit
         button.VerticalAlignment = VerticalAlignment.Center;
     }
 
+    /// <summary>
+    /// A collapsible section, after VRX's Expert settings: a rounded card whose header row (a chevron that turns, the
+    /// title, and an optional one-line summary) opens and closes it. <paramref name="toggled"/> hears each change, so
+    /// the open sections can be remembered.
+    /// </summary>
+    public static Border Section(string title, Control body, bool open, Action<bool>? toggled = null, string? summary = null)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(title);
+        ArgumentNullException.ThrowIfNull(body);
+        IBrush B(string colour) => new SolidColorBrush(Color.Parse(colour));
+        var chevron = new Avalonia.Controls.Shapes.Path
+        {
+            Data = Geometry.Parse("M 0 0 L 5 5 L 0 10"), Stroke = B("#4F8CFF"), StrokeThickness = 2, Width = 8, Height = 10,
+            VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 14, 0),
+            RenderTransformOrigin = new RelativePoint(0.5, 0.5, RelativeUnit.Relative)
+        };
+        var heading = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
+        heading.Children.Add(new TextBlock { Text = title, FontSize = 16, FontWeight = FontWeight.SemiBold });
+        var line = new TextBlock { Text = summary ?? "", FontSize = 12, Foreground = B(Muted), TextTrimming = TextTrimming.CharacterEllipsis, IsVisible = !string.IsNullOrEmpty(summary) };
+        heading.Children.Add(line);
+        var row = new DockPanel();
+        DockPanel.SetDock(chevron, Dock.Left);
+        row.Children.Add(chevron);
+        row.Children.Add(heading);
+        var header = new Avalonia.Controls.Primitives.ToggleButton
+        {
+            Content = row, IsChecked = open, HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch,
+            Padding = new Thickness(18, 12), CornerRadius = new CornerRadius(12), Cursor = new Avalonia.Input.Cursor(Avalonia.Input.StandardCursorType.Hand)
+        };
+        var r = header.Resources;
+        r["ToggleButtonBackground"] = Brushes.Transparent; r["ToggleButtonBackgroundChecked"] = Brushes.Transparent;
+        r["ToggleButtonBackgroundPointerOver"] = B("#1F2C44"); r["ToggleButtonBackgroundCheckedPointerOver"] = B("#1F2C44");
+        r["ToggleButtonBackgroundPressed"] = B(Pressed); r["ToggleButtonBackgroundCheckedPressed"] = B(Pressed);
+        foreach (var key in new[] { "ToggleButtonBorderBrush", "ToggleButtonBorderBrushChecked", "ToggleButtonBorderBrushPointerOver", "ToggleButtonBorderBrushCheckedPointerOver", "ToggleButtonBorderBrushPressed", "ToggleButtonBorderBrushCheckedPressed" })
+            r[key] = Brushes.Transparent;
+        foreach (var key in new[] { "ToggleButtonForeground", "ToggleButtonForegroundChecked", "ToggleButtonForegroundPointerOver", "ToggleButtonForegroundCheckedPointerOver", "ToggleButtonForegroundPressed", "ToggleButtonForegroundCheckedPressed" })
+            r[key] = B(Text);
+        var content = new Border { Child = body, Padding = new Thickness(22, 0, 22, 18), IsVisible = open };
+        void Show(bool isOpen)
+        {
+            content.IsVisible = isOpen;
+            chevron.RenderTransform = new RotateTransform(isOpen ? 90 : 0);
+        }
+        Show(open);
+        header.IsCheckedChanged += (_, _) =>
+        {
+            var isOpen = header.IsChecked == true;
+            Show(isOpen);
+            Trace.WriteLine($"UiKit.Section: {title} {(isOpen ? "opened" : "closed")}");
+            toggled?.Invoke(isOpen);
+        };
+        var stack = new StackPanel();
+        stack.Children.Add(header);
+        stack.Children.Add(content);
+        return new Border
+        {
+            Child = stack, Background = B("#121C30"), BorderBrush = B(BarBorder), BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(12), Margin = new Thickness(0, 0, 0, 10)
+        };
+    }
+
+    /// <summary>A short muted explanation under a setting.</summary>
+    public static TextBlock Hint(string text) => new()
+    {
+        Text = text ?? throw new ArgumentNullException(nameof(text)), TextWrapping = TextWrapping.Wrap, FontSize = 12,
+        Foreground = new SolidColorBrush(Color.Parse(Muted)), Margin = new Thickness(0, 2, 0, 4)
+    };
+
     /// <summary>The rounded bar a toolbar sits in.</summary>
     public static Border Bar(Control content) => new()
     {

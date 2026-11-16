@@ -408,6 +408,95 @@ public sealed class CloudRuntime : IGuestRuntime, IGuestDisplayStream, IQmpRunti
     public int CpuCount { get; private set; }
     public int MemoryMb { get; private set; }
     public event Action? DisplayReady;
+    public event Action<string>? Stopped;
+
+    /// <summary>
+    /// Why a machine's QEMU ended without being asked to, from the end of its serial log (the guest's own last
+    /// words) and QEMU's log: words for the person.
+    /// </summary>
+    public static string WhyStopped(string bootLogTail, string? qemuLastLine, int? exitCode)
+    {
+        ArgumentNullException.ThrowIfNull(bootLogTail);
+        if (bootLogTail.Contains("Kernel panic", StringComparison.Ordinal))
+            return "its Linux kernel crashed (a kernel panic)";
+        if (GuestRestarted(bootLogTail))
+            return "it restarted itself, which ends QEMU under the Windows hypervisor";
+        if (bootLogTail.Contains("reboot: Power down", StringComparison.Ordinal))
+            return "it was shut down from inside";
+        if (!string.IsNullOrWhiteSpace(qemuLastLine)) return "QEMU stopped: " + qemuLastLine.Trim();
+        return exitCode is { } code ? $"QEMU stopped with code {code}" : "QEMU stopped";
+    }
+
+    private CancellationTokenSource? _consoleFollow;
+
+    /// <summary>
+    /// Sends the guest's serial console (guest-boot.log, which QEMU writes) to the log line by line as it grows, while
+    /// the machine runs, when machine logs are on: its kernel, systemd and desktop messages, up to its last words.
+    /// </summary>
+    private void FollowConsole(string bootLog)
+    {
+        _consoleFollow?.Cancel();
+        var stop = _consoleFollow = new CancellationTokenSource();
+        var machineId = _machine.Id;
+        _ = Task.Run(async () =>
+        {
+            long position = 0;
+            var partial = new StringBuilder();
+            var buffer = new byte[16384];
+            try
+            {
+                while (!stop.IsCancellationRequested)
+                {
+                    await Task.Delay(500, stop.Token);
+                    if (!PersonaBotLogging.MachineLogsOn) continue;
+                    try
+                    {
+                        await using var stream = new FileStream(bootLog, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                        // The log starts again with each QEMU (a guest restart): follow it from the top.
+                        if (stream.Length < position) { position = 0; partial.Clear(); }
+                        stream.Position = position;
+                        int read;
+                        while ((read = await stream.ReadAsync(buffer, stop.Token)) > 0)
+                        {
+                            position += read;
+                            partial.Append(Encoding.UTF8.GetString(buffer, 0, read));
+                            var text = partial.ToString();
+                            var end = text.LastIndexOf('\n');
+                            if (end < 0) continue;
+                            foreach (var line in text[..end].Split('\n')) PersonaBotLogging.Machine(machineId, "guest", line);
+                            partial.Clear().Append(text[(end + 1)..]);
+                        }
+                    }
+                    catch (IOException) { }
+                }
+            }
+            catch (OperationCanceledException) { }
+            // Whatever the guest wrote last, without a line end (its final words before a crash).
+            if (partial.Length > 0) PersonaBotLogging.Machine(machineId, "guest", partial.ToString());
+        });
+    }
+
+    /// <summary>Raises <see cref="Stopped"/> if this QEMU ends while the machine is still meant to be running.</summary>
+    private void WatchForUnexpectedStop(Process process)
+    {
+        _ = Task.Run(async () =>
+        {
+            try { await process.WaitForExitAsync(); }
+            catch (Exception ex) when (ex is InvalidOperationException or ObjectDisposedException) { return; }
+            // A stop the app asked for, or a QEMU replaced since (a graphics fallback), is not news.
+            if (_disposed || !ReferenceEquals(process, _process)) return;
+            int? code = null;
+            try { code = process.ExitCode; } catch (InvalidOperationException) { }
+            var bootLog = ReadShared(Path.Combine(_machine.Folder, "guest-boot.log"));
+            var tail = bootLog.Length > 20000 ? bootLog[^20000..] : bootLog;
+            var why = WhyStopped(tail, QemuLog.LastLine(Path.Combine(_machine.Folder, "qemu.log")), code);
+            // The console's last lines reach the log before the reason does.
+            await Task.Delay(1200);
+            _consoleFollow?.Cancel();
+            Trace.TraceError($"CloudRuntime: {_machine.Id} stopped unexpectedly: {why}");
+            Stopped?.Invoke(why);
+        });
+    }
 
     /// <summary>Follows the size the guest's screen really came up at (see QemuRuntime.AdoptScreenSize).</summary>
     public void AdoptScreenSize(int width, int height)
@@ -582,6 +671,7 @@ public sealed class CloudRuntime : IGuestRuntime, IGuestDisplayStream, IQmpRunti
         }
         var bootLog = Path.Combine(_machine.Folder, "guest-boot.log");
         await ClearBootLogAsync(bootLog, _machine.Name, _progress, BootLogWait, token);
+        FollowConsole(bootLog);
         var firstBoot = !File.Exists(Path.Combine(_machine.Folder, "provisioned.txt"));
         try
         {
@@ -749,6 +839,7 @@ public sealed class CloudRuntime : IGuestRuntime, IGuestDisplayStream, IQmpRunti
                 }
             }
             DisplayReady?.Invoke();
+            if (_process != null) WatchForUnexpectedStop(_process);
             Trace.WriteLine($"CloudRuntime.StartAsync exit: ready after {watch.Elapsed.TotalSeconds:F0}s");
         }
         catch (OperationCanceledException ex) when (!token.IsCancellationRequested)
@@ -884,7 +975,12 @@ public sealed class CloudRuntime : IGuestRuntime, IGuestDisplayStream, IQmpRunti
     private async Task RecordErrorsAsync(Process process)
     {
         await using var writer = new StreamWriter(Path.Combine(_machine.Folder, "qemu.log")) { AutoFlush = true };
-        while (await process.StandardError.ReadLineAsync() is { } line) await writer.WriteLineAsync(line);
+        while (await process.StandardError.ReadLineAsync() is { } line)
+        {
+            await writer.WriteLineAsync(line);
+            PersonaBotLogging.Machine(_machine.Id, "qemu", line);
+        }
+        PersonaBotLogging.Machine(_machine.Id, "qemu", process.HasExited ? $"QEMU ended with code {process.ExitCode}" : "QEMU closed its error output");
     }
 
     /// <summary>QEMU closing its control connection usually means it is exiting; give it a moment to finish.</summary>
@@ -943,6 +1039,7 @@ public sealed class CloudRuntime : IGuestRuntime, IGuestDisplayStream, IQmpRunti
         if (_disposed) return;
         _disposed = true;
         await StopProcessAsync();
+        _consoleFollow?.Cancel();
     }
 
     private async Task StopProcessAsync()

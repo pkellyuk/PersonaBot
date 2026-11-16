@@ -4,6 +4,7 @@ using Avalonia.Controls;
 using Avalonia.Controls.Shapes;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Styling;
 
 namespace PersonaBot;
 
@@ -320,6 +321,58 @@ public static class UiKit
             Child = stack, Background = B("#121C30"), BorderBrush = B(BarBorder), BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(12), Margin = new Thickness(0, 0, 0, 10)
         };
+    }
+
+    /// <summary>
+    /// Gives every right-click menu in the app PersonaBot's look: a dark rounded card with a faint edge and padding,
+    /// rounded rows that light up like the toolbar's buttons, and muted dividers. Done once, on the application, by
+    /// overriding Fluent's menu resources (names checked in Avalonia.Themes.Fluent 12.0.2) and two small styles.
+    /// </summary>
+    public static void StyleMenus(Avalonia.Application app)
+    {
+        ArgumentNullException.ThrowIfNull(app);
+        IBrush B(string colour) => new SolidColorBrush(Color.Parse(colour));
+        var r = app.Resources;
+        r["MenuFlyoutPresenterBackground"] = B("#111A2D");
+        r["MenuFlyoutPresenterBorderBrush"] = B("#2A3A5A");
+        r["MenuFlyoutPresenterBorderThemeThickness"] = new Thickness(1);
+        r["MenuFlyoutPresenterThemePadding"] = new Thickness(5);
+        r["OverlayCornerRadius"] = new CornerRadius(10);
+        r["MenuFlyoutItemBackground"] = Brushes.Transparent;
+        r["MenuFlyoutItemBackgroundPointerOver"] = B(Hover);
+        r["MenuFlyoutItemBackgroundPressed"] = B(Pressed);
+        r["MenuFlyoutItemBackgroundDisabled"] = Brushes.Transparent;
+        r["MenuFlyoutItemForeground"] = B(Text);
+        r["MenuFlyoutItemForegroundPointerOver"] = Brushes.White;
+        r["MenuFlyoutItemForegroundPressed"] = Brushes.White;
+        r["MenuFlyoutItemForegroundDisabled"] = B("#5E6B85");
+        r["MenuFlyoutItemThemePadding"] = new Thickness(10, 7, 14, 7);
+        r["MenuFlyoutItemThemePaddingNarrow"] = new Thickness(10, 6, 14, 6);
+        r["MenuFlyoutThemeMinWidth"] = 190.0;
+        app.Styles.Add(new Avalonia.Styling.Style(x => x.OfType<MenuItem>())
+        {
+            Setters = { new Avalonia.Styling.Setter(Avalonia.Controls.Primitives.TemplatedControl.CornerRadiusProperty, new CornerRadius(6)),
+                        new Avalonia.Styling.Setter(Avalonia.Controls.Primitives.TemplatedControl.FontSizeProperty, 13.0) }
+        });
+        app.Styles.Add(new Avalonia.Styling.Style(x => x.OfType<ContextMenu>().Descendant().OfType<Avalonia.Controls.Separator>())
+        {
+            Setters = { new Avalonia.Styling.Setter(Avalonia.Controls.Separator.BackgroundProperty, B("#26324B")),
+                        new Avalonia.Styling.Setter(Layoutable.MarginProperty, new Thickness(8, 4)) }
+        });
+        Trace.WriteLine("UiKit.StyleMenus: right-click menus styled");
+    }
+
+    /// <summary>A right-click menu row: an icon, its words, and what it does; red for deleting.</summary>
+    public static MenuItem MenuEntry(string header, string icon, Action action, bool danger = false, bool enabled = true)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(header);
+        ArgumentException.ThrowIfNullOrWhiteSpace(icon);
+        ArgumentNullException.ThrowIfNull(action);
+        var colour = new SolidColorBrush(Color.Parse(danger ? Danger : Muted));
+        var item = new MenuItem { Header = header, Icon = UiIcons.Icon(icon, colour, 15), IsEnabled = enabled };
+        if (danger) item.Foreground = colour;
+        item.Click += (_, _) => action();
+        return item;
     }
 
     /// <summary>A short muted explanation under a setting.</summary>

@@ -39,12 +39,7 @@ public sealed partial class PersonaBotView
     {
         ArgumentNullException.ThrowIfNull(recording);
         ArgumentNullException.ThrowIfNull(framePath);
-        MenuItem Item(string header, string icon, Action action, string? colour = null)
-        {
-            var item = new MenuItem { Header = header, Icon = UiIcons.Icon(icon, Brush(colour ?? UiKit.Text), 15) };
-            item.Click += (_, _) => action();
-            return item;
-        }
+        MenuItem Item(string header, string icon, Action action, bool danger = false) => UiKit.MenuEntry(header, icon, action, danger);
         var kind = recording.Kind == RecordingKind.Screenshot ? "screenshot" : "recording";
         var items = new List<Control>
         {
@@ -53,7 +48,7 @@ public sealed partial class PersonaBotView
         };
         if (File.Exists(framePath)) items.Add(Item("Attach to message", UiIcons.Attach, () => AttachRecordingFrame(framePath)));
         items.Add(new Separator());
-        items.Add(Item($"Delete {kind}…", UiIcons.Delete, () => ConfirmDeleteRecording(recording), "#F87171"));
+        items.Add(Item($"Delete {kind}…", UiIcons.Delete, () => ConfirmDeleteRecording(recording), danger: true));
         return new ContextMenu { ItemsSource = items };
     }
 

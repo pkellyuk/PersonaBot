@@ -79,6 +79,7 @@ public sealed class PersonaBotApp : Application
     {
         RequestedThemeVariant = Avalonia.Styling.ThemeVariant.Dark;
         Styles.Add(new FluentTheme());
+        UiKit.StyleMenus(this);
     }
 
     public override void OnFrameworkInitializationCompleted()

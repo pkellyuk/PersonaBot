@@ -163,15 +163,17 @@ public sealed partial class PersonaBotView
             if (active) { button.Background = Brush("#1F3358"); button.BorderBrush = Brush(_persona.Colour); }
             ToolTip.SetTip(button, chat.Title + (chat.Pinned ? " (pinned)" : "") + " · " + ChatWhen(chat.Updated, now));
             button.Click += async (_, _) => await SwitchChatAsync(chat.Id);
-            var rename = new MenuItem { Header = "Rename…" };
-            rename.Click += (_, _) => RenameChat(chat);
-            var pin = new MenuItem { Header = chat.Pinned ? "Unpin" : "Pin to top" };
-            pin.Click += (_, _) => ChangeChat(() => { _chatStore.Pin(chat.Id, !chat.Pinned); RefreshChatList(); });
-            var clear = new MenuItem { Header = "Clear…" };
-            clear.Click += (_, _) => ConfirmClearChat(chat);
-            var delete = new MenuItem { Header = "Delete…" };
-            delete.Click += (_, _) => ConfirmDeleteChat(chat);
-            button.ContextMenu = new ContextMenu { ItemsSource = new[] { rename, pin, clear, delete } };
+            button.ContextMenu = new ContextMenu
+            {
+                ItemsSource = new Control[]
+                {
+                    UiKit.MenuEntry("Rename…", UiIcons.Draw, () => RenameChat(chat)),
+                    UiKit.MenuEntry(chat.Pinned ? "Unpin" : "Pin to top", UiIcons.Pin, () => ChangeChat(() => { _chatStore.Pin(chat.Id, !chat.Pinned); RefreshChatList(); })),
+                    UiKit.MenuEntry("Clear…", UiIcons.ClearChat, () => ConfirmClearChat(chat)),
+                    new Separator(),
+                    UiKit.MenuEntry("Delete…", UiIcons.Delete, () => ConfirmDeleteChat(chat), danger: true)
+                }
+            };
             _chatItems.Children.Add(button);
         }
     }

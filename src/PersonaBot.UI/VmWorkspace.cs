@@ -189,20 +189,18 @@ public sealed class VmWorkspace : UserControl
         var menu = new ContextMenu();
         foreach (var machine in store.All)
         {
-            var item = new MenuItem { Header = machine.Name, IsEnabled = platform.CannotRun(machine) == null };
-            item.Click += (_, _) => { ShowNotice(""); Open(machine.Id); };
-            menu.Items.Add(item);
+            var chosen = machine;
+            menu.Items.Add(UiKit.MenuEntry(machine.Name, UiIcons.Machine, () => { ShowNotice(""); Open(chosen.Id); }, enabled: platform.CannotRun(machine) == null));
         }
         menu.Items.Add(new Separator());
         foreach (var entry in MachineCatalog.Entries.Where(e => e.Offered && platform.CanInstall(e)))
         {
-            var item = new MenuItem { Header = $"New {entry.Name} · {MachineCatalog.ArchitectureName(entry.Architecture)}" };
-            item.Click += (_, _) =>
+            var picked = entry;
+            menu.Items.Add(UiKit.MenuEntry($"New {entry.Name} · {MachineCatalog.ArchitectureName(entry.Architecture)}", UiIcons.Plus, () =>
             {
-                try { Open(store.Add(entry.Distribution, entry.Architecture).Id); ShowNotice(""); }
+                try { Open(store.Add(picked.Distribution, picked.Architecture).Id); ShowNotice(""); }
                 catch (Exception ex) { ShowNotice(ex.Message); }
-            };
-            menu.Items.Add(item);
+            }));
         }
         menu.Open(anchor);
     }

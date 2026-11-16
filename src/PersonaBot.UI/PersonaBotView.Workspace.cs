@@ -417,8 +417,7 @@ public sealed partial class PersonaBotView
         ToolTip.SetTip(_thinking, "Thinking effort: " + (effort ?? "provider default") + ". Click to cycle " + string.Join(", ", levels ?? ReasoningEffortSettings.CycleOrder) + ". Applies to the next model request; supported levels depend on the model. Right-click to reset to auto.");
         if (_thinking.ContextMenu == null)
         {
-            var reset = new MenuItem { Header = "Use provider default (auto)" };
-            reset.Click += (_, _) => { _settings.ReasoningEffort = null; UpdateThinkingButton(); SaveChatPreferences(); };
+            var reset = UiKit.MenuEntry("Use the provider's default (auto)", UiIcons.Restart, () => { _settings.ReasoningEffort = null; UpdateThinkingButton(); SaveChatPreferences(); });
             _thinking.ContextMenu = new ContextMenu { ItemsSource = new[] { reset } };
         }
     }

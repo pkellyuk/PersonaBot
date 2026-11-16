@@ -122,7 +122,7 @@ public sealed class GuestProfile
     /// What one persona is told: who it is and who else lives in the computer, PersonaBot's shared rules
     /// (which a persona can't remove), its Linux account, and its own instructions.
     /// </summary>
-    public string BuildSystemPrompt(Persona persona, IReadOnlyList<Persona> household, bool ownScreen = false)
+    public string BuildSystemPrompt(Persona persona, IReadOnlyList<Persona> household, bool ownScreen = false, IReadOnlyList<Skill>? skills = null)
     {
         ArgumentNullException.ThrowIfNull(persona);
         ArgumentNullException.ThrowIfNull(household);
@@ -209,6 +209,11 @@ public sealed class GuestProfile
         {
             builder.Append("You share this computer and its one desktop with other bots, each with its own Linux user, chats and files. Leave their windows, files and work alone:\n");
             builder.Append(string.Join("\n", others)).Append('\n');
+        }
+        // Skills (SkillLibrary): know-how the bot keeps in its home, with the list it has now. Where it has a shell to keep them in.
+        if (account.Style is GuestAccountStyle.Debian or GuestAccountStyle.SharedRoot)
+        {
+            builder.Append('\n').Append(SkillLibrary.PromptText(account.Home, skills ?? []));
         }
         if (!string.IsNullOrWhiteSpace(persona.Instructions))
         {

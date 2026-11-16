@@ -658,6 +658,8 @@ public sealed partial class PersonaBotView
         {
             if (_run.IsCancellationRequested == false) ShowActivity("Done. Waiting for your next message.");
             _run.Dispose(); _run = null; _stop.IsEnabled = false; UpdateSendEnabled();
+            // A task may have added or changed skills: list them for the bot, and copy them to the PC.
+            _ = RefreshSkillsAsync("a task ended", backup: true);
             UpdateBusyIndicator();
             _runFinished.TrySetResult();
             try { SaveCurrentChat(); RefreshChatList(); } catch (Exception ex) { System.Diagnostics.Trace.TraceWarning($"PersonaBotView.StartRunAsync: chat could not be saved: {ex.Message}"); SetStatus("Chat could not be saved: " + ex.Message); }

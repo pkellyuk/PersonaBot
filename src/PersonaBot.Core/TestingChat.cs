@@ -42,7 +42,7 @@ public sealed class TestingChat(Settings settings, GuestTools tools, IAIProvider
         System.Diagnostics.Trace.WriteLine($"TestingChat.RefreshPersona: {updated.Id}, household of {household.Count}");
         Persona = updated;
         _household = household;
-        _history[0] = new Message { Role = "system", Content = _profile.BuildSystemPrompt(Persona, _household, tools.UsesOwnScreen(Account)) };
+        _history[0] = new Message { Role = "system", Content = _profile.BuildSystemPrompt(Persona, _household, tools.UsesOwnScreen(Account), Skills) };
     }
     public RunControl Control { get; } = new();
 
@@ -276,7 +276,19 @@ public sealed class TestingChat(Settings settings, GuestTools tools, IAIProvider
     private readonly ILoggerFactory _logs = LoggerFactory.Create(_ => { });
     private readonly HttpClient _http = new() { Timeout = TimeSpan.FromMinutes(5) };
     private List<Message>? _historyStore;
-    private List<Message> _history => _historyStore ??= [new() { Role = "system", Content = _profile.BuildSystemPrompt(Persona, _household, tools.UsesOwnScreen(Account)) }];
+    private List<Message> _history => _historyStore ??= [new() { Role = "system", Content = _profile.BuildSystemPrompt(Persona, _household, tools.UsesOwnScreen(Account), Skills) }];
+
+    /// <summary>The bot's skills (SkillLibrary), listed in its instructions; set by the app once it has read them.</summary>
+    public IReadOnlyList<Skill> Skills { get; private set; } = [];
+
+    /// <summary>Gives the bot its current skills: its instructions list them from the next model request.</summary>
+    public void SetSkills(IReadOnlyList<Skill> skills)
+    {
+        ArgumentNullException.ThrowIfNull(skills);
+        System.Diagnostics.Trace.WriteLine($"TestingChat.SetSkills: {Persona.Id} has {skills.Count} skill(s)");
+        Skills = skills;
+        _history[0] = new Message { Role = "system", Content = _profile.BuildSystemPrompt(Persona, _household, tools.UsesOwnScreen(Account), Skills) };
+    }
     public async Task RunAsync(string prompt, Action<string, string> emit, CancellationToken token, byte[]? image = null, IReadOnlyList<ChatAttachment>? images = null)
     {
         Trace.WriteLine($"TestingChat.RunAsync enter: chat {ChatId}, persona {Persona.Id}, {prompt?.Length ?? 0} chars, screenshot {(image == null ? "none" : image.Length + " bytes")}, {images?.Count ?? 0} images, {_history.Count} messages, model {settings.Model}");

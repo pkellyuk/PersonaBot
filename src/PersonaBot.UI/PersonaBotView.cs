@@ -326,6 +326,7 @@ public sealed partial class PersonaBotView : UserControl
             System.Diagnostics.Trace.WriteLine($"PersonaBotView.BootAsync: chat {_chatStore?.ActiveId} ready; restoring the session");
             await RestoreSessionAsync();
             _transcriptRestored = true;
+            _ = RefreshSkillsAsync("the machine started", backup: false);
             _pause.IsEnabled = _freeze.IsEnabled = true; UpdateTagsButton(); UpdateToolbarLooks();
             _settings.SetupComplete = true;
             if (!_preview)

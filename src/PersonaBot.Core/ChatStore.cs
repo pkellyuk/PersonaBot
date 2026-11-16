@@ -55,16 +55,19 @@ public sealed class ChatStore
                 imported = JsonChatImport.Import(this);
             }
         });
+        Trace.WriteLine($"ChatStore ctor: project {_projectId} fresh={fresh}, imported={imported}");
         if (imported)
         {
             JsonChatImport.BackUpImportedFiles();
         }
         if (Chats.Count == 0)
         {
+            Trace.WriteLine($"ChatStore ctor: no chats yet, creating one{(fresh && legacy != null ? " from the legacy session" : "")}");
             Create(fresh ? legacy : null);
         }
         if (!Chats.Any(chat => chat.Id == ActiveId))
         {
+            Trace.WriteLine("ChatStore ctor: the active chat is gone, activating the first");
             Activate(Chats[0].Id);
         }
         Trace.WriteLine($"ChatStore ctor exit: {Chats.Count} chats, active={ActiveId}");
@@ -136,8 +139,10 @@ public sealed class ChatStore
     public void Save(string id, SessionState state)
     {
         ArgumentNullException.ThrowIfNull(state);
+        Trace.WriteLine($"ChatStore.Save enter: {id}");
         var chat = Find(id);
         _db.ExecuteInTransaction((_, _) => SaveContent(chat, state));
+        Trace.WriteLine($"ChatStore.Save exit: {id}");
     }
 
     /// <summary>The body of <see cref="Save"/>; must run inside a database transaction.</summary>
@@ -166,6 +171,7 @@ public sealed class ChatStore
         };
         if (!new ConversationPersistenceService(StateId(chat.Id), _projectId).SaveStateAsync(conversation).GetAwaiter().GetResult())
         {
+            Trace.TraceError($"ChatStore.SaveContent: the conversation of {chat.Id} ({state.History.Count} messages) could not be saved");
             throw new IOException("The chat's conversation could not be saved to the database.");
         }
         _db.Execute("UPDATE Threads SET Name = @Name, LastModifiedAt = @Now WHERE Id = @Id",
@@ -185,7 +191,7 @@ public sealed class ChatStore
                 P("@Files", item.Files is { Count: > 0 } ? JsonSerializer.Serialize(item.Files, Json) : null));
         }
         chat.Updated = now;
-        Trace.WriteLine("ChatStore.SaveContent exit");
+        Trace.WriteLine($"ChatStore.SaveContent exit: {chat.Id}, {position} queued, renamed={chat.Renamed}");
     }
 
     /// <summary>
@@ -213,6 +219,7 @@ public sealed class ChatStore
         }
         if (keep == 0 && stored > 0)
         {
+            Trace.WriteLine($"ChatStore.SaveTranscript: {id}'s {stored} stored entries no longer match the {transcript.Count} new ones: rewriting");
             _db.Execute("DELETE FROM PersonaBotTranscript WHERE ThreadId = @Id", P("@Id", id));
         }
         for (var position = keep; position < transcript.Count; position++)
@@ -226,23 +233,32 @@ public sealed class ChatStore
 
     public void Activate(string id)
     {
+        Trace.WriteLine($"ChatStore.Activate enter: {id} in {_projectId}");
         Find(id);
         _db.ExecuteInTransaction((_, _) => SetActive(id));
+        Trace.WriteLine($"ChatStore.Activate exit: {id}");
     }
 
     public void Rename(string id, string title)
     {
-        if (string.IsNullOrWhiteSpace(title)) throw new ArgumentException("Enter a chat name.");
+        if (string.IsNullOrWhiteSpace(title))
+        {
+            Trace.TraceWarning($"ChatStore.Rename: refused an empty name for {id}");
+            throw new ArgumentException("Enter a chat name.");
+        }
+        Trace.WriteLine($"ChatStore.Rename enter: {id}, {title.Trim().Length} chars");
         Find(id);
         _db.ExecuteInTransaction((_, _) =>
         {
             _db.RenameThread(id, title.Trim());
             _db.Execute("UPDATE PersonaBotChats SET Renamed = 1 WHERE ThreadId = @Id", P("@Id", id));
         });
+        Trace.WriteLine($"ChatStore.Rename exit: {id}");
     }
 
     public void Pin(string id, bool pinned)
     {
+        Trace.WriteLine($"ChatStore.Pin: {id} pinned={pinned}");
         Find(id);
         _db.Execute("UPDATE PersonaBotChats SET Pinned = @Pinned WHERE ThreadId = @Id", P("@Pinned", pinned ? 1 : 0), P("@Id", id));
     }
@@ -278,13 +294,15 @@ public sealed class ChatStore
         var remaining = Chats;
         if (remaining.Count == 0)
         {
+            Trace.WriteLine("ChatStore.Delete: that was the last chat, creating a new one");
             Create();
         }
         else if (CurrentActiveOrNull() == id)
         {
+            Trace.WriteLine($"ChatStore.Delete: {id} was active, activating {remaining[0].Id}");
             Activate(remaining[0].Id);
         }
-        Trace.WriteLine("ChatStore.Delete exit");
+        Trace.WriteLine($"ChatStore.Delete exit: {remaining.Count} chats remain");
     }
 
     /// <summary>Removes a chat and its conversation; must run inside a database transaction.</summary>
@@ -304,8 +322,14 @@ public sealed class ChatStore
 
     internal SavedChat Find(string id)
     {
-        if (string.IsNullOrWhiteSpace(id) || !Guid.TryParseExact(id, "N", out _)) throw new ArgumentException("Invalid chat identifier.");
-        return Chats.FirstOrDefault(c => c.Id == id) ?? throw new ArgumentException("Chat does not exist.");
+        if (string.IsNullOrWhiteSpace(id) || !Guid.TryParseExact(id, "N", out _))
+        {
+            Trace.TraceWarning($"ChatStore.Find: invalid chat id '{id}' in {_projectId}");
+            throw new ArgumentException("Invalid chat identifier.");
+        }
+        if (Chats.FirstOrDefault(c => c.Id == id) is { } found) return found;
+        Trace.TraceWarning($"ChatStore.Find: chat {id} does not exist in {_projectId}");
+        throw new ArgumentException("Chat does not exist.");
     }
 
     internal string? CurrentActiveOrNull() =>
@@ -314,6 +338,7 @@ public sealed class ChatStore
     /// <summary>Points the session at a chat; must run inside a database transaction.</summary>
     internal void SetActive(string id)
     {
+        Trace.WriteLine($"ChatStore.SetActive: {id} in {_projectId}");
         _db.Execute(@"INSERT INTO PersonaBotSession (ProjectId, ActiveThreadId, UpdatedAt) VALUES (@Project, @Id, @Now)
                 ON CONFLICT(ProjectId) DO UPDATE SET ActiveThreadId = excluded.ActiveThreadId, UpdatedAt = excluded.UpdatedAt",
             P("@Project", _projectId), P("@Id", id), P("@Now", DateTime.UtcNow.ToString("O")));

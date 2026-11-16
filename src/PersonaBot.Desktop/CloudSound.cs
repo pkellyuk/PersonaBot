@@ -50,6 +50,7 @@ public static class CloudSound
     public static string? WavPathFromEnvironment()
     {
         var path = Environment.GetEnvironmentVariable(WavEnvironmentVariable);
+        if (!string.IsNullOrWhiteSpace(path)) Trace.WriteLine($"CloudSound.WavPathFromEnvironment: {WavEnvironmentVariable} sends sound to {path}");
         return string.IsNullOrWhiteSpace(path) ? null : path;
     }
 
@@ -65,6 +66,7 @@ public static class CloudSound
     public static string GuestScriptFor(string user)
     {
         GuestNames.CheckUser(user);
+        Trace.WriteLine($"CloudSound.GuestScriptFor: building the sound check script for {user}");
         return $$"""
         export DEBIAN_FRONTEND=noninteractive
         changed=0

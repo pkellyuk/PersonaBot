@@ -77,24 +77,33 @@ public sealed partial class PersonaBotView
     {
         var minimise = UiKit.IconButton(UiIcons.Minus, "Minimise", small: true);
         ToolTip.SetTip(minimise, "Minimise the chat to the bot: its replies show as speech bubbles, and clicking it lets you send a message");
-        minimise.Click += (_, _) => SetChatMinimised(true);
+        minimise.Click += (_, _) =>
+        {
+            Trace.WriteLine("PersonaBotView.BuildMinimiseButton: Minimise clicked");
+            SetChatMinimised(true);
+        };
         return minimise;
     }
 
     private void SetChatMinimised(bool minimised)
     {
-        Trace.WriteLine($"PersonaBotView.SetChatMinimised: {minimised}");
+        Trace.WriteLine($"PersonaBotView.SetChatMinimised enter: {minimised} (was {_settings.ChatMinimized}, floats={ChatFloats})");
         _settings.ChatMinimized = minimised;
         if (!minimised) { CloseQuickInput(); _speech.Children.Clear(); }
         ApplyChatLayout();
         SaveChatPreferences();
         if (!minimised) _prompt.Focus();
+        Trace.WriteLine($"PersonaBotView.SetChatMinimised exit: minimised={ChatMinimised}");
     }
 
     /// <summary>Built once: the speech column, the message bubble and the bot.</summary>
     private Border BuildChatBubble()
     {
-        if (_chatBubble != null) return _chatBubble;
+        if (_chatBubble != null)
+        {
+            Trace.WriteLine("PersonaBotView.BuildChatBubble: already built, reusing it");
+            return _chatBubble;
+        }
         Trace.WriteLine("PersonaBotView.BuildChatBubble enter");
         var face = new Border
         {
@@ -106,7 +115,11 @@ public sealed partial class PersonaBotView
         face.PointerPressed += (_, e) =>
         {
             if (!e.GetCurrentPoint(face).Properties.IsLeftButtonPressed || _layoutBody == null) return;
-            if (e.ClickCount >= 2) { e.Handled = true; SetChatMinimised(false); return; }
+            if (e.ClickCount >= 2)
+            {
+                Trace.WriteLine("PersonaBotView.BuildChatBubble: bot double-clicked, opening the chat");
+                e.Handled = true; SetChatMinimised(false); return;
+            }
             _botPress = e.GetPosition(_layoutBody); _botPressBounds = ChatBubbleLayout.Place(_layoutBody.Bounds.Size, _settings.ChatBubbleX, _settings.ChatBubbleY).Bot;
             _botDragged = false; e.Pointer.Capture(face); e.Handled = true;
         };
@@ -123,7 +136,12 @@ public sealed partial class PersonaBotView
         {
             if (_botPress == null) return;
             _botPress = null; e.Pointer.Capture(null); e.Handled = true;
-            if (_botDragged) { PlaceChatBubble(); SaveChatPreferences(); return; }
+            if (_botDragged)
+            {
+                Trace.WriteLine($"PersonaBotView.BuildChatBubble: bot dragged to ({_settings.ChatBubbleX:0.00}, {_settings.ChatBubbleY:0.00})");
+                PlaceChatBubble(); SaveChatPreferences(); return;
+            }
+            Trace.WriteLine($"PersonaBotView.BuildChatBubble: bot clicked, message bubble open={_quickInput is { IsVisible: true }}");
             if (_quickInput is { IsVisible: true }) CloseQuickInput(); else OpenQuickInput();
         };
         face.PointerCaptureLost += (_, _) => { if (_botPress != null) { _botPress = null; if (_botDragged) { PlaceChatBubble(); SaveChatPreferences(); } } };
@@ -139,7 +157,11 @@ public sealed partial class PersonaBotView
         ToolTip.SetTip(send, "Send (Enter)");
         send.Click += async (_, _) => await SendQuickAsync();
         var open = UiKit.IconButton(UiIcons.OpenOut, "Open the chat", small: true);
-        open.Click += (_, _) => SetChatMinimised(false);
+        open.Click += (_, _) =>
+        {
+            Trace.WriteLine("PersonaBotView.BuildChatBubble: Open the chat clicked");
+            SetChatMinimised(false);
+        };
         var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
         row.Children.Add(_quickPrompt); row.Children.Add(send); row.Children.Add(open);
         _quickInput = SpeechShape(row, "#1B2B4A", "#4F8CFF");
@@ -195,13 +217,19 @@ public sealed partial class PersonaBotView
 
     private void OpenQuickInput()
     {
-        if (_quickInput == null) return;
+        if (_quickInput == null)
+        {
+            Trace.WriteLine("PersonaBotView.OpenQuickInput: bubble not built, nothing to open");
+            return;
+        }
+        Trace.WriteLine("PersonaBotView.OpenQuickInput: opening the message bubble");
         _quickInput.IsVisible = true;
         Dispatcher.UIThread.Post(() => _quickPrompt.Focus(), DispatcherPriority.Loaded);
     }
 
     private void CloseQuickInput()
     {
+        if (_quickInput is { IsVisible: true }) Trace.WriteLine("PersonaBotView.CloseQuickInput: closing the message bubble");
         if (_quickInput != null) _quickInput.IsVisible = false;
     }
 
@@ -209,8 +237,12 @@ public sealed partial class PersonaBotView
     private async Task SendQuickAsync()
     {
         var text = _quickPrompt.Text?.Trim();
-        if (string.IsNullOrEmpty(text)) return;
-        Trace.WriteLine($"PersonaBotView.SendQuickAsync: {text.Length} characters");
+        if (string.IsNullOrEmpty(text))
+        {
+            Trace.WriteLine("PersonaBotView.SendQuickAsync: empty message, nothing sent");
+            return;
+        }
+        Trace.WriteLine($"PersonaBotView.SendQuickAsync enter: {text.Length} characters");
         var draft = _prompt.Text;
         _prompt.Text = text;
         // SendAsync takes the text from the composer before it first awaits; when the bot is idle it then runs the
@@ -219,17 +251,23 @@ public sealed partial class PersonaBotView
         if (!string.IsNullOrEmpty(_prompt.Text) && _prompt.Text == text)
         {
             // Not taken (the desktop is starting, or another chat is opening): keep it in the bubble.
+            Trace.WriteLine("PersonaBotView.SendQuickAsync: composer did not take the message, kept in the bubble");
             _prompt.Text = draft;
             ShowSpeech("You", "Not sent yet: wait a moment and try again.");
             await sending;
+            Trace.WriteLine("PersonaBotView.SendQuickAsync exit: not sent");
             return;
         }
         _prompt.Text = draft;
         _quickPrompt.Text = "";
         CloseQuickInput();
         ShowSpeech("You", text);
-        try { await sending; }
-        catch (Exception ex) when (ex is not OutOfMemoryException) { Trace.WriteLine($"PersonaBotView.SendQuickAsync: {ex.Message}"); }
+        try
+        {
+            await sending;
+            Trace.WriteLine("PersonaBotView.SendQuickAsync exit: sent");
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException) { Trace.TraceWarning($"PersonaBotView.SendQuickAsync: {ex.Message}"); }
     }
 
     /// <summary>A reply (or the person's own message) as a speech bubble beside the bot, for a while.</summary>
@@ -238,12 +276,20 @@ public sealed partial class PersonaBotView
         ArgumentNullException.ThrowIfNull(role);
         ArgumentNullException.ThrowIfNull(text);
         if (!ChatMinimised || string.IsNullOrWhiteSpace(text)) return;
+        Trace.WriteLine($"PersonaBotView.ShowSpeech: {role}, {text.Length} chars, {_speech.Children.Count} already showing");
         var mine = role == "You";
         var words = new TextBlock { Text = ChatBubbleLayout.Excerpt(text), TextWrapping = TextWrapping.Wrap, FontSize = 13, Foreground = Brush(role == "Error" ? "#FECACA" : "#F3F7FF") };
         var bubble = SpeechShape(words, mine ? "#2C5EE8" : role == "Error" ? "#4A1F28" : "#1B263B", mine ? null : "#2A3853");
         bubble.Cursor = new Cursor(StandardCursorType.Hand);
         ToolTip.SetTip(bubble, mine ? "Your message" : "Click to open the chat");
-        bubble.PointerPressed += (_, e) => { if (!mine) { e.Handled = true; SetChatMinimised(false); } };
+        bubble.PointerPressed += (_, e) =>
+        {
+            if (!mine)
+            {
+                Trace.WriteLine("PersonaBotView.ShowSpeech: speech bubble clicked, opening the chat");
+                e.Handled = true; SetChatMinimised(false);
+            }
+        };
         _speech.Children.Add(bubble);
         while (_speech.Children.Count > MaxSpeech) _speech.Children.RemoveAt(0);
         PlaceChatBubble();

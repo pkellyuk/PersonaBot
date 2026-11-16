@@ -34,7 +34,11 @@ public sealed class TestingChat(Settings settings, GuestTools tools, IAIProvider
     {
         ArgumentNullException.ThrowIfNull(updated);
         ArgumentNullException.ThrowIfNull(household);
-        if (updated.Id != Persona.Id) throw new ArgumentException($"This chat belongs to {Persona.Name}, not {updated.Name}.");
+        if (updated.Id != Persona.Id)
+        {
+            Trace.TraceWarning($"TestingChat.RefreshPersona: refused {updated.Id} for a chat of {Persona.Id}");
+            throw new ArgumentException($"This chat belongs to {Persona.Name}, not {updated.Name}.");
+        }
         System.Diagnostics.Trace.WriteLine($"TestingChat.RefreshPersona: {updated.Id}, household of {household.Count}");
         Persona = updated;
         _household = household;
@@ -57,6 +61,7 @@ public sealed class TestingChat(Settings settings, GuestTools tools, IAIProvider
         if (verbosityInstruction != null)
             messages[0] = new Message { Role = "system", Content = _history[0].Content + "\n\n" + verbosityInstruction };
         var taskList = TaskListContext();
+        Trace.WriteLine($"TestingChat.BuildRequestMessages: chat {ChatId}, {messages.Count} messages, verbosity {(verbosityInstruction == null ? "default" : settings.Verbosity ?? "default")}, task list {(taskList == null ? "none" : taskList.Length + " chars")}");
         return taskList == null ? messages : RequestContextProviders.Attach(messages, taskList);
     }
 
@@ -119,21 +124,28 @@ public sealed class TestingChat(Settings settings, GuestTools tools, IAIProvider
     public void NotifyOperatorInteraction() => Interlocked.Exchange(ref _operatorInteractionPending, 1);
     public void Restore(SessionState state, bool desktopRestarted = false, string? reopenNote = null)
     {
+        Trace.WriteLine($"TestingChat.Restore enter: chat {ChatId}, persona {Persona.Id}, {state.History.Count} saved messages, {state.PendingInstructions.Count} pending, desktopRestarted={desktopRestarted}, reopen note {(reopenNote == null ? "default" : "given")}");
         _history.RemoveRange(1, _history.Count - 1);
         _history.AddRange(state.History.Where(m => m.Role != "system"));
         foreach (var instruction in state.PendingInstructions) _operatorMessages.Enqueue(instruction);
         if (_history.Count > 1) QueueInstruction(reopenNote ?? (desktopRestarted
             ? "The operator restarted the Linux desktop from disk. Saved chat and files remain, but open applications and RAM state were not restored. Call cu_begin and inspect a fresh cu_grid before acting. Continue the user's existing scope when asked."
             : _profile.ReopenNote));
+        Trace.WriteLine($"TestingChat.Restore exit: {_history.Count} messages in the history, {_operatorMessages.Count} queued");
     }
     public void Capture(SessionState state)
     {
         state.History = _history.ToList();
         state.PendingInstructions = _operatorMessages.ToList();
         if (Volatile.Read(ref _operatorInteractionPending) != 0) state.PendingInstructions.Add(CreateInstruction(OperatorInteractionNote));
+        Trace.WriteLine($"TestingChat.Capture: chat {ChatId}, {state.History.Count} messages, {state.PendingInstructions.Count} pending instructions");
     }
     private readonly ConcurrentQueue<Message> _operatorMessages = new();
-    public void QueueInstruction(string text, byte[]? image = null, IReadOnlyList<ChatAttachment>? images = null) => _operatorMessages.Enqueue(CreateInstruction(text, image, images));
+    public void QueueInstruction(string text, byte[]? image = null, IReadOnlyList<ChatAttachment>? images = null)
+    {
+        Trace.WriteLine($"TestingChat.QueueInstruction: chat {ChatId}, {text?.Length ?? 0} chars, screenshot {(image == null ? "none" : image.Length + " bytes")}, {images?.Count ?? 0} images, {_operatorMessages.Count} already queued");
+        _operatorMessages.Enqueue(CreateInstruction(text!, image, images));
+    }
     /// <summary>
     /// An operator message. <paramref name="image"/> is the frozen, annotated guest screenshot;
     /// <paramref name="images"/> are image files the operator attached (other attachments are already
@@ -148,6 +160,7 @@ public sealed class TestingChat(Settings settings, GuestTools tools, IAIProvider
             attachments.Add(new ChatAttachment { FileName = "annotated-desktop.png", MediaType = "image/png", Kind = ChatAttachmentKind.Image, Base64Data = Convert.ToBase64String(image), ByteSize = image.Length });
         }
         attachments.AddRange(images ?? []);
+        Trace.WriteLine($"TestingChat.CreateInstruction: {text.Length} chars, {attachments.Count} attachments");
         return new()
         {
             Role = "user", Id = Guid.NewGuid().ToString(),
@@ -177,8 +190,11 @@ public sealed class TestingChat(Settings settings, GuestTools tools, IAIProvider
     public async Task<bool> CompactNowAsync(Action<string, string> emit, CancellationToken token)
     {
         ArgumentNullException.ThrowIfNull(emit);
+        Trace.WriteLine($"TestingChat.CompactNowAsync enter: chat {ChatId}, {_history.Count} messages");
         var provider = suppliedProvider ?? new ProviderFactory(_logs, _http).CreateProvider("personabot", settings.CreateProviderConfig());
-        return await CompactAsync(provider, emit, force: true, token);
+        var compacted = await CompactAsync(provider, emit, force: true, token);
+        Trace.WriteLine($"TestingChat.CompactNowAsync exit: compacted={compacted}");
+        return compacted;
     }
 
     /// <summary>
@@ -205,11 +221,16 @@ public sealed class TestingChat(Settings settings, GuestTools tools, IAIProvider
             var result = force
                 ? await ConversationContextCompressor.ForceCompactAsync(context, compression, summarise, token)
                 : await ConversationContextCompressor.CompressIfNeededAsync(context, compression, summarise, token);
-            if (!result.Applied) break;
+            if (!result.Applied)
+            {
+                Trace.WriteLine($"TestingChat.CompactAsync: pass {pass} applied nothing");
+                break;
+            }
             applied = true;
             // The compressor may hand back a new list; the chat continues from whichever it is.
             if (!ReferenceEquals(context.Messages, _historyStore)) _historyStore = context.Messages;
             var now = ConversationContextCompressor.EstimateTokens(_history);
+            Trace.WriteLine($"TestingChat.CompactAsync: pass {pass} left {now} tokens ({_history.Count} messages), trigger {result.TriggerTokens}");
             if (now <= result.TriggerTokens || now >= previous) break;
             previous = now;
             force = false;
@@ -227,9 +248,19 @@ public sealed class TestingChat(Settings settings, GuestTools tools, IAIProvider
     /// <summary>Automaton's compaction summary request (MainWindowViewModel.GenerateCompactionSummaryAsync), word for word.</summary>
     private async Task<string?> SummariseForCompactionAsync(IAIProvider provider, IReadOnlyList<Message> messages, ConversationCompressionSettings compression, int estimatedTokens, int triggerTokens, CancellationToken token)
     {
-        if (messages.Count == 0) return null;
+        Trace.WriteLine($"TestingChat.SummariseForCompactionAsync enter: {messages.Count} messages, about {estimatedTokens} tokens, trigger {triggerTokens}");
+        if (messages.Count == 0)
+        {
+            Trace.WriteLine("TestingChat.SummariseForCompactionAsync exit: no messages");
+            return null;
+        }
         var transcript = CompressionSupport.BuildCompressionTranscript(messages, compression);
-        if (string.IsNullOrWhiteSpace(transcript)) return null;
+        if (string.IsNullOrWhiteSpace(transcript))
+        {
+            Trace.WriteLine("TestingChat.SummariseForCompactionAsync exit: empty transcript");
+            return null;
+        }
+        var watch = Stopwatch.StartNew();
         var prompt = new List<Message>
         {
             new() { Id = Guid.NewGuid().ToString(), Role = "system", Content = "You are compacting older conversation history for continued agentic work. Summarize the provided transcript into a dense working-memory note. Preserve user goals, constraints, decisions, file paths, code changes, bugs, TODOs, open questions, tool results, and any unresolved threads. Prefer precise facts over prose. Use short sections with compact bullets. Do not invent details." },
@@ -239,6 +270,7 @@ public sealed class TestingChat(Settings settings, GuestTools tools, IAIProvider
                 $"Transcript to compact:\n{transcript}" }
         };
         var response = await provider.GenerateResponseAsync(prompt, new Dictionary<string, JsonSchema>(), settings.Model, temperature: 0.2, maxTokens: settings.EffectiveOutputTokens, cancellationToken: token);
+        Trace.WriteLine($"TestingChat.SummariseForCompactionAsync exit: {transcript.Length} chars of transcript to a {response.Text?.Length ?? 0}-char summary in {watch.ElapsedMilliseconds} ms");
         return response.Text;
     }
     private readonly ILoggerFactory _logs = LoggerFactory.Create(_ => { });
@@ -247,12 +279,15 @@ public sealed class TestingChat(Settings settings, GuestTools tools, IAIProvider
     private List<Message> _history => _historyStore ??= [new() { Role = "system", Content = _profile.BuildSystemPrompt(Persona, _household, tools.UsesOwnScreen(Account)) }];
     public async Task RunAsync(string prompt, Action<string, string> emit, CancellationToken token, byte[]? image = null, IReadOnlyList<ChatAttachment>? images = null)
     {
+        Trace.WriteLine($"TestingChat.RunAsync enter: chat {ChatId}, persona {Persona.Id}, {prompt?.Length ?? 0} chars, screenshot {(image == null ? "none" : image.Length + " bytes")}, {images?.Count ?? 0} images, {_history.Count} messages, model {settings.Model}");
+        var runWatch = Stopwatch.StartNew();
         while (_operatorMessages.TryDequeue(out var earlierInstruction)) _history.Add(earlierInstruction);
-        _history.Add(CreateInstruction(prompt, image, images));
+        _history.Add(CreateInstruction(prompt!, image, images));
         ReportActivity("Thinking…");
         var maxTurns = Math.Clamp(settings.MaxModelTurns, 1, 10000);
         for (var turn = 0; turn < maxTurns; turn++)
         {
+            Trace.WriteLine($"TestingChat.RunAsync: chat {ChatId} turn {turn + 1} of {maxTurns}");
             await Control.WaitAsync(token);
             if (Interlocked.Exchange(ref _operatorInteractionPending, 0) != 0) _history.Add(CreateInstruction(OperatorInteractionNote));
             while (_operatorMessages.TryDequeue(out var instruction)) _history.Add(instruction);
@@ -260,7 +295,9 @@ public sealed class TestingChat(Settings settings, GuestTools tools, IAIProvider
             var provider = suppliedProvider ?? new ProviderFactory(_logs, _http).CreateProvider("personabot", settings.CreateProviderConfig());
             await CompactAsync(provider, emit, force: false, token);
             var messages = BuildRequestMessages();
+            var requestWatch = Stopwatch.StartNew();
             var response = await provider.GenerateResponseAsync(messages, tools.Schemas, settings.Model, maxTokens: settings.EffectiveOutputTokens, cancellationToken: token);
+            Trace.WriteLine($"TestingChat.RunAsync: chat {ChatId} turn {turn + 1} reply in {requestWatch.ElapsedMilliseconds} ms: {response.Text?.Length ?? 0} chars, {response.ToolCalls.Count} tool call(s){(response.ToolCalls.Count > 0 ? " (" + string.Join(", ", response.ToolCalls.Select(c => c.Tool)) + ")" : "")}");
             await Control.WaitAsync(token);
             var assistant = new Message { Role = "assistant", Content = response.Text ?? "", Id = Guid.NewGuid().ToString() };
             foreach (var call in response.ToolCalls)
@@ -273,7 +310,16 @@ public sealed class TestingChat(Settings settings, GuestTools tools, IAIProvider
             var narration = ActivityText.FromReply(response.Text);
             if (narration != null) ReportActivity(narration);
             if (!string.IsNullOrWhiteSpace(response.Text)) emit("PersonaBot", response.Text);
-            if (response.ToolCalls.Count == 0) { if (!_operatorMessages.IsEmpty) continue; return; }
+            if (response.ToolCalls.Count == 0)
+            {
+                if (!_operatorMessages.IsEmpty)
+                {
+                    Trace.WriteLine($"TestingChat.RunAsync: chat {ChatId} answered, but {_operatorMessages.Count} instruction(s) arrived: carrying on");
+                    continue;
+                }
+                Trace.WriteLine($"TestingChat.RunAsync exit: chat {ChatId} answered after {turn + 1} turn(s), {runWatch.ElapsedMilliseconds} ms, {_history.Count} messages");
+                return;
+            }
             for (var index = 0; index < response.ToolCalls.Count; index++)
             {
                 var call = response.ToolCalls[index];
@@ -290,13 +336,18 @@ public sealed class TestingChat(Settings settings, GuestTools tools, IAIProvider
                 }
                 catch (OperationCanceledException)
                 {
+                    Trace.WriteLine($"TestingChat.RunAsync exit: chat {ChatId} cancelled during {call.Tool}, {response.ToolCalls.Count - index} tool call(s) recorded as cancelled");
                     foreach (var pending in response.ToolCalls.Skip(index))
                         RecordResult(pending, new ToolResult { Title = "Cancelled", Output = "The operator stopped this turn. The tool may have been interrupted; inspect the guest before continuing." });
                     ToolImageMessages.KeepToolResultsTogether(_history);
                     ToolImageMessages.Prune(_history);
                     throw;
                 }
-                catch (Exception ex) { result = new ToolResult { Title = "Tool failed", Output = ex.Message }; }
+                catch (Exception ex)
+                {
+                    Trace.TraceWarning($"TestingChat.RunAsync: chat {ChatId} tool {call.Tool} failed: {ex.GetType().Name}: {ex.Message}");
+                    result = new ToolResult { Title = "Tool failed", Output = ex.Message };
+                }
                 RecordResult(call, result);
                 var toolImage = ToolImageMessages.Create(call.Tool, call.Id, result);
                 if (toolImage != null) _history.Add(toolImage);
@@ -306,8 +357,10 @@ public sealed class TestingChat(Settings settings, GuestTools tools, IAIProvider
             ToolImageMessages.Prune(_history);
             ReportContextUsage();
         }
+        Trace.WriteLine($"TestingChat.RunAsync: chat {ChatId} reached the limit of {maxTurns} turns");
         await ReportAtLimitAsync(suppliedProvider, maxTurns, emit, token);
         emit("PersonaBot", $"Paused after {maxTurns} model turns. Review progress and send another message to continue. You can increase this limit in Setup.");
+        Trace.WriteLine($"TestingChat.RunAsync exit: chat {ChatId} paused at the turn limit, {runWatch.ElapsedMilliseconds} ms");
     }
 
     /// <summary>What the bot is told when it has used every model turn this message allows.</summary>
@@ -346,7 +399,7 @@ public sealed class TestingChat(Settings settings, GuestTools tools, IAIProvider
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             // The pause note still follows; the report is a courtesy, not worth failing the run over.
-            Trace.WriteLine($"TestingChat.ReportAtLimitAsync failed: {ex.Message}");
+            Trace.TraceWarning($"TestingChat.ReportAtLimitAsync failed: {ex.GetType().Name}: {ex.Message}");
         }
     }
     private void RecordResult(ToolCallRequest call, ToolResult result)
@@ -355,5 +408,10 @@ public sealed class TestingChat(Settings settings, GuestTools tools, IAIProvider
         _history.Add(new Message { Role = "tool", Content = contextResult.Output, Parts = [new MessagePart {
             Type = "tool", Tool = call.Tool, CallId = call.Id, State = new ToolCallState { Status = "completed", Output = contextResult.Output, Title = contextResult.Title } }] });
     }
-    public void Dispose() { _http.Dispose(); _logs.Dispose(); }
+    public void Dispose()
+    {
+        Trace.WriteLine($"TestingChat.Dispose: chat {ChatId}, persona {Persona.Id}");
+        _http.Dispose();
+        _logs.Dispose();
+    }
 }

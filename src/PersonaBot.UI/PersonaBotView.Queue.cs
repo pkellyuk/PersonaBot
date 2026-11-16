@@ -83,6 +83,7 @@ public sealed partial class PersonaBotView
         if (items.Count == 0)
         {
             _queueStrip.Child = null;
+            Trace.WriteLine("PersonaBotView.RefreshQueueStrip exit: queue empty, strip hidden");
             return;
         }
         var panel = new StackPanel { Spacing = 6 };
@@ -135,7 +136,12 @@ public sealed partial class PersonaBotView
         Trace.WriteLine($"PersonaBotView.CancelQueued enter: {id}");
         if (_queue.Cancel(id))
         {
+            Trace.WriteLine($"PersonaBotView.CancelQueued: removed, {_queue.Count} still waiting");
             SaveQueueQuietly();
+        }
+        else
+        {
+            Trace.WriteLine("PersonaBotView.CancelQueued: it was no longer queued");
         }
         Trace.WriteLine("PersonaBotView.CancelQueued exit");
     }
@@ -194,6 +200,7 @@ public sealed partial class PersonaBotView
     {
         ArgumentNullException.ThrowIfNull(state);
         state.Queue = _queue.Snapshot().ToList();
+        Trace.WriteLine($"PersonaBotView.CaptureQueue: {state.Queue.Count} waiting captured");
     }
 
     /// <summary>Loads a saved chat's queue, held: reopened messages never start on their own.</summary>
@@ -211,14 +218,18 @@ public sealed partial class PersonaBotView
         // (queue included) when it ends.
         if (_run != null)
         {
+            Trace.WriteLine("PersonaBotView.SaveQueueQuietly: a run is active; it saves the queue when it ends");
             return;
         }
+        Trace.WriteLine($"PersonaBotView.SaveQueueQuietly enter: {_queue.Count} waiting");
         try
         {
             SaveCurrentChat();
+            Trace.WriteLine("PersonaBotView.SaveQueueQuietly exit: saved");
         }
         catch (Exception ex)
         {
+            Trace.TraceWarning($"PersonaBotView.SaveQueueQuietly exit: chat could not be saved: {ex.Message}");
             SetStatus("Chat could not be saved: " + ex.Message);
         }
     }

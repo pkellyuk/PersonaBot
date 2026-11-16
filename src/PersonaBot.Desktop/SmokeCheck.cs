@@ -6,6 +6,7 @@ public static class SmokeCheck
 {
     public static async Task RunAsync()
     {
+        System.Diagnostics.Trace.WriteLine($"SmokeCheck.RunAsync enter: {Settings.Root}");
         Directory.CreateDirectory(Settings.Root);
         using var log = new StreamWriter(Path.Combine(Settings.Root, "smoke.log")) { AutoFlush = true };
         void Write(string text) { log.WriteLine(DateTime.UtcNow.ToString("O") + " " + text); }
@@ -40,7 +41,13 @@ public static class SmokeCheck
             using var chat = new TestingChat(settings, tools, new SmokeFixtureProvider());
             await chat.RunAsync("Check the guest screen and run the fixture shell command.", (role, text) => Write(role + ": " + text), timeout.Token);
             Write("SMOKE_PASS");
+            System.Diagnostics.Trace.WriteLine("SmokeCheck.RunAsync exit: passed");
         }
-        catch (Exception ex) { Write("SMOKE_FAIL " + ex); Environment.ExitCode = 1; }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Trace.TraceError($"SmokeCheck.RunAsync exit: failed: {ex.GetType().Name}: {ex.Message}");
+            Write("SMOKE_FAIL " + ex);
+            Environment.ExitCode = 1;
+        }
     }
 }

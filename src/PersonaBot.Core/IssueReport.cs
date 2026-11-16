@@ -90,6 +90,7 @@ public static class IssueReport
             }
             result.Add((++number, recording, frames));
         }
+        Trace.WriteLine($"IssueReport.Findings: {result.Count} of {input.Recordings.Count} recording(s) have frames");
         return result;
     }
 
@@ -119,6 +120,7 @@ public static class IssueReport
             }
             copied[recording.Id] = list;
         }
+        Trace.WriteLine($"IssueReport.CopyMarkdownImages: {copied.Values.Sum(l => l.Count)} image(s) for {copied.Count} finding(s) into {images}");
         return copied;
     }
 
@@ -154,6 +156,7 @@ public static class IssueReport
         md.AppendLine("## Steps").AppendLine();
         foreach (var entry in Steps(input)) md.AppendLine($"- `{entry.Time.ToLocalTime():HH:mm:ss}` **{Md(Speaker(input, entry))}:** {Md(OneLine(entry.Text))}");
         md.AppendLine().AppendLine($"*{ActionCount(input)} actions on the desktop. The whole chat is in transcript.txt.*");
+        Trace.WriteLine($"IssueReport.BuildMarkdown: {findings.Count} finding(s), {asked.Count} request(s), {md.Length} chars");
         return md.ToString();
     }
 
@@ -201,6 +204,7 @@ public static class IssueReport
         h.AppendLine("</ol></details></section>");
         h.AppendLine("<footer>Made with PersonaBot. Frames show the desktop as the person saw it, with the bots' marks and pointer.</footer>");
         h.AppendLine($"</main><script>{PlayerScript}</script></body></html>");
+        Trace.WriteLine($"IssueReport.BuildHtml: {findings.Count} finding(s), {h.Length} chars");
         return h.ToString();
     }
 
@@ -223,6 +227,7 @@ public static class IssueReport
         p.Append($"<div class=\"controls\"><button type=\"button\">▶ Play</button><input type=\"range\" min=\"0\" max=\"{sources.Count - 1}\" value=\"0\" aria-label=\"Position\"><span class=\"time\">0:00 / {Clock(frames[^1].Offset)}</span></div>");
         if (frames.Count > picks.Count) p.Append($"<figcaption>{picks.Count} of {frames.Count} frames, sampled evenly. The full recording is in PersonaBot.</figcaption>");
         p.Append("</figure>");
+        Trace.WriteLine($"IssueReport.Player: finding {number} ({recording.Id}) plays {picks.Count} of {frames.Count} frames, {p.Length} chars");
         return p.ToString();
     }
 
@@ -352,6 +357,7 @@ public static class IssueReport
         var folder = Path.Combine(parent, name);
         for (var n = 2; Directory.Exists(folder); n++) folder = Path.Combine(parent, $"{name} ({n})");
         Directory.CreateDirectory(folder);
+        Trace.WriteLine($"IssueReport.UniqueFolder: {folder}");
         return folder;
     }
 }

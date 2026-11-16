@@ -80,10 +80,13 @@ public static class QemuLog
         {
             using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
             using var reader = new StreamReader(stream);
-            return reader.ReadToEnd().Trim().Split('\n').LastOrDefault()?.Trim() ?? "";
+            var last = reader.ReadToEnd().Trim().Split('\n').LastOrDefault()?.Trim() ?? "";
+            Trace.WriteLine($"QemuLog.LastLine: {path}: '{last}'");
+            return last;
         }
-        catch (IOException)
+        catch (IOException ex)
         {
+            Trace.TraceWarning($"QemuLog.LastLine: couldn't read {path}: {ex.Message}");
             return "";
         }
     }
@@ -116,12 +119,15 @@ public static class QemuAcceleration
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(accelerator);
         ArgumentException.ThrowIfNullOrWhiteSpace(guestArchitecture);
-        return accelerator switch
+        if (accelerator is not (Whpx or Tcg)) Trace.TraceWarning($"QemuAcceleration.Arguments: unknown accelerator '{accelerator}'");
+        IReadOnlyList<string> arguments = accelerator switch
         {
             Whpx when guestArchitecture == "aarch64" => ["-accel", "whpx", "-cpu", "host"],
             Whpx => ["-accel", "whpx"],
             Tcg => ["-accel", "tcg,thread=multi", "-cpu", "max"],
             _ => throw new ArgumentException($"Unknown accelerator '{accelerator}'.", nameof(accelerator))
         };
+        Trace.WriteLine($"QemuAcceleration.Arguments: {accelerator} for {guestArchitecture} -> {string.Join(' ', arguments)}");
+        return arguments;
     }
 }

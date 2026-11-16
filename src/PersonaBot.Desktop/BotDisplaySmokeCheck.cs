@@ -17,6 +17,7 @@ public static class BotDisplaySmokeCheck
         ArgumentException.ThrowIfNullOrWhiteSpace(distribution);
         ArgumentException.ThrowIfNullOrWhiteSpace(architecture);
         ArgumentException.ThrowIfNullOrWhiteSpace(folder);
+        System.Diagnostics.Trace.WriteLine($"BotDisplaySmokeCheck.RunAsync enter: {distribution} {architecture} in {folder}, desktop {desktop}");
         Directory.CreateDirectory(folder);
         await using var log = new StreamWriter(Path.Combine(folder, "vps-smoke.log"), append: true) { AutoFlush = true };
         var last = "";
@@ -130,10 +131,12 @@ public static class BotDisplaySmokeCheck
             Write("Display servers after stopping :2: " + left.ReplaceLineEndings(" | "));
             if (left.Contains("Xvnc :2 ", StringComparison.Ordinal)) throw new IOException("Display :2 didn't stop.");
             Write("SMOKE_VPS_OK");
+            System.Diagnostics.Trace.WriteLine("BotDisplaySmokeCheck.RunAsync exit: passed");
             return 0;
         }
         catch (Exception ex)
         {
+            System.Diagnostics.Trace.TraceError($"BotDisplaySmokeCheck.RunAsync exit: failed: {ex.GetType().Name}: {ex.Message}");
             Write("SMOKE_VPS_FAILED " + ex);
             return 1;
         }
@@ -143,6 +146,7 @@ public static class BotDisplaySmokeCheck
     private static async Task CheckInputAsync(IGuestRuntime runtime, BotDisplayScreen screen, string folder, Action<string> write, CancellationToken token)
     {
         var account = screen.Account;
+        System.Diagnostics.Trace.WriteLine($"BotDisplaySmokeCheck.CheckInputAsync enter: :{screen.Number} for {account.User}");
         string On(string command) => BotDisplays.OnDisplay(account, screen.Number, command);
         var computer = new GuestComputer(screen);
 
@@ -179,6 +183,7 @@ public static class BotDisplaySmokeCheck
         var saved = await runtime.Shell.ExecuteAsync($"cat {typed}; echo", token);
         write("Typed line as saved in the guest: " + saved.ReplaceLineEndings(" "));
         if (!saved.Contains(text, StringComparison.Ordinal)) throw new IOException($"The typed text didn't arrive intact (wanted \"{text}\").");
+        System.Diagnostics.Trace.WriteLine($"BotDisplaySmokeCheck.CheckInputAsync exit: :{screen.Number} pointer, click and typing passed");
     }
 
     /// <summary>
@@ -187,6 +192,7 @@ public static class BotDisplaySmokeCheck
     /// </summary>
     private static async Task CheckToolsAsync(CloudRuntime cloud, GuestAccount bot, BotDisplayScreen screen, string folder, Action<string> write, CancellationToken token)
     {
+        System.Diagnostics.Trace.WriteLine($"BotDisplaySmokeCheck.CheckToolsAsync enter: {bot.User} on :{screen.Number}");
         using var tools = new GuestTools(new GuestComputer(cloud), cloud.Shell) { OwnScreens = (account, cancel) => cloud.OpenBotDisplayAsync(account, write, cancel) };
         if (!tools.UsesOwnScreen(bot)) throw new IOException($"{bot.User} should work on its own screen.");
         var inUse = 0;
@@ -225,6 +231,7 @@ public static class BotDisplaySmokeCheck
         await Task.Delay(3000, token);
         await File.WriteAllBytesAsync(Path.Combine(folder, $"vps-{screen.Number}-tools.png"), await screen.CaptureAsync(token), token);
         write($"Saved vps-{screen.Number}-tools.png");
+        System.Diagnostics.Trace.WriteLine($"BotDisplaySmokeCheck.CheckToolsAsync exit: {bot.User}'s tools stayed on :{screen.Number} (in-use notices {inUse})");
     }
 
     /// <summary>
@@ -233,6 +240,7 @@ public static class BotDisplaySmokeCheck
     /// </summary>
     private static async Task CheckTesterAsync(CloudRuntime cloud, GuestProfile profile, Action<string> write, CancellationToken token)
     {
+        System.Diagnostics.Trace.WriteLine($"BotDisplaySmokeCheck.CheckTesterAsync enter: {cloud.MachineId}");
         var tester = GuestAccount.For(DefaultPersonas.All.Single(p => p.Id == DefaultPersonas.WebsiteTesterId), profile);
         if (tester.User != "tester" || tester.IsDesktopUser) throw new IOException("The Website Tester should have its own Linux user on this machine.");
         var first = !(await cloud.Shell.ExecuteAsync($"test -e {tester.CarriedMarker} && echo CARRIED", token)).Contains("CARRIED", StringComparison.Ordinal);
@@ -249,6 +257,7 @@ public static class BotDisplaySmokeCheck
         var screen = (BotDisplayScreen)await cloud.OpenBotDisplayAsync(tester, write, token);
         write($"Website Tester's own screen: display :{screen.Number}; the desktop user's originals are untouched");
         await cloud.StopBotDisplayAsync(screen.Number, token);
+        System.Diagnostics.Trace.WriteLine($"BotDisplaySmokeCheck.CheckTesterAsync exit: tester used :{screen.Number}, first account={first}");
     }
 
     private static int Colours(byte[] png)

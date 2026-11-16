@@ -95,9 +95,11 @@ public static class MachineCatalog
     {
         ArgumentNullException.ThrowIfNull(choices);
         ArgumentException.ThrowIfNullOrWhiteSpace(hostArchitecture);
-        return choices.FirstOrDefault(e => e.Distribution == RecommendedDistribution && e.Architecture == hostArchitecture)
+        var recommended = choices.FirstOrDefault(e => e.Distribution == RecommendedDistribution && e.Architecture == hostArchitecture)
             ?? choices.FirstOrDefault(e => e.Architecture == hostArchitecture)
             ?? choices.FirstOrDefault();
+        Trace.WriteLine($"MachineCatalog.Recommended: {(recommended == null ? "none" : recommended.Distribution + "/" + recommended.Architecture)} of {choices.Count} choices on {hostArchitecture}");
+        return recommended;
     }
 
     /// <summary>
@@ -151,7 +153,12 @@ public sealed class MachineStore
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(original.Distribution);
         ArgumentException.ThrowIfNullOrWhiteSpace(original.Architecture);
-        if (All.FirstOrDefault(m => m.IsOriginal) is { } existing) return existing;
+        Trace.WriteLine($"MachineStore.RegisterOriginal enter: {original.Distribution}/{original.Architecture} \"{original.Name}\"");
+        if (All.FirstOrDefault(m => m.IsOriginal) is { } existing)
+        {
+            Trace.WriteLine($"MachineStore.RegisterOriginal exit: already registered in {existing.Folder}");
+            return existing;
+        }
         var machine = new Machine
         {
             Id = Machine.OriginalId, Name = original.Name, Distribution = original.Distribution, Architecture = original.Architecture,
@@ -167,7 +174,9 @@ public sealed class MachineStore
     public Machine Get(string id)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(id);
-        return All.FirstOrDefault(m => m.Id == id) ?? throw new ArgumentException($"There is no machine '{id}'.");
+        if (All.FirstOrDefault(m => m.Id == id) is { } machine) return machine;
+        Trace.TraceWarning($"MachineStore.Get: there is no machine '{id}'");
+        throw new ArgumentException($"There is no machine '{id}'.");
     }
 
     /// <summary>The machine that starts with the app: the chosen default, or the oldest machine.</summary>
@@ -197,7 +206,11 @@ public sealed class MachineStore
     {
         ArgumentNullException.ThrowIfNull(resolution);
         Get(id);
-        if (!GuestResolution.IsOffered(resolution.Width, resolution.Height)) throw new ArgumentException($"{resolution} isn't one of the offered screen sizes.");
+        if (!GuestResolution.IsOffered(resolution.Width, resolution.Height))
+        {
+            Trace.TraceWarning($"MachineStore.SetResolution: refused {resolution.Width}x{resolution.Height} for {id}: not offered");
+            throw new ArgumentException($"{resolution} isn't one of the offered screen sizes.");
+        }
         Trace.WriteLine($"MachineStore.SetResolution: {id} -> {resolution}");
         _db.Execute("UPDATE PersonaBotMachines SET ScreenWidth = @W, ScreenHeight = @H WHERE Id = @Id",
             ChatStore.P("@W", resolution.Width), ChatStore.P("@H", resolution.Height), ChatStore.P("@Id", id));
@@ -207,8 +220,13 @@ public sealed class MachineStore
     {
         Get(id);
         var clean = (name ?? "").Trim();
-        if (clean.Length is 0 or > 60) throw new ArgumentException("Give the machine a name of up to 60 characters.");
+        if (clean.Length is 0 or > 60)
+        {
+            Trace.TraceWarning($"MachineStore.Rename: refused a {clean.Length}-char name for {id}");
+            throw new ArgumentException("Give the machine a name of up to 60 characters.");
+        }
         _db.Execute("UPDATE PersonaBotMachines SET Name = @Name WHERE Id = @Id", ChatStore.P("@Name", clean), ChatStore.P("@Id", id));
+        Trace.WriteLine($"MachineStore.Rename: {id} -> \"{clean}\"");
     }
 
     /// <summary>
@@ -218,8 +236,16 @@ public sealed class MachineStore
     public void Remove(string id, string? runningId)
     {
         var machine = Get(id);
-        if (id == runningId) throw new InvalidOperationException("Shut this machine down, or switch to another, before removing it.");
-        if (All.Count <= 1) throw new InvalidOperationException("This is the only machine. Add another before removing it.");
+        if (id == runningId)
+        {
+            Trace.TraceWarning($"MachineStore.Remove: refused {id}: it is running");
+            throw new InvalidOperationException("Shut this machine down, or switch to another, before removing it.");
+        }
+        if (All.Count <= 1)
+        {
+            Trace.TraceWarning($"MachineStore.Remove: refused {id}: it is the only machine");
+            throw new InvalidOperationException("This is the only machine. Add another before removing it.");
+        }
         Trace.WriteLine($"MachineStore.Remove enter: {id} in {machine.Folder}");
         _db.ExecuteInTransaction((_, _) =>
         {
@@ -237,10 +263,20 @@ public sealed class MachineStore
     /// </summary>
     public Machine Add(string distribution, string architecture, GuestResolution? resolution = null)
     {
+        Trace.WriteLine($"MachineStore.Add enter: {distribution}/{architecture}, screen {(resolution == null ? "default" : resolution.Width + "x" + resolution.Height)}");
+        if (MachineCatalog.Find(distribution, architecture) == null) Trace.TraceWarning($"MachineStore.Add: refused {distribution}/{architecture}: not in the catalogue");
         var entry = MachineCatalog.Find(distribution, architecture) ?? throw new ArgumentException($"{distribution} on {architecture} isn't in the catalogue.");
-        if (!entry.Offered) throw new ArgumentException($"{entry.Name} isn't offered for new machines.");
+        if (!entry.Offered)
+        {
+            Trace.TraceWarning($"MachineStore.Add: refused {distribution}/{architecture}: not offered for new machines");
+            throw new ArgumentException($"{entry.Name} isn't offered for new machines.");
+        }
         var screen = resolution ?? GuestResolution.Default;
-        if (!GuestResolution.IsOffered(screen.Width, screen.Height)) throw new ArgumentException($"{screen} isn't one of the offered screen sizes.");
+        if (!GuestResolution.IsOffered(screen.Width, screen.Height))
+        {
+            Trace.TraceWarning($"MachineStore.Add: refused screen {screen.Width}x{screen.Height}: not offered");
+            throw new ArgumentException($"{screen} isn't one of the offered screen sizes.");
+        }
         var all = All;
         var baseId = $"{distribution}-{architecture}";
         var id = baseId;
@@ -255,7 +291,7 @@ public sealed class MachineStore
             DesktopUser = PersonAccounts.Load()?.LinuxUser ?? GuestNames.DesktopUser
         };
         Insert(machine);
-        Trace.WriteLine($"MachineStore.Add: {id} in {machine.Folder}");
+        Trace.WriteLine($"MachineStore.Add exit: {id} \"{name}\" in {machine.Folder}, desktop user {machine.DesktopUser}");
         return machine;
     }
 
@@ -263,12 +299,18 @@ public sealed class MachineStore
     public static long DiskBytes(Machine machine)
     {
         ArgumentNullException.ThrowIfNull(machine);
-        if (!Directory.Exists(machine.Folder)) return 0;
+        if (!Directory.Exists(machine.Folder))
+        {
+            Trace.WriteLine($"MachineStore.DiskBytes: {machine.Id} has no folder yet ({machine.Folder})");
+            return 0;
+        }
         // The original machine's folder (Vm/) also holds the other machines' folders: count only its own files.
         var files = machine.IsOriginal
             ? Directory.EnumerateFiles(machine.Folder).Concat(OriginalSubfolders.Select(s => Path.Combine(machine.Folder, s)).Where(Directory.Exists).SelectMany(d => Directory.EnumerateFiles(d, "*", SearchOption.AllDirectories)))
             : Directory.EnumerateFiles(machine.Folder, "*", SearchOption.AllDirectories);
-        return files.Sum(f => new FileInfo(f).Length);
+        var bytes = files.Sum(f => new FileInfo(f).Length);
+        Trace.WriteLine($"MachineStore.DiskBytes: {machine.Id} uses {bytes / (1024 * 1024)} MB");
+        return bytes;
     }
 
     /// <summary>A new machine's folder: Vm/{id}.</summary>
@@ -278,14 +320,21 @@ public sealed class MachineStore
 
     private static void DeleteFiles(Machine machine)
     {
-        if (!Directory.Exists(machine.Folder)) return;
+        Trace.WriteLine($"MachineStore.DeleteFiles enter: {machine.Id} in {machine.Folder}, original={machine.IsOriginal}");
+        if (!Directory.Exists(machine.Folder))
+        {
+            Trace.WriteLine("MachineStore.DeleteFiles exit: no folder");
+            return;
+        }
         if (!machine.IsOriginal)
         {
             Directory.Delete(machine.Folder, recursive: true);
+            Trace.WriteLine($"MachineStore.DeleteFiles exit: deleted {machine.Folder}");
             return;
         }
         foreach (var file in Directory.EnumerateFiles(machine.Folder)) File.Delete(file);
         foreach (var sub in OriginalSubfolders.Select(s => Path.Combine(machine.Folder, s)).Where(Directory.Exists)) Directory.Delete(sub, recursive: true);
+        Trace.WriteLine("MachineStore.DeleteFiles exit: deleted the original install's own files");
     }
 
     /// <summary>
@@ -329,6 +378,7 @@ public sealed class MachineStore
 
     private void Insert(Machine machine)
     {
+        Trace.WriteLine($"MachineStore.Insert: {machine.Id} ({machine.Distribution}/{machine.Architecture}, {machine.ScreenWidth}x{machine.ScreenHeight}) stored as {StoredFolder(machine.Folder)}");
         _db.Execute(@"INSERT INTO PersonaBotMachines (Id, Name, Distribution, Architecture, Folder, ScreenWidth, ScreenHeight, CreatedAt, DesktopUser)
                 VALUES (@Id, @Name, @Distribution, @Architecture, @Folder, @W, @H, @Created, @User)",
             ChatStore.P("@Id", machine.Id), ChatStore.P("@Name", machine.Name), ChatStore.P("@Distribution", machine.Distribution),

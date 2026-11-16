@@ -15,6 +15,7 @@ public static class CloudSmokeCheck
         ArgumentException.ThrowIfNullOrWhiteSpace(distribution);
         ArgumentException.ThrowIfNullOrWhiteSpace(architecture);
         ArgumentException.ThrowIfNullOrWhiteSpace(folder);
+        System.Diagnostics.Trace.WriteLine($"CloudSmokeCheck.RunAsync enter: {distribution} {architecture} in {folder}, requireSharedGpu={requireSharedGpu}");
         Directory.CreateDirectory(folder);
         await using var log = new StreamWriter(Path.Combine(folder, "smoke.log"), append: true) { AutoFlush = true };
         var last = "";
@@ -62,10 +63,12 @@ public static class CloudSmokeCheck
             await File.WriteAllBytesAsync(Path.Combine(folder, "smoke-screen.png"), png, timeout.Token);
             Write($"Screen {WindowsPlatform.PngSize(png)}; saved smoke-screen.png");
             Write(requireSharedGpu ? "SMOKE_GPU_OK" : "SMOKE_CLOUD_OK");
+            System.Diagnostics.Trace.WriteLine("CloudSmokeCheck.RunAsync exit: passed");
             return 0;
         }
         catch (Exception ex)
         {
+            System.Diagnostics.Trace.TraceError($"CloudSmokeCheck.RunAsync exit: failed: {ex.GetType().Name}: {ex.Message}");
             Write((requireSharedGpu ? "SMOKE_GPU_FAILED " : "SMOKE_CLOUD_FAILED ") + ex);
             return 1;
         }
@@ -73,6 +76,7 @@ public static class CloudSmokeCheck
 
     private static async Task VerifyAnimationAsync(IGuestRuntime runtime, string folder, Action<string> write, CancellationToken token)
     {
+        System.Diagnostics.Trace.WriteLine("CloudSmokeCheck.VerifyAnimationAsync enter");
         var output = await runtime.Shell.ExecuteAsync($$"""
             runuser -u {{GuestNames.DesktopUser}} -- sh -c 'nohup timeout 12s glxgears -info -geometry 400x300+40+40 > /tmp/personabot-gpu-smoke.log 2>&1 < /dev/null &'
             for n in $(seq 1 20); do
@@ -105,15 +109,18 @@ public static class CloudSmokeCheck
         for (var row = Math.Max(0, y); row < Math.Min(a.Height, y + height); row += 3)
             for (var col = Math.Max(0, x); col < Math.Min(a.Width, x + width); col += 3)
                 if (a.GetPixel(col, row) != b.GetPixel(col, row)) changed++;
+        System.Diagnostics.Trace.WriteLine($"CloudSmokeCheck.VerifyAnimationAsync: {changed} sampled pixels changed in the {width}x{height} GL window");
         if (changed < 100) throw new IOException($"GPU presentation isn't advancing ({changed} sampled pixels changed in the GL window).");
         write($"GPU animation: {changed} sampled pixels changed in the {width}x{height} GL window; both frames saved.");
         await VerifyDisplayStreamAsync(runtime, x, y, width, height, write, token);
         write(await runtime.Shell.ExecuteAsync("cat /tmp/personabot-gpu-smoke.log", token));
+        System.Diagnostics.Trace.WriteLine("CloudSmokeCheck.VerifyAnimationAsync exit");
     }
 
     private static async Task VerifyDisplayStreamAsync(IGuestRuntime runtime, int x, int y, int width, int height,
         Action<string> write, CancellationToken token)
     {
+        System.Diagnostics.Trace.WriteLine($"CloudSmokeCheck.VerifyDisplayStreamAsync enter: window {x},{y} {width}x{height}");
         if (runtime is not IGuestDisplayStream display) throw new IOException("The desktop has no live display stream.");
         using var duration = CancellationTokenSource.CreateLinkedTokenSource(token);
         duration.CancelAfter(TimeSpan.FromSeconds(5));
@@ -143,6 +150,7 @@ public static class CloudSmokeCheck
         if (screenshot == null) throw new IOException("Display stream stopped before ten frames.");
         WindowsPlatform.PngSize(await screenshot.WaitAsync(TimeSpan.FromSeconds(15), token));
         write($"Live display stream: {frames} raw frames in {watch.Elapsed.TotalSeconds:F2}s = {fps:F1} updates/s; {changes} changing animation frames; concurrent PNG screenshot succeeded.");
+        System.Diagnostics.Trace.WriteLine($"CloudSmokeCheck.VerifyDisplayStreamAsync exit: {frames} frames, {fps:F1}/s, {changes} changes");
         if (fps < 15 || changes < 15) throw new IOException("The live display stream isn't updating smoothly.");
     }
 }

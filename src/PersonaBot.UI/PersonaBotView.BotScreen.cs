@@ -69,7 +69,11 @@ public sealed partial class PersonaBotView
     private void ConnectBotScreens(GuestTools tools)
     {
         ArgumentNullException.ThrowIfNull(tools);
-        if (_vm is not IBotDisplayHost host) return;
+        if (_vm is not IBotDisplayHost host)
+        {
+            Trace.WriteLine("PersonaBotView.ConnectBotScreens: this machine cannot give bots their own screens");
+            return;
+        }
         if (_settings.BotsUseOwnScreens) tools.OwnScreens = (account, token) => host.OpenBotDisplayAsync(account, SetStatus, token);
         Trace.WriteLine($"PersonaBotView.ConnectBotScreens: bots {(tools.OwnScreens != null ? "work on their own screens" : "share the main display")}");
         tools.BotScreenInUse += (screen, account) => Dispatcher.UIThread.Post(() => FollowBotScreen(screen, account));
@@ -84,7 +88,11 @@ public sealed partial class PersonaBotView
         if (_vm == null || _closing || ReferenceEquals(_botScreen, screen)) return;
         GuestAccount open;
         try { open = GuestAccount.For(_persona, CurrentProfile); }
-        catch (ArgumentException) { return; }
+        catch (ArgumentException ex)
+        {
+            Trace.TraceWarning($"PersonaBotView.FollowBotScreen: the open bot {_persona.Id} has no account here, not following: {ex.Message}");
+            return;
+        }
         // Another bot's screen stays in the background; a frozen view is the person's to unfreeze.
         if (open.User != account.User || _frozen) return;
         Trace.WriteLine($"PersonaBotView.FollowBotScreen: {account.User} started work on display :{screen.DisplayNumber}");
@@ -94,14 +102,23 @@ public sealed partial class PersonaBotView
 
     private async Task ToggleBotScreenAsync()
     {
-        if (_vm == null || _booting || _closing || _openingBotScreen || _frozen) return;
+        if (_vm == null || _booting || _closing || _openingBotScreen || _frozen)
+        {
+            Trace.WriteLine($"PersonaBotView.ToggleBotScreenAsync: skipped (running={_vm != null}, booting={_booting}, closing={_closing}, opening={_openingBotScreen}, frozen={_frozen})");
+            return;
+        }
         if (_botScreen != null)
         {
+            Trace.WriteLine("PersonaBotView.ToggleBotScreenAsync: back to the main display");
             ShowScreen(null);
             SetStatus("Showing the main display.");
             return;
         }
-        if (_vm is not IBotDisplayHost host) return;
+        if (_vm is not IBotDisplayHost host)
+        {
+            Trace.WriteLine("PersonaBotView.ToggleBotScreenAsync: this machine has no bot screens");
+            return;
+        }
         var vm = _vm;
         var persona = _persona;
         Trace.WriteLine($"PersonaBotView.ToggleBotScreenAsync enter: opening {persona.Id}'s screen");
@@ -111,14 +128,18 @@ public sealed partial class PersonaBotView
         {
             var screen = await host.OpenBotDisplayAsync(GuestAccount.For(persona, CurrentProfile), SetStatus, _lifetime.Token);
             // The machine stopped, or another bot's chat was opened, while it started.
-            if (!ReferenceEquals(_vm, vm) || persona.Id != _persona.Id || _closing) return;
+            if (!ReferenceEquals(_vm, vm) || persona.Id != _persona.Id || _closing)
+            {
+                Trace.WriteLine($"PersonaBotView.ToggleBotScreenAsync: not shown, things changed while it opened (machine changed={!ReferenceEquals(_vm, vm)}, now {_persona.Id}, closing={_closing})");
+                return;
+            }
             ShowScreen(screen);
             SetStatus($"Showing {persona.Name}'s own screen.");
         }
-        catch (OperationCanceledException) { }
+        catch (OperationCanceledException) { Trace.WriteLine("PersonaBotView.ToggleBotScreenAsync: cancelled"); }
         catch (Exception ex)
         {
-            Trace.WriteLine("PersonaBotView.ToggleBotScreenAsync: " + ex);
+            Trace.TraceWarning("PersonaBotView.ToggleBotScreenAsync: " + ex);
             SetStatus($"{persona.Name}'s own screen couldn't start: {ex.Message}");
         }
         finally
@@ -132,8 +153,12 @@ public sealed partial class PersonaBotView
     /// <summary>Puts a bot's screen, or the main display (null), on show: the picture, the person's input and the overlays.</summary>
     private void ShowScreen(IGuestScreen? bot)
     {
-        if (_vm == null || ReferenceEquals(bot, _botScreen)) return;
-        Trace.WriteLine($"PersonaBotView.ShowScreen: {(bot == null ? "main display" : "a bot's screen")}");
+        if (_vm == null || ReferenceEquals(bot, _botScreen))
+        {
+            Trace.WriteLine($"PersonaBotView.ShowScreen: nothing to do (running={_vm != null}, already on show={ReferenceEquals(bot, _botScreen)})");
+            return;
+        }
+        Trace.WriteLine($"PersonaBotView.ShowScreen enter: {(bot == null ? "main display" : "a bot's screen")}");
         // A held drag belongs to the screen it started on.
         _pointerGesture?.Writer.TryComplete();
         _pendingHover = null;
@@ -148,6 +173,7 @@ public sealed partial class PersonaBotView
         {
             if (!_botHumanComputers.TryGetValue(bot, out var computer))
             {
+                Trace.WriteLine($"PersonaBotView.ShowScreen: first time on this bot screen, making the person's input for it ({_botHumanComputers.Count} known)");
                 computer = new GuestComputer(bot);
                 computer.PointerClicked += point => Dispatcher.UIThread.Post(() => { if (ReferenceEquals(_botScreen, bot)) _screen.ShowClick(point, ai: false); });
                 _botHumanComputers[bot] = computer;
@@ -160,6 +186,7 @@ public sealed partial class PersonaBotView
         UpdateDesktopCursor();
         UpdateToolbarLooks();
         _ = RefreshScreenAsync();
+        Trace.WriteLine($"PersonaBotView.ShowScreen exit: guest size {source.ScreenBounds.Width}x{source.ScreenBounds.Height}");
     }
 
     /// <summary>Lit while the open bot works on the main display (the person's desktop) instead of its own screen.</summary>
@@ -199,11 +226,15 @@ public sealed partial class PersonaBotView
     /// </summary>
     private async Task ToggleBotOnMainDisplayAsync()
     {
-        if (_tools == null || _vm == null || _movingBot || !OpenBotHasOwnScreen) return;
+        if (_tools == null || _vm == null || _movingBot || !OpenBotHasOwnScreen)
+        {
+            Trace.WriteLine($"PersonaBotView.ToggleBotOnMainDisplayAsync: skipped (tools={_tools != null}, running={_vm != null}, moving={_movingBot})");
+            return;
+        }
         var persona = _persona;
         GuestAccount account;
         try { account = GuestAccount.For(persona, CurrentProfile); }
-        catch (ArgumentException ex) { SetStatus(ex.Message); return; }
+        catch (ArgumentException ex) { Trace.TraceWarning($"PersonaBotView.ToggleBotOnMainDisplayAsync: {persona.Id} has no account: {ex.Message}"); SetStatus(ex.Message); return; }
         var onMain = !_tools.IsOnMainDisplay(account);
         Trace.WriteLine($"PersonaBotView.ToggleBotOnMainDisplayAsync enter: {persona.Id} -> {(onMain ? "main display" : "own screen")}");
         _movingBot = true;
@@ -212,7 +243,11 @@ public sealed partial class PersonaBotView
         {
             var access = await _vm.Shell.ExecuteAsync(account.MainDisplayAccessScript(onMain), _lifetime.Token);
             Trace.WriteLine($"PersonaBotView.ToggleBotOnMainDisplayAsync: {access.Trim()}");
-            if (!_tools.SetOnMainDisplay(account, onMain) || persona.Id != _persona.Id) return;
+            if (!_tools.SetOnMainDisplay(account, onMain) || persona.Id != _persona.Id)
+            {
+                Trace.WriteLine($"PersonaBotView.ToggleBotOnMainDisplayAsync: no change made, or the open bot changed to {_persona.Id}");
+                return;
+            }
             // Its instructions name its screen; a bot at work is told now rather than at its next message.
             _chat?.RefreshPersona(_persona, Household);
             if (_run != null) _chat?.QueueInstruction(GuestTools.MainDisplayMessage(onMain));
@@ -223,7 +258,7 @@ public sealed partial class PersonaBotView
         }
         catch (Exception ex) when (ex is IOException or InvalidOperationException || ex is OperationCanceledException && !_lifetime.IsCancellationRequested)
         {
-            Trace.WriteLine("PersonaBotView.ToggleBotOnMainDisplayAsync: " + ex);
+            Trace.TraceWarning("PersonaBotView.ToggleBotOnMainDisplayAsync: " + ex);
             SetStatus($"{persona.Name} couldn't be moved: {ex.Message}");
         }
         finally
@@ -237,6 +272,7 @@ public sealed partial class PersonaBotView
     /// <summary>The machine is stopping: its bot screens go with it.</summary>
     private void ForgetBotScreen()
     {
+        Trace.WriteLine($"PersonaBotView.ForgetBotScreen: bot screen on show={_botScreen != null}, bot screens opened={_botHumanComputers.Count}");
         _viewCancel?.Cancel();
         _viewCancel = null;
         _botScreen = null;

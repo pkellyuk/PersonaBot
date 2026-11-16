@@ -30,9 +30,11 @@ public sealed partial class PersonaBotView
         ArgumentNullException.ThrowIfNull(content);
         if (_platform.PreferCompactLayout || _floatLayer.Parent == null)
         {
+            Trace.WriteLine($"PersonaBotView.ShowInCalendarWindow: '{title}' as a dialog (compact={_platform.PreferCompactLayout}, float layer attached={_floatLayer.Parent != null})");
             ShowModal(title, content, 1100);
             return;
         }
+        Trace.WriteLine($"PersonaBotView.ShowInCalendarWindow enter: '{title}', window exists={_calendarWindow != null}");
         _calendarWindow ??= new FloatingWindow(_floatLayer, title, _settings.CalendarWindowWidth, _settings.CalendarWindowHeight,
             _settings.CalendarWindowX, _settings.CalendarWindowY, () =>
             {
@@ -42,6 +44,7 @@ public sealed partial class PersonaBotView
             });
         _calendarWindow.Title = title;
         _calendarWindow.Show(content);
+        Trace.WriteLine("PersonaBotView.ShowInCalendarWindow exit: floating window shown");
     }
 
     private static DateTime StartOfWeek(DateTime day) => day.Date.AddDays(-(((int)day.DayOfWeek + 6) % 7));
@@ -53,6 +56,7 @@ public sealed partial class PersonaBotView
         Trace.WriteLine($"PersonaBotView.ShowCalendarPanel enter: week of {_calendarWeek:yyyy-MM-dd}");
         if (Calendar == null)
         {
+            Trace.WriteLine("PersonaBotView.ShowCalendarPanel exit: no calendar yet (personas not loaded)");
             ShowInCalendarWindow("Calendar", new TextBlock { Text = "The calendar opens once PersonaBot has started.", TextWrapping = TextWrapping.Wrap });
             return;
         }
@@ -63,6 +67,7 @@ public sealed partial class PersonaBotView
         }
         catch (Exception ex) when (ex is IOException or InvalidOperationException or ArgumentException or Microsoft.Data.Sqlite.SqliteException)
         {
+            Trace.TraceWarning($"PersonaBotView.ShowCalendarPanel: calendar could not be read, {ex.GetType().Name}: {ex.Message}");
             ShowInCalendarWindow("Calendar", new TextBlock { Text = "The calendar could not be read: " + ex.Message, TextWrapping = TextWrapping.Wrap });
             return;
         }
@@ -86,9 +91,21 @@ public sealed partial class PersonaBotView
         var book = Button("Book time", () => ShowBookingEditor(null, NextHalfHour(DateTime.Now)), ButtonKind.Primary, UiIcons.Plus);
                 DockPanel.SetDock(book, Dock.Right); bar.Children.Add(book);
         var nav = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-        nav.Children.Add(IconAction(UiIcons.ChevronLeft, "Previous week", () => { _calendarWeek = _calendarWeek.AddDays(-7); ShowCalendarPanel(); }));
-        nav.Children.Add(Button("This week", () => { _calendarWeek = StartOfWeek(DateTime.Today); ShowCalendarPanel(); }));
-        nav.Children.Add(IconAction(UiIcons.ChevronRight, "Next week", () => { _calendarWeek = _calendarWeek.AddDays(7); ShowCalendarPanel(); }));
+        nav.Children.Add(IconAction(UiIcons.ChevronLeft, "Previous week", () =>
+        {
+            Trace.WriteLine("PersonaBotView.CalendarToolbar: Previous week clicked");
+            _calendarWeek = _calendarWeek.AddDays(-7); ShowCalendarPanel();
+        }));
+        nav.Children.Add(Button("This week", () =>
+        {
+            Trace.WriteLine("PersonaBotView.CalendarToolbar: This week clicked");
+            _calendarWeek = StartOfWeek(DateTime.Today); ShowCalendarPanel();
+        }));
+        nav.Children.Add(IconAction(UiIcons.ChevronRight, "Next week", () =>
+        {
+            Trace.WriteLine("PersonaBotView.CalendarToolbar: Next week clicked");
+            _calendarWeek = _calendarWeek.AddDays(7); ShowCalendarPanel();
+        }));
         var end = _calendarWeek.AddDays(6);
         nav.Children.Add(new TextBlock
         {
@@ -118,6 +135,7 @@ public sealed partial class PersonaBotView
         var first = Math.Min(7, bookings.Count == 0 ? 7 : bookings.Min(b => b.Start.Date < _calendarWeek ? 0 : b.Start.Hour));
         var last = Math.Max(22, bookings.Count == 0 ? 22 : bookings.Max(b => b.End.Date > b.Start.Date ? 24 : (int)Math.Ceiling(b.End.TimeOfDay.TotalHours)));
         var hours = last - first;
+        Trace.WriteLine($"PersonaBotView.WeekGrid: {bookings.Count} bookings, hours {first:00}-{last:00}");
         var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("44," + string.Join(",", Enumerable.Repeat("*", 7))), RowDefinitions = new RowDefinitions("Auto,*") };
         for (var day = 0; day < 7; day++)
         {
@@ -252,8 +270,12 @@ public sealed partial class PersonaBotView
     /// <summary>Books time (<paramref name="existing"/> null) or changes a booking. A refused clash offers the next free times.</summary>
     private void ShowBookingEditor(Booking? existing, DateTime start)
     {
-        if (Calendar == null) return;
-        Trace.WriteLine($"PersonaBotView.ShowBookingEditor: {existing?.TaskId ?? "new"} at {start:yyyy-MM-dd HH:mm}");
+        if (Calendar == null)
+        {
+            Trace.WriteLine("PersonaBotView.ShowBookingEditor: no calendar yet, not shown");
+            return;
+        }
+        Trace.WriteLine($"PersonaBotView.ShowBookingEditor enter: {existing?.TaskId ?? "new"} at {start:yyyy-MM-dd HH:mm}");
         var personas = Household.ToList();
         var persona = new ComboBox { ItemsSource = personas.Select(p => p.Name).ToList(), HorizontalAlignment = HorizontalAlignment.Stretch };
         persona.SelectedIndex = Math.Max(0, personas.FindIndex(p => p.Id == (existing?.PersonaId ?? _persona.Id)));
@@ -305,16 +327,20 @@ public sealed partial class PersonaBotView
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, Margin = new Thickness(0, 8, 0, 0) };
         buttons.Children.Add(Button(existing == null ? "Book" : "Save booking", async () =>
         {
+            Trace.WriteLine($"PersonaBotView.ShowBookingEditor: {(existing == null ? "Book" : "Save booking")} clicked ({existing?.TaskId ?? "new"})");
             error.IsVisible = false; suggestions.Children.Clear();
             try
             {
                 var booking = Read();
+                Trace.WriteLine($"PersonaBotView.ShowBookingEditor: saving persona={booking.PersonaId} start={booking.Start:yyyy-MM-dd HH:mm} minutes={booking.DurationMinutes} desktop={booking.NeedsDesktop} repeat={booking.Repeat}");
                 if (existing == null) await Calendar.CreateAsync(booking); else await Calendar.UpdateAsync(booking);
+                Trace.WriteLine($"PersonaBotView.ShowBookingEditor: booking {(existing == null ? "created" : "updated")}");
                 _calendarWeek = StartOfWeek(booking.Start);
                 ShowCalendarPanel();
             }
             catch (BookingClashException clash)
             {
+                Trace.TraceWarning($"PersonaBotView.ShowBookingEditor: booking clashes, {clash.FreeSlots.Count} free slot(s) offered");
                 error.Text = clash.Message + (clash.FreeSlots.Count > 0 ? " The desktop is free at:" : " There's no free time in the next two weeks.");
                 error.IsVisible = true;
                 foreach (var free in clash.FreeSlots)
@@ -322,6 +348,7 @@ public sealed partial class PersonaBotView
                     var slot = free;
                     var pick = Button(slot.ToString("ddd d MMM HH:mm", CultureInfo.CurrentCulture), () =>
                     {
+                        Trace.WriteLine($"PersonaBotView.ShowBookingEditor: free slot {slot:yyyy-MM-dd HH:mm} picked");
                         date.SelectedDate = slot.Date; time.Text = slot.ToString("HH:mm", CultureInfo.InvariantCulture);
                         error.IsVisible = false; suggestions.Children.Clear();
                     });
@@ -331,6 +358,7 @@ public sealed partial class PersonaBotView
             }
             catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or TimeZoneNotFoundException)
             {
+                Trace.TraceWarning($"PersonaBotView.ShowBookingEditor: booking not saved, {ex.GetType().Name}: {ex.Message}");
                 error.Text = ex.Message; error.IsVisible = true;
             }
         }, ButtonKind.Primary));
@@ -338,13 +366,16 @@ public sealed partial class PersonaBotView
         {
             buttons.Children.Add(Button(existing.Repeat == BookingRepeat.None ? "Delete" : "Delete all repeats", async () =>
             {
+                Trace.WriteLine($"PersonaBotView.ShowBookingEditor: delete clicked for {existing.TaskId} (repeat={existing.Repeat})");
                 try
                 {
                     await Calendar.DeleteAsync(existing.TaskId);
+                    Trace.WriteLine($"PersonaBotView.ShowBookingEditor: {existing.TaskId} deleted");
                     ShowCalendarPanel();
                 }
                 catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
                 {
+                    Trace.TraceWarning($"PersonaBotView.ShowBookingEditor: {existing.TaskId} not deleted, {ex.Message}");
                     error.Text = ex.Message; error.IsVisible = true;
                 }
             }, ButtonKind.Danger));
@@ -353,6 +384,7 @@ public sealed partial class PersonaBotView
         form.Children.Add(buttons);
         ShowInCalendarWindow(existing == null ? "Calendar · Book time" : "Calendar · Booking", form);
         title.Focus();
+        Trace.WriteLine("PersonaBotView.ShowBookingEditor exit: editor shown");
     }
 
     private static string DurationText(int minutes) => minutes < 60 ? $"{minutes} minutes" : minutes % 60 == 0 ? $"{minutes / 60} hour{(minutes == 60 ? "" : "s")}" : $"{minutes / 60.0:0.#} hours";

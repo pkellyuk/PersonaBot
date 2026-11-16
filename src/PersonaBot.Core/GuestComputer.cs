@@ -20,6 +20,7 @@ public sealed class GuestComputer : IComputerScreen, IComputerInput
         _input = screen.CreateInput();
         var bounds = screen.ScreenBounds;
         _pointer = new ScreenPoint(bounds.X + bounds.Width / 2, bounds.Y + bounds.Height / 2);
+        System.Diagnostics.Trace.WriteLine($"GuestComputer: on {screen.GetType().Name}, {bounds.Width}x{bounds.Height} at {bounds.X},{bounds.Y}");
     }
 
     /// <summary>The screen as a PNG, straight from the screen (cu_tags decodes it once, itself).</summary>
@@ -65,6 +66,7 @@ public sealed class GuestComputer : IComputerScreen, IComputerInput
 
     public void Click(ScreenPoint point, MouseButton button = MouseButton.Left, int count = 1)
     {
+        System.Diagnostics.Trace.WriteLine($"GuestComputer.Click enter: {button} x{count} at {point.X},{point.Y}");
         MoveTo(point);
         for (var i = 0; i < Math.Clamp(count, 1, 3); i++)
         {
@@ -74,10 +76,12 @@ public sealed class GuestComputer : IComputerScreen, IComputerInput
             _input.Button(button, false);
             Thread.Sleep(70);
         }
+        System.Diagnostics.Trace.WriteLine($"GuestComputer.Click exit: at {_pointer.X},{_pointer.Y}");
     }
 
     public void Drag(ScreenPoint from, ScreenPoint to, MouseButton button = MouseButton.Left, PointerPath? path = null, TimeSpan? duration = null)
     {
+        System.Diagnostics.Trace.WriteLine($"GuestComputer.Drag enter: {button} from {from.X},{from.Y} to {to.X},{to.Y}");
         MoveTo(from);
         _input.Button(button, true);
         try
@@ -91,12 +95,14 @@ public sealed class GuestComputer : IComputerScreen, IComputerInput
         finally
         {
             _input.Button(button, false);
+            System.Diagnostics.Trace.WriteLine($"GuestComputer.Drag exit: released at {_pointer.X},{_pointer.Y}");
         }
     }
 
     /// <summary>Streams a real operator gesture, retaining the button until release or cancellation.</summary>
     public async Task PointerGestureAsync(ScreenPoint from, MouseButton button, IAsyncEnumerable<ScreenPoint> positions, CancellationToken token)
     {
+        System.Diagnostics.Trace.WriteLine($"GuestComputer.PointerGestureAsync enter: {button} from {from.X},{from.Y}");
         MoveTo(from);
         _input.Button(button, true);
         PointerClicked?.Invoke(_pointer);
@@ -106,7 +112,11 @@ public sealed class GuestComputer : IComputerScreen, IComputerInput
             await Task.Delay(40, token);
             await foreach (var point in positions.WithCancellation(token)) MoveTo(point);
         }
-        finally { _input.Button(button, false); }
+        finally
+        {
+            _input.Button(button, false);
+            System.Diagnostics.Trace.WriteLine($"GuestComputer.PointerGestureAsync exit: {button} released at {_pointer.X},{_pointer.Y}{(token.IsCancellationRequested ? " (cancelled)" : "")}");
+        }
     }
 
     public void Scroll(ScreenPoint point, int notches, bool horizontal = false)

@@ -28,8 +28,12 @@ public sealed partial class PersonaBotView
     /// <summary>A chat for the current persona, playing it and knowing the rest of the household.</summary>
     private TestingChat NewTestingChat()
     {
-        if (_tools == null) throw new InvalidOperationException("The Linux computer is not ready yet.");
-        Trace.WriteLine($"PersonaBotView.NewTestingChat: persona {_persona.Id}");
+        if (_tools == null)
+        {
+            Trace.TraceWarning("PersonaBotView.NewTestingChat: refused, the machine's tools are not ready");
+            throw new InvalidOperationException("The Linux computer is not ready yet.");
+        }
+        Trace.WriteLine($"PersonaBotView.NewTestingChat: persona {_persona.Id}, chat {_chatStore?.ActiveId}");
         // The chat id keys the chat's task list.
         return new TestingChat(_settings, _tools, null, CurrentProfile, _persona, Household) { ChatId = _chatStore?.ActiveId };
     }
@@ -39,6 +43,7 @@ public sealed partial class PersonaBotView
     {
         ArgumentNullException.ThrowIfNull(persona);
         var project = _machineTabs && _machine != null ? MachineSessions.ProjectId(_machine.Id, persona) : persona.ProjectId;
+        Trace.WriteLine($"PersonaBotView.OpenChatStore: {persona.Id} on machine {_machine?.Id ?? "(none)"}, project {project}, imports pre-multichat session={project == ChatStore.DefaultProjectId && _savedSession != null}");
         return new ChatStore(project, project == ChatStore.DefaultProjectId ? _savedSession : null,
             _machineTabs && _machine != null ? $"{persona.Name} · {_machine.Name}" : persona.Name);
     }
@@ -61,8 +66,13 @@ public sealed partial class PersonaBotView
         ToolTip.SetTip(_personaButton, CurrentProfile.AccountStyle == GuestAccountStyle.Android
             ? "Switch persona: each bot has its own chats and work folder in this Android computer"
             : "Switch persona: each bot has its own chats, Linux user and files");
-        _personaButton.Click += (_, _) => ShowPersonaMenu();
+        _personaButton.Click += (_, _) =>
+        {
+            Trace.WriteLine($"PersonaBotView.BuildPersonaSwitcher: persona button clicked (open {_persona.Id})");
+            ShowPersonaMenu();
+        };
         UpdatePersonaButton();
+        Trace.WriteLine("PersonaBotView.BuildPersonaSwitcher: built");
         return _personaButton;
     }
 
@@ -91,7 +101,11 @@ public sealed partial class PersonaBotView
     private string LinuxUserOf(Persona persona)
     {
         try { return GuestAccount.For(persona, CurrentProfile).User; }
-        catch (ArgumentException) { return persona.LinuxUser ?? CurrentProfile.DesktopUser; }
+        catch (ArgumentException ex)
+        {
+            Trace.TraceWarning($"PersonaBotView.LinuxUserOf: {persona.Id} has no account on this machine, using its stored user: {ex.Message}");
+            return persona.LinuxUser ?? CurrentProfile.DesktopUser;
+        }
     }
 
     /// <summary>What the bots are told about the machine that is running (or will run): Tiny Core, Debian, Ubuntu, or the built-in guest.</summary>
@@ -99,7 +113,12 @@ public sealed partial class PersonaBotView
 
     private void ShowPersonaMenu()
     {
-        if (_personaButton == null) return;
+        if (_personaButton == null)
+        {
+            Trace.WriteLine("PersonaBotView.ShowPersonaMenu: no persona button to show the menu at");
+            return;
+        }
+        Trace.WriteLine($"PersonaBotView.ShowPersonaMenu enter: {Household.Count} personas, open {_persona.Id}, store open={_personas != null}");
         var list = new StackPanel { Spacing = 4, Width = 280 };
         list.Children.Add(new TextBlock { Text = "Personas", FontWeight = FontWeight.SemiBold, Margin = new Thickness(4, 0, 0, 4) });
         var flyout = new Flyout { Placement = PlacementMode.Bottom };
@@ -114,25 +133,30 @@ public sealed partial class PersonaBotView
             row.Children.Add(words);
             var item = new Button { Content = row, HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Left, Padding = new Thickness(6), Background = Brush(persona.Id == _persona.Id ? "#253D65" : "#162136") };
             var chosen = persona;
-            item.Click += async (_, _) => { flyout.Hide(); await SwitchPersonaAsync(chosen); };
+            item.Click += async (_, _) => { Trace.WriteLine($"PersonaBotView.ShowPersonaMenu: {chosen.Id} chosen"); flyout.Hide(); await SwitchPersonaAsync(chosen); };
             list.Children.Add(item);
         }
         list.Children.Add(new Separator { Margin = new Thickness(0, 4) });
         var create = UiKit.TextButton("New persona…", icon: UiIcons.Plus); create.HorizontalAlignment = HorizontalAlignment.Stretch;
-        create.Click += (_, _) => { flyout.Hide(); ShowPersonaEditor(null); };
+        create.Click += (_, _) => { Trace.WriteLine("PersonaBotView.ShowPersonaMenu: New persona clicked"); flyout.Hide(); ShowPersonaEditor(null); };
         list.Children.Add(create);
         var edit = UiKit.TextButton($"Edit {_persona.Name}…", icon: UiIcons.Draw); edit.HorizontalAlignment = HorizontalAlignment.Stretch;
-        edit.Click += (_, _) => { flyout.Hide(); ShowPersonaEditor(_persona); };
+        edit.Click += (_, _) => { Trace.WriteLine($"PersonaBotView.ShowPersonaMenu: Edit {_persona.Id} clicked"); flyout.Hide(); ShowPersonaEditor(_persona); };
         list.Children.Add(edit);
         create.IsEnabled = edit.IsEnabled = _personas != null;
         flyout.Content = new ScrollViewer { Content = list, MaxHeight = 520 };
         flyout.ShowAt(_personaButton);
+        Trace.WriteLine("PersonaBotView.ShowPersonaMenu exit");
     }
 
     private async Task SwitchPersonaAsync(Persona persona)
     {
         ArgumentNullException.ThrowIfNull(persona);
-        if (_personas == null || persona.Id == _persona.Id) return;
+        if (_personas == null || persona.Id == _persona.Id)
+        {
+            Trace.WriteLine($"PersonaBotView.SwitchPersonaAsync: nothing to do (store open={_personas != null}, already {persona.Id}={persona.Id == _persona.Id})");
+            return;
+        }
         Trace.WriteLine($"PersonaBotView.SwitchPersonaAsync enter: {_persona.Id} -> {persona.Id}");
         await SwitchChatAsync(null, persona: persona);
         Trace.WriteLine($"PersonaBotView.SwitchPersonaAsync exit: now {_persona.Id}");
@@ -141,8 +165,12 @@ public sealed partial class PersonaBotView
     /// <summary>Creates a persona (<paramref name="existing"/> null) or edits one.</summary>
     private void ShowPersonaEditor(Persona? existing)
     {
-        if (_personas == null) return;
-        Trace.WriteLine($"PersonaBotView.ShowPersonaEditor: {existing?.Id ?? "new"}");
+        if (_personas == null)
+        {
+            Trace.WriteLine("PersonaBotView.ShowPersonaEditor: no persona store (preview), not shown");
+            return;
+        }
+        Trace.WriteLine($"PersonaBotView.ShowPersonaEditor enter: {existing?.Id ?? "new"}");
         var name = new TextBox { Text = existing?.Name ?? "", PlaceholderText = "e.g. Travel Planner" };
         var tagline = new TextBox { Text = existing?.Tagline ?? "", PlaceholderText = "One line: what this bot does" };
         var instructions = new TextBox
@@ -186,6 +214,7 @@ public sealed partial class PersonaBotView
             }
             catch (ArgumentException ex)
             {
+                Trace.WriteLine($"PersonaBotView.ShowPersonaEditor: no Linux user can be suggested yet: {ex.Message}");
                 user.Text = ex.Message;
             }
         }
@@ -230,12 +259,14 @@ public sealed partial class PersonaBotView
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
         buttons.Children.Add(Button(existing == null ? "Create persona" : "Save persona", async () =>
         {
+            Trace.WriteLine($"PersonaBotView.ShowPersonaEditor: {(existing == null ? "Create" : "Save")} clicked for {existing?.Id ?? "a new persona"}, avatar {avatar}, instructions {instructions.Text?.Length ?? 0} chars, full sudo={fullSudo.IsChecked == true}");
             try
             {
                 Persona saved;
                 if (existing == null)
                 {
                     saved = _personas.Create(name.Text ?? "", instructions.Text ?? "", avatar, tagline.Text);
+                    Trace.WriteLine($"PersonaBotView.ShowPersonaEditor: created {saved.Id}, Linux user {saved.LinuxUser}");
                     if (sudoAvailable && fullSudo.IsChecked == true)
                     {
                         saved.FullSudo = true;
@@ -250,6 +281,7 @@ public sealed partial class PersonaBotView
                     if (sudoAvailable && !desktopBot) updated.FullSudo = fullSudo.IsChecked == true;
                     _personas.Update(updated);
                     saved = _personas.Get(existing.Id);
+                    Trace.WriteLine($"PersonaBotView.ShowPersonaEditor: updated {saved.Id}");
                 }
                 CloseModal();
                 if (saved.Id == _persona.Id)
@@ -267,6 +299,7 @@ public sealed partial class PersonaBotView
             }
             catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
             {
+                Trace.TraceWarning($"PersonaBotView.ShowPersonaEditor: not saved: {ex.Message}");
                 error.Text = ex.Message; error.IsVisible = true;
             }
         }, ButtonKind.Primary));
@@ -277,11 +310,13 @@ public sealed partial class PersonaBotView
         form.Children.Add(buttons);
         ShowModal(existing == null ? "New persona" : $"Edit {existing.Name}", form);
         name.Focus();
+        Trace.WriteLine($"PersonaBotView.ShowPersonaEditor exit: desktop bot={desktopBot}, sudo option={sudoAvailable}");
     }
 
     private void ConfirmDeletePersona(Persona persona)
     {
         ArgumentNullException.ThrowIfNull(persona);
+        Trace.WriteLine($"PersonaBotView.ConfirmDeletePersona: asking about {persona.Id}, open={persona.Id == _persona.Id}");
         var form = new StackPanel { Spacing = 12 };
         form.Children.Add(new TextBlock
         {
@@ -291,21 +326,32 @@ public sealed partial class PersonaBotView
         form.Children.Add(Button("Delete persona", async () =>
         {
             CloseModal();
+            Trace.WriteLine($"PersonaBotView.ConfirmDeletePersona: deleting {persona.Id}");
             try
             {
                 if (persona.Id == _persona.Id)
                 {
+                    Trace.WriteLine("PersonaBotView.ConfirmDeletePersona: it is open, switching to the Website Tester first");
                     await SwitchPersonaAsync(_personas!.Get(DefaultPersonas.WebsiteTesterId));
                 }
-                if (persona.Id == _persona.Id) return; // the switch didn't happen (a run or boot in progress)
+                if (persona.Id == _persona.Id)
+                {
+                    Trace.WriteLine("PersonaBotView.ConfirmDeletePersona: the switch didn't happen, not deleted");
+                    return; // the switch didn't happen (a run or boot in progress)
+                }
                 if (IsPersonaUsedInAnotherTab?.Invoke(persona.Id) == true)
+                {
+                    Trace.TraceWarning($"PersonaBotView.ConfirmDeletePersona: {persona.Id} is open in another VM tab, not deleted");
                     throw new InvalidOperationException("This persona is in use in another VM tab.");
+                }
                 _personas!.Delete(persona.Id);
                 _chat?.RefreshPersona(_personas.Get(_persona.Id), Household);
                 SetStatus($"Deleted {persona.Name}.");
+                Trace.WriteLine($"PersonaBotView.ConfirmDeletePersona: deleted {persona.Id}");
             }
             catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or IOException)
             {
+                Trace.TraceWarning($"PersonaBotView.ConfirmDeletePersona: {persona.Id} could not be deleted: {ex.Message}");
                 SetStatus("The persona could not be deleted: " + ex.Message);
             }
         }, ButtonKind.Destroy));

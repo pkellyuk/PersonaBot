@@ -55,8 +55,18 @@ public static class BotDisplays
     public static string Forwards(IReadOnlyList<int> hostPorts)
     {
         ArgumentNullException.ThrowIfNull(hostPorts);
-        if (hostPorts.Count > Count) throw new ArgumentException($"A machine has at most {Count} bot displays.");
-        if (hostPorts.Any(p => p is < 1 or > 65535) || hostPorts.Distinct().Count() != hostPorts.Count) throw new ArgumentException("Use different valid loopback ports.");
+        Trace.WriteLine($"BotDisplays.Forwards enter: {hostPorts.Count} host ports [{string.Join(',', hostPorts)}]");
+        if (hostPorts.Count > Count)
+        {
+            Trace.TraceWarning($"BotDisplays.Forwards: {hostPorts.Count} ports is more than {Count} displays");
+            throw new ArgumentException($"A machine has at most {Count} bot displays.");
+        }
+        if (hostPorts.Any(p => p is < 1 or > 65535) || hostPorts.Distinct().Count() != hostPorts.Count)
+        {
+            Trace.TraceWarning("BotDisplays.Forwards: ports are out of range or repeated");
+            throw new ArgumentException("Use different valid loopback ports.");
+        }
+        Trace.WriteLine($"BotDisplays.Forwards exit: forwarding displays :1 to :{hostPorts.Count}");
         return string.Concat(hostPorts.Select((port, index) => $",hostfwd=tcp:127.0.0.1:{port}-{GuestAddress}:{GuestPort(index + 1)}"));
     }
 
@@ -65,6 +75,7 @@ public static class BotDisplays
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
         var found = CloudGuestRepair.Desktops.FirstOrDefault(d => d.Name == name);
+        if (found.Name == null) Trace.TraceWarning($"BotDisplays.Desktop: unknown desktop '{name}'");
         return found.Name != null ? found : throw new ArgumentException($"Unknown desktop '{name}'. Choose one of: {string.Join(", ", CloudGuestRepair.Desktops.Select(d => d.Name))}.");
     }
 
@@ -76,6 +87,7 @@ public static class BotDisplays
     public static string InstallScript(string desktop)
     {
         var packages = Packages + " " + Desktop(desktop).Packages;
+        Trace.WriteLine($"BotDisplays.InstallScript: building the install script for desktop '{desktop}', packages: {packages}");
         return $$"""
             install -d -m 755 {{LogFolder}}
             if dpkg -s {{packages}} >/dev/null 2>&1; then
@@ -173,6 +185,7 @@ public static class BotDisplays
         var name = Desktop(desktop).Name;
         var user = GuestShellText.Quote(account.User);
         var log = $"{LogFolder}/{Checked(number)}.log";
+        Trace.WriteLine($"BotDisplays.StartScript: building the start script for :{number}, user {account.User}, {size.Width}x{size.Height}, desktop {name}, log {log}");
         return $$"""
             (
             user={{user}}
@@ -198,6 +211,7 @@ public static class BotDisplays
     public static string StopScript(GuestAccount account, int number)
     {
         ArgumentNullException.ThrowIfNull(account);
+        Trace.WriteLine($"BotDisplays.StopScript: building the stop script for :{number}, user {account.User}");
         return $"pkill -u {GuestShellText.Quote(account.User)} -f '^Xvnc :{Checked(number)} ' ; rm -f {GuestShellText.Quote(Authority(account, number))}";
     }
 
@@ -234,6 +248,7 @@ public sealed class BotDisplayScreen : IBotScreen, IGuestDisplayStream, IAsyncDi
         Number = number;
         _port = port;
         ScreenBounds = new ScreenRect(0, 0, size.Width, size.Height);
+        Trace.WriteLine($"BotDisplayScreen: created :{number} for {account.User}, {size.Width}x{size.Height}, loopback port {port}");
     }
 
     public GuestAccount Account { get; }
@@ -264,6 +279,7 @@ public sealed class BotDisplayScreen : IBotScreen, IGuestDisplayStream, IAsyncDi
     internal async Task<QemuFramebuffer> ConnectAsync(CancellationToken token)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
+        Trace.WriteLine($"BotDisplayScreen.ConnectAsync enter: :{Number} on port {_port}, canRevive={Revive != null}");
         try { return await OpenAsync(token); }
         catch (Exception ex) when (Revive != null && ex is IOException or System.Net.Sockets.SocketException or EndOfStreamException)
         {
@@ -273,13 +289,22 @@ public sealed class BotDisplayScreen : IBotScreen, IGuestDisplayStream, IAsyncDi
         try
         {
             // Another connection may just have revived it.
-            if (Environment.TickCount64 - Interlocked.Read(ref _revivedAt) > 5000)
+            var sinceRevive = Environment.TickCount64 - Interlocked.Read(ref _revivedAt);
+            if (sinceRevive > 5000)
             {
+                Trace.WriteLine($"BotDisplayScreen.ConnectAsync: reviving :{Number}");
+                var watch = Stopwatch.StartNew();
                 await Revive!(token);
                 Interlocked.Exchange(ref _revivedAt, Environment.TickCount64);
+                Trace.WriteLine($"BotDisplayScreen.ConnectAsync: :{Number} revived in {watch.ElapsedMilliseconds}ms");
+            }
+            else
+            {
+                Trace.WriteLine($"BotDisplayScreen.ConnectAsync: :{Number} was revived {sinceRevive}ms ago; not reviving again");
             }
         }
         finally { _reviveGate.Release(); }
+        Trace.WriteLine($"BotDisplayScreen.ConnectAsync exit: retrying :{Number} after the revive");
         return await OpenAsync(token);
     }
 
@@ -287,7 +312,13 @@ public sealed class BotDisplayScreen : IBotScreen, IGuestDisplayStream, IAsyncDi
     {
         var connection = new QemuFramebuffer();
         try { await connection.ConnectAsync(_port, token); }
-        catch { await connection.DisposeAsync(); throw; }
+        catch (Exception ex)
+        {
+            Trace.TraceWarning($"BotDisplayScreen.OpenAsync: :{Number} on port {_port} failed: {ex.GetType().Name}: {ex.Message}");
+            await connection.DisposeAsync();
+            throw;
+        }
+        Trace.WriteLine($"BotDisplayScreen.OpenAsync: :{Number} connected on port {_port}");
         return connection;
     }
 
@@ -297,10 +328,12 @@ public sealed class BotDisplayScreen : IBotScreen, IGuestDisplayStream, IAsyncDi
         await _captureGate.WaitAsync(token);
         try
         {
+            if (_capture == null) Trace.WriteLine($"BotDisplayScreen.CaptureAsync: opening a capture connection to :{Number}");
             _capture ??= await ConnectAsync(token);
             try { return await _capture.CaptureAsync(token); }
-            catch
+            catch (Exception ex)
             {
+                Trace.TraceWarning($"BotDisplayScreen.CaptureAsync: :{Number} capture failed, dropping the connection: {ex.GetType().Name}: {ex.Message}");
                 // A broken connection is half-read: never reuse it.
                 await _capture.DisposeAsync();
                 _capture = null;
@@ -318,9 +351,11 @@ public sealed class BotDisplayScreen : IBotScreen, IGuestDisplayStream, IAsyncDi
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         var failures = 0;
+        Trace.WriteLine($"BotDisplayScreen.StreamDisplayAsync enter: :{Number}");
         while (!token.IsCancellationRequested)
         {
             var display = await ConnectAsync(token);
+            Trace.WriteLine($"BotDisplayScreen.StreamDisplayAsync: streaming :{Number} (failures so far {failures})");
             try
             {
                 var incremental = false;
@@ -330,7 +365,11 @@ public sealed class BotDisplayScreen : IBotScreen, IGuestDisplayStream, IAsyncDi
                     try { frame = await display.ReadFrameAsync(incremental, token); }
                     catch (Exception ex) when (ex is IOException or System.Net.Sockets.SocketException or EndOfStreamException or ObjectDisposedException)
                     {
-                        if (++failures > StreamRetries) throw new IOException($"Display :{Number} keeps dropping its connection: {ex.Message}", ex);
+                        if (++failures > StreamRetries)
+                        {
+                            Trace.TraceError($"BotDisplayScreen.StreamDisplayAsync: :{Number} gave up after {StreamRetries} reconnects: {ex.Message}");
+                            throw new IOException($"Display :{Number} keeps dropping its connection: {ex.Message}", ex);
+                        }
                         Trace.WriteLine($"BotDisplayScreen.StreamDisplayAsync: :{Number} dropped ({ex.Message}); reconnecting ({failures}/{StreamRetries})");
                         break;
                     }
@@ -342,11 +381,13 @@ public sealed class BotDisplayScreen : IBotScreen, IGuestDisplayStream, IAsyncDi
             finally { await display.DisposeAsync(); }
             if (!token.IsCancellationRequested) await Task.Delay(TimeSpan.FromMilliseconds(300 * failures), token);
         }
+        Trace.WriteLine($"BotDisplayScreen.StreamDisplayAsync exit: :{Number} stream cancelled");
     }
 
     public IGuestInput CreateInput()
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
+        Trace.WriteLine($"BotDisplayScreen.CreateInput enter: :{Number}");
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
         var token = timeout.Token;
         async Task<(Stream, IAsyncDisposable?)> Open(CancellationToken t)
@@ -355,7 +396,9 @@ public sealed class BotDisplayScreen : IBotScreen, IGuestDisplayStream, IAsyncDi
             return (connection.Stream, connection);
         }
         var input = Task.Run(() => RfbInput.ConnectAsync(Open, token), token).GetAwaiter().GetResult();
-        lock (_inputs) _inputs.Add(input);
+        int inputCount;
+        lock (_inputs) { _inputs.Add(input); inputCount = _inputs.Count; }
+        Trace.WriteLine($"BotDisplayScreen.CreateInput exit: :{Number} now has {inputCount} input connections");
         return input;
     }
 
@@ -365,7 +408,9 @@ public sealed class BotDisplayScreen : IBotScreen, IGuestDisplayStream, IAsyncDi
         _disposed = true;
         RfbInput[] inputs;
         lock (_inputs) { inputs = [.. _inputs]; _inputs.Clear(); }
+        Trace.WriteLine($"BotDisplayScreen.DisposeAsync enter: :{Number}, {inputs.Length} inputs, capture={_capture != null}");
         foreach (var input in inputs) await input.DisposeAsync();
         if (_capture != null) await _capture.DisposeAsync();
+        Trace.WriteLine($"BotDisplayScreen.DisposeAsync exit: :{Number}");
     }
 }

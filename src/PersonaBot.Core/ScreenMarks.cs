@@ -43,6 +43,7 @@ public static class ScreenMarkParser
     {
         if (marks.ValueKind != JsonValueKind.Array) throw new ArgumentException("marks must be a list of shapes.");
         if (screen.Width <= 0 || screen.Height <= 0) throw new ArgumentException("The screen has no size yet.");
+        Trace.WriteLine($"ScreenMarkParser.Parse enter: {marks.GetArrayLength()} item(s) on a {screen.Width}x{screen.Height} screen");
         var result = new List<ScreenMark>();
         foreach (var item in marks.EnumerateArray())
         {
@@ -75,6 +76,7 @@ public static class ScreenMarkParser
             }
             result.Add(new ScreenMark(kind, points, string.IsNullOrWhiteSpace(label) ? null : label.Trim(), colour));
         }
+        Trace.WriteLine($"ScreenMarkParser.Parse exit: {string.Join(", ", result.GroupBy(m => m.Kind).Select(g => $"{g.Count()} {g.Key}"))}");
         return result;
     }
 
@@ -146,7 +148,11 @@ public sealed class MarkTool(Func<ScreenRect> screen, Action<IReadOnlyList<Scree
     {
         ArgumentNullException.ThrowIfNull(args);
         using var doc = JsonDocument.Parse(args);
-        if (!doc.RootElement.TryGetProperty("marks", out var marksElement)) throw new ArgumentException("marks is required (use [] to clear).");
+        if (!doc.RootElement.TryGetProperty("marks", out var marksElement))
+        {
+            Trace.TraceWarning("MarkTool: refused: no marks argument");
+            throw new ArgumentException("marks is required (use [] to clear).");
+        }
         var keep = doc.RootElement.TryGetProperty("keep", out var keepElement) && keepElement.ValueKind == JsonValueKind.True;
         var marks = ScreenMarkParser.Parse(marksElement, screen());
         Trace.WriteLine($"MarkTool: {marks.Count} marks, keep={keep}");

@@ -34,7 +34,9 @@ public static class PersonAccounts
         var name = Read(db, NameKey);
         var user = Read(db, UserKey);
         var hash = Read(db, HashKey);
-        return name == null || user == null || !Sha512Crypt.IsHash(hash) ? null : new PersonAccount(name, user, hash!);
+        var account = name == null || user == null || !Sha512Crypt.IsHash(hash) ? null : new PersonAccount(name, user, hash!);
+        Trace.WriteLine($"PersonAccounts.Load: {(account == null ? $"no account (name {(name == null ? "missing" : "set")}, user {user ?? "missing"}, hash {(hash == null ? "missing" : "set")})" : "user " + account.LinuxUser)}");
+        return account;
     }
 
     /// <summary>
@@ -48,20 +50,43 @@ public static class PersonAccounts
         ArgumentNullException.ThrowIfNull(personaUsers);
         Trace.WriteLine($"PersonAccounts.Save enter: user '{linuxUser}', new password: {password != null}");
         var cleanName = name.Trim();
-        if (cleanName.Length == 0) throw new ArgumentException("Type your name.");
-        if (cleanName.Length > 60) throw new ArgumentException("Your name is too long (60 characters at most).");
+        if (cleanName.Length == 0)
+        {
+            Trace.TraceWarning("PersonAccounts.Save: refused: no name");
+            throw new ArgumentException("Type your name.");
+        }
+        if (cleanName.Length > 60)
+        {
+            Trace.TraceWarning($"PersonAccounts.Save: refused: name of {cleanName.Length} chars");
+            throw new ArgumentException("Your name is too long (60 characters at most).");
+        }
         var user = linuxUser.Trim();
-        if (ValidateUser(user, personaUsers) is { } problem) throw new ArgumentException(problem);
+        if (ValidateUser(user, personaUsers) is { } problem)
+        {
+            Trace.TraceWarning($"PersonAccounts.Save: refused user '{user}': {problem}");
+            throw new ArgumentException(problem);
+        }
         var current = Load();
         string hash;
         if (password == null)
         {
-            if (current == null) throw new ArgumentException("Choose a password.");
+            if (current == null)
+            {
+                Trace.TraceWarning("PersonAccounts.Save: refused: no password and no account yet");
+                throw new ArgumentException("Choose a password.");
+            }
+            Trace.WriteLine("PersonAccounts.Save: keeping the current password");
             hash = current.PasswordHash;
         }
         else
         {
-            if (ValidatePassword(password) is { } weak) throw new ArgumentException(weak);
+            if (ValidatePassword(password) is { } weak)
+            {
+                // The reason only; never the password.
+                Trace.TraceWarning($"PersonAccounts.Save: refused the new password: {weak}");
+                throw new ArgumentException(weak);
+            }
+            Trace.WriteLine("PersonAccounts.Save: hashing the new password");
             hash = Sha512Crypt.Hash(password);
         }
         var db = PersonaBotDatabase.EnsureReady();
@@ -72,7 +97,7 @@ public static class PersonAccounts
             Write(db, HashKey, hash);
             Write(db, AskedKey, "1");
         });
-        Trace.WriteLine($"PersonAccounts.Save exit: {user}");
+        Trace.WriteLine($"PersonAccounts.Save exit: {user}{(current == null ? " (new account)" : current.LinuxUser == user ? "" : $" (was {current.LinuxUser})")}");
         return new PersonAccount(cleanName, user, hash);
     }
 
@@ -133,9 +158,18 @@ public static class PersonAccounts
     public static string GuestScript(PersonAccount account)
     {
         ArgumentNullException.ThrowIfNull(account);
-        if (!LinuxName.IsMatch(account.LinuxUser)) throw new ArgumentException("The account's Linux user name isn't valid.", nameof(account));
-        if (!Sha512Crypt.IsHash(account.PasswordHash)) throw new ArgumentException("The account's password hash isn't a SHA-512 crypt hash.", nameof(account));
+        if (!LinuxName.IsMatch(account.LinuxUser))
+        {
+            Trace.TraceWarning($"PersonAccounts.GuestScript: refused: '{account.LinuxUser}' isn't a valid Linux user name");
+            throw new ArgumentException("The account's Linux user name isn't valid.", nameof(account));
+        }
+        if (!Sha512Crypt.IsHash(account.PasswordHash))
+        {
+            Trace.TraceWarning($"PersonAccounts.GuestScript: refused {account.LinuxUser}: the stored password hash isn't SHA-512 crypt");
+            throw new ArgumentException("The account's password hash isn't a SHA-512 crypt hash.", nameof(account));
+        }
         var user = account.LinuxUser;
+        Trace.WriteLine($"PersonAccounts.GuestScript: account script for {user} (make, password hash, groups, sudo)");
         // The hash holds only ./0-9A-Za-z and $, so it is safe inside single quotes.
         return $$"""
             personabot_account_changed=""

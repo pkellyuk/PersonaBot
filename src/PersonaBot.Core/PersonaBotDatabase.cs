@@ -56,6 +56,7 @@ public static class PersonaBotDatabase
             if (!string.Equals(Path.GetFullPath(db.DatabasePath), expected, StringComparison.OrdinalIgnoreCase)
                 || Path.GetFullPath(db.DatabasePath).StartsWith(userAutomaton + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
             {
+                Trace.TraceError($"PersonaBotDatabase.EnsureReady: refused {db.DatabasePath}: expected {expected}");
                 throw new InvalidOperationException($"PersonaBot's database resolved to '{db.DatabasePath}', not its own data folder. Refusing to use another Automaton installation's data.");
             }
             CreateTables(db);
@@ -109,6 +110,7 @@ public static class PersonaBotDatabase
             // Databases created before queued messages could carry files.
             if (!db.Query("PRAGMA table_info(PersonaBotQueue)").Any(column => (string?)column["name"] == "Files"))
             {
+                Trace.WriteLine("PersonaBotDatabase.CreateTables: adding PersonaBotQueue.Files");
                 db.Execute("ALTER TABLE PersonaBotQueue ADD COLUMN Files TEXT");
             }
             db.Execute(@"
@@ -157,11 +159,13 @@ public static class PersonaBotDatabase
             // Databases from before each machine recorded its desktop user (the person's own account on newer machines).
             if (!db.Query("PRAGMA table_info(PersonaBotMachines)").Any(column => (string?)column["name"] == "DesktopUser"))
             {
+                Trace.WriteLine("PersonaBotDatabase.CreateTables: adding PersonaBotMachines.DesktopUser");
                 db.Execute("ALTER TABLE PersonaBotMachines ADD COLUMN DesktopUser TEXT");
             }
             // Whether a persona has full sudo (otherwise only apt), set in its editor.
             if (!db.Query("PRAGMA table_info(PersonaBotPersonas)").Any(column => (string?)column["name"] == "FullSudo"))
             {
+                Trace.WriteLine("PersonaBotDatabase.CreateTables: adding PersonaBotPersonas.FullSudo");
                 db.Execute("ALTER TABLE PersonaBotPersonas ADD COLUMN FullSudo INTEGER NOT NULL DEFAULT 0");
             }
             // Screenshots and recordings on the person's timeline (RECORDINGS.md): who made them and why.

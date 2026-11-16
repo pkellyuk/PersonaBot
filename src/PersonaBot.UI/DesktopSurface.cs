@@ -36,9 +36,11 @@ public sealed class DesktopSurface : Control, IDisposable
     public void ShowAiMarks(IReadOnlyList<ScreenMark> marks, bool replace)
     {
         ArgumentNullException.ThrowIfNull(marks);
+        Trace.WriteLine($"DesktopSurface.ShowAiMarks enter: {marks.Count} marks, replace={replace}, had {_aiMarks.Count}");
         if (replace) _aiMarks.Clear();
         _aiMarks.AddRange(marks);
         AiMarksChanged?.Invoke(); InvalidateVisual();
+        Trace.WriteLine($"DesktopSurface.ShowAiMarks exit: now {_aiMarks.Count} marks");
     }
 
     /// <summary>xidentify: the latest frame's tags, drawn thinly over the view, with a status line (null hides it).</summary>
@@ -51,6 +53,7 @@ public sealed class DesktopSurface : Control, IDisposable
 
     public void ClearTags()
     {
+        Trace.WriteLine($"DesktopSurface.ClearTags: clearing {_tags.Count} tags");
         _tags = [];
         _tagStatus = null;
         InvalidateVisual();
@@ -71,6 +74,7 @@ public sealed class DesktopSurface : Control, IDisposable
     public void ClearAiMarks()
     {
         if (_aiMarks.Count == 0) return;
+        Trace.WriteLine($"DesktopSurface.ClearAiMarks: clearing {_aiMarks.Count} marks");
         _aiMarks.Clear();
         AiMarksChanged?.Invoke(); InvalidateVisual();
     }
@@ -82,6 +86,7 @@ public sealed class DesktopSurface : Control, IDisposable
         set
         {
             if (value.Width < 1 || value.Height < 1) throw new ArgumentException("The guest screen needs a size.");
+            if (value != _guestSize) Trace.WriteLine($"DesktopSurface.GuestSize: {_guestSize.Width}x{_guestSize.Height} -> {value.Width}x{value.Height}");
             _guestSize = value; InvalidateVisual();
         }
     }
@@ -159,8 +164,8 @@ public sealed class DesktopSurface : Control, IDisposable
     }
 
     public void SetAiPointer(ScreenPoint point) { _ai = new Point(point.X, point.Y); InvalidateVisual(); }
-    public void ClearAnnotations() { _strokes.Clear(); _stroke = null; AnnotationsChanged?.Invoke(); InvalidateVisual(); }
-    public void UndoAnnotation() { if (_strokes.Count > 0) _strokes.RemoveAt(_strokes.Count - 1); _stroke = null; AnnotationsChanged?.Invoke(); InvalidateVisual(); }
+    public void ClearAnnotations() { Trace.WriteLine($"DesktopSurface.ClearAnnotations: clearing {_strokes.Count} strokes"); _strokes.Clear(); _stroke = null; AnnotationsChanged?.Invoke(); InvalidateVisual(); }
+    public void UndoAnnotation() { Trace.WriteLine($"DesktopSurface.UndoAnnotation: {_strokes.Count} strokes before undo"); if (_strokes.Count > 0) _strokes.RemoveAt(_strokes.Count - 1); _stroke = null; AnnotationsChanged?.Invoke(); InvalidateVisual(); }
     public static Rect ImageRect(Size size, Size? guest = null)
     {
         var g = guest ?? DefaultGuestSize;
@@ -249,6 +254,7 @@ public sealed class DesktopSurface : Control, IDisposable
         if (!_touchMoved)
         {
             var held = Stopwatch.GetElapsedTime(_touchStarted) >= HoldTime;
+            Trace.WriteLine($"DesktopSurface.OnPointerReleased: touch {(held ? "hold (right click)" : "tap (left click)")} at {guest.X},{guest.Y}");
             GuestClick?.Invoke(guest, held ? Automaton.Core.Services.ComputerUse.MouseButton.Right : Automaton.Core.Services.ComputerUse.MouseButton.Left, 1);
         }
         _touchStart = null;
@@ -282,7 +288,7 @@ public sealed class DesktopSurface : Control, IDisposable
     protected override void OnPointerCaptureLost(PointerCaptureLostEventArgs e)
     {
         base.OnPointerCaptureLost(e); _stroke = null;
-        if (_mouseDown) { _mouseDown = false; GuestPointerReleased?.Invoke(); }
+        if (_mouseDown) { Trace.WriteLine("DesktopSurface.OnPointerCaptureLost: capture lost with a guest button down; releasing it"); _mouseDown = false; GuestPointerReleased?.Invoke(); }
     }
     protected override void OnPointerWheelChanged(PointerWheelEventArgs e)
     {
@@ -487,20 +493,25 @@ public sealed class DesktopSurface : Control, IDisposable
 
     public byte[] ExportAnnotatedPng()
     {
+        Trace.WriteLine($"DesktopSurface.ExportAnnotatedPng enter: frame={_frame != null}, cached png={_bytes != null}, {_strokes.Count} strokes, guest {_guestSize.Width}x{_guestSize.Height}");
         if (_frame == null) throw new InvalidOperationException("Wait for the desktop to appear.");
         if (_bytes == null)
         {
+            Trace.WriteLine("DesktopSurface.ExportAnnotatedPng: encoding the shown frame as PNG");
             using var encoded = new MemoryStream();
             _frame.Save(encoded);
             _bytes = encoded.ToArray();
         }
-        return RenderAnnotatedPng(_bytes, _strokes, _guestSize);
+        var png = RenderAnnotatedPng(_bytes, _strokes, _guestSize);
+        Trace.WriteLine($"DesktopSurface.ExportAnnotatedPng exit: {png.Length} bytes");
+        return png;
     }
     /// <param name="guest">The guest screen size the strokes are in; the default 1280 × 800 when not given.</param>
     public static byte[] RenderAnnotatedPng(byte[] bytes, IEnumerable<IReadOnlyList<Point>> strokes, Size? guest = null)
     {
         ArgumentNullException.ThrowIfNull(bytes);
         ArgumentNullException.ThrowIfNull(strokes);
+        Trace.WriteLine($"DesktopSurface.RenderAnnotatedPng enter: {bytes.Length} source bytes, guest {(guest ?? DefaultGuestSize).Width}x{(guest ?? DefaultGuestSize).Height}");
         // A fresh raster avoids retaining the decoder's original PNG payload when encoding.
         using var image = SkiaImages.Decode(bytes);
         using (var canvas = new SKCanvas(image))
@@ -522,7 +533,9 @@ public sealed class DesktopSurface : Control, IDisposable
                 }
             }
         }
-        return SkiaImages.EncodePng(image);
+        var result = SkiaImages.EncodePng(image);
+        Trace.WriteLine($"DesktopSurface.RenderAnnotatedPng exit: {image.Width}x{image.Height}, {result.Length} bytes");
+        return result;
     }
-    public void Dispose() { _animation.Stop(); _frame?.Dispose(); }
+    public void Dispose() { Trace.WriteLine($"DesktopSurface.Dispose: frame={_frame != null}"); _animation.Stop(); _frame?.Dispose(); }
 }

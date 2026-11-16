@@ -6,6 +6,7 @@ public static class SessionSmokeCheck
 {
     public static async Task RunAsync()
     {
+        System.Diagnostics.Trace.WriteLine($"SessionSmokeCheck.RunAsync enter: {Settings.Root}");
         Directory.CreateDirectory(Settings.Root);
         using var log = new StreamWriter(Path.Combine(Settings.Root, "session-smoke.log")) { AutoFlush = true };
         void Write(string text) => log.WriteLine(DateTime.UtcNow.ToString("O") + " " + text);
@@ -37,7 +38,11 @@ public static class SessionSmokeCheck
                     var position = await vm.Shell.ExecuteAsync("su tc -c 'perl /tmp/personabot-pointer.pl'", timeout.Token);
                     Write("Pointer " + point + ": " + position);
                     var lines = position.Split('\n').Select(line => line.Trim()).ToArray();
-                    if (!lines.Contains("X=" + point.X) || !lines.Contains("Y=" + point.Y)) pointerPassed = false;
+                    if (!lines.Contains("X=" + point.X) || !lines.Contains("Y=" + point.Y))
+                    {
+                        System.Diagnostics.Trace.TraceWarning($"SessionSmokeCheck.RunAsync: pointer at {point} reported {string.Join(' ', lines)}");
+                        pointerPassed = false;
+                    }
                 }
                 File.WriteAllBytes(Path.Combine(Settings.Root, "desktop-jwm.png"), await vm.CaptureAsync(timeout.Token));
                 await vm.SuspendAsync(state.SnapshotTag, timeout.Token);
@@ -53,8 +58,14 @@ public static class SessionSmokeCheck
             }
             if (!pointerPassed) throw new IOException("A guest pointer position did not match its requested coordinates. See the position log above; the checkpoint round trip completed.");
             Write("SESSION_SMOKE_PASS");
+            System.Diagnostics.Trace.WriteLine("SessionSmokeCheck.RunAsync exit: passed");
         }
-        catch (Exception ex) { Write("SESSION_SMOKE_FAIL " + ex); Environment.ExitCode = 1; }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Trace.TraceError($"SessionSmokeCheck.RunAsync exit: failed: {ex.GetType().Name}: {ex.Message}");
+            Write("SESSION_SMOKE_FAIL " + ex);
+            Environment.ExitCode = 1;
+        }
     }
     // Independent X11 QueryPointer probe; uses Perl already required by JWM.
     // This avoids depending on xdotool builds that can crash against Tiny Core's Xfbdev.

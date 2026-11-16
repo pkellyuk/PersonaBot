@@ -27,12 +27,17 @@ public sealed partial class PersonaBotView
     /// <summary>The ring button for the composer row.</summary>
     private Control BuildContextRing()
     {
+        Trace.WriteLine("PersonaBotView.BuildContextRing enter");
         var ring = new Grid { Width = 18, Height = 18 };
         ring.Children.Add(new Ellipse { Width = 11, Height = 11, Stroke = Brush("#76839D"), StrokeThickness = 1.5, Opacity = 0.38, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center });
         ring.Children.Add(_contextArc);
         _compactNow = UiKit.TextButton("Compact now", small: true); _compactNow.Margin = new Thickness(0, 8, 0, 0);
         ToolTip.SetTip(_compactNow, "Summarise the older messages now to free context");
-        _compactNow.Click += async (_, _) => await CompactNowAsync();
+        _compactNow.Click += async (_, _) =>
+        {
+            Trace.WriteLine("PersonaBotView.BuildContextRing: Compact now clicked");
+            await CompactNowAsync();
+        };
         var flyoutContent = new StackPanel { Width = 240, Spacing = 4 };
         flyoutContent.Children.Add(new TextBlock { Text = "Context", FontWeight = FontWeight.SemiBold });
         flyoutContent.Children.Add(_contextDetail);
@@ -48,6 +53,7 @@ public sealed partial class PersonaBotView
             Flyout = new Flyout { Content = flyoutContent, Placement = PlacementMode.Top }
         }, ButtonKind.Quiet);
         UpdateContextRing("Context: 0 tokens");
+        Trace.WriteLine("PersonaBotView.BuildContextRing exit");
         return _contextRing;
     }
 
@@ -55,6 +61,7 @@ public sealed partial class PersonaBotView
     private void TrackContextUsage(TestingChat chat)
     {
         ArgumentNullException.ThrowIfNull(chat);
+        Trace.WriteLine($"PersonaBotView.TrackContextUsage: chat {chat.ChatId}, {chat.ContextUsage}");
         chat.ContextUsageChanged += usage => Dispatcher.UIThread.Post(() => { if (ReferenceEquals(chat, _chat)) UpdateContextRing(usage); });
         UpdateContextRing(chat.ContextUsage);
     }
@@ -97,17 +104,23 @@ public sealed partial class PersonaBotView
 
     private async Task CompactNowAsync()
     {
-        if (_chat == null || _run != null) return;
-        Trace.WriteLine("PersonaBotView.CompactNowAsync enter");
+        if (_chat == null || _run != null)
+        {
+            Trace.WriteLine($"PersonaBotView.CompactNowAsync: skipped (chat={_chat != null}, run active={_run != null})");
+            return;
+        }
+        Trace.WriteLine($"PersonaBotView.CompactNowAsync enter: chat {_chat.ChatId}, {_chat.ContextUsage}");
         if (_compactNow != null) _compactNow.IsEnabled = false;
         _send.IsEnabled = false;
         try
         {
             await _chat.CompactNowAsync(AddMessage, _lifetime.Token);
+            Trace.WriteLine($"PersonaBotView.CompactNowAsync: compacted, now {_chat.ContextUsage}");
             SaveCurrentChat();
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !_lifetime.IsCancellationRequested)
         {
+            Trace.TraceWarning($"PersonaBotView.CompactNowAsync: compaction failed, {ex.GetType().Name}: {ex.Message}");
             AddMessage("Error", "Compaction failed: " + ex.Message);
         }
         finally

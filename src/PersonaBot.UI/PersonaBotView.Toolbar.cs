@@ -29,6 +29,7 @@ public sealed partial class PersonaBotView
     /// <summary>The chevron that folds the bottom panel (recordings strip and toolbar) down, like the chat list folds left.</summary>
     private Control BuildBottomPanelToggle()
     {
+        Trace.WriteLine($"PersonaBotView.BuildBottomPanelToggle: collapsed={_settings.BottomPanelCollapsed}");
         _bottomPanelToggle.Click += (_, _) =>
         {
             _settings.BottomPanelCollapsed = !_settings.BottomPanelCollapsed;
@@ -50,6 +51,7 @@ public sealed partial class PersonaBotView
     private void ApplyBottomPanel()
     {
         var collapsed = _settings.BottomPanelCollapsed && !_compactToolbar;
+        Trace.WriteLine($"PersonaBotView.ApplyBottomPanel: {(collapsed ? "collapsed" : "expanded")} (setting={_settings.BottomPanelCollapsed}, compact={_compactToolbar})");
         if (_timelinePanel != null) _timelinePanel.IsVisible = !collapsed;
         if (_bottomControls != null) _bottomControls.Margin = new Thickness(12, collapsed ? 6 : 12, 12, collapsed ? 6 : 12);
         UiKit.Look(_bottomPanelToggle, collapsed ? UiIcons.ChevronUp : UiIcons.ChevronDown, collapsed ? "Show the recordings and toolbar" : "Collapse the recordings and toolbar",

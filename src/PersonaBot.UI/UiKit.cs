@@ -331,6 +331,7 @@ public static class UiKit
     public static void StyleMenus(Avalonia.Application app)
     {
         ArgumentNullException.ThrowIfNull(app);
+        Trace.WriteLine("UiKit.StyleMenus enter: overriding the application's menu resources");
         IBrush B(string colour) => new SolidColorBrush(Color.Parse(colour));
         var r = app.Resources;
         r["MenuFlyoutPresenterBackground"] = B("#111A2D");
@@ -371,7 +372,11 @@ public static class UiKit
         var colour = new SolidColorBrush(Color.Parse(danger ? Danger : Muted));
         var item = new MenuItem { Header = header, Icon = UiIcons.Icon(icon, colour, 15), IsEnabled = enabled };
         if (danger) item.Foreground = colour;
-        item.Click += (_, _) => action();
+        item.Click += (_, _) =>
+        {
+            Trace.WriteLine($"UiKit.MenuEntry: '{header}' chosen{(danger ? " (danger)" : "")}");
+            action();
+        };
         return item;
     }
 

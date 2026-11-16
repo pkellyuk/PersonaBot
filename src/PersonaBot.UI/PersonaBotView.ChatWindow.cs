@@ -26,10 +26,15 @@ public sealed partial class PersonaBotView
     /// <summary>The floating window's title bar; hidden while the chat is docked.</summary>
     private Border BuildChatTitleBar()
     {
+        Trace.WriteLine($"PersonaBotView.BuildChatTitleBar enter: dock side {_settings.ChatDockPosition}");
         var bar = new DockPanel { Margin = new Thickness(10, 0, 6, 0) };
         // Shows the side it will dock to (the last one chosen).
         var dock = UiKit.IconButton(UiIcons.DockFor(_settings.ChatDockPosition), "Dock the chat beside the desktop", small: true);
-        dock.Click += (_, _) => { _settings.ChatFloating = false; ApplyChatLayout(); SaveChatPreferences(); };
+        dock.Click += (_, _) =>
+        {
+            Trace.WriteLine($"PersonaBotView.BuildChatTitleBar: Dock clicked, docking to {_settings.ChatDockPosition}");
+            _settings.ChatFloating = false; ApplyChatLayout(); SaveChatPreferences();
+        };
         _chatTitleDock = dock;
         DockPanel.SetDock(dock, Dock.Right); bar.Children.Add(dock);
         var minimise = BuildMinimiseButton();
@@ -44,12 +49,14 @@ public sealed partial class PersonaBotView
             Child = bar, IsVisible = false
         };
         ToolTip.SetTip(_chatTitleBar, "Drag to move the chat. Drag any edge or corner to resize it.");
+        Trace.WriteLine("PersonaBotView.BuildChatTitleBar exit");
         return _chatTitleBar;
     }
 
     /// <summary>The chat's title, in the title bar when floating and the header when docked.</summary>
     private void UpdateChatTitle()
     {
+        Trace.WriteLine($"PersonaBotView.UpdateChatTitle: persona {_persona.Id} ({_persona.Name})");
         var title = _persona.Name + " · Chat";
         _windowTitle.Text = title;
         _windowAvatar.Content = AvatarImage(_persona.Avatar, 20);
@@ -86,13 +93,19 @@ public sealed partial class PersonaBotView
             _resizeHandles.Add(handle);
             layer.Children.Add(handle);
         }
+        Trace.WriteLine($"PersonaBotView.BuildChatFrame: {_resizeHandles.Count} resize handles");
         return new Border { Child = layer, CornerRadius = new CornerRadius(11) };
     }
 
     /// <summary>Docked: a plain card. Floating: a faint glow and a lit edge, with the resize edges live.</summary>
     private void ApplyChatWindowChrome(bool floating)
     {
-        if (_chatCard == null) return;
+        if (_chatCard == null)
+        {
+            Trace.WriteLine("PersonaBotView.ApplyChatWindowChrome: no chat card yet, skipped");
+            return;
+        }
+        Trace.WriteLine($"PersonaBotView.ApplyChatWindowChrome: floating={floating}");
         _chatCard.BoxShadow = floating ? BoxShadows.Parse("0 0 18 2 #664F8CFF") : default;
         _chatCard.BorderBrush = floating ? new SolidColorBrush(Color.Parse("#4F8CFF"), 0.45) : null;
         _chatCard.BorderThickness = new Thickness(floating ? 1 : 0);
@@ -125,6 +138,13 @@ public sealed partial class PersonaBotView
             _resizeStart = null; e.Pointer.Capture(null); SaveChatPreferences(); e.Handled = true;
             Trace.WriteLine($"PersonaBotView: chat resized to {_chatCard?.Bounds}");
         };
-        handle.PointerCaptureLost += (_, _) => { if (_resizeStart != null) { _resizeStart = null; SaveChatPreferences(); } };
+        handle.PointerCaptureLost += (_, _) =>
+        {
+            if (_resizeStart != null)
+            {
+                Trace.WriteLine($"PersonaBotView: chat resize ended by capture loss at {_chatCard?.Bounds}");
+                _resizeStart = null; SaveChatPreferences();
+            }
+        };
     }
 }

@@ -29,6 +29,7 @@ public sealed partial class PersonaBotView
             var open = _settings.SettingsSections != null && _settings.SettingsSections.TryGetValue(name, out var saved) ? saved : openByDefault;
             return UiKit.Section(title, body, open, isOpen =>
             {
+                Trace.WriteLine($"PersonaBotView.ShowSettingsPanel: section '{name}' {(isOpen ? "opened" : "closed")}");
                 _settings.SettingsSections ??= [];
                 _settings.SettingsSections[name] = isOpen;
                 candidate.SettingsSections[name] = isOpen;
@@ -40,11 +41,16 @@ public sealed partial class PersonaBotView
 
         // 1 Your account: its own dialog, as it is saved apart from the settings file.
         var account = PersonAccounts.Load();
+        Trace.WriteLine($"PersonaBotView.ShowSettingsPanel: account={account?.LinuxUser ?? "none"}, provider={candidate.ProviderType}, model={candidate.Model}, vm running={_vm != null}, syslog={candidate.Logging?.SyslogEnabled}");
         var accountBody = Fields();
         accountBody.Children.Add(UiKit.Hint(account == null
             ? "Your own user, with sudo that never asks for your password, on every Linux computer."
             : $"{account.Name} · Linux user {account.LinuxUser} · sudo without a password. Computers installed after you made it run their desktop as you."));
-        var accountButton = Button(account == null ? "Make your account…" : "Change your account…", () => ShowPersonAccountDialog(firstTime: false));
+        var accountButton = Button(account == null ? "Make your account…" : "Change your account…", () =>
+        {
+            Trace.WriteLine($"PersonaBotView.ShowSettingsPanel: account button clicked (existing={account != null})");
+            ShowPersonAccountDialog(firstTime: false);
+        });
         accountButton.HorizontalAlignment = HorizontalAlignment.Left;
         accountBody.Children.Add(accountButton);
 
@@ -115,7 +121,11 @@ public sealed partial class PersonaBotView
         foreach (var box in new[] { timestamp, level, host, thread }) { box.Margin = new Thickness(0, 0, 16, 0); carries.Children.Add(box); }
         syslogFields.Children.Add(carries);
         void ShowSyslogFields() => syslogFields.IsEnabled = syslog.IsChecked == true;
-        syslog.IsCheckedChanged += (_, _) => ShowSyslogFields();
+        syslog.IsCheckedChanged += (_, _) =>
+        {
+            Trace.WriteLine($"PersonaBotView.ShowSettingsPanel: syslog checkbox toggled to {syslog.IsChecked == true}");
+            ShowSyslogFields();
+        };
         ShowSyslogFields();
         var loggingBody = Fields();
         loggingBody.Children.Add(UiKit.Hint("Everything PersonaBot and Automaton log, as Automaton's syslog does. Off by default."));
@@ -136,9 +146,14 @@ public sealed partial class PersonaBotView
         form.Children.Add(error);
         form.Children.Add(Button("Save settings", () =>
         {
+            Trace.WriteLine("PersonaBotView.ShowSettingsPanel: Save settings clicked");
             try
             {
-                if (_run != null) { error.Text = "Stop the current AI instruction before saving provider settings."; return; }
+                if (_run != null)
+                {
+                    Trace.WriteLine("PersonaBotView.ShowSettingsPanel: not saved, a run is active");
+                    error.Text = "Stop the current AI instruction before saving provider settings."; return;
+                }
                 candidate.ChatDockPosition = dock.SelectedItem as string ?? "Right";
                 candidate.ChatFloating = floating.IsChecked == true; candidate.ChatOverlayOpacity = opacity.Value / 100;
                 candidate.ProviderType = provider.SelectedIndex == 1 ? "openai-responses" : "openai-compatible";
@@ -155,6 +170,7 @@ public sealed partial class PersonaBotView
                     AsyncLogging = asyncLog.IsChecked == true, IncludeTimestamp = timestamp.IsChecked == true, IncludeSeverity = level.IsChecked == true,
                     IncludeHostname = host.IsChecked == true, IncludeThreadId = thread.IsChecked == true
                 };
+                Trace.WriteLine($"PersonaBotView.ShowSettingsPanel: saving provider={candidate.ProviderType}, model={candidate.Model}, turns={candidate.MaxModelTurns}, context={candidate.MaxContextTokens?.ToString() ?? "default"}, output={candidate.MaxOutputTokens?.ToString() ?? "default"}, new key={!string.IsNullOrEmpty(key.Text)}, dock={candidate.ChatDockPosition}, floating={candidate.ChatFloating}, syslog={candidate.Logging.SyslogEnabled} {candidate.Logging.SyslogServer}:{candidate.Logging.SyslogPort} min={candidate.Logging.MinimumSeverity}, preview={_preview}");
                 if (candidate.Logging.Problem() is { } logProblem) throw new ArgumentException(logProblem);
                 _platform.ApplyMachineSettings(candidate); candidate.Validate();
                 if (!_preview) candidate.Save();

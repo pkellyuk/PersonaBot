@@ -40,7 +40,9 @@ public static class TesseractTsv
             }
             words.Add(new OcrTextWord { Text = f[11].Trim(), Bounds = new RectangleF(numbers[3], numbers[4], numbers[5], numbers[6]) });
         }
-        return order.Select(k => new OcrTextLine { Text = string.Join(' ', lines[k].Select(w => w.Text)), Words = lines[k] }).ToList();
+        var result = order.Select(k => new OcrTextLine { Text = string.Join(' ', lines[k].Select(w => w.Text)), Words = lines[k] }).ToList();
+        System.Diagnostics.Trace.WriteLine($"TesseractTsv.Parse: {tsv.Length} chars of TSV -> {result.Count} line(s), {result.Sum(l => l.Words.Count)} word(s)");
+        return result;
     }
 
     /// <summary>block, paragraph, line, left, top, width, height.</summary>

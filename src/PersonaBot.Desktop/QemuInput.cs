@@ -14,6 +14,7 @@ public sealed class QemuInput : IGuestInput
     public QemuInput(IQmpRuntime runtime)
     {
         _runtime = runtime ?? throw new ArgumentNullException(nameof(runtime));
+        System.Diagnostics.Trace.WriteLine("QemuInput: created for QMP-driven USB tablet and keyboard");
     }
 
     private void Events(params object[] events) => _runtime.Qmp.Execute("input-send-event", new { events });
@@ -24,6 +25,7 @@ public sealed class QemuInput : IGuestInput
         var height = _runtime.ScreenBounds.Height;
         if (!_pointerInitialized)
         {
+            System.Diagnostics.Trace.WriteLine($"QemuInput.MoveTo: initializing USB tablet on first move, screen {width}x{height}");
             // A fresh USB tablet starts at (0,0), while X starts its cursor in the
             // centre. A first (0,0) report can otherwise be suppressed as unchanged.
             Events(new { type = "abs", data = new { axis = "x", value = GuestComputer.AbsoluteCoordinate(point.X == 0 ? 1 : point.X - 1, width) } },
@@ -32,6 +34,7 @@ public sealed class QemuInput : IGuestInput
             // otherwise QEMU can coalesce the two reports back into the unchanged zero.
             Thread.Sleep(100);
             _pointerInitialized = true;
+            System.Diagnostics.Trace.WriteLine("QemuInput.MoveTo: USB tablet initialized");
         }
         Events(new { type = "abs", data = new { axis = "x", value = GuestComputer.AbsoluteCoordinate(point.X, width) } },
             new { type = "abs", data = new { axis = "y", value = GuestComputer.AbsoluteCoordinate(point.Y, height) } });
@@ -63,6 +66,7 @@ public sealed class QemuInput : IGuestInput
         var codes = keys.Split('+', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).Select(KeyCode).ToArray();
         if (codes.Length == 0 || codes.Length > 6)
         {
+            System.Diagnostics.Trace.TraceWarning($"QemuInput.PressKeys: rejected key combination of {codes.Length} keys");
             throw new ArgumentException("Use a simple guest key combination.");
         }
         _runtime.Qmp.Execute("human-monitor-command", new Dictionary<string, object> { ["command-line"] = "sendkey " + string.Join('-', codes) + " 20" });
@@ -74,24 +78,34 @@ public sealed class QemuInput : IGuestInput
         if (KeyNames.TryGetValue(key, out var code)) return code;
         if (key.Length == 1 && char.IsAsciiLetterOrDigit(key[0])) return key.ToLowerInvariant();
         if (key.StartsWith('f') && int.TryParse(key[1..], out var f) && f >= 1 && f <= 12) return key;
+        System.Diagnostics.Trace.TraceWarning($"QemuInput.KeyCode: unsupported guest key '{key}'");
         throw new ArgumentException("Unsupported guest key: " + key);
     }
 
     public void TypeText(string text, Func<bool>? shouldStop)
     {
         ArgumentNullException.ThrowIfNull(text);
+        System.Diagnostics.Trace.WriteLine($"QemuInput.TypeText enter: {text.Length} chars");
+        var typed = 0;
         const string plain = "`1234567890-=qwertyuiop[]\\asdfghjkl;'zxcvbnm,./ ";
         const string shifted = "~!@#$%^&*()_+QWERTYUIOP{}|ASDFGHJKL:\"ZXCVBNM<>? ";
         string[] codes = ["grave_accent", "1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "minus", "equal", "q", "w", "e", "r", "t", "y", "u", "i", "o", "p", "bracket_left", "bracket_right", "backslash", "a", "s", "d", "f", "g", "h", "j", "k", "l", "semicolon", "apostrophe", "z", "x", "c", "v", "b", "n", "m", "comma", "dot", "slash", "spc"];
         foreach (var ch in text)
         {
-            if (shouldStop?.Invoke() == true) break;
+            if (shouldStop?.Invoke() == true)
+            {
+                System.Diagnostics.Trace.WriteLine($"QemuInput.TypeText: stopped after {typed} of {text.Length} chars");
+                break;
+            }
             var index = plain.IndexOf(ch);
             var shift = index < 0;
             if (shift) index = shifted.IndexOf(ch);
+            if (index < 0 && ch != '\n' && ch != '\t') System.Diagnostics.Trace.TraceWarning($"QemuInput.TypeText: non-ASCII character U+{(int)ch:X4} at {typed}; guest needs an input method");
             var code = ch == '\n' ? "ret" : ch == '\t' ? "tab" : index >= 0 ? (shift ? "shift-" : "") + codes[index] : throw new ArgumentException("Non-ASCII input requires a guest keyboard input method.");
             _runtime.Qmp.Execute("human-monitor-command", new Dictionary<string, object> { ["command-line"] = "sendkey " + code + " 1" });
             Thread.Sleep(12);
+            typed++;
         }
+        System.Diagnostics.Trace.WriteLine($"QemuInput.TypeText exit: typed {typed} of {text.Length} chars");
     }
 }

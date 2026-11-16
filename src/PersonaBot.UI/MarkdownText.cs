@@ -215,15 +215,22 @@ public sealed class MarkdownText : ContentControl
             if (link.Url != null && Uri.TryCreate(link.Url, UriKind.Absolute, out var uri)
                 && uri.Scheme is "http" or "https" or "mailto")
             {
+                System.Diagnostics.Trace.WriteLine($"MarkdownText.RenderText: link clicked ({uri.Scheme}, {link.Url.Length} chars); opening it");
                 try
                 {
                     if (TopLevel.GetTopLevel(this)?.Launcher is { } launcher)
                     {
-                        await launcher.LaunchUriAsync(uri);
+                        var launched = await launcher.LaunchUriAsync(uri);
+                        System.Diagnostics.Trace.WriteLine($"MarkdownText.RenderText: link launch {(launched ? "succeeded" : "was refused")}");
+                    }
+                    else
+                    {
+                        System.Diagnostics.Trace.WriteLine("MarkdownText.RenderText: no launcher available; link not opened");
                     }
                 }
                 catch (Exception ex)
                 {
+                    System.Diagnostics.Trace.TraceWarning($"MarkdownText.RenderText: opening a {uri.Scheme} link failed: {ex.Message}");
                     System.Diagnostics.Trace.WriteLine(ex);
                 }
             }

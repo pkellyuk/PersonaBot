@@ -19,6 +19,7 @@ public sealed class GuestTools : IDisposable
 
     private ScreenTools BuildScreenTools(GuestComputer computer, Action<IReadOnlyList<ScreenMark>, bool> marks)
     {
+        System.Diagnostics.Trace.WriteLine($"GuestTools.BuildScreenTools enter: recognizer {(_recognizer == null ? "none" : "on")}");
         var session = new ComputerUseSession((IComputerScreen)computer, new GridOverlayRenderer(), computer, _recognizer);
         ITool[] tools = [new BeginGuest(session), new ComputerUseEndTool(session), new ComputerUseScreensTool(session),
             new ComputerUseGridTool(session), new ComputerUseZoomOutTool(session), new ComputerUseScreenshotTool(session),
@@ -28,6 +29,7 @@ public sealed class GuestTools : IDisposable
             new MarkTool(computer.GetVirtualDesktopBounds, marks),
             // xidentify: a local model tags the screen. Always offered; it says so when this computer has none.
             new ScreenTagTool(() => Tagger, token => computer.CaptureAsync(token), marks)];
+        System.Diagnostics.Trace.WriteLine($"GuestTools.BuildScreenTools exit: {tools.Length} tools");
         return new ScreenTools(computer, session, tools);
     }
     public IReadOnlyCollection<string> Ids => _tools.Keys;
@@ -39,6 +41,7 @@ public sealed class GuestTools : IDisposable
     {
         ArgumentNullException.ThrowIfNull(computer);
         ArgumentNullException.ThrowIfNull(shell);
+        System.Diagnostics.Trace.WriteLine($"GuestTools enter: shell {shell.GetType().Name}, recognizer {(recognizer == null ? "none" : recognizer.GetType().Name)}, task lists {(taskLists == null ? "off" : "on")}");
         _shell = shell;
         _recognizer = recognizer;
         TaskLists = taskLists;
@@ -52,7 +55,12 @@ public sealed class GuestTools : IDisposable
         var take = new TakeControlTool(() => PersonHasControl, (reason, chat) =>
         {
             if (!PersonHasControl) return true;
-            if (ControlTakenBack is not { } handler) return false;
+            if (ControlTakenBack is not { } handler)
+            {
+                System.Diagnostics.Trace.TraceWarning($"GuestTools.TakeControl: refused for chat {chat ?? "?"}: nobody handles ControlTakenBack");
+                return false;
+            }
+            System.Diagnostics.Trace.WriteLine($"GuestTools.TakeControl: bot takes the desktop back for chat {chat ?? "?"} (reason {reason?.Length ?? 0} chars)");
             PersonHasControl = false;
             handler(reason, chat);
             return true;
@@ -128,6 +136,7 @@ public sealed class GuestTools : IDisposable
         lock (_botTools)
         {
             if (_botTools.TryGetValue(screen, out var existing)) return (existing, false);
+            System.Diagnostics.Trace.WriteLine($"GuestTools.ToolsFor enter: new tools for display :{screen.DisplayNumber} ({_botTools.Count} bot screens so far)");
             var computer = new GuestComputer(screen);
             computer.PointerMoved += point => BotPointerMoved?.Invoke(screen, point);
             computer.PointerClicked += point => BotPointerClicked?.Invoke(screen, point);
@@ -141,12 +150,15 @@ public sealed class GuestTools : IDisposable
     /// <summary>Ends every computer-use session: the main display's and each bot's.</summary>
     public void Dispose()
     {
+        System.Diagnostics.Trace.WriteLine("GuestTools.Dispose enter");
         Session.Dispose();
         lock (_botTools)
         {
+            System.Diagnostics.Trace.WriteLine($"GuestTools.Dispose: ending {_botTools.Count} bot screen sessions");
             foreach (var bot in _botTools.Values) bot.Session.Dispose();
             _botTools.Clear();
         }
+        System.Diagnostics.Trace.WriteLine("GuestTools.Dispose exit");
     }
 
     /// <summary>The tools that press keys or move the guest's pointer, which take turns with the person's input (RunControl).</summary>
@@ -215,10 +227,16 @@ public sealed class GuestTools : IDisposable
     {
         token.ThrowIfCancellationRequested();
         ArgumentNullException.ThrowIfNull(arguments);
+        System.Diagnostics.Trace.WriteLine($"GuestTools.ExecuteAsync enter: {id} for {account?.User ?? "root"} (chat {chatId ?? "?"}, {arguments.Length} chars of arguments)");
+        var watch = System.Diagnostics.Stopwatch.StartNew();
         // Bad JSON from the model becomes a tool error the bot can fix, not the end of the chat.
         using var doc = ToolArguments.Parse(id, arguments);
         ValidateArguments(doc.RootElement);
-        if (!_tools.TryGetValue(id, out var tool)) throw new ArgumentException("This tool is unavailable in PersonaBot: " + id);
+        if (!_tools.TryGetValue(id, out var tool))
+        {
+            System.Diagnostics.Trace.TraceWarning($"GuestTools.ExecuteAsync: unknown tool {id} (chat {chatId ?? "?"})");
+            throw new ArgumentException("This tool is unavailable in PersonaBot: " + id);
+        }
         if (PersonHasControl && UsesInput(id))
         {
             // Take control / give back (as Automaton's VPS handover): the bot may look, not touch.
@@ -232,6 +250,7 @@ public sealed class GuestTools : IDisposable
             // and browser open there.
             var screen = await OwnScreens!(account, token);
             var (own, created) = ToolsFor(screen);
+            System.Diagnostics.Trace.WriteLine($"GuestTools.ExecuteAsync: {id} for {account.User} on its own display :{screen.DisplayNumber}{(created ? " (new tools)" : "")}");
             account = account.OnDisplay(screen.DisplayNumber);
             if (own.Tools.FirstOrDefault(t => t.Id == id) is { } screenTool) tool = screenTool;
             if (created || id == "cu_begin") BotScreenInUse?.Invoke(screen, account);
@@ -247,14 +266,23 @@ public sealed class GuestTools : IDisposable
         if (account != null && tool is SnapshotTool snapshot) tool = snapshot.For(account.DisplayName);
         if (account != null && tool is RecordTool record) tool = record.For(account.DisplayName);
         var home = account?.Home ?? "/home/tc";
-        return await Task.Run(() => tool.ExecuteAsync(arguments, new ToolContext { SessionId = chatId ?? "", Directory = home, Worktree = home, CancellationToken = token }), token);
+        var result = await Task.Run(() => tool.ExecuteAsync(arguments, new ToolContext { SessionId = chatId ?? "", Directory = home, Worktree = home, CancellationToken = token }), token);
+        System.Diagnostics.Trace.WriteLine($"GuestTools.ExecuteAsync exit: {id} for {account?.User ?? "root"} in {watch.ElapsedMilliseconds} ms: \"{result.Title}\", {result.Output?.Length ?? 0} chars");
+        return result;
     }
     public static void ValidateArguments(JsonElement args)
     {
-        if (args.ValueKind != JsonValueKind.Object) throw new ArgumentException("Tool arguments must be an object.");
+        if (args.ValueKind != JsonValueKind.Object)
+        {
+            System.Diagnostics.Trace.TraceWarning($"GuestTools.ValidateArguments: refused: arguments are {args.ValueKind}, not an object");
+            throw new ArgumentException("Tool arguments must be an object.");
+        }
         foreach (var property in args.EnumerateObject())
             if (property.Name.Equals("deviceId", StringComparison.OrdinalIgnoreCase) || property.Name.Equals("machine", StringComparison.OrdinalIgnoreCase))
+            {
+                System.Diagnostics.Trace.TraceWarning($"GuestTools.ValidateArguments: refused: device routing argument {property.Name}");
                 throw new ArgumentException("PersonaBot tools target only their own Linux guest; device and machine routing is unavailable.");
+            }
     }
     private abstract class SimpleTool : ITool
     {
@@ -273,6 +301,7 @@ public sealed class GuestTools : IDisposable
         public override Task<ToolResult> ExecuteAsync(string args, ToolContext context)
         {
             using var doc = JsonDocument.Parse(args);
+            System.Diagnostics.Trace.WriteLine("GuestTools.BeginGuest.ExecuteAsync: cu_begin");
             session.Begin(String(doc.RootElement, "reason"));
             return Task.FromResult(new ToolResult { Title = "Guest control ready", Output = "Use cu_grid to inspect the Linux guest desktop." });
         }
@@ -290,7 +319,10 @@ public sealed class GuestTools : IDisposable
             using var doc = JsonDocument.Parse(args);
             var command = String(doc.RootElement, "command");
             var script = visibleTo == null ? command : BotTerminal.VisibleCommand(command, visibleTo);
-            return new ToolResult { Title = "Guest shell", Output = await shell.ExecuteAsync(script, context.CancellationToken) };
+            System.Diagnostics.Trace.WriteLine($"GuestTools.ShellTool.ExecuteAsync enter: {command.Length} chars as {visibleTo?.User ?? "root"}");
+            var output = await shell.ExecuteAsync(script, context.CancellationToken);
+            System.Diagnostics.Trace.WriteLine($"GuestTools.ShellTool.ExecuteAsync exit: {output.Length} chars of output");
+            return new ToolResult { Title = "Guest shell", Output = output };
         }
     }
     private sealed class ReadTool(IGuestShell shell, GuestAccount? visibleTo = null) : SimpleTool
@@ -304,7 +336,10 @@ public sealed class GuestTools : IDisposable
             var path = String(doc.RootElement, "path");
             var script = "head -n 600 -- " + GuestShellText.Quote(path);
             if (visibleTo != null) script = BotTerminal.WithNote("[read] " + path, script, visibleTo);
-            return new ToolResult { Title = "Guest file", Output = await shell.ExecuteAsync(script, context.CancellationToken) };
+            System.Diagnostics.Trace.WriteLine($"GuestTools.ReadTool.ExecuteAsync enter: {path} as {visibleTo?.User ?? "root"}");
+            var output = await shell.ExecuteAsync(script, context.CancellationToken);
+            System.Diagnostics.Trace.WriteLine($"GuestTools.ReadTool.ExecuteAsync exit: {path}, {output.Length} chars");
+            return new ToolResult { Title = "Guest file", Output = output };
         }
     }
     private sealed class WriteTool(IGuestShell shell, GuestAccount? visibleTo = null) : SimpleTool
@@ -319,7 +354,10 @@ public sealed class GuestTools : IDisposable
             var path = String(doc.RootElement, "path");
             var script = "printf '%b' '" + octal + "' > " + GuestShellText.Quote(path) + "; r=$?; sync; exit $r";
             if (visibleTo != null) script = BotTerminal.WithNote("[wrote] " + path, script, visibleTo);
-            return new ToolResult { Title = "Guest file saved", Output = await shell.ExecuteAsync(script, context.CancellationToken) };
+            System.Diagnostics.Trace.WriteLine($"GuestTools.WriteTool.ExecuteAsync enter: {path} as {visibleTo?.User ?? "root"}, {octal.Length} chars encoded");
+            var output = await shell.ExecuteAsync(script, context.CancellationToken);
+            System.Diagnostics.Trace.WriteLine($"GuestTools.WriteTool.ExecuteAsync exit: {path}, {output.Length} chars of output");
+            return new ToolResult { Title = "Guest file saved", Output = output };
         }
     }
 }

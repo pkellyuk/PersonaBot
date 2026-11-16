@@ -74,6 +74,8 @@ public static class RecordingTags
         Trace.WriteLine($"RecordingTags.TagAsync enter: {recording.Id}, {recording.FrameCount} frames");
         var done = Read(recording).Select(f => f.Frame).ToHashSet();
         var count = 0;
+        var missing = 0;
+        Trace.WriteLine($"RecordingTags.TagAsync: {recording.Id} has {done.Count} frames tagged already");
         // A line cut short (the app stopped mid-write) has no newline: start afresh after it, or the next line joins it.
         var file = PathOf(recording);
         if (File.Exists(file) && new FileInfo(file).Length > 0)
@@ -91,12 +93,17 @@ public static class RecordingTags
             token.ThrowIfCancellationRequested();
             if (done.Contains(index)) continue;
             var path = recording.FramePath(index);
-            if (!File.Exists(path)) continue;
+            if (!File.Exists(path))
+            {
+                missing++;
+                continue;
+            }
             var result = await ScreenTags.TagImageAsync(tagger, await File.ReadAllBytesAsync(path, token), new ScreenTagRequest(), token);
             var line = JsonSerializer.Serialize(new FrameTags(index, (long)offset.TotalMilliseconds, result.Tags.ToList()), Json);
             await File.AppendAllTextAsync(PathOf(recording), line + "\n", token);
             count++;
         }
+        if (missing > 0) Trace.TraceWarning($"RecordingTags.TagAsync: {recording.Id}: {missing} frame file(s) missing");
         Trace.WriteLine($"RecordingTags.TagAsync exit: {recording.Id}, tagged {count} frames in {watch.Elapsed.TotalSeconds:F1} s");
         return count;
     }
@@ -108,10 +115,17 @@ public static class RecordingTags
     public static IReadOnlyList<RecordingMatch> Search(IEnumerable<Recording> recordings, string query)
     {
         ArgumentNullException.ThrowIfNull(recordings);
-        if (string.IsNullOrWhiteSpace(query)) return [];
+        if (string.IsNullOrWhiteSpace(query))
+        {
+            Trace.WriteLine("RecordingTags.Search: empty query, no matches");
+            return [];
+        }
+        Trace.WriteLine($"RecordingTags.Search enter: a query of {query.Length} characters");
+        var searched = 0;
         var matches = new List<RecordingMatch>();
         foreach (var recording in recordings.OrderByDescending(r => r.StartedAt))
         {
+            searched++;
             var frames = Read(recording).OrderBy(f => f.Ms).ToList();
             var byLabel = new Dictionary<string, List<(TimeSpan Time, int Frame, int Count)>>(StringComparer.OrdinalIgnoreCase);
             foreach (var frame in frames)
@@ -137,6 +151,7 @@ public static class RecordingTags
                 matches.Add(new RecordingMatch(recording, label, spans));
             }
         }
+        Trace.WriteLine($"RecordingTags.Search exit: {matches.Count} match(es) in {searched} recording(s)");
         return matches;
     }
 
@@ -193,10 +208,18 @@ public sealed class FindInRecordingsTool(Func<IRecordingSearch?> search) : ITool
         ArgumentNullException.ThrowIfNull(args);
         ArgumentNullException.ThrowIfNull(context);
         Trace.WriteLine($"FindInRecordingsTool.ExecuteAsync enter: {args}");
-        if (search() is not { } source) return new ToolResult { Title = "No timeline", Output = "There is no timeline to search here." };
+        if (search() is not { } source)
+        {
+            Trace.WriteLine("FindInRecordingsTool.ExecuteAsync exit: no timeline here");
+            return new ToolResult { Title = "No timeline", Output = "There is no timeline to search here." };
+        }
         using var doc = JsonDocument.Parse(args);
         var query = doc.RootElement.TryGetProperty("query", out var q) ? q.GetString() ?? "" : "";
-        if (string.IsNullOrWhiteSpace(query)) throw new ArgumentException("Say what to look for in query.");
+        if (string.IsNullOrWhiteSpace(query))
+        {
+            Trace.TraceWarning("FindInRecordingsTool.ExecuteAsync: refused: no query");
+            throw new ArgumentException("Say what to look for in query.");
+        }
         var everyone = doc.RootElement.TryGetProperty("everyone", out var e) && e.ValueKind == JsonValueKind.True;
         var recordings = source.Recordings(everyone);
         var untagged = 0;
@@ -205,6 +228,7 @@ public sealed class FindInRecordingsTool(Func<IRecordingSearch?> search) : ITool
             if (source.Tagger is { } tagger && recording.FrameCount <= 60) await RecordingTags.TagAsync(recording, tagger, context.CancellationToken);
             else untagged++;
         }
+        Trace.WriteLine($"FindInRecordingsTool.ExecuteAsync: {recordings.Count} recording(s) (everyone={everyone}), {untagged} left untagged, tagger {(source.Tagger == null ? "none" : "on")}");
         var matches = RecordingTags.Search(recordings, query);
         Trace.WriteLine($"FindInRecordingsTool.ExecuteAsync exit: {matches.Count} matches in {recordings.Count} recordings");
         return new ToolResult { Title = $"{matches.Count} matches", Output = RecordingTags.Describe(matches, query, untagged) };

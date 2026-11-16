@@ -24,10 +24,12 @@ public sealed partial class PersonaBotView
         if (_preview)
         {
             var original = _platform.OriginalMachine;
+            Trace.WriteLine($"PersonaBotView.MachineToBoot: preview, booting the original install ({original.Name})");
             return new Machine { Id = Machine.OriginalId, Name = original.Name, Distribution = original.Distribution, Architecture = original.Architecture, Folder = Settings.VmDirectory };
         }
         _machines ??= new MachineStore(_platform.OriginalMachine);
         var id = _nextMachineId ?? _machines.DefaultId;
+        Trace.WriteLine($"PersonaBotView.MachineToBoot enter: {(_nextMachineId != null ? "switch to" : "default")} {id}");
         _nextMachineId = null;
         var machine = _machines.Get(id);
         Trace.WriteLine($"PersonaBotView.MachineToBoot: {machine.Id} ({machine.Name}) at {machine.Resolution}");
@@ -64,9 +66,11 @@ public sealed partial class PersonaBotView
         ArgumentNullException.ThrowIfNull(content);
         if (_platform.PreferCompactLayout || _floatLayer.Parent == null)
         {
+            Trace.WriteLine($"PersonaBotView.ShowInVmWindow: '{title}' as a dialog (compact={_platform.PreferCompactLayout}, float layer attached={_floatLayer.Parent != null})");
             ShowModal(title, content, 900);
             return;
         }
+        Trace.WriteLine($"PersonaBotView.ShowInVmWindow enter: '{title}', window exists={_vmWindow != null}");
         _vmWindow ??= new FloatingWindow(_floatLayer, title, _settings.VmWindowWidth, _settings.VmWindowHeight, _settings.VmWindowX, _settings.VmWindowY, () =>
         {
             (_settings.VmWindowWidth, _settings.VmWindowHeight, _settings.VmWindowX, _settings.VmWindowY) = (_vmWindow!.Width, _vmWindow.Height, _vmWindow.X, _vmWindow.Y);
@@ -74,6 +78,7 @@ public sealed partial class PersonaBotView
         });
         _vmWindow.Title = title;
         _vmWindow.Show(content);
+        Trace.WriteLine("PersonaBotView.ShowInVmWindow exit: floating window shown");
     }
 
     private Control MachinesSection()
@@ -81,10 +86,12 @@ public sealed partial class PersonaBotView
         var list = new StackPanel { Spacing = 8 };
         if (_machines == null)
         {
+            Trace.WriteLine($"PersonaBotView.MachinesSection: no machine store yet (preview={_preview})");
             list.Children.Add(new TextBlock { Text = _preview ? "Preview mode runs the original install only." : "The machines list appears once PersonaBot has started.", Foreground = Brush("#A9B5CC"), TextWrapping = TextWrapping.Wrap });
             return list;
         }
         var defaultId = _machines.DefaultId;
+        Trace.WriteLine($"PersonaBotView.MachinesSection: {_machines.All.Count} machines, default {defaultId}, running {_machine?.Id ?? "none"}");
         foreach (var machine in _machines.All) list.Children.Add(MachineRow(machine, machine.Id == defaultId));
         var add = Button("Add a machine…", ShowAddMachine, ButtonKind.Primary, UiIcons.Plus);
         add.HorizontalAlignment = HorizontalAlignment.Left;
@@ -114,6 +121,7 @@ public sealed partial class PersonaBotView
             details.Children.Add(new TextBlock { Text = graphics, FontSize = 12, Foreground = Brush("#A9B5CC"), TextWrapping = TextWrapping.Wrap });
         var cannot = _platform.CannotRun(machine);
         var installed = _platform.IsInstalled(machine);
+        Trace.WriteLine($"PersonaBotView.MachineRow: {machine.Id} default={isDefault} running={running} tabOpen={tabOpen} installed={installed} booting={_booting} changing={_vmChanging} cannot={cannot ?? "none"}");
         if (!installed && cannot == null)
         {
             var install = Button(_installing ? "Installing…" : "Install", async () => await PrepareMachineAsync(machine), ButtonKind.Primary);
@@ -131,6 +139,7 @@ public sealed partial class PersonaBotView
         {
             actions.Children.Add(Spaced(Button("Set as default", () =>
             {
+                Trace.WriteLine($"PersonaBotView.MachineRow: Set as default clicked for {machine.Id}");
                 _machines!.SetDefault(machine.Id);
                 ShowVmWindow();
             })));
@@ -145,6 +154,7 @@ public sealed partial class PersonaBotView
                 if (sizes.SelectedIndex < 0) return;
                 var chosen = GuestResolution.Offered[sizes.SelectedIndex];
                 if (chosen.Width == machine.ScreenWidth && chosen.Height == machine.ScreenHeight) return;
+                Trace.WriteLine($"PersonaBotView.MachineRow: {machine.Id} screen size chosen {chosen} (running={running})");
                 _machines!.SetResolution(machine.Id, chosen);
                 machine.ScreenWidth = chosen.Width; machine.ScreenHeight = chosen.Height;
                 SetStatus(running ? $"{machine.Name} will use {chosen} after a restart (↻)." : $"{machine.Name} will start at {chosen}.");
@@ -177,7 +187,12 @@ public sealed partial class PersonaBotView
     /// </summary>
     private Control? SpeedSection()
     {
-        if (_platform.HypervisorName is not { } name) return null;
+        if (_platform.HypervisorName is not { } name)
+        {
+            Trace.WriteLine("PersonaBotView.SpeedSection: no hypervisor choice on this platform");
+            return null;
+        }
+        Trace.WriteLine($"PersonaBotView.SpeedSection: {name}, present={_platform.HasHypervisor}, use={_settings.UseHypervisor}");
         var panel = new StackPanel { Spacing = 6 };
         if (_platform.HasHypervisor)
         {
@@ -227,12 +242,21 @@ public sealed partial class PersonaBotView
     private async Task SwitchMachineAsync(Machine machine)
     {
         ArgumentNullException.ThrowIfNull(machine);
-        if (_platform.CannotRun(machine) is { } reason) { SetStatus(reason); return; }
-        if (OpenMachineInTab != null) { OpenMachineInTab(machine); return; }
-        Trace.WriteLine($"PersonaBotView.SwitchMachineAsync enter: to {machine.Id}");
+        if (_platform.CannotRun(machine) is { } reason)
+        {
+            Trace.WriteLine($"PersonaBotView.SwitchMachineAsync: {machine.Id} cannot run here, {reason}");
+            SetStatus(reason); return;
+        }
+        if (OpenMachineInTab != null)
+        {
+            Trace.WriteLine($"PersonaBotView.SwitchMachineAsync: opening {machine.Id} in a tab");
+            OpenMachineInTab(machine); return;
+        }
+        Trace.WriteLine($"PersonaBotView.SwitchMachineAsync enter: to {machine.Id} from {_machine?.Id ?? "none"} (vm running={_vm != null})");
         _nextMachineId = machine.Id;
         if (_vm != null && !await StopVmAsync())
         {
+            Trace.TraceWarning($"PersonaBotView.SwitchMachineAsync exit: the running machine did not stop, staying on {_machine?.Id}");
             _nextMachineId = null;
             return;
         }
@@ -245,6 +269,7 @@ public sealed partial class PersonaBotView
     private void ConfirmRemoveMachine(Machine machine)
     {
         ArgumentNullException.ThrowIfNull(machine);
+        Trace.WriteLine($"PersonaBotView.ConfirmRemoveMachine enter: {machine.Id}");
         var form = new StackPanel { Spacing = 12 };
         form.Children.Add(new TextBlock
         {
@@ -254,14 +279,17 @@ public sealed partial class PersonaBotView
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
         var remove = Button("Remove and delete", () =>
         {
+            Trace.WriteLine($"PersonaBotView.ConfirmRemoveMachine: Remove and delete clicked for {machine.Id}");
             CloseModal();
             try
             {
                 _machines!.Remove(machine.Id, IsMachineTabOpen?.Invoke(machine.Id) == true ? machine.Id : _vm != null ? _machine?.Id : null);
+                Trace.WriteLine($"PersonaBotView.ConfirmRemoveMachine: {machine.Id} removed");
                 SetStatus($"Removed {machine.Name}.");
             }
             catch (Exception ex) when (ex is InvalidOperationException or ArgumentException or IOException or UnauthorizedAccessException)
             {
+                Trace.TraceWarning($"PersonaBotView.ConfirmRemoveMachine: {machine.Id} not removed, {ex.GetType().Name}: {ex.Message}");
                 SetStatus($"{machine.Name} could not be removed: {ex.Message}");
             }
             ShowVmWindow();
@@ -271,11 +299,13 @@ public sealed partial class PersonaBotView
         buttons.Children.Add(Button("Cancel", CloseModal));
         form.Children.Add(buttons);
         ShowModal($"Remove {machine.Name}?", form);
+        Trace.WriteLine("PersonaBotView.ConfirmRemoveMachine exit: confirmation shown");
     }
 
     /// <summary>The catalogue (DISTROS.md §7): Debian 13 and Ubuntu 24.04 minimal on x86-64 and ARM64. Installing them is phase 2.</summary>
     private void ShowAddMachine()
     {
+        Trace.WriteLine($"PersonaBotView.ShowAddMachine enter: installing={_installing}, store={_machines != null}");
         var content = new StackPanel { Spacing = 10 };
         content.Children.Add(new TextBlock
         {
@@ -311,6 +341,7 @@ public sealed partial class PersonaBotView
         });
         content.Children.Add(Button("Back to machines", ShowVmWindow));
         ShowInVmWindow("VM · Add a machine", content);
+        Trace.WriteLine("PersonaBotView.ShowAddMachine exit");
     }
 
     private bool _installing;
@@ -322,16 +353,27 @@ public sealed partial class PersonaBotView
     private async Task InstallMachineAsync(CatalogueEntry entry)
     {
         ArgumentNullException.ThrowIfNull(entry);
-        if (_machines == null || _installing) return;
+        if (_machines == null || _installing)
+        {
+            Trace.WriteLine($"PersonaBotView.InstallMachineAsync: skipped (store={_machines != null}, installing={_installing})");
+            return;
+        }
         Trace.WriteLine($"PersonaBotView.InstallMachineAsync enter: {entry.Distribution}/{entry.Architecture}");
         var machine = _machines.Add(entry.Distribution, entry.Architecture);
+        Trace.WriteLine($"PersonaBotView.InstallMachineAsync: added {machine.Id}, preparing its disk");
         await PrepareMachineAsync(machine);
+        Trace.WriteLine($"PersonaBotView.InstallMachineAsync exit: {machine.Id}");
     }
 
     private async Task PrepareMachineAsync(Machine machine)
     {
         ArgumentNullException.ThrowIfNull(machine);
-        if (_installing) return;
+        if (_installing)
+        {
+            Trace.WriteLine($"PersonaBotView.PrepareMachineAsync: another install is running, {machine.Id} not prepared");
+            return;
+        }
+        Trace.WriteLine($"PersonaBotView.PrepareMachineAsync enter: {machine.Id} ({machine.Distribution}/{machine.Architecture})");
         _installing = true;
         var progressText = new TextBlock { Text = "Starting…", TextWrapping = TextWrapping.Wrap };
         var content = new StackPanel { Spacing = 12 };
@@ -372,6 +414,7 @@ public sealed partial class PersonaBotView
         finally
         {
             _installing = false;
+            Trace.WriteLine($"PersonaBotView.PrepareMachineAsync exit: {machine.Id}");
         }
     }
 }

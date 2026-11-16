@@ -19,8 +19,12 @@ public sealed partial class PersonaBotView
     /// <summary>Puts the dialog over whatever the window shows (the workspace or the setup wizard).</summary>
     private void ShowShutdownDialog()
     {
-        if (_contentBeforeShutdown != null) return;
-        Trace.WriteLine("PersonaBotView.ShowShutdownDialog enter");
+        if (_contentBeforeShutdown != null)
+        {
+            Trace.WriteLine("PersonaBotView.ShowShutdownDialog: already showing, nothing to do");
+            return;
+        }
+        Trace.WriteLine($"PersonaBotView.ShowShutdownDialog enter: covering {Content?.GetType().Name ?? "nothing"}");
         var underneath = Content as Control;
         _contentBeforeShutdown = underneath ?? new Panel();
         Content = null;
@@ -55,12 +59,17 @@ public sealed partial class PersonaBotView
     /// <summary>Takes the dialog away again when closing was abandoned (the save failed).</summary>
     private void HideShutdownDialog()
     {
-        if (_contentBeforeShutdown == null) return;
-        Trace.WriteLine("PersonaBotView.HideShutdownDialog");
+        if (_contentBeforeShutdown == null)
+        {
+            Trace.WriteLine("PersonaBotView.HideShutdownDialog: not showing, nothing to do");
+            return;
+        }
+        Trace.WriteLine("PersonaBotView.HideShutdownDialog enter");
         var original = _contentBeforeShutdown;
         _contentBeforeShutdown = null;
         if (Content is Grid host) host.Children.Remove(original);
         original.IsEnabled = true;
         Content = original;
+        Trace.WriteLine($"PersonaBotView.HideShutdownDialog exit: restored {original.GetType().Name}");
     }
 }

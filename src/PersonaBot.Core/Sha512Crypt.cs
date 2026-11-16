@@ -36,7 +36,13 @@ public static class Sha512Crypt
     {
         ArgumentNullException.ThrowIfNull(password);
         ArgumentNullException.ThrowIfNull(setting);
-        if (!setting.StartsWith(Prefix, StringComparison.Ordinal)) throw new ArgumentException("A SHA-512 crypt setting starts with $6$.", nameof(setting));
+        // Never the password, the salt or the hash: only what was refused, the rounds and the time.
+        if (!setting.StartsWith(Prefix, StringComparison.Ordinal))
+        {
+            System.Diagnostics.Trace.TraceWarning("Sha512Crypt.Hash: refused a setting that isn't $6$");
+            throw new ArgumentException("A SHA-512 crypt setting starts with $6$.", nameof(setting));
+        }
+        var watch = System.Diagnostics.Stopwatch.StartNew();
         var rest = setting[Prefix.Length..];
         var rounds = DefaultRounds;
         var customRounds = false;
@@ -44,7 +50,10 @@ public static class Sha512Crypt
         {
             var end = rest.IndexOf('$');
             if (end < 0 || !long.TryParse(rest[RoundsPrefix.Length..end], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var asked))
+            {
+                System.Diagnostics.Trace.TraceWarning("Sha512Crypt.Hash: refused a setting whose rounds aren't a number");
                 throw new ArgumentException("The rounds in the setting aren't a number.", nameof(setting));
+            }
             rounds = (int)Math.Clamp(asked, MinRounds, MaxRounds);
             customRounds = true;
             rest = rest[(end + 1)..];
@@ -97,6 +106,7 @@ public static class Sha512Crypt
         ];
         foreach (var g in groups) Encode(output, (c[g[0]] << 16) | (c[g[1]] << 8) | c[g[2]], 4);
         Encode(output, c[63], 2);
+        System.Diagnostics.Trace.WriteLine($"Sha512Crypt.Hash: {rounds} rounds{(customRounds ? " (custom)" : "")} in {watch.ElapsedMilliseconds} ms");
         return output.ToString();
     }
 

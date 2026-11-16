@@ -38,10 +38,11 @@ public static class GuestAttachments
         ArgumentNullException.ThrowIfNull(attachments);
         ArgumentNullException.ThrowIfNull(text);
         ArgumentNullException.ThrowIfNull(status);
-        Trace.WriteLine($"GuestAttachments.MaterializeAsync enter: {attachments.Count} attachment(s)");
+        Trace.WriteLine($"GuestAttachments.MaterializeAsync enter: {attachments.Count} attachment(s) for {account?.User ?? "the shared folder"}, text {text.Length} chars");
         // Images, text and failed attachments: Automaton's own formatting. Copies, so the composer's chips keep their data.
         var local = attachments.Where(a => a.IsImage || a.Kind == ChatAttachmentKind.Text || !string.IsNullOrEmpty(a.Error)).Select(Copy).ToList();
         var builder = new StringBuilder(AttachmentMaterializer.Materialize(local, text, workingDirectory: ""));
+        Trace.WriteLine($"GuestAttachments.MaterializeAsync: {local.Count} kept local (images, text, failed), {attachments.Count - local.Count} to copy into the guest");
         foreach (var file in attachments.Where(a => !a.IsImage && a.Kind != ChatAttachmentKind.Text && string.IsNullOrEmpty(a.Error)))
         {
             builder.Append("\n\n").Append(await StageInGuestAsync(shell, file, status, token, account));
@@ -59,11 +60,13 @@ public static class GuestAttachments
     {
         if (string.IsNullOrEmpty(file.Base64Data))
         {
+            Trace.TraceWarning($"GuestAttachments.StageInGuestAsync: '{file.FileName}' has no content; skipped");
             return $"[Attachment '{file.FileName}' arrived with no content and was skipped.]";
         }
         var bytes = Convert.FromBase64String(file.Base64Data);
         if (bytes.LongLength > MaxGuestFileBytes)
         {
+            Trace.TraceWarning($"GuestAttachments.StageInGuestAsync: '{file.FileName}' is {bytes.LongLength} bytes, over the {MaxGuestFileBytes}-byte limit; not copied");
             return $"[Attachment '{file.FileName}' ({AttachmentPreparer.FormatSize(bytes.LongLength)}) is larger than the {AttachmentPreparer.FormatSize(MaxGuestFileBytes)} that can be copied into the testing computer, so it was not attached.]";
         }
         var folder = FolderFor(account);
@@ -79,6 +82,7 @@ public static class GuestAttachments
         Require(await shell.ExecuteAsync($"mkdir -p {GuestShellText.Quote(folder)} && chmod 755 {GuestShellText.Quote(folder)} && : > {quoted}.part", token), file);
         var useBase64 = (await shell.ExecuteAsync("command -v base64 >/dev/null 2>&1 && echo HAS_BASE64", token)).Contains("HAS_BASE64", StringComparison.Ordinal);
         var chunkSize = useBase64 ? Base64ChunkBytes : OctalChunkBytes;
+        Trace.WriteLine($"GuestAttachments.StageInGuestAsync: {(useBase64 ? "base64" : "octal (no base64 in the guest)")}, {(bytes.Length + chunkSize - 1) / chunkSize} chunk(s) of up to {chunkSize} bytes");
         for (var offset = 0; offset < bytes.Length; offset += chunkSize)
         {
             token.ThrowIfCancellationRequested();
@@ -91,7 +95,7 @@ public static class GuestAttachments
         // Check the size before publishing the file under its real name.
         var check = await shell.ExecuteAsync($"test \"$(wc -c < {quoted}.part | tr -d ' ')\" = {bytes.Length} && mv {quoted}.part {quoted} && chmod 644 {quoted}{Owner(account, folder, quoted)}", token);
         Require(check, file);
-        Trace.WriteLine($"GuestAttachments.StageInGuestAsync exit: copied with {(useBase64 ? "base64" : "octal")}");
+        Trace.WriteLine($"GuestAttachments.StageInGuestAsync exit: copied '{file.FileName}' to {target} with {(useBase64 ? "base64" : "octal")}");
         return $"<attachment name=\"{file.FileName}\" type=\"{file.MediaType}\" size=\"{AttachmentPreparer.FormatSize(file.ByteSize)}\" path=\"{target}\">\n"
              + "The operator attached this file. It has been copied into your Linux computer at the path shown; its contents are not inlined above. "
              + "Open or read it there, using whichever tool suits the format.\n"
@@ -110,6 +114,7 @@ public static class GuestAttachments
     {
         if (!output.TrimEnd().EndsWith("Exit code: 0", StringComparison.Ordinal))
         {
+            Trace.TraceWarning($"GuestAttachments.Require: a step copying '{file.FileName}' failed: {(output.Length > 300 ? "…" + output[^300..] : output).Trim()}");
             throw new IOException($"Copying '{file.FileName}' into the testing computer failed.");
         }
     }

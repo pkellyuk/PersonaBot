@@ -10,7 +10,11 @@ public static class GuestDesktop
         System.Diagnostics.Trace.WriteLine($"GuestDesktop.EnsureAsync enter: {screen}");
         status("Preparing the JWM desktop…");
         var output = await shell.ExecuteAsync(ScriptFor(screen), token);
-        if (!output.EndsWith("Exit code: 0")) throw new IOException("JWM setup failed: " + output);
+        if (!output.EndsWith("Exit code: 0"))
+        {
+            System.Diagnostics.Trace.TraceError($"GuestDesktop.EnsureAsync: JWM setup failed: {output.Trim()}");
+            throw new IOException("JWM setup failed: " + output);
+        }
         System.Diagnostics.Trace.WriteLine("GuestDesktop.EnsureAsync exit");
     }
 
@@ -21,8 +25,13 @@ public static class GuestDesktop
     public static string ScriptFor(GuestResolution resolution)
     {
         ArgumentNullException.ThrowIfNull(resolution);
-        if (!GuestResolution.IsOffered(resolution.Width, resolution.Height)) throw new ArgumentException($"{resolution} isn't an offered screen size.");
+        if (!GuestResolution.IsOffered(resolution.Width, resolution.Height))
+        {
+            System.Diagnostics.Trace.TraceWarning($"GuestDesktop.ScriptFor: {resolution} isn't an offered screen size");
+            throw new ArgumentException($"{resolution} isn't an offered screen size.");
+        }
         var mode = $"{resolution.Width}x{resolution.Height}";
+        System.Diagnostics.Trace.WriteLine($"GuestDesktop.ScriptFor: building the JWM setup script for {mode}");
         var change = $$"""
             if test -f {{GuestNames.StateFolder}}/xorg.conf && ! grep -q 'Modes "{{mode}}"' {{GuestNames.StateFolder}}/xorg.conf; then
                 sed -i 's/Modes "[0-9]*x[0-9]*"/Modes "{{mode}}"/' {{GuestNames.StateFolder}}/xorg.conf

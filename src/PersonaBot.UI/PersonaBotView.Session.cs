@@ -14,13 +14,19 @@ public sealed partial class PersonaBotView
 
     private void SaveVmSession(SessionState state)
     {
+        System.Diagnostics.Trace.WriteLine($"PersonaBotView.SaveVmSession: machineTabs={_machineTabs}, snapshot={state.SnapshotTag ?? "(none)"}, entries={state.Transcript.Count}");
         if (_machineTabs) SessionStore.SaveFor(_chatStore ?? throw new InvalidOperationException("The machine's chat store isn't ready."), state);
         else SessionStore.Save(state);
     }
 
     private async Task RestoreSessionAsync()
     {
-        if (_preview || _savedSession == null || _chat == null) return;
+        if (_preview || _savedSession == null || _chat == null)
+        {
+            System.Diagnostics.Trace.WriteLine($"PersonaBotView.RestoreSessionAsync: nothing to restore (preview={_preview}, saved={_savedSession != null}, chat={_chat != null})");
+            return;
+        }
+        System.Diagnostics.Trace.WriteLine($"PersonaBotView.RestoreSessionAsync enter: {_savedSession.Transcript.Count} entries, transcript already shown={_transcriptRestored}, desktop restored={_vm?.Restored}, frozen frame={_savedSession.FrozenFrame != null}, paused={_savedSession.AiPaused}, interrupted={_savedSession.Interrupted}");
         _chat.Restore(_savedSession, desktopRestarted: _vm?.Restored == false);
         UpdateContextRing(_chat.ContextUsage);
         if (!_transcriptRestored)
@@ -39,11 +45,17 @@ public sealed partial class PersonaBotView
         else if (_savedSession.AiPaused) await PauseDesktopAsync();
         if (_savedSession.Interrupted && string.IsNullOrWhiteSpace(_prompt.Text))
             _prompt.Text = "Continue the chat";
+        System.Diagnostics.Trace.WriteLine($"PersonaBotView.RestoreSessionAsync exit: paused={_pauseReady}, frozen={_frozen}");
     }
 
     private async Task SaveSessionAsync()
     {
-        if (_preview || _chat == null || _vm == null) return;
+        if (_preview || _chat == null || _vm == null)
+        {
+            System.Diagnostics.Trace.WriteLine($"PersonaBotView.SaveSessionAsync: nothing to save (preview={_preview}, chat={_chat != null}, running={_vm != null})");
+            return;
+        }
+        System.Diagnostics.Trace.WriteLine($"PersonaBotView.SaveSessionAsync enter: chat {_chatStore?.ActiveId}, frozen={_frozen}, run active={_run != null}, entries={_entries.Count}");
         var wasFrozen = _frozen;
         var state = new SessionState
         {
@@ -60,6 +72,7 @@ public sealed partial class PersonaBotView
         _frozen = true; _pendingHover = null;
         _run?.Cancel();
         if (_runFinished != null) await _runFinished.Task;
+        System.Diagnostics.Trace.WriteLine("PersonaBotView.SaveSessionAsync: run settled, waiting for the person's input to finish");
         await _manualInput.WaitAsync();
         try
         {
@@ -77,8 +90,9 @@ public sealed partial class PersonaBotView
                 SetStatus("Saving the Linux desktop and chat. This can take a moment…");
                 await _vm.Shell.SynchronizeAsync(timeout.Token);
                 await _vm.SuspendAsync(state.SnapshotTag, timeout.Token);
+                System.Diagnostics.Trace.WriteLine($"PersonaBotView.SaveSessionAsync: suspending into checkpoint {state.SnapshotTag}");
                 try { SaveVmSession(state); }
-                catch { await _vm.ResumeAsync(); throw; }
+                catch { System.Diagnostics.Trace.TraceWarning("PersonaBotView.SaveSessionAsync: session save failed after suspending, resuming the guest"); await _vm.ResumeAsync(); throw; }
             }
             var previous = _savedSession?.SnapshotTag;
             _savedSession = state;
@@ -86,10 +100,12 @@ public sealed partial class PersonaBotView
             // case, PERSONAS.md §1) must not delete one the operator kept in the snapshot manager.
             if (previous != null && state.SnapshotTag != null && previous != state.SnapshotTag)
             {
-                try { await _vm.DeleteCheckpointAsync(previous); } catch (Exception ex) { System.Diagnostics.Trace.WriteLine(ex); }
+                System.Diagnostics.Trace.WriteLine($"PersonaBotView.SaveSessionAsync: replacing checkpoint {previous} with {state.SnapshotTag}");
+                try { await _vm.DeleteCheckpointAsync(previous); } catch (Exception ex) { System.Diagnostics.Trace.TraceWarning($"PersonaBotView.SaveSessionAsync: old checkpoint {previous} could not be deleted: {ex}"); }
             }
+            System.Diagnostics.Trace.WriteLine($"PersonaBotView.SaveSessionAsync exit: saved, {state.Transcript.Count} entries");
         }
-        catch { _frozen = wasFrozen; throw; }
+        catch { System.Diagnostics.Trace.TraceError("PersonaBotView.SaveSessionAsync: save failed, the error goes to the caller"); _frozen = wasFrozen; throw; }
         finally { _manualInput.Release(); }
     }
 }

@@ -58,6 +58,7 @@ public sealed class RecordingStore
 
     public RecordingStore()
     {
+        Trace.WriteLine($"RecordingStore ctor: recordings in {Directory}");
         _db = PersonaBotDatabase.EnsureReady();
     }
 
@@ -67,25 +68,35 @@ public sealed class RecordingStore
     /// <summary>The newest recordings, oldest first (the timeline's order), for one persona or for everyone.</summary>
     public IReadOnlyList<Recording> List(string? personaId, int limit = 200, string? projectId = null)
     {
-        if (limit < 1) throw new ArgumentOutOfRangeException(nameof(limit));
+        if (limit < 1)
+        {
+            Trace.TraceWarning($"RecordingStore.List: refused limit {limit}");
+            throw new ArgumentOutOfRangeException(nameof(limit));
+        }
+        Trace.WriteLine($"RecordingStore.List enter: persona {personaId ?? "everyone"}, project {projectId ?? "any"}, limit {limit}");
         var rows = _db.Query(@"SELECT * FROM PersonaBotRecordings
             WHERE (@Persona IS NULL OR PersonaId = @Persona)
               AND (@Project IS NULL OR ChatId IN (SELECT Id FROM Threads WHERE ProjectId = @Project))
             ORDER BY StartedAt DESC LIMIT @Limit", ChatStore.P("@Persona", personaId),
             ChatStore.P("@Project", projectId), ChatStore.P("@Limit", limit));
-        return rows.Select(Read).Reverse().ToList();
+        var list = rows.Select(Read).Reverse().ToList();
+        Trace.WriteLine($"RecordingStore.List exit: {list.Count} recordings ({list.Count(r => r.IsLive)} live)");
+        return list;
     }
 
     public Recording? Get(string id)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(id);
-        return _db.Query("SELECT * FROM PersonaBotRecordings WHERE Id = @Id", ChatStore.P("@Id", id)).Select(Read).FirstOrDefault();
+        var recording = _db.Query("SELECT * FROM PersonaBotRecordings WHERE Id = @Id", ChatStore.P("@Id", id)).Select(Read).FirstOrDefault();
+        Trace.WriteLine($"RecordingStore.Get: {id} {(recording == null ? "not found" : $"{recording.Kind}, {recording.FrameCount} frames")}");
+        return recording;
     }
 
     /// <summary>Saves a screenshot: one frame, finished at once.</summary>
     public Recording AddScreenshot(byte[] jpeg, string reason, string madeBy, string? personaId, string? chatId)
     {
         ArgumentNullException.ThrowIfNull(jpeg);
+        Trace.WriteLine($"RecordingStore.AddScreenshot enter: {jpeg.Length} bytes by {madeBy}, persona {personaId ?? "none"}, chat {chatId ?? "none"}");
         var recording = Begin(RecordingKind.Screenshot, reason, madeBy, personaId, chatId);
         File.WriteAllBytes(recording.FramePath(1), jpeg);
         File.WriteAllText(Path.Combine(recording.Folder, Recording.FramesFile), "1 0\n");
@@ -98,6 +109,7 @@ public sealed class RecordingStore
     /// <summary>Starts a video: registered at once (so the timeline shows it live), frames added by <see cref="ScreenRecording"/>.</summary>
     public ScreenRecording StartVideo(string reason, string madeBy, string? personaId, string? chatId)
     {
+        Trace.WriteLine($"RecordingStore.StartVideo enter: by {madeBy}, persona {personaId ?? "none"}, chat {chatId ?? "none"}");
         var recording = Begin(RecordingKind.Video, reason, madeBy, personaId, chatId);
         Trace.WriteLine($"RecordingStore.StartVideo: {recording.Id} by {madeBy}: {reason}");
         return new ScreenRecording(this, recording);
@@ -106,14 +118,17 @@ public sealed class RecordingStore
     /// <summary>Deletes a recording and its frames.</summary>
     public void Delete(string id)
     {
+        Trace.WriteLine($"RecordingStore.Delete enter: {id}");
         var recording = Get(id) ?? throw new ArgumentException($"There is no recording '{id}'.");
         _db.Execute("DELETE FROM PersonaBotRecordings WHERE Id = @Id", ChatStore.P("@Id", id));
         if (System.IO.Directory.Exists(recording.Folder)) System.IO.Directory.Delete(recording.Folder, recursive: true);
+        else Trace.WriteLine($"RecordingStore.Delete: {id} had no folder at {recording.Folder}");
         Trace.WriteLine($"RecordingStore.Delete: {id}");
     }
 
     internal void Finish(Recording recording)
     {
+        Trace.WriteLine($"RecordingStore.Finish: {recording.Id} ({recording.Kind}), {recording.FrameCount} frames, summary {recording.Summary?.Length ?? 0} chars");
         _db.Execute("UPDATE PersonaBotRecordings SET Summary = @Summary, EndedAt = @Ended, FrameCount = @Frames WHERE Id = @Id",
             ChatStore.P("@Summary", (object?)recording.Summary ?? DBNull.Value),
             ChatStore.P("@Ended", recording.EndedAt?.ToString("O", CultureInfo.InvariantCulture) ?? (object)DBNull.Value),
@@ -124,8 +139,16 @@ public sealed class RecordingStore
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(madeBy);
         var why = (reason ?? "").Trim();
-        if (why.Length == 0) throw new ArgumentException("Say why: a recording needs a reason.");
-        if (why.Length > 300) throw new ArgumentException("Keep the reason to 300 characters.");
+        if (why.Length == 0)
+        {
+            Trace.TraceWarning($"RecordingStore.Begin: refused a {kind} by {madeBy}: no reason given");
+            throw new ArgumentException("Say why: a recording needs a reason.");
+        }
+        if (why.Length > 300)
+        {
+            Trace.TraceWarning($"RecordingStore.Begin: refused a {kind} by {madeBy}: reason of {why.Length} chars");
+            throw new ArgumentException("Keep the reason to 300 characters.");
+        }
         var started = DateTimeOffset.UtcNow;
         var id = started.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture) + "-" + Guid.NewGuid().ToString("N")[..6];
         var folder = Path.Combine(Directory, id);
@@ -136,6 +159,7 @@ public sealed class RecordingStore
             ChatStore.P("@Id", id), ChatStore.P("@Kind", kind.ToString()), ChatStore.P("@Persona", (object?)personaId ?? DBNull.Value),
             ChatStore.P("@Chat", (object?)chatId ?? DBNull.Value), ChatStore.P("@By", recording.MadeBy), ChatStore.P("@Reason", why),
             ChatStore.P("@Started", started.ToString("O", CultureInfo.InvariantCulture)), ChatStore.P("@Folder", id));
+        Trace.WriteLine($"RecordingStore.Begin: {kind} {id} in {folder}");
         return recording;
     }
 
@@ -164,6 +188,7 @@ public sealed class ScreenRecording
     {
         _store = store;
         _recording = recording;
+        Trace.WriteLine($"ScreenRecording ctor: {recording.Id}, limit {MaxDuration.TotalMinutes:0} minutes");
     }
 
     public Recording Recording { get { lock (_gate) return _recording; } }
@@ -196,10 +221,15 @@ public sealed class ScreenRecording
     /// <summary>Stops the recording with a summary of what it shows; returns the finished recording. Stopping twice is harmless.</summary>
     public Recording Stop(string? summary)
     {
+        Trace.WriteLine($"ScreenRecording.Stop enter: {Recording.Id}, summary {summary?.Length ?? 0} chars");
         Recording finished;
         lock (_gate)
         {
-            if (_recording.EndedAt != null) return _recording;
+            if (_recording.EndedAt != null)
+            {
+                Trace.WriteLine($"ScreenRecording.Stop exit: {_recording.Id} had already stopped");
+                return _recording;
+            }
             finished = FinishLocked(summary);
         }
         Stopped?.Invoke(finished);
@@ -258,10 +288,13 @@ public sealed class SnapshotTool(Func<IScreenRecorder?> recorder, string madeBy 
     public async Task<ToolResult> ExecuteAsync(string args, ToolContext context)
     {
         ArgumentNullException.ThrowIfNull(args);
+        Trace.WriteLine($"SnapshotTool.ExecuteAsync enter: by {madeBy}, chat {context.SessionId}");
+        if (recorder() == null) Trace.TraceWarning("SnapshotTool.ExecuteAsync: no recorder in this window");
         var target = recorder() ?? throw new InvalidOperationException("Screenshots aren't available in this window.");
         using var doc = JsonDocument.Parse(args);
         var reason = doc.RootElement.TryGetProperty("reason", out var r) && r.ValueKind == JsonValueKind.String ? r.GetString() ?? "" : "";
         var saved = await target.SnapshotAsync(reason, madeBy, context.CancellationToken);
+        Trace.WriteLine($"SnapshotTool.ExecuteAsync exit: saved {saved.Id}");
         return new ToolResult { Title = "Screenshot saved", Output = $"Saved a screenshot to the person's timeline at {saved.StartedAt.ToLocalTime():HH:mm:ss}: \"{saved.Reason}\"." };
     }
 }
@@ -295,22 +328,30 @@ public sealed class RecordTool(Func<IScreenRecorder?> recorder, string madeBy = 
     public async Task<ToolResult> ExecuteAsync(string args, ToolContext context)
     {
         ArgumentNullException.ThrowIfNull(args);
+        if (recorder() == null) Trace.TraceWarning("RecordTool.ExecuteAsync: no recorder in this window");
         var target = recorder() ?? throw new InvalidOperationException("Recording isn't available in this window.");
         using var doc = JsonDocument.Parse(args);
         string Text(string name) => doc.RootElement.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? "" : "";
+        Trace.WriteLine($"RecordTool.ExecuteAsync enter: action \"{Text("action")}\" by {madeBy}, chat {context.SessionId}");
         switch (Text("action"))
         {
             case "start":
                 if (target.Active is { } active)
+                {
+                    Trace.TraceWarning($"RecordTool.ExecuteAsync: refused start: {active.Id} by {active.MadeBy} is already recording");
                     throw new InvalidOperationException($"A recording is already running (\"{active.Reason}\", by {active.MadeBy}). Stop it first.");
+                }
                 var started = await target.StartAsync(Text("reason"), madeBy, context.CancellationToken);
+                Trace.WriteLine($"RecordTool.ExecuteAsync exit: started {started.Id}");
                 return new ToolResult { Title = "Recording", Output = $"Recording the screen to the person's timeline: \"{started.Reason}\". Do the steps visibly, then call cu_record with action=stop and a summary." };
             case "stop":
                 var stopped = await target.StopAsync(Text("summary"), context.CancellationToken);
+                Trace.WriteLine($"RecordTool.ExecuteAsync exit: {(stopped == null ? "nothing was recording" : $"stopped {stopped.Id}, {stopped.FrameCount} frames")}");
                 return stopped == null
                     ? new ToolResult { Title = "Recording", Output = "No recording was running." }
                     : new ToolResult { Title = "Recording saved", Output = $"Saved a {stopped.Duration.TotalSeconds:0}-second recording ({stopped.FrameCount} frames) to the person's timeline." };
             default:
+                Trace.TraceWarning($"RecordTool.ExecuteAsync: refused unknown action \"{Text("action")}\"");
                 throw new ArgumentException("action must be start or stop.");
         }
     }

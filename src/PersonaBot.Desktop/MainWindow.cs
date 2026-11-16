@@ -16,6 +16,7 @@ public sealed class MainWindow : Window
 
     public MainWindow(bool preview = false, bool restartVm = false)
     {
+        Trace.WriteLine($"MainWindow enter: preview={preview}, restartVm={restartVm}");
         Title = Brand.WindowTitle;
         Width = 1440; Height = 940; MinWidth = 1000; MinHeight = 650;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
@@ -27,6 +28,7 @@ public sealed class MainWindow : Window
         _view = new VmWorkspace(() => new WindowsPlatform(restartVm), preview);
         _view.FullscreenChanged += fullscreen =>
         {
+            Trace.WriteLine($"MainWindow: fullscreen={fullscreen}, state before {WindowState}");
             if (fullscreen) { _beforeFullscreen = WindowState; WindowState = WindowState.FullScreen; }
             else WindowState = _beforeFullscreen;
             // Fullscreen is the machine's screen only: no title bar or window edge.
@@ -42,6 +44,7 @@ public sealed class MainWindow : Window
         }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
         _view.ShutdownCompleted += () =>
         {
+            Trace.WriteLine("MainWindow: shutdown completed; closing the window");
             _allowClose = true;
             Close();
         };
@@ -72,11 +75,13 @@ public sealed class MainWindow : Window
                 return;
             }
             args.Cancel = true;
+            Trace.WriteLine($"MainWindow: close requested; saving the session first (already closing={_view.IsClosing})");
             if (!_view.IsClosing)
             {
                 _ = _view.ShutdownAsync();
             }
         };
+        Trace.WriteLine("MainWindow exit");
     }
 
     /// <summary>Shrinks the window, and its minimum size, to fit the working area of its screen, and centres it there.</summary>

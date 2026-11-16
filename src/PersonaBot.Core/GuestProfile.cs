@@ -70,6 +70,7 @@ public sealed class GuestProfile
         ArgumentException.ThrowIfNullOrWhiteSpace(machineName);
         ArgumentException.ThrowIfNullOrWhiteSpace(architectureName);
         ArgumentException.ThrowIfNullOrWhiteSpace(hostName);
+        System.Diagnostics.Trace.WriteLine($"GuestProfile.ForCloudMachine: {machineName} ({architectureName}) on {hostName}, emulated={emulated}, desktop user {desktopUser ?? GuestNames.DesktopUser + " (default)"}");
         return new GuestProfile
         {
             MachineDescription = $"{hostName} displays this conversation; every tool targets your separate {machineName} computer, an {architectureName} Linux " +
@@ -125,8 +126,10 @@ public sealed class GuestProfile
     {
         ArgumentNullException.ThrowIfNull(persona);
         ArgumentNullException.ThrowIfNull(household);
+        System.Diagnostics.Trace.WriteLine($"GuestProfile.BuildSystemPrompt enter: persona {persona.Id} ({persona.Name}), {household.Count} in the household, style {AccountStyle}, own screen={ownScreen}");
         if (AccountStyle == GuestAccountStyle.Android)
         {
+            System.Diagnostics.Trace.WriteLine($"GuestProfile.BuildSystemPrompt exit: Android prompt for {persona.Id}");
             var androidAccount = GuestAccount.For(persona, this);
             return $"You are {persona.Name}, a PersonaBot assistant. {MachineDescription}\n" +
                 "Use the computer-use grid, screenshot, tap, drag and keyboard tools to operate Android visibly. " +
@@ -211,6 +214,7 @@ public sealed class GuestProfile
         {
             builder.Append('\n').Append($"Your role as {persona.Name}:\n").Append(persona.Instructions.Trim());
         }
+        System.Diagnostics.Trace.WriteLine($"GuestProfile.BuildSystemPrompt exit: {persona.Id} as {account.User}, {others.Count} other bots, {builder.Length} chars, own screen={ownScreen && !account.IsDesktopUser}");
         return builder.ToString();
     }
 }

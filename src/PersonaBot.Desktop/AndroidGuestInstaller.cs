@@ -17,8 +17,18 @@ internal static class AndroidGuestInstaller
 
     internal static async Task PrepareAsync(Machine machine, Settings settings, Action<string> progress, CancellationToken token)
     {
-        if (machine.Architecture != "aarch64") throw new NotSupportedException("This Android image requires ARM64.");
-        if (IsInstalled(machine)) return;
+        Trace.WriteLine($"AndroidGuestInstaller.PrepareAsync enter: {machine.Id} ({machine.Architecture}) in {machine.Folder}");
+        if (machine.Architecture != "aarch64")
+        {
+            Trace.TraceWarning($"AndroidGuestInstaller.PrepareAsync: {machine.Id} is {machine.Architecture}, not aarch64");
+            throw new NotSupportedException("This Android image requires ARM64.");
+        }
+        if (IsInstalled(machine))
+        {
+            Trace.WriteLine($"AndroidGuestInstaller.PrepareAsync exit: {machine.Id} already installed");
+            return;
+        }
+        var watch = Stopwatch.StartNew();
         await Preparation.WaitAsync(token);
         try
         {
@@ -26,6 +36,7 @@ internal static class AndroidGuestInstaller
             using var cacheLease = await AcquireCacheAsync(progress, token);
             if (!CacheReady())
             {
+                Trace.WriteLine($"AndroidGuestInstaller.PrepareAsync: image cache {ImageCache} isn't ready; downloading and preparing it");
                 var source = Path.Combine(ImageCache, "source.msi");
                 await DownloadVerifiedAsync(ImageUrl, source, ImageSha256, "Android image", progress, token);
                 var python = await PythonAsync(progress, token);
@@ -33,19 +44,35 @@ internal static class AndroidGuestInstaller
                 var info = new ProcessStartInfo(python);
                 foreach (var arg in new[] { "-I", Path.Combine(AppContext.BaseDirectory, "android", "prepare_android.py"), source, ImageCache }) info.ArgumentList.Add(arg);
                 await RunAsync(info, Path.Combine(ImageCache, "prepare.log"), token);
+                Trace.WriteLine($"AndroidGuestInstaller.PrepareAsync: image cache prepared after {watch.Elapsed.TotalSeconds:0}s");
+            }
+            else
+            {
+                Trace.WriteLine($"AndroidGuestInstaller.PrepareAsync: image cache {ImageCache} is ready");
             }
             Directory.CreateDirectory(machine.Folder);
             var qemuImg = Path.Combine(BundledQemu.DirectoryPath, "qemu-img.exe");
             foreach (var (source, destination) in new[] { ("disk.raw", "desktop.qcow2"), ("userdata.raw", "userdata.qcow2") })
             {
                 var target = Path.Combine(machine.Folder, destination);
-                if (File.Exists(target)) continue; // Never overwrite an existing guest disk.
+                if (File.Exists(target))
+                {
+                    Trace.WriteLine($"AndroidGuestInstaller.PrepareAsync: keeping the existing {destination}");
+                    continue; // Never overwrite an existing guest disk.
+                }
+                Trace.WriteLine($"AndroidGuestInstaller.PrepareAsync: creating {destination} over {source}");
                 var info = new ProcessStartInfo(qemuImg);
                 foreach (var arg in new[] { "create", "-f", "qcow2", "-F", "raw", "-b", Path.Combine(ImageCache, "image", source), target + ".partial" }) info.ArgumentList.Add(arg);
                 await RunAsync(info, Path.Combine(machine.Folder, "image-prepare.log"), token);
                 File.Move(target + ".partial", target);
             }
             await File.WriteAllTextAsync(Path.Combine(machine.Folder, "android-ready.json"), "{\"android\":16,\"architecture\":\"aarch64\"}", token);
+            Trace.WriteLine($"AndroidGuestInstaller.PrepareAsync exit: {machine.Id} installed after {watch.Elapsed.TotalSeconds:0}s");
+        }
+        catch (Exception ex)
+        {
+            Trace.TraceError($"AndroidGuestInstaller.PrepareAsync: {machine.Id} failed after {watch.Elapsed.TotalSeconds:0}s: {ex.GetType().Name}: {ex.Message}");
+            throw;
         }
         finally { Preparation.Release(); }
     }
@@ -53,20 +80,43 @@ internal static class AndroidGuestInstaller
     private static bool CacheReady()
     {
         var ready = Path.Combine(ImageCache, "ready.json");
-        if (!File.Exists(ready)) return false;
+        if (!File.Exists(ready))
+        {
+            Trace.WriteLine("AndroidGuestInstaller.CacheReady: no ready.json");
+            return false;
+        }
         foreach (var name in new[] { "kernel", "initrd.img", "disk.raw", "userdata.raw" })
-            if (!File.Exists(Path.Combine(ImageCache, "image", name))) return false;
+            if (!File.Exists(Path.Combine(ImageCache, "image", name)))
+            {
+                Trace.TraceWarning($"AndroidGuestInstaller.CacheReady: ready.json exists but image/{name} is missing");
+                return false;
+            }
         using var metadata = System.Text.Json.JsonDocument.Parse(File.ReadAllText(ready));
-        return metadata.RootElement.TryGetProperty("package_sha256", out var hash) && hash.GetString() == ImageSha256;
+        var matches = metadata.RootElement.TryGetProperty("package_sha256", out var hash) && hash.GetString() == ImageSha256;
+        Trace.WriteLine($"AndroidGuestInstaller.CacheReady: package hash matches={matches}");
+        return matches;
     }
 
     private static async Task<MachineLease> AcquireCacheAsync(Action<string> progress, CancellationToken token)
     {
+        Trace.WriteLine($"AndroidGuestInstaller.AcquireCacheAsync enter: {ImageCache}");
+        var waited = 0;
         while (true)
         {
             token.ThrowIfCancellationRequested();
-            try { return MachineLease.Acquire(ImageCache); }
-            catch (IOException) { progress("Waiting for Android image preparation in another PersonaBot instance…"); await Task.Delay(1000, token); }
+            try
+            {
+                var lease = MachineLease.Acquire(ImageCache);
+                Trace.WriteLine($"AndroidGuestInstaller.AcquireCacheAsync exit: leased after {waited} waits");
+                return lease;
+            }
+            catch (IOException ex)
+            {
+                // Log the first wait only: another instance may hold the lease for many minutes.
+                if (waited++ == 0) Trace.WriteLine($"AndroidGuestInstaller.AcquireCacheAsync: another instance holds the cache, waiting: {ex.Message}");
+                progress("Waiting for Android image preparation in another PersonaBot instance…");
+                await Task.Delay(1000, token);
+            }
         }
     }
 
@@ -74,11 +124,17 @@ internal static class AndroidGuestInstaller
     {
         var root = Path.Combine(Settings.Root, "AndroidTools", "python-3.14.10");
         var executable = Path.Combine(root, "python.exe");
-        if (File.Exists(executable)) return executable;
+        if (File.Exists(executable))
+        {
+            Trace.WriteLine($"AndroidGuestInstaller.PythonAsync: using {executable}");
+            return executable;
+        }
+        Trace.WriteLine($"AndroidGuestInstaller.PythonAsync enter: downloading embedded Python to {root}");
         var zip = root + ".zip";
         Directory.CreateDirectory(Path.GetDirectoryName(zip)!);
         await DownloadVerifiedAsync("https://www.python.org/ftp/python/3.14.10/python-3.14.10-embed-amd64.zip", zip, PythonSha256, "Android image preparation tools", progress, token);
         ZipFile.ExtractToDirectory(zip, root, overwriteFiles: true);
+        Trace.WriteLine($"AndroidGuestInstaller.PythonAsync exit: extracted, python present={File.Exists(executable)}");
         return executable;
     }
 
@@ -89,10 +145,18 @@ internal static class AndroidGuestInstaller
             await using var file = File.OpenRead(path);
             return Convert.ToHexString(await SHA256.HashDataAsync(file, token));
         }
-        if (File.Exists(target) && (await HashAsync(target, token)).Equals(sha256, StringComparison.OrdinalIgnoreCase)) return;
+        Trace.WriteLine($"AndroidGuestInstaller.DownloadVerifiedAsync enter: {label} from {url} to {target}");
+        if (File.Exists(target) && (await HashAsync(target, token)).Equals(sha256, StringComparison.OrdinalIgnoreCase))
+        {
+            Trace.WriteLine($"AndroidGuestInstaller.DownloadVerifiedAsync exit: {label} already present and verified");
+            return;
+        }
+        var watch = Stopwatch.StartNew();
         using var client = new HttpClient { Timeout = TimeSpan.FromHours(2) };
         using var response = await client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, token);
+        Trace.WriteLine($"AndroidGuestInstaller.DownloadVerifiedAsync: {label} HTTP {(int)response.StatusCode}, length {response.Content.Headers.ContentLength?.ToString() ?? "unknown"}");
         response.EnsureSuccessStatusCode();
+        long downloaded = 0;
         var partial = target + ".partial";
         await using (var input = await response.Content.ReadAsStreamAsync(token))
         await using (var output = File.Create(partial))
@@ -108,22 +172,43 @@ internal static class AndroidGuestInstaller
                 var mb = (int)(bytes / (1024 * 1024));
                 if (mb / 16 != last) { last = mb / 16; progress($"Downloading {label}: {mb} MB…"); }
             }
+            downloaded = bytes;
         }
+        Trace.WriteLine($"AndroidGuestInstaller.DownloadVerifiedAsync: {label} downloaded {downloaded} bytes in {watch.Elapsed.TotalSeconds:0}s; verifying");
         if (!(await HashAsync(partial, token)).Equals(sha256, StringComparison.OrdinalIgnoreCase))
+        {
+            Trace.TraceError($"AndroidGuestInstaller.DownloadVerifiedAsync: {label} checksum mismatch; discarding the download");
             throw new IOException(label + " checksum mismatch; the download was not used.");
+        }
         File.Move(partial, target, overwrite: true);
+        Trace.WriteLine($"AndroidGuestInstaller.DownloadVerifiedAsync exit: {label} verified and saved");
     }
 
     internal static async Task RunAsync(ProcessStartInfo info, string log, CancellationToken token)
     {
         info.UseShellExecute = false; info.CreateNoWindow = true;
         info.RedirectStandardOutput = info.RedirectStandardError = true;
+        Trace.WriteLine($"AndroidGuestInstaller.RunAsync enter: {Path.GetFileName(info.FileName)} with {info.ArgumentList.Count} arguments, log {log}");
+        var watch = Stopwatch.StartNew();
         using var process = Process.Start(info) ?? throw new IOException("Android preparation could not start.");
         var output = process.StandardOutput.ReadToEndAsync();
         var error = process.StandardError.ReadToEndAsync();
         try { await process.WaitForExitAsync(token); }
-        finally { if (!process.HasExited) { process.Kill(entireProcessTree: true); await process.WaitForExitAsync(); } }
+        finally
+        {
+            if (!process.HasExited)
+            {
+                Trace.TraceWarning($"AndroidGuestInstaller.RunAsync: cancelled; killing {Path.GetFileName(info.FileName)} pid {process.Id}");
+                process.Kill(entireProcessTree: true);
+                await process.WaitForExitAsync();
+            }
+        }
         await File.WriteAllTextAsync(log, await output + "\n" + await error, CancellationToken.None);
-        if (process.ExitCode != 0) throw new IOException("Android preparation failed. See " + log);
+        if (process.ExitCode != 0)
+        {
+            Trace.TraceError($"AndroidGuestInstaller.RunAsync: {Path.GetFileName(info.FileName)} exited with code {process.ExitCode} after {watch.Elapsed.TotalSeconds:0}s; see {log}");
+            throw new IOException("Android preparation failed. See " + log);
+        }
+        Trace.WriteLine($"AndroidGuestInstaller.RunAsync exit: {Path.GetFileName(info.FileName)} succeeded in {watch.Elapsed.TotalSeconds:0}s");
     }
 }

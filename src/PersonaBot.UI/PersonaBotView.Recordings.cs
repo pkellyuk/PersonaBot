@@ -62,8 +62,12 @@ public sealed partial class PersonaBotView
     private void InitializeRecordings(GuestTools tools)
     {
         ArgumentNullException.ThrowIfNull(tools);
-        if (_preview) return;
-        Trace.WriteLine("PersonaBotView.InitializeRecordings enter");
+        if (_preview)
+        {
+            Trace.WriteLine("PersonaBotView.InitializeRecordings: preview, no timeline");
+            return;
+        }
+        Trace.WriteLine($"PersonaBotView.InitializeRecordings enter: store open={_recordings != null}");
         _recordings ??= new RecordingStore();
         tools.Recorder = new ViewRecorder(this);
         tools.RecordingSearch = new ViewRecordingSearch(this);
@@ -76,8 +80,17 @@ public sealed partial class PersonaBotView
     /// <summary>Reloads the strip: the active bot's recordings, newest at the right, scrolled to the end.</summary>
     private void RefreshTimeline()
     {
-        if (_recordings == null) return;
-        if (!string.IsNullOrWhiteSpace(_recordingQuery.Text)) { _ = SearchRecordingsAsync(); return; }
+        if (_recordings == null)
+        {
+            Trace.WriteLine("PersonaBotView.RefreshTimeline: no recording store yet");
+            return;
+        }
+        if (!string.IsNullOrWhiteSpace(_recordingQuery.Text))
+        {
+            Trace.WriteLine("PersonaBotView.RefreshTimeline: a search is showing, re-running it instead");
+            _ = SearchRecordingsAsync();
+            return;
+        }
         var items = _recordings.List(_persona.Id, projectId: _machineTabs ? _chatStore?.ProjectId : null);
         Trace.WriteLine($"PersonaBotView.RefreshTimeline: {items.Count} for {_persona.Id}");
         _timeline.Children.Clear();
@@ -114,7 +127,11 @@ public sealed partial class PersonaBotView
         item.Children.Add(words);
         var button = new Button { Content = item, Padding = new Thickness(2), Background = Brushes.Transparent, BorderThickness = new Thickness(0) };
         ToolTip.SetTip(button, $"{(recording.Kind == RecordingKind.Screenshot ? "Screenshot" : "Recording")} by {recording.MadeBy}, {recording.StartedAt.ToLocalTime():d MMM HH:mm:ss}\n{recording.Reason}" + (recording.Summary is { } summary ? "\n\n" + summary : ""));
-        button.Click += (_, _) => ShowRecording(recording.Id);
+        button.Click += (_, _) =>
+        {
+            Trace.WriteLine($"PersonaBotView.TimelineItem: {recording.Id} clicked ({recording.Kind}, live={live})");
+            ShowRecording(recording.Id);
+        };
         button.ContextMenu = RecordingMenu(recording, frame);
         return button;
     }
@@ -188,10 +205,20 @@ public sealed partial class PersonaBotView
     private async Task<Recording> StartRecordingAsync(string reason, string madeBy)
     {
         Trace.WriteLine($"PersonaBotView.StartRecordingAsync enter: by {madeBy}");
+        if (_recordings == null) Trace.TraceWarning("PersonaBotView.StartRecordingAsync: refused, the timeline isn't ready");
         var store = _recordings ?? throw new InvalidOperationException("The timeline isn't ready yet.");
-        if (_recording is { IsStopped: false } running) throw new InvalidOperationException($"A recording is already running (\"{running.Recording.Reason}\", by {running.Recording.MadeBy}).");
-        if (_vm == null) throw new InvalidOperationException("The Linux computer isn't running.");
+        if (_recording is { IsStopped: false } running)
+        {
+            Trace.TraceWarning($"PersonaBotView.StartRecordingAsync: refused, {running.Recording.Id} by {running.Recording.MadeBy} is already running");
+            throw new InvalidOperationException($"A recording is already running (\"{running.Recording.Reason}\", by {running.Recording.MadeBy}).");
+        }
+        if (_vm == null)
+        {
+            Trace.TraceWarning("PersonaBotView.StartRecordingAsync: refused, the machine isn't running");
+            throw new InvalidOperationException("The Linux computer isn't running.");
+        }
         var recording = store.StartVideo(reason, madeBy, _persona.Id, _chatStore?.ActiveId);
+        Trace.WriteLine($"PersonaBotView.StartRecordingAsync: {recording.Recording.Id} started for {_persona.Id}, chat {_chatStore?.ActiveId}");
         recording.Stopped += finished => Dispatcher.UIThread.Post(() => RecordingStopped(finished));
         _recording = recording;
         WakeDisplay();
@@ -211,11 +238,17 @@ public sealed partial class PersonaBotView
     private async Task<Recording?> StopRecordingAsync(string? summary)
     {
         var recording = _recording;
-        if (recording == null || recording.IsStopped) return null;
-        Trace.WriteLine($"PersonaBotView.StopRecordingAsync: {recording.Recording.Id}");
+        if (recording == null || recording.IsStopped)
+        {
+            Trace.WriteLine("PersonaBotView.StopRecordingAsync: no recording running");
+            return null;
+        }
+        Trace.WriteLine($"PersonaBotView.StopRecordingAsync enter: {recording.Recording.Id}, summary={summary != null}");
         // The last frame shows how it ended.
         if (await CaptureJpegAsync() is { } last) recording.AddFrame(last);
-        return recording.Stop(summary);
+        var stopped = recording.Stop(summary);
+        Trace.WriteLine($"PersonaBotView.StopRecordingAsync exit: {stopped?.Id}, {stopped?.FrameCount} frames");
+        return stopped;
     }
 
     /// <summary>Stops a running recording because something outside it ended (the machine stopped, another bot took over).</summary>
@@ -248,32 +281,39 @@ public sealed partial class PersonaBotView
 
     private async Task PersonSnapshotAsync()
     {
+        Trace.WriteLine("PersonaBotView.PersonSnapshotAsync enter: the person pressed Snapshot");
         try
         {
             await SnapshotAsync("Taken by you", "You");
             SetStatus("Saved a screenshot to the timeline.");
+            Trace.WriteLine("PersonaBotView.PersonSnapshotAsync exit: saved");
         }
         catch (Exception ex) when (ex is InvalidOperationException or IOException or ArgumentException)
         {
+            Trace.TraceWarning($"PersonaBotView.PersonSnapshotAsync exit: not saved: {ex.Message}");
             SetStatus("Screenshot not saved: " + ex.Message);
         }
     }
 
     private async Task TogglePersonRecordingAsync()
     {
+        Trace.WriteLine($"PersonaBotView.TogglePersonRecordingAsync enter: recording running={_recording is { IsStopped: false }}");
         try
         {
             if (_recording is { IsStopped: false })
             {
                 var saved = await StopRecordingAsync(null);
                 if (saved != null) SetStatus($"Saved a {Clock(saved.Duration)} recording to the timeline.");
+                Trace.WriteLine($"PersonaBotView.TogglePersonRecordingAsync exit: stopped, saved={saved?.Id}");
                 return;
             }
             await StartRecordingAsync("Recorded by you", "You");
             SetStatus("Recording the desktop to the timeline: press ■ Stop when done.");
+            Trace.WriteLine("PersonaBotView.TogglePersonRecordingAsync exit: started");
         }
         catch (Exception ex) when (ex is InvalidOperationException or IOException or ArgumentException)
         {
+            Trace.TraceWarning($"PersonaBotView.TogglePersonRecordingAsync exit: failed: {ex.Message}");
             SetStatus("Recording: " + ex.Message);
         }
     }
@@ -287,10 +327,12 @@ public sealed partial class PersonaBotView
         var recording = _recordings?.Get(id);
         if (recording == null)
         {
+            Trace.WriteLine($"PersonaBotView.ShowRecording exit: {id} no longer exists, refreshing the timeline");
             RefreshTimeline();
             return;
         }
         var frames = recording.Frames().Where(f => File.Exists(recording.FramePath(f.Index))).ToList();
+        Trace.WriteLine($"PersonaBotView.ShowRecording: {recording.Kind} by {recording.MadeBy}, {frames.Count} of {recording.FrameCount} frames on disk, live={recording.IsLive}");
         var content = new DockPanel();
         var info = new StackPanel { Spacing = 4, Margin = new Thickness(0, 0, 0, 8) };
         info.Children.Add(new TextBlock
@@ -352,6 +394,7 @@ public sealed partial class PersonaBotView
             };
             play.Click += (_, _) =>
             {
+                Trace.WriteLine($"PersonaBotView.ShowRecording: {(_playback.IsEnabled ? "Pause" : "Play")} clicked at frame {position} of {frames.Count}");
                 if (_playback.IsEnabled) { _playback.Stop(); UiKit.SetText(play, "Play", UiIcons.Play, iconColour: "#FFFFFF"); return; }
                 if (position >= frames.Count - 1) ShowFrame(0);
                 startOffset = frames[position].Offset; started.Restart();
@@ -384,8 +427,8 @@ public sealed partial class PersonaBotView
         content.Children.Add(new Border { Child = image, Background = Brushes.Black, CornerRadius = new CornerRadius(6), ClipToBounds = true });
         actions.Children.Add(ToolButton(UiIcons.Folder, "Open folder", "Open this recording's folder in Explorer", async () => await OpenRecordingFolderAsync(recording)));
         // The frame on screen now (a recording's current frame), to show the bot or ask about it.
-        if (frames.Count >= 1) actions.Children.Add(ToolButton(UiIcons.Attach, "Attach to message", "Attach the frame on screen to your next message", () => { if (shownPath != null) AttachRecordingFrame(shownPath); }));
-        actions.Children.Add(ToolButton(UiIcons.Delete, "Delete…", "Delete this recording and its frames", () => ConfirmDeleteRecording(recording), "#F87171"));
+        if (frames.Count >= 1) actions.Children.Add(ToolButton(UiIcons.Attach, "Attach to message", "Attach the frame on screen to your next message", () => { Trace.WriteLine($"PersonaBotView.ShowRecording: Attach clicked for {recording.Id}, frame shown={shownPath != null}"); if (shownPath != null) AttachRecordingFrame(shownPath); }));
+        actions.Children.Add(ToolButton(UiIcons.Delete, "Delete…", "Delete this recording and its frames", () => { Trace.WriteLine($"PersonaBotView.ShowRecording: Delete clicked for {recording.Id}"); ConfirmDeleteRecording(recording); }, "#F87171"));
         _recordingWindow ??= new FloatingWindow(_floatLayer, "Recording", _settings.RecordingWindowWidth, _settings.RecordingWindowHeight,
             _settings.RecordingWindowX, _settings.RecordingWindowY, () =>
             {
@@ -410,6 +453,7 @@ public sealed partial class PersonaBotView
         var chatTitle = _chatStore?.Chats.FirstOrDefault(c => c.Id == chatId)?.Title ?? "Testing chat";
         if (_entries.Count == 0)
         {
+            Trace.WriteLine($"PersonaBotView.ExportReportAsync: chat {chatId} has no entries");
             SetStatus("There's nothing in this chat to report yet.");
             Trace.WriteLine("PersonaBotView.ExportReportAsync exit: empty chat");
             return;
@@ -417,20 +461,25 @@ public sealed partial class PersonaBotView
         // This chat's evidence only; the timeline shows the bot's from every chat.
         var recordings = chatId == null || _preview ? [] : (_recordings ?? new RecordingStore()).List(_persona.Id, limit: 1000).Where(r => r.ChatId == chatId).ToList();
         var input = new IssueReportInput(_persona.Name, chatTitle, _machine?.Name, _entries.ToList(), recordings, DateTimeOffset.Now);
+        Trace.WriteLine($"PersonaBotView.ExportReportAsync: chat {chatId}, {_entries.Count} entries, {recordings.Count} recordings");
         SetStatus($"Making the report: {recordings.Count} screenshot(s) and recording(s)…");
         try
         {
             var files = await Task.Run(() => IssueReport.Write(input, Path.Combine(Settings.Root, "Reports")));
             SetStatus($"Report saved with {files.Findings} finding(s): {files.Folder}");
             var launcher = TopLevel.GetTopLevel(this)?.Launcher;
+            if (launcher == null) Trace.WriteLine("PersonaBotView.ExportReportAsync: no launcher, the report is not opened");
             if (launcher != null && !await launcher.LaunchFileInfoAsync(new FileInfo(files.Html)))
+            {
+                Trace.WriteLine("PersonaBotView.ExportReportAsync: the page didn't open, opening its folder");
                 await launcher.LaunchDirectoryInfoAsync(new DirectoryInfo(files.Folder));
+            }
             Trace.WriteLine($"PersonaBotView.ExportReportAsync exit: {files.Html}");
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
         {
             SetStatus("Couldn't make the report: " + ex.Message);
-            Trace.WriteLine($"PersonaBotView.ExportReportAsync failed: {ex}");
+            Trace.TraceWarning($"PersonaBotView.ExportReportAsync failed: {ex}");
         }
     }
 
@@ -438,9 +487,11 @@ public sealed partial class PersonaBotView
     private void StageImageAttachment(byte[] jpeg)
     {
         ArgumentNullException.ThrowIfNull(jpeg);
+        Trace.WriteLine($"PersonaBotView.StageImageAttachment enter: {jpeg.Length} bytes of JPEG");
         using var bitmap = Automaton.Core.Services.ComputerUse.SkiaImages.Decode(jpeg);
         SetAttachment(Automaton.Core.Services.ComputerUse.SkiaImages.EncodePng(bitmap), "Screenshot from the timeline attached");
         _prompt.Focus();
+        Trace.WriteLine("PersonaBotView.StageImageAttachment exit");
     }
 
     private void ConfirmDeleteRecording(Recording recording)
@@ -448,15 +499,18 @@ public sealed partial class PersonaBotView
         ArgumentNullException.ThrowIfNull(recording);
         if (recording.IsLive)
         {
+            Trace.WriteLine($"PersonaBotView.ConfirmDeleteRecording: {recording.Id} is still recording, not deleted");
             SetStatus("Stop the recording before deleting it.");
             return;
         }
+        Trace.WriteLine($"PersonaBotView.ConfirmDeleteRecording: asking about {recording.Id}");
         var form = new StackPanel { Spacing = 12 };
         form.Children.Add(new TextBlock { Text = $"Delete this {(recording.Kind == RecordingKind.Screenshot ? "screenshot" : "recording")} (\"{recording.Reason}\")? It can't be undone.", TextWrapping = TextWrapping.Wrap });
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
         var delete = Button("Delete", () =>
         {
             CloseModal();
+            Trace.WriteLine($"PersonaBotView.ConfirmDeleteRecording: deleting {recording.Id}");
             _playback?.Stop();
             _recordingWindow?.Close();
             try
@@ -465,6 +519,7 @@ public sealed partial class PersonaBotView
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
             {
+                Trace.TraceWarning($"PersonaBotView.ConfirmDeleteRecording: {recording.Id} could not be deleted: {ex.Message}");
                 SetStatus("Couldn't delete it: " + ex.Message);
             }
             RefreshTimeline();

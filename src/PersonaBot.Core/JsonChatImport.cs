@@ -76,14 +76,17 @@ internal static class JsonChatImport
     {
         var chatsDirectory = Path.Combine(Settings.Root, "Chats");
         var sessionPath = Path.Combine(Settings.Root, "session.json");
+        Trace.WriteLine($"JsonChatImport.BackUpImportedFiles enter: {Settings.Root}");
         Backup(chatsDirectory, chatsDirectory + ".imported");
         Backup(sessionPath, sessionPath + ".imported");
+        Trace.WriteLine("JsonChatImport.BackUpImportedFiles exit");
     }
 
     private static void AddChat(ChatStore store, SavedChat chat, SessionState content)
     {
         var db = store.Database;
         var updated = chat.Updated.UtcDateTime;
+        Trace.WriteLine($"JsonChatImport.AddChat: {chat.Id} ({content.History.Count} AI messages, {content.Transcript.Count} transcript entries), updated {updated:O}");
         db.SaveThread(chat.Id, store.ProjectId, chat.Title, store.StateId(chat.Id), false, updated, updated);
         db.Execute("INSERT INTO PersonaBotChats (ThreadId, ProjectId, Pinned, Renamed, UpdatedAt) VALUES (@Id, @Project, @Pinned, @Renamed, @Now)",
             ChatStore.P("@Id", chat.Id), ChatStore.P("@Project", store.ProjectId), ChatStore.P("@Pinned", chat.Pinned ? 1 : 0),

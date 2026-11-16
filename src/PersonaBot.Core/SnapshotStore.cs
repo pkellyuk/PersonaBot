@@ -19,6 +19,7 @@ public static class SnapshotStore
     public static IReadOnlyList<DesktopSnapshot> Describe(IReadOnlyList<GuestCheckpoint> checkpoints)
     {
         ArgumentNullException.ThrowIfNull(checkpoints);
+        System.Diagnostics.Trace.WriteLine($"SnapshotStore.Describe enter: {checkpoints.Count} checkpoint(s)");
         var db = PersonaBotDatabase.EnsureReady();
         var names = db.Query("SELECT Tag, Name, Note FROM PersonaBotSnapshots")
             .ToDictionary(row => (string)row["Tag"]!, row => (Name: (string)row["Name"]!, Note: (string)row["Note"]!));
@@ -28,17 +29,27 @@ public static class SnapshotStore
             db.Execute("DELETE FROM PersonaBotSnapshots WHERE Tag = @Tag", ChatStore.P("@Tag", stale));
             Trace.WriteLine($"SnapshotStore.Describe: forgot the name of missing snapshot {stale}");
         }
-        return checkpoints
+        var snapshots = checkpoints
             .Select(c => names.TryGetValue(c.Tag, out var n) ? new DesktopSnapshot(c.Tag, n.Name, n.Note, c.Size, c.Saved) : new DesktopSnapshot(c.Tag, UnnamedLabel, "", c.Size, c.Saved))
             .OrderByDescending(s => s.Saved ?? DateTimeOffset.MinValue)
             .ToList();
+        Trace.WriteLine($"SnapshotStore.Describe exit: {snapshots.Count} snapshot(s), {snapshots.Count(s => s.Name == UnnamedLabel)} unnamed");
+        return snapshots;
     }
 
     /// <summary>Records or replaces a snapshot's name and note.</summary>
     public static void Name(string tag, string name, string note = "")
     {
-        if (!GuestShellText.IsCheckpointTag(tag)) throw new ArgumentException("Invalid snapshot tag.", nameof(tag));
-        if (string.IsNullOrWhiteSpace(name)) throw new ArgumentException("Enter a snapshot name.", nameof(name));
+        if (!GuestShellText.IsCheckpointTag(tag))
+        {
+            Trace.TraceWarning($"SnapshotStore.Name: refused tag '{tag}'");
+            throw new ArgumentException("Invalid snapshot tag.", nameof(tag));
+        }
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            Trace.TraceWarning($"SnapshotStore.Name: refused an empty name for {tag}");
+            throw new ArgumentException("Enter a snapshot name.", nameof(name));
+        }
         ArgumentNullException.ThrowIfNull(note);
         PersonaBotDatabase.EnsureReady().Execute(@"INSERT INTO PersonaBotSnapshots (Tag, Name, Note, CreatedAt) VALUES (@Tag, @Name, @Note, @Now)
                 ON CONFLICT(Tag) DO UPDATE SET Name = excluded.Name, Note = excluded.Note",
@@ -48,10 +59,20 @@ public static class SnapshotStore
 
     public static void Forget(string tag)
     {
-        if (!GuestShellText.IsCheckpointTag(tag)) throw new ArgumentException("Invalid snapshot tag.", nameof(tag));
+        if (!GuestShellText.IsCheckpointTag(tag))
+        {
+            Trace.TraceWarning($"SnapshotStore.Forget: refused tag '{tag}'");
+            throw new ArgumentException("Invalid snapshot tag.", nameof(tag));
+        }
         PersonaBotDatabase.EnsureReady().Execute("DELETE FROM PersonaBotSnapshots WHERE Tag = @Tag", ChatStore.P("@Tag", tag));
+        Trace.WriteLine($"SnapshotStore.Forget: {tag}");
     }
 
     /// <summary>A new QEMU checkpoint tag.</summary>
-    public static string NewTag() => GuestNames.NewCheckpointTag();
+    public static string NewTag()
+    {
+        var tag = GuestNames.NewCheckpointTag();
+        Trace.WriteLine($"SnapshotStore.NewTag: {tag}");
+        return tag;
+    }
 }

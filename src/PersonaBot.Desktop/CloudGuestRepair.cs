@@ -91,6 +91,15 @@ public static class CloudGuestRepair
     /// <summary>What the launcher writes when it starts the sound server.</summary>
     public const string SoundMarker = "PERSONABOT_SOUND";
 
+    /// <summary>What the desktop scripts print when they have just sent the journal's warnings to the console.</summary>
+    public const string JournalMarker = "PERSONABOT_JOURNAL";
+
+    /// <summary>The start of the once-a-minute health line on the console.</summary>
+    public const string HealthMarker = "PERSONABOT_HEALTH";
+
+    /// <summary>The script that writes it, run by personabot-health.timer.</summary>
+    public const string HealthScript = "/usr/local/bin/personabot-health";
+
     /// <summary>X's configuration for the software cursor (see DesktopScripts).</summary>
     public const string CursorConfig = "/etc/X11/xorg.conf.d/20-personabot-cursor.conf";
 
@@ -144,6 +153,7 @@ public static class CloudGuestRepair
     public static string DesktopScriptsFor(string user)
     {
         GuestNames.CheckUser(user);
+        System.Diagnostics.Trace.WriteLine($"CloudGuestRepair.DesktopScriptsFor: building the desktop scripts for {user}");
         var home = "/home/" + user;
         return $$"""
         mkdir -p /etc/personabot
@@ -330,6 +340,42 @@ public static class CloudGuestRepair
         mkdir -p /etc/X11/xorg.conf.d
         printf '%s\n' '# PersonaBot: draw the cursor into the screen, so captures show its real shape.' 'Section "Device"' '    Identifier "PersonaBot virtio GPU"' '    Driver "modesetting"' '    Option "SWcursor" "true"' 'EndSection' > {{CursorConfig}}.new
         if cmp -s {{CursorConfig}}.new {{CursorConfig}}; then rm -f {{CursorConfig}}.new; else mv -f {{CursorConfig}}.new {{CursorConfig}}; echo "{{CursorMarker}}: software cursor configured"; fi
+        # The machine's own log on its serial console, which the app reads (and sends to syslog when asked): every
+        # service's warnings and errors from the journal, not only the kernel's, so a crash arrives with its cause.
+        personabot_tty=ttyS0
+        if [ -e /dev/ttyAMA0 ]; then personabot_tty=ttyAMA0; fi
+        mkdir -p /etc/systemd/journald.conf.d
+        printf '[Journal]\nForwardToConsole=yes\nTTYPath=/dev/%s\nMaxLevelConsole=warning\n' "$personabot_tty" > /etc/systemd/journald.conf.d/personabot-console.conf.new
+        if cmp -s /etc/systemd/journald.conf.d/personabot-console.conf.new /etc/systemd/journald.conf.d/personabot-console.conf; then
+            rm -f /etc/systemd/journald.conf.d/personabot-console.conf.new
+        else
+            # The journal reads it at the machine's next start; this script never stops or starts anything.
+            mv -f /etc/systemd/journald.conf.d/personabot-console.conf.new /etc/systemd/journald.conf.d/personabot-console.conf
+            echo "{{JournalMarker}}: the journal's warnings reach the console from the next start"
+        fi
+        # Once a minute, a health line on the console: memory, swap, load, disk and processes, to show whether the
+        # machine was starved before trouble.
+        cat > {{HealthScript}}.new <<'PERSONABOT_EOF'
+        #!/bin/sh
+        console=/dev/null
+        for candidate in /dev/ttyAMA0 /dev/ttyS0; do
+            if [ -w "$candidate" ]; then console=$candidate; break; fi
+        done
+        memory=$(free -m | awk '/^Mem:/ {print $3 "/" $2 " MB used, " $7 " MB available"}')
+        swap=$(free -m | awk '/^Swap:/ {print $3 "/" $2 " MB"}')
+        load=$(cut -d' ' -f1-3 /proc/loadavg)
+        disk=$(df -h / | awk 'NR==2 {print $3 "/" $2 " (" $5 ")"}')
+        processes=$(ps -e --no-headers | wc -l)
+        echo "{{HealthMarker}} memory $memory; swap $swap; load $load; disk $disk; $processes processes" > "$console"
+        PERSONABOT_EOF
+        chmod 755 {{HealthScript}}.new
+        mv -f {{HealthScript}}.new {{HealthScript}}
+        printf '[Unit]\nDescription=PersonaBot health line on the console\n[Service]\nType=oneshot\nExecStart={{HealthScript}}\n' > /etc/systemd/system/personabot-health.service
+        printf '[Unit]\nDescription=PersonaBot health line every minute\n[Timer]\nOnBootSec=60\nOnUnitActiveSec=60\nAccuracySec=5\n[Install]\nWantedBy=timers.target\n' > /etc/systemd/system/personabot-health.timer
+        if ! systemctl is-active --quiet personabot-health.timer; then
+            systemctl daemon-reload
+            systemctl enable --now personabot-health.timer >/dev/null 2>&1 || true
+        fi
         chmod 755 /usr/local/bin/personabot-desktop.new /usr/local/bin/personabot-session.new {{SetDesktopHelper}}.new
         mv -f /usr/local/bin/personabot-desktop.new /usr/local/bin/personabot-desktop
         mv -f /usr/local/bin/personabot-session.new /usr/local/bin/personabot-session

@@ -8,14 +8,28 @@ public sealed partial class PersonaBotView
     private Channel<ScreenPoint>? _pointerGesture;
     private async Task BeginPointerAsync(ScreenPoint point, MouseButton button)
     {
-        if (_humanComputer == null || _closing || _pointerGesture != null || _screen.Annotating) return;
-        if (!PersonCanUseDesktop) { NudgeTakeControl(); return; }
+        System.Diagnostics.Trace.WriteLine($"PersonaBotView.BeginPointerAsync enter: {button} at {point.X},{point.Y} on {_persona.Id}");
+        if (_humanComputer == null || _closing || _pointerGesture != null || _screen.Annotating)
+        {
+            System.Diagnostics.Trace.WriteLine($"PersonaBotView.BeginPointerAsync: skipped (computer={_humanComputer != null}, closing={_closing}, gesture in progress={_pointerGesture != null}, annotating={_screen.Annotating})");
+            return;
+        }
+        if (!PersonCanUseDesktop)
+        {
+            System.Diagnostics.Trace.WriteLine("PersonaBotView.BeginPointerAsync: the person does not have control; nudging them to take it");
+            NudgeTakeControl();
+            return;
+        }
         var gesture = Channel.CreateBounded<ScreenPoint>(new BoundedChannelOptions(1) { FullMode = BoundedChannelFullMode.DropOldest, SingleReader = true, SingleWriter = true });
         _pointerGesture = gesture; _pendingHover = null;
         await _manualInput.WaitAsync();
         try
         {
-            if (_closing) return;
+            if (_closing)
+            {
+                System.Diagnostics.Trace.WriteLine("PersonaBotView.BeginPointerAsync: closing while waiting for the input lock; gesture dropped");
+                return;
+            }
             _send.IsEnabled = false;
             // Keep the action lock for the whole held gesture, without changing the AI pause state.
             var execute = () => Task.Run(() => _humanComputer.PointerGestureAsync(point, button, gesture.Reader.ReadAllAsync(), _lifetime.Token));
@@ -23,14 +37,15 @@ public sealed partial class PersonaBotView
             else await execute();
             _chat?.NotifyOperatorInteraction();
         }
-        catch (OperationCanceledException) { }
-        catch (Exception ex) { SetStatus("Guest pointer: " + ex.Message); }
+        catch (OperationCanceledException) { System.Diagnostics.Trace.WriteLine("PersonaBotView.BeginPointerAsync: gesture cancelled"); }
+        catch (Exception ex) { System.Diagnostics.Trace.TraceWarning($"PersonaBotView.BeginPointerAsync: {button} gesture failed: {ex.GetType().Name}: {ex.Message}"); SetStatus("Guest pointer: " + ex.Message); }
         finally
         {
             gesture.Writer.TryComplete();
             if (ReferenceEquals(_pointerGesture, gesture)) _pointerGesture = null;
             _manualInput.Release();
             UpdateSendEnabled();
+            System.Diagnostics.Trace.WriteLine($"PersonaBotView.BeginPointerAsync exit: {button} gesture finished");
         }
     }
 }

@@ -44,7 +44,13 @@ public sealed partial class PersonaBotView
     private void ShowWorkspace()
     {
         _wizardForm?.Children.Clear();
-        if (_workspace != null) { Content = _workspace; return; }
+        if (_workspace != null)
+        {
+            System.Diagnostics.Trace.WriteLine("PersonaBotView.ShowWorkspace: already built, showing it again");
+            Content = _workspace;
+            return;
+        }
+        System.Diagnostics.Trace.WriteLine($"PersonaBotView.ShowWorkspace enter: compact={_platform.PreferCompactLayout}, preview={_preview}");
         var root = new Grid { RowDefinitions = new RowDefinitions("Auto,*"), Margin = new Thickness(18) };
         _workspaceRoot = root;
         var header = new DockPanel { Margin = new Thickness(0, 0, 0, 16) };
@@ -62,7 +68,11 @@ public sealed partial class PersonaBotView
         {
             var button = new Button();
             UiKit.Look(button, icon, label, iconOnly: compact, tip: tip);
-            button.Click += (_, _) => action();
+            button.Click += (_, _) =>
+            {
+                System.Diagnostics.Trace.WriteLine($"PersonaBotView.ShowWorkspace: {label} clicked");
+                action();
+            };
             appBar.Children.Add(button);
         }
         var appBarFrame = UiKit.Bar(appBar);
@@ -93,7 +103,11 @@ public sealed partial class PersonaBotView
         var clearMarks = UiKit.TextButton("Clear marks", icon: UiIcons.Close, small: true);
         clearMarks.Margin = new Thickness(10, 0, 0, 0); clearMarks.IsVisible = false; clearMarks.VerticalAlignment = VerticalAlignment.Center;
         ToolTip.SetTip(clearMarks, "Remove what the bot drew over the desktop");
-        clearMarks.Click += (_, _) => _screen.ClearAiMarks();
+        clearMarks.Click += (_, _) =>
+        {
+            System.Diagnostics.Trace.WriteLine("PersonaBotView.ShowWorkspace: Clear marks clicked");
+            _screen.ClearAiMarks();
+        };
         _screen.AiMarksChanged += () => clearMarks.IsVisible = _screen.HasAiMarks;
         DockPanel.SetDock(clearMarks, Dock.Right); desktopHeader.Children.Add(clearMarks);
         DockPanel.SetDock(_desktopState, Dock.Right); desktopHeader.Children.Add(_desktopState);
@@ -154,11 +168,19 @@ public sealed partial class PersonaBotView
         var chatActions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
         // Empties this chat (after asking) and starts it again; the chat list keeps it.
         var clearChat = new Button();
-        clearChat.Click += (_, _) => ConfirmClearChat();
+        clearChat.Click += (_, _) =>
+        {
+            System.Diagnostics.Trace.WriteLine($"PersonaBotView.ShowWorkspace: Clear chat clicked for chat {_chatStore?.ActiveId}");
+            ConfirmClearChat();
+        };
         AddChatHeaderLook(clearChat, UiIcons.ClearChat, "Clear", "Clear this chat: its messages and what the bot remembers of it. The chat stays in the list.");
         // The issue report: this chat's request, screenshots, recordings and steps, as one page to share.
         var report = new Button();
-        report.Click += async (_, _) => await ExportReportAsync();
+        report.Click += async (_, _) =>
+        {
+            System.Diagnostics.Trace.WriteLine($"PersonaBotView.ShowWorkspace: Export report clicked for chat {_chatStore?.ActiveId}");
+            await ExportReportAsync();
+        };
         AddChatHeaderLook(report, UiIcons.Report, "Export report", "Make a report of this chat to share: what was asked, each screenshot and recording with why, and the steps taken");
         chatActions.Children.Add(clearChat); chatActions.Children.Add(report);
         DockPanel.SetDock(chatActions, Dock.Right); chatHeader.Children.Add(chatActions);
@@ -210,12 +232,14 @@ public sealed partial class PersonaBotView
         _verbosity.SelectionChanged += (_, _) =>
         {
             _settings.Verbosity = ResponseVerbosity.Normalize(_verbosity.SelectedItem as string);
+            System.Diagnostics.Trace.WriteLine($"PersonaBotView.ShowWorkspace: verbosity set to {_settings.Verbosity}");
             SaveChatPreferences();
         };
         _thinking.Click += (_, _) =>
         {
             var levels = ReasoningEffortSettings.ParseLevels(string.Join(',', _settings.ReasoningEffortLevels ?? []));
             _settings.ReasoningEffort = ReasoningEffortSettings.Next(_settings.ReasoningEffort, levels ?? ReasoningEffortSettings.CycleOrder);
+            System.Diagnostics.Trace.WriteLine($"PersonaBotView.ShowWorkspace: effort button clicked, now {_settings.ReasoningEffort ?? "auto"}");
             UpdateThinkingButton(); SaveChatPreferences();
         };
         preferences.Children.Add(_verbosity); preferences.Children.Add(_thinking); preferenceRow.Children.Add(preferences);
@@ -239,7 +263,7 @@ public sealed partial class PersonaBotView
         inputOptions.SizeChanged += (_, _) => FitComposerHint();
         _multiline.IsChecked = _settings.MultilineInput; ApplyMultilineMode();
         UiKit.Look(_multiline, UiIcons.Multiline, "Multiline", iconOnly: true, tip: "Multiline: Enter starts a new line; Send, Ctrl+Enter or Ctrl+S sends.");
-        _multiline.IsCheckedChanged += (_, _) => { _settings.MultilineInput = _multiline.IsChecked == true; ApplyMultilineMode(); SaveChatPreferences(); };
+        _multiline.IsCheckedChanged += (_, _) => { _settings.MultilineInput = _multiline.IsChecked == true; System.Diagnostics.Trace.WriteLine($"PersonaBotView.ShowWorkspace: multiline set to {_settings.MultilineInput}"); ApplyMultilineMode(); SaveChatPreferences(); };
         Grid.SetColumn(_composerHint, 1); inputOptions.Children.Add(_multiline); inputOptions.Children.Add(_composerHint); actions.Children.Add(inputOptions);
         // The row's own buttons (multiline, context, attach) are quiet; Stop and Send carry their own looks.
         UiKit.QuietButtons(actions);
@@ -283,11 +307,11 @@ public sealed partial class PersonaBotView
         _workspace = root; Content = root; ApplyDesktopFullscreen();
         WorkspaceShown?.Invoke();
 
-        _pause.Click += async (_, _) => { if (_pauseReady) ResumeDesktop(); else await PauseDesktopAsync(); };
-        _freeze.Click += async (_, _) => { if (_frozen) SetScreenFrozen(false); else await PauseDesktopAsync(freeze: true); };
+        _pause.Click += async (_, _) => { System.Diagnostics.Trace.WriteLine($"PersonaBotView.ShowWorkspace: Pause AI clicked, paused={_pauseReady}"); if (_pauseReady) ResumeDesktop(); else await PauseDesktopAsync(); };
+        _freeze.Click += async (_, _) => { System.Diagnostics.Trace.WriteLine($"PersonaBotView.ShowWorkspace: Freeze clicked, frozen={_frozen}"); if (_frozen) SetScreenFrozen(false); else await PauseDesktopAsync(freeze: true); };
         ToolTip.SetTip(_freeze, "Pause AI and freeze a frame for annotation. Unfreeze keeps AI paused and restores the live view.");
-        _draw.IsCheckedChanged += (_, _) => { _pendingHover = null; _screen.Annotating = _draw.IsChecked == true && _pauseReady && _frozen; UpdateDesktopHint(); };
-        _attach.Click += (_, _) => StageScreenshot();
+        _draw.IsCheckedChanged += (_, _) => { System.Diagnostics.Trace.WriteLine($"PersonaBotView.ShowWorkspace: Draw set to {_draw.IsChecked == true}"); _pendingHover = null; _screen.Annotating = _draw.IsChecked == true && _pauseReady && _frozen; UpdateDesktopHint(); };
+        _attach.Click += (_, _) => { System.Diagnostics.Trace.WriteLine("PersonaBotView.ShowWorkspace: Attach screenshot clicked"); StageScreenshot(); };
         // Movements go to the machine as they happen (the newest one, while the last is still being sent), so its
         // cursor follows smoothly; the timer below only catches a move that arrived while other input was busy.
         _screen.GuestHover += point => { if (_pointerGesture != null) _pointerGesture.Writer.TryWrite(point); else { _pendingHover = point; _ = PumpHoverAsync(); } };
@@ -332,6 +356,7 @@ public sealed partial class PersonaBotView
             });
         };
         _prompt.KeyDown += async (_, e) => { if (ComposerInput.ShouldSend(_multiline.IsChecked == true, e.Key, e.KeyModifiers)) { e.Handled = true; await SendAsync(); } };
+        System.Diagnostics.Trace.WriteLine("PersonaBotView.ShowWorkspace exit: workspace built and wired");
     }
 
     private void ApplyMultilineMode()
@@ -344,9 +369,18 @@ public sealed partial class PersonaBotView
 
     private async Task PauseDesktopAsync(bool freeze = false)
     {
-        if (_chat == null || _pausePending) return;
+        if (_chat == null || _pausePending)
+        {
+            System.Diagnostics.Trace.WriteLine($"PersonaBotView.PauseDesktopAsync: skipped (chat={_chat != null}, pause pending={_pausePending})");
+            return;
+        }
+        System.Diagnostics.Trace.WriteLine($"PersonaBotView.PauseDesktopAsync enter: freeze={freeze}, already paused={_pauseReady}, run active={_run != null}");
         if (freeze) SetScreenFrozen(true);
-        if (_pauseReady) return;
+        if (_pauseReady)
+        {
+            System.Diagnostics.Trace.WriteLine("PersonaBotView.PauseDesktopAsync exit: AI was already paused");
+            return;
+        }
         _pausePending = true; _pause.IsEnabled = false; _freeze.IsEnabled = false;
         _pendingHover = null;
         _pauseCompletion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -360,13 +394,15 @@ public sealed partial class PersonaBotView
             _desktopState.Text = _frozen ? "FROZEN" : "AI PAUSED · LIVE"; UpdateToolbarLooks();
             UpdateDesktopHint();
             UpdateSendEnabled();
+            System.Diagnostics.Trace.WriteLine($"PersonaBotView.PauseDesktopAsync: AI paused, frozen={_frozen}");
         }
-        catch (OperationCanceledException) { }
-        finally { _pausePending = false; _pause.IsEnabled = _freeze.IsEnabled = !_lifetime.IsCancellationRequested; _pauseCompletion.TrySetResult(); }
+        catch (OperationCanceledException) { System.Diagnostics.Trace.WriteLine("PersonaBotView.PauseDesktopAsync: cancelled"); }
+        finally { _pausePending = false; _pause.IsEnabled = _freeze.IsEnabled = !_lifetime.IsCancellationRequested; _pauseCompletion.TrySetResult(); System.Diagnostics.Trace.WriteLine($"PersonaBotView.PauseDesktopAsync exit: paused={_pauseReady}"); }
     }
 
     private void SetScreenFrozen(bool frozen)
     {
+        System.Diagnostics.Trace.WriteLine($"PersonaBotView.SetScreenFrozen enter: {_frozen} -> {frozen}, AI paused={_pauseReady}, annotations={_screen.HasAnnotations}");
         if (!frozen)
         {
             if (_screen.HasAnnotations) SetAttachment(_screen.ExportAnnotatedPng());
@@ -379,6 +415,7 @@ public sealed partial class PersonaBotView
         _desktopState.Text = frozen ? "FROZEN" : _pauseReady ? "AI PAUSED · LIVE" : "LIVE";
         _desktopState.Foreground = Brush(_pauseReady || frozen ? "#FBBF24" : "#34D399");
         UpdateDesktopHint();
+        System.Diagnostics.Trace.WriteLine($"PersonaBotView.SetScreenFrozen exit: state {_desktopState.Text}");
     }
 
     private void UpdateDesktopHint() => _hint.Text = _screen.Annotating
@@ -389,6 +426,7 @@ public sealed partial class PersonaBotView
 
     private void ResumeDesktop()
     {
+        System.Diagnostics.Trace.WriteLine($"PersonaBotView.ResumeDesktop enter: paused={_pauseReady}, frozen={_frozen}, annotations={_screen.HasAnnotations}, run active={_run != null}");
         if (_pauseReady && _screen.HasAnnotations) StageScreenshot();
         _draw.IsChecked = false; _screen.Annotating = false;
         _screen.ClearAnnotations(); _frozen = false; _pauseReady = false;
@@ -399,6 +437,7 @@ public sealed partial class PersonaBotView
         if (_computer != null) _screen.SetAiPointer(_computer.GetCursorPosition());
         _chat?.Control.Resume(); UpdateSendEnabled();
         UpdateBusyIndicator();
+        System.Diagnostics.Trace.WriteLine("PersonaBotView.ResumeDesktop exit: live, AI resumed");
     }
 
     private void UpdateBusyIndicator() => _busy.IsVisible = _run != null && !_pauseReady;
@@ -417,15 +456,16 @@ public sealed partial class PersonaBotView
         ToolTip.SetTip(_thinking, "Thinking effort: " + (effort ?? "provider default") + ". Click to cycle " + string.Join(", ", levels ?? ReasoningEffortSettings.CycleOrder) + ". Applies to the next model request; supported levels depend on the model. Right-click to reset to auto.");
         if (_thinking.ContextMenu == null)
         {
-            var reset = UiKit.MenuEntry("Use the provider's default (auto)", UiIcons.Restart, () => { _settings.ReasoningEffort = null; UpdateThinkingButton(); SaveChatPreferences(); });
+            var reset = UiKit.MenuEntry("Use the provider's default (auto)", UiIcons.Restart, () => { System.Diagnostics.Trace.WriteLine("PersonaBotView.UpdateThinkingButton: effort reset to auto"); _settings.ReasoningEffort = null; UpdateThinkingButton(); SaveChatPreferences(); });
             _thinking.ContextMenu = new ContextMenu { ItemsSource = new[] { reset } };
         }
     }
 
     private void SaveChatPreferences()
     {
+        System.Diagnostics.Trace.WriteLine($"PersonaBotView.SaveChatPreferences: preview={_preview}");
         try { if (!_preview) _settings.Save(); }
-        catch (Exception ex) { SetStatus("Chat preferences apply now but could not be saved: " + ex.Message); }
+        catch (Exception ex) { System.Diagnostics.Trace.TraceWarning($"PersonaBotView.SaveChatPreferences: could not save: {ex.Message}"); SetStatus("Chat preferences apply now but could not be saved: " + ex.Message); }
     }
 
     private bool _hoverPumping;
@@ -467,7 +507,7 @@ public sealed partial class PersonaBotView
             if (!hover) _chat?.NotifyOperatorInteraction();
         }
         catch (OperationCanceledException) { }
-        catch (Exception ex) { SetStatus("Guest input: " + ex.Message); }
+        catch (Exception ex) { System.Diagnostics.Trace.TraceWarning($"PersonaBotView.ManualAsync: the person's input failed (hover={hover}): {ex.Message}"); SetStatus("Guest input: " + ex.Message); }
         finally
         {
             _manualInput.Release();
@@ -477,21 +517,24 @@ public sealed partial class PersonaBotView
 
     private void StageScreenshot()
     {
+        System.Diagnostics.Trace.WriteLine($"PersonaBotView.StageScreenshot enter: annotations={_screen.HasAnnotations}");
         try
         {
             SetAttachment(_screen.ExportAnnotatedPng());
             _prompt.Focus();
+            System.Diagnostics.Trace.WriteLine($"PersonaBotView.StageScreenshot exit: attached {_attachment?.Length ?? 0} bytes");
         }
-        catch (Exception ex) { SetStatus(ex.Message); }
+        catch (Exception ex) { System.Diagnostics.Trace.TraceWarning($"PersonaBotView.StageScreenshot: failed: {ex}"); SetStatus(ex.Message); }
     }
     private void SetAttachment(byte[] image, string label = "Frozen screenshot attached")
     {
+            System.Diagnostics.Trace.WriteLine($"PersonaBotView.SetAttachment: {image.Length} bytes, label '{label}'");
             ClearAttachment(); _attachment = image;
             _attachmentPreview.Children.Clear();
             _attachmentPreview.Children.Add(new Image { Source = new Bitmap(new MemoryStream(_attachment)), Height = _platform.PreferCompactLayout ? 48 : 100, HorizontalAlignment = HorizontalAlignment.Left });
             var line = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
             line.Children.Add(new TextBlock { Text = label, FontSize = 12, VerticalAlignment = VerticalAlignment.Center });
-            line.Children.Add(Button("Remove", () => { ClearAttachment(); _screen.ClearAnnotations(); }, ButtonKind.Danger)); _attachmentPreview.Children.Add(line); _attachmentPreview.IsVisible = true;
+            line.Children.Add(Button("Remove", () => { System.Diagnostics.Trace.WriteLine("PersonaBotView.SetAttachment: Remove clicked"); ClearAttachment(); _screen.ClearAnnotations(); }, ButtonKind.Danger)); _attachmentPreview.Children.Add(line); _attachmentPreview.IsVisible = true;
     }
     private void ClearAttachment()
     {
@@ -531,8 +574,17 @@ public sealed partial class PersonaBotView
     /// </summary>
     private async Task SendAsync()
     {
-        if (_chat == null || _preview || _switchingChat || _pausePending || _manualInput.CurrentCount == 0) return;
-        if (string.IsNullOrWhiteSpace(_prompt.Text) && _attachment == null && _files.Count == 0 && !(_pauseReady && _screen.HasAnnotations)) return;
+        if (_chat == null || _preview || _switchingChat || _pausePending || _manualInput.CurrentCount == 0)
+        {
+            System.Diagnostics.Trace.WriteLine($"PersonaBotView.SendAsync: not sent (chat={_chat != null}, preview={_preview}, switching chat={_switchingChat}, pause pending={_pausePending}, input busy={_manualInput.CurrentCount == 0})");
+            return;
+        }
+        if (string.IsNullOrWhiteSpace(_prompt.Text) && _attachment == null && _files.Count == 0 && !(_pauseReady && _screen.HasAnnotations))
+        {
+            System.Diagnostics.Trace.WriteLine("PersonaBotView.SendAsync: nothing to send");
+            return;
+        }
+        System.Diagnostics.Trace.WriteLine($"PersonaBotView.SendAsync enter: chat {_chatStore?.ActiveId}, {_prompt.Text?.Length ?? 0} chars, screenshot={_attachment != null}, files={_files.Count}, run active={_run != null}, paused={_pauseReady}");
         ClearSuggestion("a message was sent");
         if (_pauseReady && _screen.HasAnnotations) StageScreenshot();
         _screen.ClearAiMarks();
@@ -551,8 +603,10 @@ public sealed partial class PersonaBotView
                 var (aiText, images) = files.Count == 0 || _vm == null ? (text, []) : await GuestAttachments.MaterializeAsync(_vm.Shell, files, text, SetStatus, _lifetime.Token, _chat.Account);
                 _chat.QueueInstruction(aiText, image, images);
             }
-            catch (Exception ex) when (ex is IOException or OperationCanceledException) { AddMessage("Error", ex.Message); }
-            ResumeDesktop(); return;
+            catch (Exception ex) when (ex is IOException or OperationCanceledException) { System.Diagnostics.Trace.TraceWarning($"PersonaBotView.SendAsync: guidance could not be passed on: {ex.Message}"); AddMessage("Error", ex.Message); }
+            ResumeDesktop();
+            System.Diagnostics.Trace.WriteLine("PersonaBotView.SendAsync exit: guidance handed to the running instruction");
+            return;
         }
         if (_run != null)
         {
@@ -561,13 +615,18 @@ public sealed partial class PersonaBotView
             return;
         }
         await StartRunAsync(text, image, files);
+        System.Diagnostics.Trace.WriteLine("PersonaBotView.SendAsync exit: instruction run finished");
     }
 
     /// <summary>Runs one instruction (typed or from the queue), then lets the queue continue.</summary>
     private async Task StartRunAsync(string text, byte[]? image, IReadOnlyList<Automaton.Core.Models.ChatAttachment>? files = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(text);
-        if (_chat == null) return;
+        if (_chat == null)
+        {
+            System.Diagnostics.Trace.WriteLine("PersonaBotView.StartRunAsync: no chat open, nothing run");
+            return;
+        }
         System.Diagnostics.Trace.WriteLine($"PersonaBotView.StartRunAsync enter: {text.Length} chars, image={image != null}, files={files?.Count ?? 0}, queued={_queue.Count}");
         AppendMessage("You", WithFileNames(text, files), image ?? FirstImage(files));
         ResumeDesktop();
@@ -584,23 +643,25 @@ public sealed partial class PersonaBotView
             // Attached files land on the testing computer before the AI sees the message (GuestAttachments).
             var (aiText, images) = files is not { Count: > 0 } || _vm == null ? (text, new List<Automaton.Core.Models.ChatAttachment>())
                 : await GuestAttachments.MaterializeAsync(_vm.Shell, files, text, SetStatus, _run.Token, _chat.Account);
+            System.Diagnostics.Trace.WriteLine($"PersonaBotView.StartRunAsync: running chat {_chatStore?.ActiveId} as {_persona.Id}, {images.Count} attachment(s) on the guest");
             await Task.Run(() => _chat.RunAsync(aiText, AddMessage, _run.Token, image, images));
             replied = true;
         }
         catch (OperationCanceledException)
         {
+            System.Diagnostics.Trace.WriteLine($"PersonaBotView.StartRunAsync: stopped (immediate message pending={_immediatePending})");
             if (!_immediatePending) AddMessage("PersonaBot", "Stopped. Inspect the desktop or send another instruction when ready.");
             ShowActivity("Stopped.");
         }
-        catch (Exception ex) { AddMessage("Error", ex.Message); ShowActivity("Something went wrong; see the chat."); }
+        catch (Exception ex) { System.Diagnostics.Trace.TraceError($"PersonaBotView.StartRunAsync: run failed: {ex}"); AddMessage("Error", ex.Message); ShowActivity("Something went wrong; see the chat."); }
         finally
         {
             if (_run.IsCancellationRequested == false) ShowActivity("Done. Waiting for your next message.");
             _run.Dispose(); _run = null; _stop.IsEnabled = false; UpdateSendEnabled();
             UpdateBusyIndicator();
             _runFinished.TrySetResult();
-            try { SaveCurrentChat(); RefreshChatList(); } catch (Exception ex) { SetStatus("Chat could not be saved: " + ex.Message); }
-            System.Diagnostics.Trace.WriteLine("PersonaBotView.StartRunAsync exit");
+            try { SaveCurrentChat(); RefreshChatList(); } catch (Exception ex) { System.Diagnostics.Trace.TraceWarning($"PersonaBotView.StartRunAsync: chat could not be saved: {ex.Message}"); SetStatus("Chat could not be saved: " + ex.Message); }
+            System.Diagnostics.Trace.WriteLine($"PersonaBotView.StartRunAsync exit: replied={replied}, queued={_queue.Count}");
             ContinueQueueAfterRun();
             // Only after a finished reply with nothing queued next; SuggestReplyAsync checks again itself.
             if (replied) _ = SuggestReplyAsync();

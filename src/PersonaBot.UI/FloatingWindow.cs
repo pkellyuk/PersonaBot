@@ -40,6 +40,7 @@ internal sealed class FloatingWindow
         _saved = saved ?? throw new ArgumentNullException(nameof(saved));
         (Width, Height, X, Y) = (width, height, x, y);
         _title.Text = title ?? "";
+        Trace.WriteLine($"FloatingWindow ctor enter: '{_title.Text}' {width}x{height} at {x},{y}");
         var bar = new DockPanel { Margin = new Thickness(10, 0, 6, 0) };
         var close = UiKit.IconButton(UiIcons.Close, "Close", small: true);
         close.Click += (_, _) => Close();
@@ -81,6 +82,7 @@ internal sealed class FloatingWindow
             BoxShadow = BoxShadows.Parse("0 0 18 2 #664F8CFF"), BorderBrush = new SolidColorBrush(Color.Parse("#4F8CFF"), 0.45), BorderThickness = new Thickness(1)
         };
         _layer.SizeChanged += (_, _) => { if (IsOpen) Place(); };
+        Trace.WriteLine($"FloatingWindow ctor exit: '{_title.Text}' built with {Edges.Length} resize handles");
     }
 
     public bool IsOpen => _layer.Children.Contains(_frame);
@@ -106,7 +108,11 @@ internal sealed class FloatingWindow
 
     public void Close()
     {
-        if (!IsOpen) return;
+        if (!IsOpen)
+        {
+            Trace.WriteLine($"FloatingWindow.Close: '{Title}' already closed; nothing to do");
+            return;
+        }
         Trace.WriteLine($"FloatingWindow.Close: '{Title}'");
         _layer.Children.Remove(_frame);
         _content.Content = null;
@@ -139,6 +145,7 @@ internal sealed class FloatingWindow
         {
             if (!e.GetCurrentPoint(handle).Properties.IsLeftButtonPressed || e.Source is Button || (e.Source as Visual)?.FindAncestorOfType<Button>() != null) return;
             _dragStart = e.GetPosition(_layer); _dragBounds = Current; _resizing = false;
+            Trace.WriteLine($"FloatingWindow.AttachMove: '{Title}' move started from {_dragBounds}");
             e.Pointer.Capture(handle); e.Handled = true;
         };
         handle.PointerMoved += (_, e) =>
@@ -160,6 +167,7 @@ internal sealed class FloatingWindow
         {
             if (!e.GetCurrentPoint(handle).Properties.IsLeftButtonPressed) return;
             _dragStart = e.GetPosition(_layer); _dragBounds = Current; _resizing = true;
+            Trace.WriteLine($"FloatingWindow.AttachResize: '{Title}' resize started from {_dragBounds} (left={left}, top={top}, right={right}, bottom={bottom})");
             e.Pointer.Capture(handle); e.Handled = true;
         };
         handle.PointerMoved += (_, e) =>

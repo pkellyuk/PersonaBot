@@ -119,7 +119,10 @@ public sealed class ScreenTagTool(Func<IScreenTagger?> tagger, Func<Cancellation
         ArgumentNullException.ThrowIfNull(context);
         Trace.WriteLine($"ScreenTagTool.ExecuteAsync enter: {args}");
         if (tagger() is not { } model)
+        {
+            Trace.WriteLine("ScreenTagTool.ExecuteAsync exit: no local vision model on this computer");
             return new ToolResult { Title = "Tags unavailable", Output = "This computer has no local vision model for tagging. Use cu_grid, cu_find_text and cu_peek instead." };
+        }
         using var doc = JsonDocument.Parse(string.IsNullOrWhiteSpace(args) ? "{}" : args);
         var root = doc.RootElement;
         var find = root.TryGetProperty("find", out var f) && f.ValueKind == JsonValueKind.String ? f.GetString() : null;
@@ -127,6 +130,7 @@ public sealed class ScreenTagTool(Func<IScreenTagger?> tagger, Func<Cancellation
         var draw = !root.TryGetProperty("show", out var s) || s.ValueKind != JsonValueKind.False;
         var request = new ScreenTagRequest(Ui: kinds is "all" or "ui" or "controls" or null or "", Objects: kinds is "all" or "objects" or "object" or null or "");
         var image = await capture(context.CancellationToken);
+        Trace.WriteLine($"ScreenTagTool.ExecuteAsync: captured {image.Length} bytes; tagging ui={request.Ui}, objects={request.Objects} with {model.Description}");
         var result = await ScreenTags.TagImageAsync(model, image, request, context.CancellationToken);
         var matching = ScreenTags.Filter(result.Tags, find);
         if (draw) show(ScreenTags.AsMarks(matching), true);

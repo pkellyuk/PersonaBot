@@ -18,6 +18,7 @@ public sealed partial class PersonaBotView
     private void TrackActivity(TestingChat chat)
     {
         ArgumentNullException.ThrowIfNull(chat);
+        Trace.WriteLine($"PersonaBotView.TrackActivity: following {_persona.Id}'s chat activity (run active={_run != null})");
         chat.ActivityChanged += text => Dispatcher.UIThread.Post(() => { if (ReferenceEquals(chat, _chat)) ShowActivity(text); });
         ShowActivity(_run == null ? "Ready when you are." : "Working…");
     }

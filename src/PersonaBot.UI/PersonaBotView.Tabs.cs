@@ -31,6 +31,7 @@ public sealed partial class PersonaBotView
 
     public void SetDisplayActive(bool active)
     {
+        if (_displayActive != active) System.Diagnostics.Trace.WriteLine($"PersonaBotView.SetDisplayActive: {_persona.Id} on {_machine?.Id ?? "(no machine)"} display {(active ? "active" : "inactive")}");
         _displayActive = active;
         if (active) WakeDisplay();
     }
@@ -43,8 +44,11 @@ public sealed partial class PersonaBotView
 
     private async Task WaitForVisibleDisplayAsync()
     {
+        var waiting = !_displayActive && _recording is not { IsStopped: false };
+        if (waiting) System.Diagnostics.Trace.WriteLine($"PersonaBotView.WaitForVisibleDisplayAsync: {_persona.Id}'s display is hidden; pausing display updates");
         while (!_displayActive && _recording is not { IsStopped: false })
             await _displayWake.WaitAsync(_lifetime.Token);
+        if (waiting) System.Diagnostics.Trace.WriteLine($"PersonaBotView.WaitForVisibleDisplayAsync: {_persona.Id}'s display is visible again (or recording); resuming");
     }
 
     private bool _desktopFullscreen;
@@ -56,13 +60,19 @@ public sealed partial class PersonaBotView
     public void SetDesktopFullscreen(bool fullscreen)
     {
         if (_desktopFullscreen == fullscreen) return;
+        System.Diagnostics.Trace.WriteLine($"PersonaBotView.SetDesktopFullscreen: {_persona.Id} desktop fullscreen {(fullscreen ? "on" : "off")}");
         _desktopFullscreen = fullscreen;
         ApplyDesktopFullscreen();
     }
 
     private void ApplyDesktopFullscreen()
     {
-        if (_workspaceRoot == null || _platform.PreferCompactLayout) return;
+        if (_workspaceRoot == null || _platform.PreferCompactLayout)
+        {
+            System.Diagnostics.Trace.WriteLine($"PersonaBotView.ApplyDesktopFullscreen: skipped (workspace built={_workspaceRoot != null}, compact={_platform.PreferCompactLayout})");
+            return;
+        }
+        System.Diagnostics.Trace.WriteLine($"PersonaBotView.ApplyDesktopFullscreen enter: fullscreen={_desktopFullscreen}");
         _workspaceRoot.Margin = new Avalonia.Thickness(_desktopFullscreen ? 0 : 18);
         if (_workspaceHeader != null) _workspaceHeader.IsVisible = !_desktopFullscreen;
         if (_workspaceSidebar != null) _workspaceSidebar.IsVisible = !_desktopFullscreen;
@@ -74,5 +84,6 @@ public sealed partial class PersonaBotView
         // The splash belongs to start-up only, not to leaving fullscreen.
         UpdateSplash();
         ApplyChatLayout();
+        System.Diagnostics.Trace.WriteLine("PersonaBotView.ApplyDesktopFullscreen exit: layout applied");
     }
 }

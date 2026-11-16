@@ -52,6 +52,7 @@ public sealed partial class PersonaBotView : UserControl
     public PersonaBotView(IPersonaBotPlatform platform, bool preview = false, string? machineId = null, bool machineTabs = false, Settings? sharedSettings = null)
     {
         _platform = platform ?? throw new ArgumentNullException(nameof(platform));
+        System.Diagnostics.Trace.WriteLine($"PersonaBotView ctor enter: preview={preview}, machine={machineId ?? "(default)"}, machineTabs={machineTabs}, sharedSettings={sharedSettings != null}");
         _preview = preview;
         _nextMachineId = machineId;
         _machineTabs = machineTabs;
@@ -68,10 +69,12 @@ public sealed partial class PersonaBotView : UserControl
         }
         catch (Exception ex)
         {
+            System.Diagnostics.Trace.TraceWarning($"PersonaBotView ctor: settings could not be read: {ex.Message}");
             _error.Text = "Settings could not be read: " + ex.Message;
         }
         if (preview)
         {
+            System.Diagnostics.Trace.WriteLine("PersonaBotView ctor: preview mode, using placeholder settings");
             _settings = new Settings { Model = "preview-unused", SetupComplete = true };
         }
         _url.Text = _settings.BaseUrl;
@@ -79,7 +82,11 @@ public sealed partial class PersonaBotView : UserControl
         _turnLimit.Value = _settings.MaxModelTurns;
         _provider.SelectedIndex = _settings.ProviderType == "openai-responses" ? 1 : 0;
         _send.Click += async (_, _) => await SendAsync();
-        _stop.Click += (_, _) => { _run?.Cancel(); };
+        _stop.Click += (_, _) =>
+        {
+            System.Diagnostics.Trace.WriteLine($"PersonaBotView.Stop clicked: run active={_run != null}");
+            _run?.Cancel();
+        };
         InitializeQueue();
         InitializeAttachments();
         InitializeAssist();
@@ -88,9 +95,11 @@ public sealed partial class PersonaBotView : UserControl
         {
             if (_started)
             {
+                System.Diagnostics.Trace.WriteLine("PersonaBotView.AttachedToVisualTree: already started, nothing to do");
                 return;
             }
             _started = true;
+            System.Diagnostics.Trace.WriteLine($"PersonaBotView.AttachedToVisualTree: first attach, setupComplete={_settings.SetupComplete}");
             if (_settings.SetupComplete)
             {
                 ShowWorkspace();
@@ -102,7 +111,9 @@ public sealed partial class PersonaBotView : UserControl
             {
                 ShowWizard();
             }
+            System.Diagnostics.Trace.WriteLine("PersonaBotView.AttachedToVisualTree: start-up handled");
         };
+        System.Diagnostics.Trace.WriteLine($"PersonaBotView ctor exit: setupComplete={_settings.SetupComplete}, provider={_settings.ProviderType}");
     }
 
     /// <summary>True while a shutdown is under way or done; hosts use it to ignore repeated close requests.</summary>
@@ -133,6 +144,7 @@ public sealed partial class PersonaBotView : UserControl
 
     private void ShowWizard()
     {
+        System.Diagnostics.Trace.WriteLine($"PersonaBotView.ShowWizard enter: page={_wizardPage}, compact={_platform.PreferCompactLayout}");
         _wizardForm?.Children.Clear();
         // The margin is the page's padding; it sits inside the scrolled content so the last line and the
         // buttons can always scroll fully into view.
@@ -156,23 +168,24 @@ public sealed partial class PersonaBotView : UserControl
             form.Children.Add(Label("API key")); form.Children.Add(_apiKey);
             form.Children.Add(Label("Model turns per instruction")); form.Children.Add(_turnLimit);
             form.Children.Add(new TextBlock { Text = $"PersonaBot calls your provider from {_platform.HostName}. Screenshots and tool results are sent to that provider; all agent actions stay inside Linux. Provider usage is billed by your provider.", TextWrapping = TextWrapping.Wrap, Foreground = Brushes.LightGray });
-            form.Children.Add(Button("Continue →", () => { _wizardPage = 1; _error.Text = ""; Content = null; ShowWizard(); }, ButtonKind.Primary));
+            form.Children.Add(Button("Continue →", () => { System.Diagnostics.Trace.WriteLine("PersonaBotView.ShowWizard: provider page Continue clicked"); _wizardPage = 1; _error.Text = ""; Content = null; ShowWizard(); }, ButtonKind.Primary));
         }
         else if (_wizardPage == 1)
         {
             form.Children.Add(Label("2 / 3 · You"));
             form.Children.Add(BuildPersonAccountForm(changing: false));
             var you = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12 };
-            you.Children.Add(Button("← Provider", () => { _wizardPage = 0; _error.Text = ""; Content = null; ShowWizard(); }));
+            you.Children.Add(Button("← Provider", () => { System.Diagnostics.Trace.WriteLine("PersonaBotView.ShowWizard: back to provider page clicked"); _wizardPage = 0; _error.Text = ""; Content = null; ShowWizard(); }));
             you.Children.Add(Button("Continue →", () =>
             {
+                System.Diagnostics.Trace.WriteLine("PersonaBotView.ShowWizard: account page Continue clicked");
                 try
                 {
                     // Saved now, so the machine made on the next page runs its desktop as this account.
                     SavePersonAccountFromForm();
                     _wizardPage = 2; _error.Text = ""; Content = null; ShowWizard();
                 }
-                catch (ArgumentException ex) { _error.Text = ex.Message; }
+                catch (ArgumentException ex) { System.Diagnostics.Trace.TraceWarning($"PersonaBotView.ShowWizard: account form refused: {ex.Message}"); _error.Text = ex.Message; }
             }, ButtonKind.Primary));
             form.Children.Add(you);
         }
@@ -183,9 +196,10 @@ public sealed partial class PersonaBotView : UserControl
             form.Children.Add(Label("Virtual machine"));
             form.Children.Add(_platform.CreateMachineSettings(_settings));
             var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12 };
-            buttons.Children.Add(Button("← You", () => { _wizardPage = 1; _error.Text = ""; Content = null; ShowWizard(); }));
+            buttons.Children.Add(Button("← You", () => { System.Diagnostics.Trace.WriteLine("PersonaBotView.ShowWizard: back to account page clicked"); _wizardPage = 1; _error.Text = ""; Content = null; ShowWizard(); }));
             buttons.Children.Add(Button("Let's go →", async () =>
             {
+                System.Diagnostics.Trace.WriteLine($"PersonaBotView.ShowWizard: Let's go clicked, provider index={_provider.SelectedIndex}, new key entered={!string.IsNullOrEmpty(_apiKey.Text)}");
                 try
                 {
                     _settings.ProviderType = _provider.SelectedIndex == 1 ? "openai-responses" : "openai-compatible";
@@ -202,6 +216,7 @@ public sealed partial class PersonaBotView : UserControl
                     _settings.Save();
                     // After the save, so the machine check sees the QEMU path just chosen.
                     ApplyWizardMachine();
+                    System.Diagnostics.Trace.WriteLine("PersonaBotView.ShowWizard: settings saved, showing the workspace and booting");
                     Content = null;
                     ShowWorkspace();
                     _bootTask = BootAsync();
@@ -209,6 +224,7 @@ public sealed partial class PersonaBotView : UserControl
                 }
                 catch (Exception ex)
                 {
+                    System.Diagnostics.Trace.TraceWarning($"PersonaBotView.ShowWizard: setup refused: {ex.Message}");
                     _error.Text = ex.Message;
                 }
             }, ButtonKind.Primary));
@@ -221,12 +237,14 @@ public sealed partial class PersonaBotView : UserControl
             Content = form,
             HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled
         };
+        System.Diagnostics.Trace.WriteLine($"PersonaBotView.ShowWizard exit: page={_wizardPage}, fields={form.Children.Count}");
     }
 
     private void SetStatus(string text) => Dispatcher.UIThread.Post(() => { _status.Text = text; UpdateSplash(); });
 
     private async Task BootAsync()
     {
+        System.Diagnostics.Trace.WriteLine($"PersonaBotView.BootAsync enter: preview={_preview}, machineTabs={_machineTabs}, requested machine={_nextMachineId ?? "(default)"}");
         _booting = true;
         UpdateVmButtons(); // nothing to start or stop while it boots
         try
@@ -234,6 +252,7 @@ public sealed partial class PersonaBotView : UserControl
             _settings.Validate();
             _platform.ValidateMachine(_settings);
             _machine = MachineToBoot();
+            System.Diagnostics.Trace.WriteLine($"PersonaBotView.BootAsync: machine {_machine.Id} ('{_machine.Name}') chosen");
             if (!_preview)
             {
                 // The chosen bot and its chats show at once, while the machine boots, not only after it: until then
@@ -254,12 +273,19 @@ public sealed partial class PersonaBotView : UserControl
                 UpdatePersonaButton();
                 System.Diagnostics.Trace.WriteLine($"PersonaBotView.BootAsync: {_persona.Id} on {_machine.Id} before booting");
                 _savedSession = LoadVmSession();
+                System.Diagnostics.Trace.WriteLine($"PersonaBotView.BootAsync: saved session={_savedSession != null}, snapshot={_savedSession?.SnapshotTag ?? "(none)"}; acquiring the machine lease");
                 _machineLease = MachineLease.Acquire(_machine.Folder);
             }
             _frozen = false; _pauseReady = false;
-            if (_platform.CannotRun(_machine) is { } cannot) throw new InvalidOperationException(cannot);
+            if (_platform.CannotRun(_machine) is { } cannot)
+            {
+                System.Diagnostics.Trace.TraceWarning($"PersonaBotView.BootAsync: machine {_machine.Id} cannot run: {cannot}");
+                throw new InvalidOperationException(cannot);
+            }
+            System.Diagnostics.Trace.WriteLine("PersonaBotView.BootAsync: preparing the platform");
             await _platform.PrepareAsync(_settings, _machine, SetStatus, _lifetime.Token);
             _vm = _platform.CreateRuntime(_settings, _machine);
+            System.Diagnostics.Trace.WriteLine($"PersonaBotView.BootAsync: runtime created, screen {_vm.ScreenBounds.Width}x{_vm.ScreenBounds.Height}, checkpoints={_vm.SupportsCheckpoints}");
             _screen.GuestSize = new Avalonia.Size(_vm.ScreenBounds.Width, _vm.ScreenBounds.Height);
             _vm.DisplayReady += () => _ = RefreshScreenAsync();
             var started = _vm;
@@ -267,8 +293,11 @@ public sealed partial class PersonaBotView : UserControl
             SetStatus(_savedSession?.SnapshotTag != null && _vm.SupportsCheckpoints
                 ? "Restoring your saved desktop… loading its memory can take a few minutes."
                 : "Booting your Linux testing computer…");
+            System.Diagnostics.Trace.WriteLine($"PersonaBotView.BootAsync: starting the guest, restoring snapshot={_savedSession?.SnapshotTag != null && _vm.SupportsCheckpoints}");
             await _vm.StartAsync(_settings, _lifetime.Token, _savedSession);
+            System.Diagnostics.Trace.WriteLine($"PersonaBotView.BootAsync: guest started, restored={_vm.Restored}; running after-start steps");
             await _platform.AfterStartAsync(_vm, _settings, SetStatus, _lifetime.Token);
+            System.Diagnostics.Trace.WriteLine("PersonaBotView.BootAsync: applying the person's account");
             await ApplyPersonAccountAsync(_lifetime.Token);
             // The desktop may have come up at another size than asked (a mode the guest's display lacks).
             _screen.GuestSize = new Avalonia.Size(_vm.ScreenBounds.Width, _vm.ScreenBounds.Height);
@@ -288,11 +317,13 @@ public sealed partial class PersonaBotView : UserControl
             _computer.PointerMoved += point => Dispatcher.UIThread.Post(() => { if (!_frozen && _botScreen == null) _screen.SetAiPointer(point); });
             _computer.PointerClicked += point => Dispatcher.UIThread.Post(() => { if (_botScreen == null) _screen.ShowClick(point, ai: true); });
             _humanComputer.PointerClicked += point => Dispatcher.UIThread.Post(() => _screen.ShowClick(point, ai: false));
+            System.Diagnostics.Trace.WriteLine($"PersonaBotView.BootAsync: tools wired (screen {_vm.ScreenBounds.Width}x{_vm.ScreenBounds.Height}); opening chats");
             InitializeChatList();
             _chat = NewTestingChat();
             TrackContextUsage(_chat);
             TrackActivity(_chat);
             RefreshTaskList();
+            System.Diagnostics.Trace.WriteLine($"PersonaBotView.BootAsync: chat {_chatStore?.ActiveId} ready; restoring the session");
             await RestoreSessionAsync();
             _transcriptRestored = true;
             _pause.IsEnabled = _freeze.IsEnabled = true; UpdateTagsButton(); UpdateToolbarLooks();
@@ -308,12 +339,15 @@ public sealed partial class PersonaBotView : UserControl
                 : CurrentProfile.AccountStyle == GuestAccountStyle.Android
                     ? "Your chat is restored. Android started afresh; installed apps and files remain on this computer's disk. Send a message when you're ready to continue."
                     : "Your chat is restored. The Linux desktop started afresh, so earlier browser tabs are closed; files in the guest's home folder remain. Send a message when you're ready to continue.") : Greeting());
+            System.Diagnostics.Trace.WriteLine($"PersonaBotView.BootAsync: ready on {_machine.Id}, restored={_vm.Restored}, savedSession={_savedSession != null}");
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
         {
+            System.Diagnostics.Trace.WriteLine("PersonaBotView.BootAsync: cancelled because the view is closing");
         }
         catch (Exception ex)
         {
+            System.Diagnostics.Trace.TraceError($"PersonaBotView.BootAsync: boot failed on {_machine?.Id}: {ex}");
             SetStatus("Setup needs attention: " + ex.Message);
             AddMessage("Setup", ex.Message);
             if (_vm != null)
@@ -327,6 +361,7 @@ public sealed partial class PersonaBotView : UserControl
         {
             _booting = false;
             UpdateVmButtons();
+            System.Diagnostics.Trace.WriteLine($"PersonaBotView.BootAsync exit: running={_vm != null}, lease held={_machineLease != null}");
         }
     }
 
@@ -335,8 +370,10 @@ public sealed partial class PersonaBotView : UserControl
         var vm = _vm;
         if (vm == null)
         {
+            System.Diagnostics.Trace.WriteLine("PersonaBotView.RefreshScreenAsync: no machine, no feed to start");
             return;
         }
+        System.Diagnostics.Trace.WriteLine($"PersonaBotView.RefreshScreenAsync enter: source={(_botScreen == null ? "main display" : "a bot's screen")}, frozen={_frozen}");
         // The screen on show: the machine's main display, or a bot's own (PersonaBotView.BotScreen.cs). Switching
         // cancels this feed and starts another.
         var bot = _botScreen;
@@ -347,6 +384,7 @@ public sealed partial class PersonaBotView : UserControl
         {
             if (source is IGuestDisplayStream stream)
             {
+                System.Diagnostics.Trace.WriteLine("PersonaBotView.RefreshScreenAsync: streaming the display");
                 var metrics = new DisplayStreamMetrics();
                 var lastRecording = System.Diagnostics.Stopwatch.GetTimestamp();
                 await foreach (var frame in stream.StreamDisplayAsync(viewToken))
@@ -377,8 +415,10 @@ public sealed partial class PersonaBotView : UserControl
                     });
                     if (shown) metrics.Presented(frame.Width, frame.Height, System.Diagnostics.Stopwatch.GetElapsedTime(received));
                 }
+                System.Diagnostics.Trace.WriteLine($"PersonaBotView.RefreshScreenAsync exit: stream ended, still current={Current()}");
                 return;
             }
+            System.Diagnostics.Trace.WriteLine("PersonaBotView.RefreshScreenAsync: polling screenshots every 500 ms");
             while (!viewToken.IsCancellationRequested && Current())
             {
                 await WaitForVisibleDisplayAsync();
@@ -395,12 +435,15 @@ public sealed partial class PersonaBotView : UserControl
                 }
                 await Task.Delay(500, viewToken);
             }
+            System.Diagnostics.Trace.WriteLine($"PersonaBotView.RefreshScreenAsync exit: polling ended, still current={Current()}");
         }
         catch (OperationCanceledException)
         {
+            System.Diagnostics.Trace.WriteLine("PersonaBotView.RefreshScreenAsync exit: feed cancelled (screen switched or view closing)");
         }
         catch (Exception ex)
         {
+            System.Diagnostics.Trace.TraceWarning($"PersonaBotView.RefreshScreenAsync: feed failed, current={Current()}: {ex}");
             if (Current())
             {
                 SetStatus("Desktop feed stopped: " + ex.Message);
@@ -410,6 +453,7 @@ public sealed partial class PersonaBotView : UserControl
 
     private void RestoreLiveDisplayFrame()
     {
+        System.Diagnostics.Trace.WriteLine($"PersonaBotView.RestoreLiveDisplayFrame: held frame={_frozenDisplayFrame != null}");
         if (_frozenDisplayFrame is { } frame) _screen.SetDisplayFrame(frame);
         _frozenDisplayFrame = null;
         _frozenDisplayPixels = null;
@@ -423,8 +467,10 @@ public sealed partial class PersonaBotView : UserControl
     {
         if (_closing)
         {
+            System.Diagnostics.Trace.WriteLine("PersonaBotView.ShutdownAsync: already closing, ignoring the repeat request");
             return false;
         }
+        System.Diagnostics.Trace.WriteLine($"PersonaBotView.ShutdownAsync enter: booting={_booting}, run active={_run != null}, machine={_machine?.Id}, running={_vm != null}");
         _closing = true;
         _pointerGesture?.Writer.TryComplete();
         _hoverTimer.Stop();
@@ -433,21 +479,26 @@ public sealed partial class PersonaBotView : UserControl
         {
             if (_booting)
             {
+                System.Diagnostics.Trace.WriteLine("PersonaBotView.ShutdownAsync: cancelling the boot under way");
                 ShowShutdownStep("Stopping this computer's start-up…");
                 _lifetime.Cancel();
                 if (_bootTask != null)
                 {
                     await _bootTask;
                 }
+                System.Diagnostics.Trace.WriteLine("PersonaBotView.ShutdownAsync: boot stopped");
             }
             else
             {
+                System.Diagnostics.Trace.WriteLine("PersonaBotView.ShutdownAsync: saving the session");
                 ShowShutdownStep(_run != null ? "Stopping the current task and saving your chats…" : "Saving your chats…");
                 await SaveSessionAsync();
+                System.Diagnostics.Trace.WriteLine("PersonaBotView.ShutdownAsync: session saved");
             }
         }
         catch (Exception ex)
         {
+            System.Diagnostics.Trace.TraceError($"PersonaBotView.ShutdownAsync exit: session could not be saved, staying open: {ex}");
             HideShutdownDialog();
             _closing = false; _hoverTimer.Start();
             _status.Text = "Session could not be saved: " + ex.Message + ". PersonaBot stayed open; close again to retry.";
@@ -457,6 +508,7 @@ public sealed partial class PersonaBotView : UserControl
         _run?.Cancel(); _lifetime.Cancel(); _send.IsEnabled = false;
         if (_vm != null)
         {
+            System.Diagnostics.Trace.WriteLine($"PersonaBotView.ShutdownAsync: powering off {_machine?.Id}");
             ShowShutdownStep("Powering off this computer…");
             await _vm.DisposeAsync();
         }
@@ -464,6 +516,7 @@ public sealed partial class PersonaBotView : UserControl
         ShowShutdownStep("Closing…");
         _tools?.Dispose(); _chat?.Dispose();
         _screen.Dispose();
+        System.Diagnostics.Trace.WriteLine($"PersonaBotView.ShutdownAsync exit: shut down, host listening={ShutdownCompleted != null}");
         ShutdownCompleted?.Invoke();
         return true;
     }
@@ -476,8 +529,10 @@ public sealed partial class PersonaBotView : UserControl
     {
         if (_preview || _booting || _closing || _chat == null || _vm == null || _vm.SupportsCheckpoints)
         {
+            System.Diagnostics.Trace.WriteLine($"PersonaBotView.CheckpointChatAsync: skipped (preview={_preview}, booting={_booting}, closing={_closing}, chat={_chat != null}, running={_vm != null}, checkpoints={_vm?.SupportsCheckpoints})");
             return;
         }
+        System.Diagnostics.Trace.WriteLine($"PersonaBotView.CheckpointChatAsync enter: chat {_chatStore?.ActiveId}, entries={_entries.Count}, run active={_run != null}");
         try
         {
             var state = new SessionState { CpuCount = _vm.CpuCount, MemoryMb = _vm.MemoryMb, Draft = _prompt.Text ?? "", Attachment = _attachment, Interrupted = _run != null, AiPaused = _pauseReady || _pausePending, Transcript = _entries.ToList() };
@@ -485,9 +540,11 @@ public sealed partial class PersonaBotView : UserControl
             _chatStore?.Save(_chatStore.ActiveId, state);
             await Task.Run(() => SaveVmSession(state));
             _savedSession = state;
+            System.Diagnostics.Trace.WriteLine("PersonaBotView.CheckpointChatAsync exit: saved");
         }
         catch (Exception ex)
         {
+            System.Diagnostics.Trace.TraceWarning($"PersonaBotView.CheckpointChatAsync exit: save failed: {ex}");
             SetStatus("Chat could not be saved in the background: " + ex.Message);
         }
     }

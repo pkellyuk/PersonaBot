@@ -30,6 +30,7 @@ public sealed class VisionClient : IScreenTagger
         _helper = helper;
         _models = models;
         _folder = folder;
+        Trace.WriteLine($"VisionClient: created for {helper}, models {models}, map {_mapName}");
     }
 
     private readonly string _folder;
@@ -57,7 +58,11 @@ public sealed class VisionClient : IScreenTagger
     {
         ArgumentNullException.ThrowIfNull(request);
         ObjectDisposedException.ThrowIf(_disposed, this);
-        if (width < 8 || height < 8 || bgra.Length < (long)width * height * 4) throw new ArgumentException($"A {width}x{height} frame needs {(long)width * height * 4} bytes, not {bgra.Length}.");
+        if (width < 8 || height < 8 || bgra.Length < (long)width * height * 4)
+        {
+            Trace.TraceWarning($"VisionClient.TagAsync: rejected a {width}x{height} frame of {bgra.Length} bytes");
+            throw new ArgumentException($"A {width}x{height} frame needs {(long)width * height * 4} bytes, not {bgra.Length}.");
+        }
         await _gate.WaitAsync(token);
         var total = Stopwatch.StartNew();
         try
@@ -69,6 +74,7 @@ public sealed class VisionClient : IScreenTagger
                 _map?.Dispose();
                 _mapCapacity = Math.Max(length, 1920L * 1200 * 4);
                 _map = MemoryMappedFile.CreateNew(_mapName, _mapCapacity, MemoryMappedFileAccess.ReadWrite);
+                Trace.WriteLine($"VisionClient.TagAsync: frame map {_mapName} now {_mapCapacity} bytes for a {width}x{height} frame");
             }
             using (var view = _map.CreateViewStream(0, length, MemoryMappedFileAccess.Write)) view.Write(bgra.Span[..(int)length]);
             var id = Interlocked.Increment(ref _nextId);
@@ -76,21 +82,30 @@ public sealed class VisionClient : IScreenTagger
             await _process!.StandardInput.WriteLineAsync(line.AsMemory(), token);
             await _process.StandardInput.FlushAsync(token);
             var reply = await ReadReplyAsync(token);
-            while (reply.Id != id && reply.Id > 0) reply = await ReadReplyAsync(token);
-            if (reply.Error != null) throw new IOException("The vision helper couldn't tag the frame: " + reply.Error);
+            while (reply.Id != id && reply.Id > 0)
+            {
+                Trace.TraceWarning($"VisionClient.TagAsync: skipping a stale reply {reply.Id} while waiting for {id}");
+                reply = await ReadReplyAsync(token);
+            }
+            if (reply.Error != null)
+            {
+                Trace.TraceWarning($"VisionClient.TagAsync: helper error for frame {id} ({width}x{height}): {reply.Error}");
+                throw new IOException("The vision helper couldn't tag the frame: " + reply.Error);
+            }
             var number = 0;
             var tags = (reply.Tags ?? []).Select(t => new ScreenTag(++number, t.Kind, t.Label, t.Score, t.X, t.Y, t.W, t.H)).ToList();
             return new ScreenTagResult(tags, total.Elapsed.TotalMilliseconds, reply.Timings ?? "");
         }
         catch (Exception ex) when (ex is IOException or InvalidOperationException && !token.IsCancellationRequested)
         {
-            Trace.WriteLine($"VisionClient.TagAsync: {ex.Message}; the helper will be restarted");
+            Trace.TraceWarning($"VisionClient.TagAsync: {ex.GetType().Name}: {ex.Message} after {total.ElapsedMilliseconds}ms; the helper will be restarted");
             StopHelper();
             throw new IOException("Tagging failed: " + ex.Message, ex);
         }
         catch (OperationCanceledException)
         {
             // A reply may still arrive for this frame; a fresh helper keeps requests and replies in step.
+            Trace.WriteLine($"VisionClient.TagAsync: cancelled after {total.ElapsedMilliseconds}ms; stopping the helper to keep replies in step");
             StopHelper();
             throw;
         }
@@ -112,38 +127,63 @@ public sealed class VisionClient : IScreenTagger
         };
         info.ArgumentList.Add("--serve");
         info.ArgumentList.Add(_models);
+        var watch = Stopwatch.StartNew();
         _process = Process.Start(info) ?? throw new IOException("The vision helper couldn't start.");
+        Trace.WriteLine($"VisionClient.EnsureStartedAsync: helper pid {_process.Id} started; waiting up to 60s for ready");
         _process.StandardInput.AutoFlush = false;
         var log = Path.Combine(Settings.Root, "vision.log");
         _ = Task.Run(async () =>
         {
             // The helper's own log (model loading, DirectML or CPU, failed frames).
             try { while (await _process.StandardError.ReadLineAsync() is { } line) await File.AppendAllTextAsync(log, DateTime.Now.ToString("HH:mm:ss ") + line + Environment.NewLine); }
-            catch (Exception ex) when (ex is IOException or ObjectDisposedException or InvalidOperationException) { }
+            catch (Exception ex) when (ex is IOException or ObjectDisposedException or InvalidOperationException)
+            {
+                Trace.WriteLine($"VisionClient.EnsureStartedAsync: stopped copying the helper's log: {ex.GetType().Name}: {ex.Message}");
+            }
         });
         using var ready = CancellationTokenSource.CreateLinkedTokenSource(token);
         ready.CancelAfter(TimeSpan.FromSeconds(60));
         var reply = await ReadReplyAsync(ready.Token);
-        if (!reply.Ready) throw new IOException("The vision helper didn't say it was ready.");
+        if (!reply.Ready)
+        {
+            Trace.TraceError($"VisionClient.EnsureStartedAsync: the helper's first reply wasn't 'ready' (id {reply.Id}, error {reply.Error ?? "none"})");
+            throw new IOException("The vision helper didn't say it was ready.");
+        }
         Description = $"{reply.Provider ?? "?"} · local vision model";
-        Trace.WriteLine($"VisionClient.EnsureStartedAsync exit: ready on {reply.Provider}");
+        Trace.WriteLine($"VisionClient.EnsureStartedAsync exit: ready on {reply.Provider} after {watch.ElapsedMilliseconds}ms");
     }
 
     private async Task<VisionReply> ReadReplyAsync(CancellationToken token)
     {
-        var line = await _process!.StandardOutput.ReadLineAsync(token) ?? throw new IOException("The vision helper stopped (see vision.log).");
-        return JsonSerializer.Deserialize(line, VisionJson.Default.VisionReply) ?? throw new IOException("The vision helper sent an empty reply.");
+        var line = await _process!.StandardOutput.ReadLineAsync(token);
+        if (line is null)
+        {
+            Trace.TraceError($"VisionClient.ReadReplyAsync: the helper closed its output (exited={_process.HasExited}); see vision.log");
+            throw new IOException("The vision helper stopped (see vision.log).");
+        }
+        var reply = JsonSerializer.Deserialize(line, VisionJson.Default.VisionReply);
+        if (reply is null)
+        {
+            Trace.TraceWarning("VisionClient.ReadReplyAsync: the helper sent an empty reply");
+            throw new IOException("The vision helper sent an empty reply.");
+        }
+        return reply;
     }
 
     private void StopHelper()
     {
         if (_process == null) return;
+        Trace.WriteLine($"VisionClient.StopHelper enter: exited={_process.HasExited}");
         try
         {
             if (!_process.HasExited)
             {
                 _process.StandardInput.Close();
-                if (!_process.WaitForExit(2000)) _process.Kill(entireProcessTree: true);
+                if (!_process.WaitForExit(2000))
+                {
+                    Trace.TraceWarning("VisionClient.StopHelper: the helper didn't exit within 2s of closing its input; killing it");
+                    _process.Kill(entireProcessTree: true);
+                }
             }
         }
         catch (Exception ex) when (ex is InvalidOperationException or IOException or System.ComponentModel.Win32Exception)
@@ -152,12 +192,14 @@ public sealed class VisionClient : IScreenTagger
         }
         _process.Dispose();
         _process = null;
+        Trace.WriteLine("VisionClient.StopHelper exit");
     }
 
     public async ValueTask DisposeAsync()
     {
         if (_disposed) return;
         _disposed = true;
+        Trace.WriteLine("VisionClient.DisposeAsync enter");
         await _gate.WaitAsync();
         try
         {
@@ -169,5 +211,6 @@ public sealed class VisionClient : IScreenTagger
         {
             _gate.Release();
         }
+        Trace.WriteLine("VisionClient.DisposeAsync exit");
     }
 }

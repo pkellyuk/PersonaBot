@@ -41,17 +41,25 @@ public sealed class VmWorkspace : UserControl
         _preview = preview;
         Trace.WriteLine($"VmWorkspace enter: preview={preview}");
         try { _settings = preview ? null : Settings.Load(); }
-        catch (Exception ex) { Trace.WriteLine("VmWorkspace: settings could not be read: " + ex.Message); }
+        catch (Exception ex) { Trace.TraceWarning("VmWorkspace: settings could not be read: " + ex.Message); }
         var root = new Grid { RowDefinitions = new RowDefinitions("Auto,Auto,*") };
         // The tab bar lives in the open tab's own slot, under its header; until a tab has a workspace (setup), here.
         root.Children.Add(_ownSlot);
 
         var add = new Button { IsEnabled = !preview };
         UiKit.Look(add, UiIcons.Plus, "VM", iconOnly: false, tip: "Open another computer in its own tab, or make a new one");
-        add.Click += (_, _) => ShowMachines(add);
+        add.Click += (_, _) =>
+        {
+            Trace.WriteLine($"VmWorkspace: + VM clicked, {_open.Count} tabs open");
+            ShowMachines(add);
+        };
         var fullscreen = new Button();
         UiKit.Look(fullscreen, UiIcons.Fullscreen, "Fullscreen", iconOnly: false, tip: "Fill the screen with this computer (F11); the chat floats over it");
-        fullscreen.Click += (_, _) => ToggleFullscreen();
+        fullscreen.Click += (_, _) =>
+        {
+            Trace.WriteLine("VmWorkspace: Fullscreen clicked");
+            ToggleFullscreen();
+        };
         var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
         actions.Children.Add(add); actions.Children.Add(fullscreen);
         var bar = new DockPanel();
@@ -79,13 +87,18 @@ public sealed class VmWorkspace : UserControl
         exitFrame.Bind(IsVisibleProperty, _exitFullscreen.GetObservable(IsVisibleProperty));
         _exitFullscreen.Margin = new Thickness(0);
         Grid.SetRowSpan(exitFrame, 3); root.Children.Add(exitFrame);
-        _exitFullscreen.Click += (_, _) => ToggleFullscreen();
+        _exitFullscreen.Click += (_, _) =>
+        {
+            Trace.WriteLine("VmWorkspace: Exit fullscreen clicked");
+            ToggleFullscreen();
+        };
         Content = root;
         string? initial = null;
         if (!preview && _settings?.SetupComplete == true)
         {
             var store = new MachineStore(_platformFactory().OriginalMachine);
             initial = store.DefaultId;
+            Trace.WriteLine($"VmWorkspace: default machine {initial}, {store.All.Count()} machines known");
             MachineSessions.PreserveLegacyChatsFor(initial);
         }
         Open(initial);
@@ -94,16 +107,25 @@ public sealed class VmWorkspace : UserControl
 
     private void ShowNotice(string text)
     {
+        if (!string.IsNullOrEmpty(text)) Trace.WriteLine($"VmWorkspace.ShowNotice: {text}");
         _notice.Text = text;
         _notice.IsVisible = !string.IsNullOrEmpty(text) && !_fullscreen;
     }
 
     private void Open(string? machineId)
     {
-        if (IsClosing) return;
+        if (IsClosing)
+        {
+            Trace.WriteLine($"VmWorkspace.Open: closing, {machineId ?? "(setup)"} not opened");
+            return;
+        }
         if (machineId != null && _open.FirstOrDefault(t => t.View.CurrentMachine?.Id == machineId || t.Item.Tag as string == machineId) is { } existing)
-        { _strip.SelectedItem = existing.Item; return; }
-        Trace.WriteLine($"VmWorkspace.Open: {machineId ?? "(setup)"}");
+        {
+            Trace.WriteLine($"VmWorkspace.Open: {machineId} already has a tab, selecting it");
+            _strip.SelectedItem = existing.Item;
+            return;
+        }
+        Trace.WriteLine($"VmWorkspace.Open enter: {machineId ?? "(setup)"}, {_open.Count} tabs open");
         var view = new PersonaBotView(_platformFactory(), _preview, machineId, machineTabs: !_preview, sharedSettings: _settings);
         var dot = new Border { Width = 8, Height = 8, CornerRadius = new CornerRadius(4), Background = new SolidColorBrush(Color.Parse("#76839D")), VerticalAlignment = VerticalAlignment.Center };
         var label = new TextBlock
@@ -119,7 +141,7 @@ public sealed class VmWorkspace : UserControl
         var close = new Button { Padding = new Thickness(5), MinHeight = 0, VerticalAlignment = VerticalAlignment.Center };
         UiKit.Look(close, UiIcons.Close, "Close", iconOnly: true, UiKit.Muted, tip: "Save this tab's chats and shut down only this computer");
         close.Padding = new Thickness(5); close.MinHeight = 0;
-        close.Click += async (_, e) => { e.Handled = true; await CloseTabAsync(tab); };
+        close.Click += async (_, e) => { e.Handled = true; Trace.WriteLine($"VmWorkspace: close clicked on the {tab.View.CurrentMachine?.Id ?? machineId ?? "(setup)"} tab"); await CloseTabAsync(tab); };
         header.Children.Add(close);
         view.OpenMachineInTab = machine => Open(machine.Id);
         view.IsMachineTabOpen = id => _open.Any(t => t.View.CurrentMachine?.Id == id || t.Item.Tag as string == id);
@@ -129,6 +151,7 @@ public sealed class VmWorkspace : UserControl
         view.MachineStateChanged += () => Dispatcher.UIThread.Post(UpdateLabels);
         view.WorkspaceShown += () => Dispatcher.UIThread.Post(PlaceTabBar);
         _open.Add(tab); _items.Add(item); _strip.SelectedItem = item;
+        Trace.WriteLine($"VmWorkspace.Open exit: {machineId ?? "(setup)"} open, {_open.Count} tabs");
     }
 
     private void UpdateLabels()
@@ -148,6 +171,7 @@ public sealed class VmWorkspace : UserControl
     {
         foreach (var tab in _open) tab.View.SetDisplayActive(ReferenceEquals(_strip.SelectedItem, tab.Item));
         var selected = _open.FirstOrDefault(t => ReferenceEquals(t.Item, _strip.SelectedItem));
+        Trace.WriteLine($"VmWorkspace.SelectTab: {(selected == null ? "no tab" : selected.View.CurrentMachine?.Id ?? selected.Item.Tag as string ?? "(setup)")} selected of {_open.Count}, fullscreen={_fullscreen}");
         _selected.Content = selected?.View;
         selected?.View.SetDesktopFullscreen(_fullscreen);
         PlaceTabBar();
@@ -183,9 +207,15 @@ public sealed class VmWorkspace : UserControl
 
     private void ShowMachines(Control anchor)
     {
-        if (IsClosing || _settings?.SetupComplete != true) { ShowNotice("Finish setup before opening another computer."); return; }
+        if (IsClosing || _settings?.SetupComplete != true)
+        {
+            Trace.WriteLine($"VmWorkspace.ShowMachines: not offered (closing={IsClosing}, setup complete={_settings?.SetupComplete == true})");
+            ShowNotice("Finish setup before opening another computer.");
+            return;
+        }
         var platform = _platformFactory();
         var store = new MachineStore(platform.OriginalMachine);
+        Trace.WriteLine($"VmWorkspace.ShowMachines enter: {store.All.Count()} machines");
         var menu = new ContextMenu();
         foreach (var machine in store.All)
         {
@@ -198,26 +228,37 @@ public sealed class VmWorkspace : UserControl
             var picked = entry;
             menu.Items.Add(UiKit.MenuEntry($"New {entry.Name} · {MachineCatalog.ArchitectureName(entry.Architecture)}", UiIcons.Plus, () =>
             {
+                Trace.WriteLine($"VmWorkspace.ShowMachines: new {picked.Distribution} {picked.Architecture} chosen");
                 try { Open(store.Add(picked.Distribution, picked.Architecture).Id); ShowNotice(""); }
-                catch (Exception ex) { ShowNotice(ex.Message); }
+                catch (Exception ex) { Trace.TraceWarning($"VmWorkspace.ShowMachines: the new machine could not be added: {ex.Message}"); ShowNotice(ex.Message); }
             }));
         }
         menu.Open(anchor);
+        Trace.WriteLine($"VmWorkspace.ShowMachines exit: {menu.Items.Count} menu items");
     }
 
     private async Task CloseTabAsync(Tab tab)
     {
-        if (IsClosing || tab.View.IsClosing) return;
-        Trace.WriteLine($"VmWorkspace.CloseTabAsync: {tab.View.CurrentMachine?.Id ?? "(setup)"}");
+        if (IsClosing || tab.View.IsClosing)
+        {
+            Trace.WriteLine($"VmWorkspace.CloseTabAsync: already closing (workspace={IsClosing}, tab={tab.View.IsClosing})");
+            return;
+        }
+        Trace.WriteLine($"VmWorkspace.CloseTabAsync enter: {tab.View.CurrentMachine?.Id ?? "(setup)"}");
         try
         {
             tab.View.SetDesktopFullscreen(false);
-            if (!await tab.View.ShutdownAsync()) return;
+            if (!await tab.View.ShutdownAsync())
+            {
+                Trace.WriteLine("VmWorkspace.CloseTabAsync exit: the tab stayed open (its shutdown was refused)");
+                return;
+            }
             _open.Remove(tab); _items.Remove(tab.Item);
             if (_items.Count > 0 && _strip.SelectedItem == null) _strip.SelectedIndex = 0;
             SelectTab();
+            Trace.WriteLine($"VmWorkspace.CloseTabAsync exit: closed, {_open.Count} tabs left");
         }
-        catch (Exception ex) { ShowNotice("This tab could not close: " + ex.Message); }
+        catch (Exception ex) { Trace.TraceError($"VmWorkspace.CloseTabAsync: the tab could not close: {ex}"); ShowNotice("This tab could not close: " + ex.Message); }
     }
 
     public void ToggleFullscreen()
@@ -233,25 +274,38 @@ public sealed class VmWorkspace : UserControl
 
     public void SelectNextTab(bool previous = false)
     {
+        Trace.WriteLine($"VmWorkspace.SelectNextTab: previous={previous}, from {_strip.SelectedIndex} of {_items.Count}");
         if (_items.Count > 0) _strip.SelectedIndex = (_strip.SelectedIndex + (previous ? _items.Count - 1 : 1)) % _items.Count;
     }
 
     public async Task<bool> ShutdownAsync()
     {
-        if (IsClosing) return false;
+        if (IsClosing)
+        {
+            Trace.WriteLine("VmWorkspace.ShutdownAsync: already closing");
+            return false;
+        }
+        Trace.WriteLine($"VmWorkspace.ShutdownAsync enter: {_open.Count} tabs, fullscreen={_fullscreen}");
         IsClosing = true;
         try
         {
             if (_fullscreen) ToggleFullscreen();
             foreach (var tab in _open.ToArray())
             {
-                if (!tab.View.IsClosing && !await tab.View.ShutdownAsync()) { _strip.SelectedItem = tab.Item; return false; }
+                Trace.WriteLine($"VmWorkspace.ShutdownAsync: shutting down {tab.View.CurrentMachine?.Id ?? "(setup)"}, already closing={tab.View.IsClosing}");
+                if (!tab.View.IsClosing && !await tab.View.ShutdownAsync())
+                {
+                    Trace.WriteLine($"VmWorkspace.ShutdownAsync exit: {tab.View.CurrentMachine?.Id ?? "(setup)"} refused to shut down, staying open");
+                    _strip.SelectedItem = tab.Item;
+                    return false;
+                }
                 _open.Remove(tab); _items.Remove(tab.Item);
             }
+            Trace.WriteLine("VmWorkspace.ShutdownAsync exit: every tab shut down");
             ShutdownCompleted?.Invoke();
             return true;
         }
-        catch (Exception ex) { ShowNotice("A computer could not shut down: " + ex.Message); return false; }
+        catch (Exception ex) { Trace.TraceError($"VmWorkspace.ShutdownAsync: a computer could not shut down: {ex}"); ShowNotice("A computer could not shut down: " + ex.Message); return false; }
         finally { IsClosing = false; SelectTab(); }
     }
 }

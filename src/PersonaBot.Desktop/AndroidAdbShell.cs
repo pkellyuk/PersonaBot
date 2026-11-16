@@ -22,7 +22,13 @@ internal sealed class AndroidAdbShell(int port) : IGuestShell
         finally { _gate.Release(); }
     }
 
-    internal Task<string> RootAsync(CancellationToken token) => ServiceAsync("root:", token);
+    internal async Task<string> RootAsync(CancellationToken token)
+    {
+        System.Diagnostics.Trace.WriteLine($"AndroidAdbShell.RootAsync enter: adbd on port {port}");
+        var result = await ServiceAsync("root:", token);
+        System.Diagnostics.Trace.WriteLine($"AndroidAdbShell.RootAsync exit: {result.Trim()}");
+        return result;
+    }
 
     public async Task SynchronizeAsync(CancellationToken token)
     {
@@ -40,19 +46,35 @@ internal sealed class AndroidAdbShell(int port) : IGuestShell
         await using var stream = client.GetStream();
         await WriteAsync(stream, "CNXN", 0x01000001, 1024 * 1024, Encoding.UTF8.GetBytes("host::\0"), token);
         var hello = await ReadAsync(stream, token);
-        if (hello.Command == "AUTH") throw new IOException("The Android image requires ADB authentication; this runtime needs its prepared userdebug image.");
-        if (hello.Command != "CNXN") throw new IOException("Android's debug connection did not initialize.");
+        if (hello.Command == "AUTH")
+        {
+            System.Diagnostics.Trace.TraceError($"AndroidAdbShell.ServiceAsync: adbd on port {port} asked for ADB authentication; the image isn't the prepared userdebug one");
+            throw new IOException("The Android image requires ADB authentication; this runtime needs its prepared userdebug image.");
+        }
+        if (hello.Command != "CNXN")
+        {
+            System.Diagnostics.Trace.TraceWarning($"AndroidAdbShell.ServiceAsync: adbd on port {port} answered '{hello.Command}' instead of CNXN");
+            throw new IOException("Android's debug connection did not initialize.");
+        }
         const uint local = 1;
         await WriteAsync(stream, "OPEN", local, 0, Encoding.UTF8.GetBytes(service + '\0'), token);
         using var output = new MemoryStream();
         while (true)
         {
             var packet = await ReadAsync(stream, token);
-            if (packet.Arg1 != local) throw new IOException("Android sent data for another debug stream.");
+            if (packet.Arg1 != local)
+            {
+                System.Diagnostics.Trace.TraceWarning($"AndroidAdbShell.ServiceAsync: {packet.Command} packet for stream {packet.Arg1}, expected {local}");
+                throw new IOException("Android sent data for another debug stream.");
+            }
             if (packet.Command == "OKAY") continue;
             if (packet.Command == "WRTE")
             {
-                if (output.Length + packet.Payload.Length > 16 * 1024 * 1024) throw new IOException("Android shell output exceeds 16 MB.");
+                if (output.Length + packet.Payload.Length > 16 * 1024 * 1024)
+                {
+                    System.Diagnostics.Trace.TraceWarning($"AndroidAdbShell.ServiceAsync: shell output passed 16 MB ({output.Length} bytes so far)");
+                    throw new IOException("Android shell output exceeds 16 MB.");
+                }
                 output.Write(packet.Payload);
                 await WriteAsync(stream, "OKAY", local, packet.Arg0, [], token);
             }
@@ -61,7 +83,11 @@ internal sealed class AndroidAdbShell(int port) : IGuestShell
                 await WriteAsync(stream, "CLSE", local, packet.Arg0, [], token);
                 return Encoding.UTF8.GetString(output.ToArray()).Replace("\r\n", "\n");
             }
-            else throw new IOException("Unexpected Android debug packet: " + packet.Command);
+            else
+            {
+                System.Diagnostics.Trace.TraceWarning($"AndroidAdbShell.ServiceAsync: unexpected packet '{packet.Command}' from adbd on port {port}");
+                throw new IOException("Unexpected Android debug packet: " + packet.Command);
+            }
         }
     }
 
@@ -73,13 +99,24 @@ internal sealed class AndroidAdbShell(int port) : IGuestShell
         await stream.ReadExactlyAsync(header, token);
         var command = BinaryPrimitives.ReadUInt32LittleEndian(header);
         if (BinaryPrimitives.ReadUInt32LittleEndian(header.AsSpan(20)) != (command ^ uint.MaxValue))
+        {
+            System.Diagnostics.Trace.TraceWarning($"AndroidAdbShell.ReadAsync: packet magic doesn't match command 0x{command:X8}");
             throw new IOException("Invalid Android debug packet.");
+        }
         var length = BinaryPrimitives.ReadUInt32LittleEndian(header.AsSpan(12));
-        if (length > 1024 * 1024) throw new IOException("Android debug packet is too large.");
+        if (length > 1024 * 1024)
+        {
+            System.Diagnostics.Trace.TraceWarning($"AndroidAdbShell.ReadAsync: packet payload of {length} bytes is too large");
+            throw new IOException("Android debug packet is too large.");
+        }
         var payload = new byte[(int)length];
         await stream.ReadExactlyAsync(payload, token);
         var checksum = BinaryPrimitives.ReadUInt32LittleEndian(header.AsSpan(16));
-        if (checksum != 0 && checksum != Sum(payload)) throw new IOException("Android debug packet checksum mismatch.");
+        if (checksum != 0 && checksum != Sum(payload))
+        {
+            System.Diagnostics.Trace.TraceWarning($"AndroidAdbShell.ReadAsync: checksum mismatch on a {length}-byte payload");
+            throw new IOException("Android debug packet checksum mismatch.");
+        }
         return new(Encoding.ASCII.GetString(header, 0, 4), BinaryPrimitives.ReadUInt32LittleEndian(header.AsSpan(4)), BinaryPrimitives.ReadUInt32LittleEndian(header.AsSpan(8)), payload);
     }
 

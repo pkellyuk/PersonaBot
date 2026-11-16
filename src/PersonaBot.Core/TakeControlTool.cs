@@ -36,11 +36,19 @@ public sealed class TakeControlTool(Func<bool> personHasControl, Func<string, st
         ArgumentNullException.ThrowIfNull(context);
         using var doc = JsonDocument.Parse(string.IsNullOrWhiteSpace(args) ? "{}" : args);
         var reason = doc.RootElement.TryGetProperty("reason", out var r) && r.ValueKind == JsonValueKind.String ? r.GetString()?.Trim() : null;
-        if (string.IsNullOrWhiteSpace(reason)) throw new ArgumentException("Give a short reason the person will see.");
+        if (string.IsNullOrWhiteSpace(reason))
+        {
+            Trace.TraceWarning($"TakeControlTool.ExecuteAsync: refused for chat {context.SessionId}: no reason");
+            throw new ArgumentException("Give a short reason the person will see.");
+        }
         Trace.WriteLine($"TakeControlTool.ExecuteAsync: chat {context.SessionId}: {reason}");
         if (!personHasControl())
+        {
+            Trace.WriteLine($"TakeControlTool.ExecuteAsync exit: chat {context.SessionId}: the person doesn't have control");
             return Task.FromResult(new ToolResult { Title = "You have the desktop", Output = "Nobody else has control: you can use the mouse and keyboard already." });
+        }
         var taken = takeBack(reason, string.IsNullOrEmpty(context.SessionId) ? null : context.SessionId);
+        Trace.WriteLine($"TakeControlTool.ExecuteAsync exit: chat {context.SessionId}: taken={taken}");
         return Task.FromResult(taken
             ? new ToolResult { Title = "Control taken back", Output = "You have the desktop again and the person has been told why. Look at the screen first: they may have changed it." }
             : new ToolResult { Title = "Control not taken", Output = "The desktop couldn't be taken back just now (nothing is listening for it here). Ask the person to switch Control off." });

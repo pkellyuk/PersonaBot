@@ -61,6 +61,7 @@ public sealed partial class PersonaBotView
         catch (Exception ex) when (ex is IOException or InvalidOperationException or UnauthorizedAccessException or Microsoft.Data.Sqlite.SqliteException)
         {
             panel.Children.Add(new TextBlock { Text = "PersonaBot's database couldn't be opened: " + ex.Message, TextWrapping = TextWrapping.Wrap, Foreground = Brushes.Salmon });
+            Trace.TraceError($"PersonaBotView.LinuxComputerChoice: machine store could not be opened, {ex.GetType().Name}");
             Trace.WriteLine($"PersonaBotView.LinuxComputerChoice exit: database failed: {ex.Message}");
             return panel;
         }
@@ -103,6 +104,7 @@ public sealed partial class PersonaBotView
             sizes.SelectionChanged += (_, _) =>
             {
                 if (sizes.SelectedIndex >= 0) _wizardResolution = GuestResolution.Offered[sizes.SelectedIndex];
+                Trace.WriteLine($"PersonaBotView.LinuxComputerChoice: screen size {_wizardResolution} (index {sizes.SelectedIndex})");
             };
             panel.Children.Add(sizes);
             panel.Children.Add(new TextBlock { Text = "For a new machine; one you keep has its own size, changed in the VM window.", FontSize = 12, TextWrapping = TextWrapping.Wrap, Foreground = Brushes.Gray });
@@ -159,21 +161,31 @@ public sealed partial class PersonaBotView
         }
         if (option.Existing is { } existing)
         {
-            if (_platform.CannotRun(existing) is { } cannotKeep) throw new ArgumentException(cannotKeep);
+            if (_platform.CannotRun(existing) is { } cannotKeep)
+            {
+                Trace.TraceWarning($"PersonaBotView.ApplyWizardMachine: {existing.Id} can't run here, {cannotKeep}");
+                throw new ArgumentException(cannotKeep);
+            }
             store.SetDefault(existing.Id);
             Trace.WriteLine($"PersonaBotView.ApplyWizardMachine exit: kept {existing.Id}");
             return;
         }
         var entry = option.Entry ?? throw new InvalidOperationException("The wizard's choice has neither a machine nor a catalogue entry.");
         var candidate = new Machine { Id = "candidate", Name = option.Title, Distribution = entry.Distribution, Architecture = entry.Architecture, Folder = Settings.VmDirectory };
-        if (_platform.CannotRun(candidate) is { } cannot) throw new ArgumentException(cannot);
+        if (_platform.CannotRun(candidate) is { } cannot)
+        {
+            Trace.TraceWarning($"PersonaBotView.ApplyWizardMachine: {entry.Distribution}/{entry.Architecture} can't run here, {cannot}");
+            throw new ArgumentException(cannot);
+        }
         var machine = store.All.FirstOrDefault(m => !m.IsOriginal && m.Distribution == entry.Distribution && m.Architecture == entry.Architecture && !_platform.IsInstalled(m));
         if (machine == null)
         {
             machine = store.Add(entry.Distribution, entry.Architecture, _wizardResolution);
+            Trace.WriteLine($"PersonaBotView.ApplyWizardMachine: added {machine.Id} for {entry.Distribution}/{entry.Architecture}");
         }
         else if (_platform.SupportsResolutions)
         {
+            Trace.WriteLine($"PersonaBotView.ApplyWizardMachine: reusing uninstalled {machine.Id} from an earlier setup");
             store.SetResolution(machine.Id, _wizardResolution);
         }
         store.SetDefault(machine.Id);

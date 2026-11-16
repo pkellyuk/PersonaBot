@@ -29,6 +29,7 @@ public sealed partial class PersonaBotView
             panel.Children.Add(new TextBlock { Text = Settings.VmDirectory, TextWrapping = TextWrapping.Wrap });
             panel.Children.Add(new TextBlock { Text = "Machines are already kept here. To move them, use Change folder in the VM window.", FontSize = 12, TextWrapping = TextWrapping.Wrap, Foreground = Brushes.Gray });
             _wizardVmFolder = null;
+            Trace.WriteLine($"PersonaBotView.WizardVmFolderSection exit: read-only, machines already in {Settings.VmDirectory}");
             return panel;
         }
         var free = new TextBlock { FontSize = 12, TextWrapping = TextWrapping.Wrap, Foreground = Brushes.Gray };
@@ -38,6 +39,7 @@ public sealed partial class PersonaBotView
         panel.Children.Add(FolderPickerRow(_wizardVmFolder));
         panel.Children.Add(free);
         ShowFree();
+        Trace.WriteLine($"PersonaBotView.WizardVmFolderSection exit: editable, starting at {_wizardVmFolder.Text}");
         return panel;
     }
 
@@ -67,6 +69,7 @@ public sealed partial class PersonaBotView
     private async Task BrowseForFolderAsync(TextBox box)
     {
         ArgumentNullException.ThrowIfNull(box);
+        Trace.WriteLine($"PersonaBotView.BrowseForFolderAsync enter: from {box.Text}");
         var storage = TopLevel.GetTopLevel(this)?.StorageProvider;
         if (storage is not { CanPickFolder: true })
         {
@@ -92,7 +95,11 @@ public sealed partial class PersonaBotView
     /// </summary>
     private void ApplyWizardVmFolder()
     {
-        if (_wizardVmFolder == null || !_platform.CanChooseVmFolder) return;
+        if (_wizardVmFolder == null || !_platform.CanChooseVmFolder)
+        {
+            Trace.WriteLine($"PersonaBotView.ApplyWizardVmFolder: nothing to apply (field shown={_wizardVmFolder != null}, can choose={_platform.CanChooseVmFolder})");
+            return;
+        }
         var text = _wizardVmFolder.Text?.Trim() ?? "";
         var current = Path.TrimEndingDirectorySeparator(Path.GetFullPath(Settings.VmDirectory));
         Trace.WriteLine($"PersonaBotView.ApplyWizardVmFolder enter: '{text}' (current {current})");
@@ -101,7 +108,11 @@ public sealed partial class PersonaBotView
             Trace.WriteLine("PersonaBotView.ApplyWizardVmFolder exit: unchanged");
             return;
         }
-        if (MachineFiles.Problem(current, text) is { } problem) throw new ArgumentException("Virtual machine folder: " + problem);
+        if (MachineFiles.Problem(current, text) is { } problem)
+        {
+            Trace.TraceWarning($"PersonaBotView.ApplyWizardVmFolder: '{text}' can't be used, {problem}");
+            throw new ArgumentException("Virtual machine folder: " + problem);
+        }
         var full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(text));
         try
         {
@@ -109,6 +120,7 @@ public sealed partial class PersonaBotView
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
+            Trace.TraceWarning($"PersonaBotView.ApplyWizardVmFolder: {full} can't be created, {ex.Message}");
             throw new ArgumentException($"Virtual machine folder: {full} can't be created ({ex.Message}).", ex);
         }
         _settings.VmFolder = string.Equals(full, Path.TrimEndingDirectorySeparator(Path.GetFullPath(Settings.DefaultVmDirectory)), StringComparison.OrdinalIgnoreCase) ? null : full;
@@ -118,7 +130,11 @@ public sealed partial class PersonaBotView
     /// <summary>The VM window's Files section: where the machines are, the space they use, and Change folder.</summary>
     private Control? VmFolderSection()
     {
-        if (!_platform.CanChooseVmFolder || _machines == null) return null;
+        if (!_platform.CanChooseVmFolder || _machines == null)
+        {
+            Trace.WriteLine($"PersonaBotView.VmFolderSection: not shown (can choose={_platform.CanChooseVmFolder}, store={_machines != null})");
+            return null;
+        }
         var folder = Settings.VmDirectory;
         var panel = new StackPanel { Spacing = 6 };
         panel.Children.Add(new SelectableTextBlock { Text = folder, TextWrapping = TextWrapping.Wrap });
@@ -130,8 +146,10 @@ public sealed partial class PersonaBotView
         var buttons = new WrapPanel();
         var open = Button("Open folder", async () =>
         {
+            Trace.WriteLine($"PersonaBotView.VmFolderSection: Open folder clicked, {folder}");
             Directory.CreateDirectory(folder);
             var launcher = TopLevel.GetTopLevel(this)?.Launcher;
+            if (launcher == null) Trace.TraceWarning("PersonaBotView.VmFolderSection: no launcher, folder not opened");
             if (launcher != null) await launcher.LaunchDirectoryInfoAsync(new DirectoryInfo(folder));
         });
         buttons.Children.Add(Spaced(open));
@@ -141,6 +159,7 @@ public sealed partial class PersonaBotView
         if (busy) ToolTip.SetTip(change, "Stop the machine (■) first: its files are in use while it runs.");
         buttons.Children.Add(Spaced(change));
         panel.Children.Add(buttons);
+        Trace.WriteLine($"PersonaBotView.VmFolderSection: {folder}, change allowed={!busy} (vm={_vm != null}, booting={_booting}, changing={_vmChanging}, installing={_installing}, closing={_closing})");
         return panel;
     }
 
@@ -148,7 +167,11 @@ public sealed partial class PersonaBotView
     private void ShowChangeVmFolder()
     {
         Trace.WriteLine("PersonaBotView.ShowChangeVmFolder enter");
-        if (_machines == null) return;
+        if (_machines == null)
+        {
+            Trace.WriteLine("PersonaBotView.ShowChangeVmFolder exit: no machine store");
+            return;
+        }
         var from = Settings.VmDirectory;
         var form = new StackPanel { Spacing = 10 };
         form.Children.Add(new TextBlock
@@ -171,8 +194,10 @@ public sealed partial class PersonaBotView
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
         var move = Button("Move the machines", async () =>
         {
+            Trace.WriteLine($"PersonaBotView.ShowChangeVmFolder: Move the machines clicked, to '{box.Text}'");
             if (MachineFiles.Problem(from, box.Text ?? "") is { } problem)
             {
+                Trace.WriteLine($"PersonaBotView.ShowChangeVmFolder: folder refused, {problem}");
                 note.Text = problem; note.Foreground = Brush("#FBBF24");
                 return;
             }
@@ -184,12 +209,17 @@ public sealed partial class PersonaBotView
         buttons.Children.Add(Button("Cancel", CloseModal));
         form.Children.Add(buttons);
         ShowModal("Move the virtual machines", form);
+        Trace.WriteLine($"PersonaBotView.ShowChangeVmFolder exit: dialog shown, from {from}");
     }
 
     private async Task MoveVmFolderAsync(string to)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(to);
-        if (_machines == null || _vm != null || _booting || _vmChanging || _installing || HasOtherRunningMachines?.Invoke() == true) return;
+        if (_machines == null || _vm != null || _booting || _vmChanging || _installing || HasOtherRunningMachines?.Invoke() == true)
+        {
+            Trace.WriteLine($"PersonaBotView.MoveVmFolderAsync: refused, machines busy (store={_machines != null}, vm={_vm != null}, booting={_booting}, changing={_vmChanging}, installing={_installing})");
+            return;
+        }
         Trace.WriteLine($"PersonaBotView.MoveVmFolderAsync enter: to {to}");
         _vmChanging = true;
         UpdateVmButtons();
@@ -204,6 +234,7 @@ public sealed partial class PersonaBotView
         try
         {
             await Task.Run(() => MachineFiles.MoveAsync(to, _machines, _settings, Report, _lifetime.Token));
+            Trace.WriteLine($"PersonaBotView.MoveVmFolderAsync: moved, machines now in {Settings.VmDirectory}");
             result.Children.Add(new TextBlock { Text = "The machines have moved.", FontSize = 16, FontWeight = FontWeight.SemiBold });
             result.Children.Add(new TextBlock { Text = $"They are now kept in {Settings.VmDirectory}. " + progressText.Text, TextWrapping = TextWrapping.Wrap, Foreground = Brush("#A9B5CC") });
             SetStatus($"The virtual machines are now in {Settings.VmDirectory}. Press ▶ to start yours.");

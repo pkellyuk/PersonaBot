@@ -17,7 +17,11 @@ public static class ToolArguments
     public static Dictionary<string, object> ForHistory(string tool, string? arguments)
     {
         ArgumentNullException.ThrowIfNull(tool);
-        if (string.IsNullOrWhiteSpace(arguments)) return new();
+        if (string.IsNullOrWhiteSpace(arguments))
+        {
+            Trace.WriteLine($"ToolArguments.ForHistory: {tool} sent no arguments");
+            return new();
+        }
         try
         {
             return JsonSerializer.Deserialize<Dictionary<string, object>>(arguments) ?? new();

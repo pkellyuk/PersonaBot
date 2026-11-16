@@ -54,14 +54,27 @@ internal sealed class AndroidGuestInput(IGuestShell shell, Func<ScreenRect> boun
         "left" => 21, "right" => 22, "up" => 19, "down" => 20,
         _ when key.Length == 1 && char.IsAsciiLetter(key[0]) => char.ToLowerInvariant(key[0]) - 'a' + 29,
         _ when key.Length == 1 && char.IsAsciiDigit(key[0]) => key[0] - '0' + 7,
-        _ => throw new ArgumentException("Unsupported Android key: " + key)
+        _ => throw Unsupported(key)
     };
+    private static ArgumentException Unsupported(string key)
+    {
+        Trace.TraceWarning($"AndroidGuestInput.KeyCode: unsupported Android key '{key}'");
+        return new ArgumentException("Unsupported Android key: " + key);
+    }
     public void TypeText(string text, Func<bool>? shouldStop)
     {
+        Trace.WriteLine($"AndroidGuestInput.TypeText enter: {text.Length} chars");
+        var sent = 0;
         foreach (var chunk in text.Chunk(120))
         {
-            if (shouldStop?.Invoke() == true) break;
+            if (shouldStop?.Invoke() == true)
+            {
+                Trace.WriteLine($"AndroidGuestInput.TypeText: stopped after {sent} of {text.Length} chars");
+                break;
+            }
             Run("input text " + GuestShellText.Quote(new string(chunk).Replace(" ", "%s", StringComparison.Ordinal)));
+            sent += chunk.Length;
         }
+        Trace.WriteLine($"AndroidGuestInput.TypeText exit: sent {sent} of {text.Length} chars");
     }
 }

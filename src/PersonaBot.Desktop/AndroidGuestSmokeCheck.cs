@@ -4,6 +4,7 @@ internal static class AndroidGuestSmokeCheck
 {
     internal static async Task<int> RunAsync(string folder)
     {
+        System.Diagnostics.Trace.WriteLine($"AndroidGuestSmokeCheck.RunAsync enter: {folder}");
         Directory.CreateDirectory(folder);
         await using var log = new StreamWriter(Path.Combine(folder, "android-smoke.log"), append: true) { AutoFlush = true };
         void Report(string text) => log.WriteLine($"{DateTimeOffset.Now:O} {text}");
@@ -25,8 +26,14 @@ internal static class AndroidGuestSmokeCheck
             // Input must reach this Android VM, not another machine or a global ADB target.
             runtime.CreateInput().PressKeys("home");
             Report("SMOKE_ANDROID_OK");
+            System.Diagnostics.Trace.WriteLine("AndroidGuestSmokeCheck.RunAsync exit: passed");
             return 0;
         }
-        catch (Exception ex) { Report("SMOKE_ANDROID_FAILED " + ex); return 1; }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Trace.TraceError($"AndroidGuestSmokeCheck.RunAsync exit: failed: {ex.GetType().Name}: {ex.Message}");
+            Report("SMOKE_ANDROID_FAILED " + ex);
+            return 1;
+        }
     }
 }

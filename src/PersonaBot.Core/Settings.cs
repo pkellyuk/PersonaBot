@@ -180,16 +180,30 @@ public sealed class Settings
     public static Settings Load()
     {
         var path = Path.Combine(Root, "settings.json");
-        return File.Exists(path) ? JsonSerializer.Deserialize<Settings>(File.ReadAllText(path)) ?? new() : new();
+        System.Diagnostics.Trace.WriteLine($"Settings.Load enter: {path}");
+        if (!File.Exists(path))
+        {
+            System.Diagnostics.Trace.WriteLine("Settings.Load exit: no settings file, using the defaults");
+            return new();
+        }
+        var settings = JsonSerializer.Deserialize<Settings>(File.ReadAllText(path)) ?? new();
+        System.Diagnostics.Trace.WriteLine($"Settings.Load exit: provider {settings.ProviderType} at {settings.BaseUrl}, model {settings.Model}, API key {(string.IsNullOrEmpty(settings.ProtectedApiKey) ? "none" : "stored")}, setup complete={settings.SetupComplete}, {settings.CpuCount} CPUs, {settings.MemoryMb} MB, VM folder {settings.VmFolder ?? "default"}");
+        return settings;
     }
-    public ProviderConfig CreateProviderConfig() => ReasoningEffortSettings.ApplyTo(new ProviderConfig
+    public ProviderConfig CreateProviderConfig()
     {
-        Type = ProviderType, BaseUrl = BaseUrl, ApiKey = ApiKey, DefaultModel = Model,
-        MaxContextTokens = MaxContextTokens, MaxOutputTokens = MaxOutputTokens,
-        ReasoningEffortLevels = ReasoningEffortSettings.ParseLevels(string.Join(',', ReasoningEffortLevels ?? []))
-    }, ReasoningEffort);
+        // Never the key itself: only whether there is one.
+        System.Diagnostics.Trace.WriteLine($"Settings.CreateProviderConfig: {ProviderType} at {BaseUrl}, model {Model}, API key {(ProtectedApiKey.Length == 0 ? "none" : "set")}, reasoning {ReasoningEffort ?? "default"}, context {MaxContextTokens?.ToString() ?? "default"}, output {MaxOutputTokens?.ToString() ?? "default"}");
+        return ReasoningEffortSettings.ApplyTo(new ProviderConfig
+        {
+            Type = ProviderType, BaseUrl = BaseUrl, ApiKey = ApiKey, DefaultModel = Model,
+            MaxContextTokens = MaxContextTokens, MaxOutputTokens = MaxOutputTokens,
+            ReasoningEffortLevels = ReasoningEffortSettings.ParseLevels(string.Join(',', ReasoningEffortLevels ?? []))
+        }, ReasoningEffort);
+    }
     public void Save()
     {
+        System.Diagnostics.Trace.WriteLine($"Settings.Save enter: {Root}, provider {ProviderType}, model {Model}, VM folder {VmFolder ?? "default"}");
         Directory.CreateDirectory(Root);
         var path = Path.Combine(Root, "settings.json");
         File.WriteAllText(path + ".tmp", JsonSerializer.Serialize(this, new JsonSerializerOptions { WriteIndented = true }));
@@ -199,6 +213,7 @@ public sealed class Settings
             _savedVmFolderRoot = Root;
             _savedVmFolder = VmFolder;
         }
+        System.Diagnostics.Trace.WriteLine($"Settings.Save exit: wrote {path}");
     }
     /// <summary>
     /// Checks the provider and chat settings every platform shares. The testing computer's own
@@ -206,12 +221,37 @@ public sealed class Settings
     /// </summary>
     public void Validate()
     {
-        if (MaxModelTurns is < 1 or > 10000) throw new ArgumentException("Use 1–10000 model turns per instruction.");
-        if (MaxContextTokens is < 4096 or > 10_000_000) throw new ArgumentException("Use 4,096–10,000,000 max context tokens, or leave it blank.");
-        if (MaxOutputTokens is < 64 or > 1_000_000) throw new ArgumentException("Use 64–1,000,000 max output tokens, or leave it blank.");
-        if (MaxOutputTokens >= EffectiveContextTokens) throw new ArgumentException("Max output tokens must be smaller than max context tokens.");
+        System.Diagnostics.Trace.WriteLine($"Settings.Validate enter: {MaxModelTurns} turns, context {MaxContextTokens?.ToString() ?? "default"}, output {MaxOutputTokens?.ToString() ?? "default"}, {BaseUrl}, model {Model}");
+        if (MaxModelTurns is < 1 or > 10000)
+        {
+            System.Diagnostics.Trace.TraceWarning($"Settings.Validate: refused {MaxModelTurns} model turns");
+            throw new ArgumentException("Use 1–10000 model turns per instruction.");
+        }
+        if (MaxContextTokens is < 4096 or > 10_000_000)
+        {
+            System.Diagnostics.Trace.TraceWarning($"Settings.Validate: refused {MaxContextTokens} context tokens");
+            throw new ArgumentException("Use 4,096–10,000,000 max context tokens, or leave it blank.");
+        }
+        if (MaxOutputTokens is < 64 or > 1_000_000)
+        {
+            System.Diagnostics.Trace.TraceWarning($"Settings.Validate: refused {MaxOutputTokens} output tokens");
+            throw new ArgumentException("Use 64–1,000,000 max output tokens, or leave it blank.");
+        }
+        if (MaxOutputTokens >= EffectiveContextTokens)
+        {
+            System.Diagnostics.Trace.TraceWarning($"Settings.Validate: refused {MaxOutputTokens} output tokens with {EffectiveContextTokens} context tokens");
+            throw new ArgumentException("Max output tokens must be smaller than max context tokens.");
+        }
         if (!Uri.TryCreate(BaseUrl, UriKind.Absolute, out var uri) || (uri.Scheme != "https" && !(uri.Scheme == "http" && uri.IsLoopback)))
+        {
+            System.Diagnostics.Trace.TraceWarning($"Settings.Validate: refused provider URL {BaseUrl}");
             throw new ArgumentException("Use an HTTPS provider URL, or HTTP for a loopback provider.");
-        if (string.IsNullOrWhiteSpace(Model)) throw new ArgumentException("Enter your provider's vision-capable model ID.");
+        }
+        if (string.IsNullOrWhiteSpace(Model))
+        {
+            System.Diagnostics.Trace.TraceWarning("Settings.Validate: refused: no model");
+            throw new ArgumentException("Enter your provider's vision-capable model ID.");
+        }
+        System.Diagnostics.Trace.WriteLine("Settings.Validate exit: valid");
     }
 }

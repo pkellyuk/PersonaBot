@@ -32,6 +32,7 @@ public sealed partial class PersonaBotView
     {
         Trace.WriteLine($"PersonaBotView.BuildPersonAccountForm enter: changing={changing}");
         var current = PersonAccounts.Load();
+        Trace.WriteLine($"PersonaBotView.BuildPersonAccountForm: saved account={current != null}, wired={_personFormWired}");
         if (!_personFormWired)
         {
             _personFormWired = true;
@@ -78,7 +79,12 @@ public sealed partial class PersonaBotView
         var password = _personPassword.Text ?? "";
         var again = _personPasswordAgain.Text ?? "";
         var keep = password.Length == 0 && again.Length == 0 && PersonAccounts.Load() != null;
-        if (!keep && password != again) throw new ArgumentException("The two passwords are different.");
+        Trace.WriteLine($"PersonaBotView.SavePersonAccountFromForm: keep existing password={keep}");
+        if (!keep && password != again)
+        {
+            Trace.TraceWarning("PersonaBotView.SavePersonAccountFromForm: the two passwords differ, not saving");
+            throw new ArgumentException("The two passwords are different.");
+        }
         var account = PersonAccounts.Save(_personName.Text ?? "", _personUser.Text ?? "", keep ? null : password, PersonaUsers);
         _personPassword.Text = ""; _personPasswordAgain.Text = "";
         Trace.WriteLine($"PersonaBotView.SavePersonAccountFromForm exit: {account.LinuxUser}");
@@ -88,7 +94,7 @@ public sealed partial class PersonaBotView
     /// <summary>The account dialog, from Settings or once at start-up; saving applies it to the running computer.</summary>
     private void ShowPersonAccountDialog(bool firstTime)
     {
-        Trace.WriteLine($"PersonaBotView.ShowPersonAccountDialog: firstTime={firstTime}");
+        Trace.WriteLine($"PersonaBotView.ShowPersonAccountDialog enter: firstTime={firstTime}");
         var error = new TextBlock { Foreground = Brushes.Salmon, TextWrapping = TextWrapping.Wrap };
         var form = new StackPanel { Spacing = 12 };
         if (firstTime)
@@ -100,6 +106,7 @@ public sealed partial class PersonaBotView
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
         buttons.Children.Add(Button("Save account", async () =>
         {
+            Trace.WriteLine($"PersonaBotView.ShowPersonAccountDialog: Save account clicked (firstTime={firstTime})");
             try
             {
                 SavePersonAccountFromForm();
@@ -107,24 +114,36 @@ public sealed partial class PersonaBotView
                 SetStatus("Your Linux account is saved.");
                 await ApplyPersonAccountAsync(_lifetime.Token);
             }
-            catch (ArgumentException ex) { error.Text = ex.Message; }
+            catch (ArgumentException ex)
+            {
+                Trace.TraceWarning($"PersonaBotView.ShowPersonAccountDialog: account not saved: {ex.Message}");
+                error.Text = ex.Message;
+            }
         }, ButtonKind.Primary));
         buttons.Children.Add(Button(firstTime ? "Later" : "Cancel", () =>
         {
+            Trace.WriteLine($"PersonaBotView.ShowPersonAccountDialog: {(firstTime ? "Later" : "Cancel")} clicked");
             if (firstTime) PersonAccounts.MarkAsked();
             CloseModal();
         }));
         form.Children.Add(buttons);
         ShowModal("Your Linux account", form);
         _personName.Focus();
+        Trace.WriteLine("PersonaBotView.ShowPersonAccountDialog exit: dialog shown");
     }
 
     /// <summary>On an install made before accounts, asks once (per install) for the person's account.</summary>
     private void AskForPersonAccountOnce()
     {
-        if (_preview || _personPromptShown || PersonAccounts.Asked) return;
+        if (_preview || _personPromptShown || PersonAccounts.Asked)
+        {
+            Trace.WriteLine($"PersonaBotView.AskForPersonAccountOnce: not asking (preview={_preview}, shownThisRun={_personPromptShown}, askedBefore={PersonAccounts.Asked})");
+            return;
+        }
+        Trace.WriteLine("PersonaBotView.AskForPersonAccountOnce enter: asking for the person's account");
         _personPromptShown = true;
         ShowPersonAccountDialog(firstTime: true);
+        Trace.WriteLine("PersonaBotView.AskForPersonAccountOnce exit");
     }
 
     /// <summary>
@@ -144,7 +163,9 @@ public sealed partial class PersonaBotView
         {
             var output = await _vm.Shell.ExecuteAsync(PersonAccounts.GuestScript(account), token);
             Trace.WriteLine($"PersonaBotView.ApplyPersonAccountAsync exit: {output.Trim()}");
-            if (!output.Contains($"PERSONABOT_PERSON_ACCOUNT {account.LinuxUser} ready", StringComparison.Ordinal))
+            var ready = output.Contains($"PERSONABOT_PERSON_ACCOUNT {account.LinuxUser} ready", StringComparison.Ordinal);
+            Trace.WriteLine($"PersonaBotView.ApplyPersonAccountAsync: {account.LinuxUser} ready={ready}");
+            if (!ready)
                 SetStatus($"Your Linux account {account.LinuxUser} couldn't be set up on this computer: {output.Trim()}");
         }
         catch (Exception ex) when (ex is IOException or InvalidOperationException || ex is OperationCanceledException && !token.IsCancellationRequested)

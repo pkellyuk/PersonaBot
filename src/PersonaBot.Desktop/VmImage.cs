@@ -13,22 +13,39 @@ public static class VmImage
     public static async Task PrepareAsync(Settings settings, Action<string> progress, CancellationToken token)
     {
         var root = Settings.VmDirectory;
+        Trace.WriteLine($"VmImage.PrepareAsync enter: {root}, diskGb={settings.DiskGb}, qemu {settings.QemuPath}");
+        var watch = Stopwatch.StartNew();
         Directory.CreateDirectory(root);
-        if (File.Exists(Path.Combine(root, "ready.txt"))) return;
+        if (File.Exists(Path.Combine(root, "ready.txt")))
+        {
+            Trace.WriteLine("VmImage.PrepareAsync exit: already prepared (ready.txt)");
+            return;
+        }
         var iso = Path.Combine(root, "tinycore.iso");
         if (!File.Exists(iso))
         {
+            Trace.WriteLine($"VmImage.PrepareAsync: downloading {ImageUrl}");
             progress("Downloading the 42 MB Linux desktop…");
             using var http = new HttpClient { Timeout = TimeSpan.FromMinutes(5) };
             await using var source = await http.GetStreamAsync(ImageUrl, token);
             await using (var target = File.Create(iso + ".download")) await source.CopyToAsync(target, token);
             File.Move(iso + ".download", iso, true);
+            Trace.WriteLine($"VmImage.PrepareAsync: downloaded {new FileInfo(iso).Length} bytes after {watch.Elapsed.TotalSeconds:0}s");
+        }
+        else
+        {
+            Trace.WriteLine($"VmImage.PrepareAsync: reusing {iso}");
         }
         using (var input = File.OpenRead(iso))
         {
             var hash = Convert.ToHexString(await SHA256.HashDataAsync(input, token));
-            if (!hash.Equals(ImageSha256, StringComparison.OrdinalIgnoreCase)) throw new IOException("The Linux download checksum did not match. Remove tinycore.iso and retry.");
+            if (!hash.Equals(ImageSha256, StringComparison.OrdinalIgnoreCase))
+            {
+                Trace.TraceError($"VmImage.PrepareAsync: tinycore.iso checksum {hash} doesn't match the expected one");
+                throw new IOException("The Linux download checksum did not match. Remove tinycore.iso and retry.");
+            }
         }
+        Trace.WriteLine("VmImage.PrepareAsync: ISO verified; extracting and building the initrds");
         progress("Preparing the guest boot image…");
         var extracted = Path.Combine(root, "system");
         Directory.CreateDirectory(extracted);
@@ -43,34 +60,63 @@ public static class VmImage
             ["opt/bootlocal.sh"] = Encoding.UTF8.GetBytes(ProvisionScript)
         });
         var disk = Path.Combine(root, "desktop.qcow2");
-        if (File.Exists(disk)) throw new IOException("An unfinished desktop disk already exists. Keep it for recovery; move it aside before retrying initial setup.");
+        if (File.Exists(disk))
+        {
+            Trace.TraceError($"VmImage.PrepareAsync: an unfinished {disk} already exists; refusing to overwrite it");
+            throw new IOException("An unfinished desktop disk already exists. Keep it for recovery; move it aside before retrying initial setup.");
+        }
         await RunAsync(Path.Combine(Path.GetDirectoryName(settings.QemuPath)!, "qemu-img.exe"), root, token, "create", "-f", "qcow2", disk, settings.DiskGb + "G");
         progress("Formatting the new guest disk and installing the desktop…");
         var info = new ProcessStartInfo(settings.QemuPath) { WorkingDirectory = root, UseShellExecute = false, CreateNoWindow = true };
         foreach (var arg in new[] { "-accel", "tcg,thread=multi", "-cpu", "max", "-smp", "2", "-m", "1024", "-drive", "file=desktop.qcow2,format=qcow2,if=ide", "-kernel", "system/boot/vmlinuz64", "-initrd", "provision.gz", "-append", "text base norestore loglevel=3 console=ttyS0", "-cdrom", "tinycore.iso", "-nic", "none", "-display", "none", "-serial", "file:provision.log", "-no-reboot" }) info.ArgumentList.Add(arg);
         using var process = Process.Start(info) ?? throw new IOException("QEMU could not start.");
+        Trace.WriteLine($"VmImage.PrepareAsync: provisioning QEMU started, pid {process.Id}");
+        var provisionWatch = Stopwatch.StartNew();
         using var provisionTimeout = CancellationTokenSource.CreateLinkedTokenSource(token);
         provisionTimeout.CancelAfter(TimeSpan.FromMinutes(3));
         try { await process.WaitForExitAsync(provisionTimeout.Token); }
-        catch { if (!process.HasExited) process.Kill(true); throw; }
+        catch (Exception ex)
+        {
+            Trace.TraceError($"VmImage.PrepareAsync: provisioning didn't finish after {provisionWatch.Elapsed.TotalSeconds:0}s ({ex.GetType().Name}); stopping QEMU");
+            if (!process.HasExited) process.Kill(true);
+            throw;
+        }
         if (process.ExitCode != 0 || !File.ReadAllText(Path.Combine(root, "provision.log")).Contains(GuestNames.ProvisionSucceeded))
+        {
+            Trace.TraceError($"VmImage.PrepareAsync: provisioning failed, QEMU exit code {process.ExitCode} after {provisionWatch.Elapsed.TotalSeconds:0}s; see provision.log");
             throw new IOException("Linux disk setup failed. See Vm/provision.log.");
+        }
         await File.WriteAllTextAsync(Path.Combine(root, "ready.txt"), "Tiny Core 17.1; PersonaBot guest disk v1", token);
+        Trace.WriteLine($"VmImage.PrepareAsync exit: prepared after {watch.Elapsed.TotalSeconds:0}s");
     }
     internal static async Task RunAsync(string executable, string directory, CancellationToken token, params string[] args)
     {
         var info = new ProcessStartInfo(executable) { WorkingDirectory = directory, UseShellExecute = false, CreateNoWindow = true, RedirectStandardError = true, RedirectStandardOutput = true };
         foreach (var arg in args) info.ArgumentList.Add(arg);
+        Trace.WriteLine($"VmImage.RunAsync enter: {Path.GetFileName(executable)} {string.Join(' ', args)} in {directory}");
+        var watch = Stopwatch.StartNew();
         using var process = Process.Start(info) ?? throw new IOException("Could not start " + Path.GetFileName(executable));
         var stderr = process.StandardError.ReadToEndAsync(token);
         var stdout = process.StandardOutput.ReadToEndAsync(token);
         try { await process.WaitForExitAsync(token); }
-        catch { if (!process.HasExited) process.Kill(true); throw; }
+        catch (Exception ex)
+        {
+            Trace.TraceWarning($"VmImage.RunAsync: {Path.GetFileName(executable)} interrupted after {watch.Elapsed.TotalSeconds:0}s ({ex.GetType().Name}); killing it");
+            if (!process.HasExited) process.Kill(true);
+            throw;
+        }
         await stdout;
-        if (process.ExitCode != 0) throw new IOException(await stderr);
+        if (process.ExitCode != 0)
+        {
+            var errorText = await stderr;
+            Trace.TraceError($"VmImage.RunAsync: {Path.GetFileName(executable)} exited with code {process.ExitCode}: {errorText.Trim()}");
+            throw new IOException(errorText);
+        }
+        Trace.WriteLine($"VmImage.RunAsync exit: {Path.GetFileName(executable)} succeeded in {watch.Elapsed.TotalSeconds:0.0}s");
     }
     public static void BuildInitrd(string source, string destination, IReadOnlyDictionary<string, byte[]> replacements)
     {
+        Trace.WriteLine($"VmImage.BuildInitrd enter: {source} -> {destination}, replacing [{string.Join(", ", replacements.Keys)}]");
         using var input = File.OpenRead(source);
         using var gzip = new GZipStream(input, CompressionMode.Decompress);
         using var raw = new MemoryStream();
@@ -79,7 +125,11 @@ public static class VmImage
         var offset = 0;
         while (true)
         {
-            if (offset + 110 > bytes.Length || Encoding.ASCII.GetString(bytes, offset, 6) != "070701") throw new IOException("Unsupported Linux initrd archive.");
+            if (offset + 110 > bytes.Length || Encoding.ASCII.GetString(bytes, offset, 6) != "070701")
+            {
+                Trace.TraceError($"VmImage.BuildInitrd: no newc cpio header at offset {offset} of {bytes.Length}");
+                throw new IOException("Unsupported Linux initrd archive.");
+            }
             var length = int.Parse(Encoding.ASCII.GetString(bytes, offset + 54, 8), NumberStyles.HexNumber);
             var nameLength = int.Parse(Encoding.ASCII.GetString(bytes, offset + 94, 8), NumberStyles.HexNumber);
             var name = Encoding.UTF8.GetString(bytes, offset + 110, nameLength - 1);
@@ -105,6 +155,7 @@ public static class VmImage
         using var compressed = new GZipStream(output, CompressionLevel.Fastest);
         archive.Position = 0;
         archive.CopyTo(compressed);
+        Trace.WriteLine($"VmImage.BuildInitrd exit: {destination}, {archive.Length} bytes uncompressed (original archive {offset} of {bytes.Length})");
     }
     private const string Inittab = """
         ::sysinit:/etc/init.d/rcS

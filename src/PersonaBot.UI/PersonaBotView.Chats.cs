@@ -29,10 +29,12 @@ public sealed partial class PersonaBotView
     /// </summary>
     private Control BuildChatList()
     {
+        Trace.WriteLine($"PersonaBotView.BuildChatList enter: switcher built={_personaSwitcher != null}");
         _personaSwitcher ??= BuildPersonaSwitcher();
         var card = Card(_chatSidebarContent);
         UiKit.QuietButtons(card);
         BuildChatSidebarContent();
+        Trace.WriteLine("PersonaBotView.BuildChatList exit");
         return card;
     }
 
@@ -45,13 +47,21 @@ public sealed partial class PersonaBotView
         if (_chatItems.Parent is ScrollViewer previous) previous.Content = null;
         var panel = new DockPanel { Margin = new Thickness(collapsed ? 6 : 10) };
         var heading = new StackPanel { Spacing = collapsed ? 6 : 10, Margin = new Thickness(0, 0, 0, 10) };
-        var newChat = IconButton(UiIcons.Plus, "New chat", async () => await SwitchChatAsync(null));
+        var newChat = IconButton(UiIcons.Plus, "New chat", async () =>
+        {
+            Trace.WriteLine($"PersonaBotView.BuildChatSidebarContent: New chat clicked for {_persona.Id}");
+            await SwitchChatAsync(null);
+        });
         var toggle = IconButton(collapsed ? UiIcons.ChevronRight : UiIcons.ChevronLeft, collapsed ? "Show the chat list" : "Collapse the chat list", ToggleChatList, UiKit.Muted);
         if (collapsed)
         {
             var face = new Button { Content = AvatarImage(_persona.Avatar, 34), Padding = new Thickness(4), CornerRadius = new CornerRadius(10) };
             ToolTip.SetTip(face, $"{_persona.Name}: switch bot");
-            face.Click += (_, _) => ShowPersonaMenu();
+            face.Click += (_, _) =>
+            {
+                Trace.WriteLine("PersonaBotView.BuildChatSidebarContent: bot face clicked on the rail");
+                ShowPersonaMenu();
+            };
             foreach (var control in new Control[] { face, newChat, toggle }) { control.HorizontalAlignment = HorizontalAlignment.Center; heading.Children.Add(control); }
             heading.Children.Add(new Border { Height = 1, Background = Brush("#2A3853"), Margin = new Thickness(4, 2) });
         }
@@ -69,6 +79,7 @@ public sealed partial class PersonaBotView
         panel.Children.Add(new ScrollViewer { Content = _chatItems, HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled });
         _chatSidebarContent.Content = panel;
         _chatSidebarContent.Width = collapsed ? ChatRailWidth : ChatListWidth;
+        Trace.WriteLine($"PersonaBotView.BuildChatSidebarContent exit: width {_chatSidebarContent.Width}");
     }
 
     /// <summary>A small icon-only button.</summary>
@@ -105,19 +116,27 @@ public sealed partial class PersonaBotView
 
     private void AddChatSidebar(Grid root, Control body)
     {
+        Trace.WriteLine($"PersonaBotView.AddChatSidebar enter: root children={root.Children.Count}");
         root.ColumnDefinitions = new ColumnDefinitions("Auto,*"); root.ColumnSpacing = 10;
         Grid.SetColumnSpan(root.Children[0], 2);
         Grid.SetColumn(body, 1);
         var sidebar = BuildChatList(); _workspaceSidebar = sidebar; Grid.SetRow(sidebar, 1); root.Children.Add(sidebar);
+        Trace.WriteLine("PersonaBotView.AddChatSidebar exit");
     }
     private void InitializeChatList()
     {
-        if (_preview) return;
+        if (_preview)
+        {
+            Trace.WriteLine("PersonaBotView.InitializeChatList: preview, no chats");
+            return;
+        }
+        Trace.WriteLine($"PersonaBotView.InitializeChatList enter: machineTabs={_machineTabs}, machine={_machine?.Id}");
         _personas ??= new PersonaStore(_machineTabs ? _machine?.Id : null);
         _persona = _personas.Active;
         _chatStore = OpenChatStore(_persona);
         UpdatePersonaButton();
         var state = _chatStore.Load(_chatStore.ActiveId);
+        Trace.WriteLine($"PersonaBotView.InitializeChatList: {_persona.Id} chat {_chatStore.ActiveId} loaded, {state.Transcript.Count} entries, {_chatStore.Chats.Count()} chats");
         // Conversation files are newer than the VM checkpoint when switching chats.
         state.SnapshotTag = _savedSession?.SnapshotTag;
         state.FrozenFrame = null;
@@ -125,11 +144,16 @@ public sealed partial class PersonaBotView
         RefreshChatList();
         // Now the active bot is known: its screenshots and recordings.
         RefreshTimeline();
+        Trace.WriteLine("PersonaBotView.InitializeChatList exit");
     }
     private void RefreshChatList()
     {
         _chatItems.Children.Clear();
-        if (_chatStore == null) return;
+        if (_chatStore == null)
+        {
+            Trace.WriteLine("PersonaBotView.RefreshChatList: no chat store yet, list left empty");
+            return;
+        }
         var collapsed = _settings.ChatListCollapsed;
         var now = DateTimeOffset.Now;
         foreach (var chat in _chatStore.Chats)
@@ -162,7 +186,11 @@ public sealed partial class PersonaBotView
             // The open chat stands out in the bot's colour; the rest light up only on hover.
             if (active) { button.Background = Brush("#1F3358"); button.BorderBrush = Brush(_persona.Colour); }
             ToolTip.SetTip(button, chat.Title + (chat.Pinned ? " (pinned)" : "") + " · " + ChatWhen(chat.Updated, now));
-            button.Click += async (_, _) => await SwitchChatAsync(chat.Id);
+            button.Click += async (_, _) =>
+            {
+                Trace.WriteLine($"PersonaBotView.RefreshChatList: chat {chat.Id} clicked (open {_chatStore?.ActiveId})");
+                await SwitchChatAsync(chat.Id);
+            };
             button.ContextMenu = new ContextMenu
             {
                 ItemsSource = new Control[]
@@ -176,20 +204,29 @@ public sealed partial class PersonaBotView
             };
             _chatItems.Children.Add(button);
         }
+        Trace.WriteLine($"PersonaBotView.RefreshChatList: {_chatItems.Children.Count} chats listed, open {_chatStore.ActiveId}, {(collapsed ? "rail" : "list")}");
     }
     private SessionState CaptureChat()
     {
         var state = new SessionState { Draft = _prompt.Text ?? "", Attachment = _screen.HasAnnotations ? _screen.ExportAnnotatedPng() : _attachment, Transcript = _entries.ToList(), AiPaused = _pauseReady, Interrupted = _run != null };
-        _chat?.Capture(state); CaptureQueue(state); return state;
+        _chat?.Capture(state); CaptureQueue(state);
+        Trace.WriteLine($"PersonaBotView.CaptureChat: {state.Transcript.Count} entries, attachment={state.Attachment != null}, paused={state.AiPaused}, interrupted={state.Interrupted}");
+        return state;
     }
     private void ChangeChat(Action action)
     {
         try { action(); }
-        catch (Exception ex) { SetStatus("Chat list could not be updated: " + ex.Message); }
+        catch (Exception ex) { Trace.TraceWarning($"PersonaBotView.ChangeChat: chat list could not be updated: {ex}"); SetStatus("Chat list could not be updated: " + ex.Message); }
     }
     private void SaveCurrentChat()
     {
-        if (_chatStore != null && _chat != null) _chatStore.Save(_chatStore.ActiveId, CaptureChat());
+        if (_chatStore == null || _chat == null)
+        {
+            Trace.WriteLine($"PersonaBotView.SaveCurrentChat: nothing to save (store={_chatStore != null}, chat={_chat != null})");
+            return;
+        }
+        Trace.WriteLine($"PersonaBotView.SaveCurrentChat: saving chat {_chatStore.ActiveId}");
+        _chatStore.Save(_chatStore.ActiveId, CaptureChat());
     }
     /// <summary>
     /// Opens another chat: <paramref name="id"/>, a new one when null, the next after <paramref name="deleting"/>,
@@ -198,14 +235,23 @@ public sealed partial class PersonaBotView
     /// </summary>
     private async Task SwitchChatAsync(string? id, string? deleting = null, Persona? persona = null, bool clear = false)
     {
-        if (_chatStore == null || _tools == null || _booting || _closing || _switchingChat) return;
-        if (persona == null && id == _chatStore.ActiveId && deleting == null && !clear) return;
+        if (_chatStore == null || _tools == null || _booting || _closing || _switchingChat)
+        {
+            Trace.WriteLine($"PersonaBotView.SwitchChatAsync: skipped (store={_chatStore != null}, tools={_tools != null}, booting={_booting}, closing={_closing}, switching={_switchingChat})");
+            return;
+        }
+        if (persona == null && id == _chatStore.ActiveId && deleting == null && !clear)
+        {
+            Trace.WriteLine($"PersonaBotView.SwitchChatAsync: chat {id} is already open");
+            return;
+        }
         Trace.WriteLine($"PersonaBotView.SwitchChatAsync enter: {id ?? "(new)"}{(deleting != null ? ", deleting " + deleting : "")}{(clear ? ", clearing " + _chatStore.ActiveId : "")}");
         _pointerGesture?.Writer.TryComplete();
         _switchingChat = true; _send.IsEnabled = false;
         ClearSuggestion("switching chats");
         try
         {
+            if (_run != null) Trace.WriteLine("PersonaBotView.SwitchChatAsync: stopping the running instruction first");
             _run?.Cancel();
             if (_runFinished != null) await _runFinished.Task;
             // Let the old run's queued transcript updates settle before saving it.
@@ -215,6 +261,7 @@ public sealed partial class PersonaBotView
             if (persona != null)
             {
                 // Another bot: its own project's chats, reopened where it left off.
+                Trace.WriteLine($"PersonaBotView.SwitchChatAsync: switching bot {_persona.Id} -> {persona.Id}, bot screen on show={_botScreen != null}");
                 StopRecordingFor($"switched to {persona.Name}.");
                 // The screen on show was the last bot's own: back to the main display.
                 if (_botScreen != null) ShowScreen(null);
@@ -224,17 +271,19 @@ public sealed partial class PersonaBotView
                 next = _chatStore.ActiveId;
                 UpdatePersonaButton();
             }
-            else if (deleting != null) { _chatStore.Delete(deleting); ForgetTaskList(deleting); next = _chatStore.ActiveId; }
+            else if (deleting != null) { _chatStore.Delete(deleting); ForgetTaskList(deleting); next = _chatStore.ActiveId; Trace.WriteLine($"PersonaBotView.SwitchChatAsync: deleted {deleting}, opening {next}"); }
             else if (clear)
             {
+                Trace.WriteLine($"PersonaBotView.SwitchChatAsync: clearing {_chatStore.ActiveId}");
                 // Its run has stopped and its screen marks go below; what's typed in the box stays. A recording
                 // in progress belongs to the bot, not the chat, so it carries on.
                 next = _chatStore.ActiveId;
                 _chatStore.Clear(next);
                 ForgetTaskList(next);
             }
-            else if (next == null) next = _chatStore.Create().Id;
+            else if (next == null) { next = _chatStore.Create().Id; Trace.WriteLine($"PersonaBotView.SwitchChatAsync: new chat {next} created"); }
             var state = _chatStore.Load(next!);
+            Trace.WriteLine($"PersonaBotView.SwitchChatAsync: loaded {next}, {state.Transcript.Count} entries, draft {state.Draft?.Length ?? 0} chars");
             _chatStore.Activate(next!);
             ResumeDesktop(); _screen.ClearAnnotations(); _screen.ClearAiMarks(); ClearAttachment();
             RefreshTimeline();
@@ -257,16 +306,21 @@ public sealed partial class PersonaBotView
             if (clear) SetStatus("Chat cleared · " + _persona.Name + " · " + _platform.MachineSummary(_vm!));
             Trace.WriteLine($"PersonaBotView.SwitchChatAsync exit: {next}");
         }
-        catch (Exception ex) { SetStatus((clear ? "Chat could not be cleared: " : "Chat could not be switched: ") + ex.Message); }
+        catch (Exception ex) { Trace.TraceError($"PersonaBotView.SwitchChatAsync: {(clear ? "clear" : "switch")} failed: {ex}"); SetStatus((clear ? "Chat could not be cleared: " : "Chat could not be switched: ") + ex.Message); }
         finally { _switchingChat = false; UpdateSendEnabled(); }
     }
     /// <summary>Asks before emptying a chat; the open one is stopped and reopened empty, another is emptied in place.</summary>
     private void ConfirmClearChat(SavedChat? chat = null)
     {
-        if (_chatStore == null) return;
+        if (_chatStore == null)
+        {
+            Trace.WriteLine("PersonaBotView.ConfirmClearChat: no chat store, nothing to clear");
+            return;
+        }
         var id = chat?.Id ?? _chatStore.ActiveId;
         var title = chat?.Title ?? _chatStore.Chats.FirstOrDefault(c => c.Id == id)?.Title ?? "this chat";
         var running = id == _chatStore.ActiveId && _run != null;
+        Trace.WriteLine($"PersonaBotView.ConfirmClearChat: asking about {id}, open={id == _chatStore.ActiveId}, running={running}");
         var form = new StackPanel { Spacing = 12 };
         form.Children.Add(new TextBlock
         {
@@ -284,18 +338,21 @@ public sealed partial class PersonaBotView
     }
     private void RenameChat(SavedChat chat)
     {
+        Trace.WriteLine($"PersonaBotView.RenameChat: asking for a new name for {chat.Id}");
         var input = new TextBox { Text = chat.Title };
         var form = new StackPanel { Spacing = 12 }; form.Children.Add(Label("Chat name")); form.Children.Add(input);
-        form.Children.Add(Button("Save name", () => ChangeChat(() => { if (string.IsNullOrWhiteSpace(input.Text)) return; _chatStore!.Rename(chat.Id, input.Text); RefreshChatList(); CloseModal(); }), ButtonKind.Primary));
+        form.Children.Add(Button("Save name", () => ChangeChat(() => { if (string.IsNullOrWhiteSpace(input.Text)) { Trace.WriteLine("PersonaBotView.RenameChat: empty name, not saved"); return; } _chatStore!.Rename(chat.Id, input.Text); Trace.WriteLine($"PersonaBotView.RenameChat: {chat.Id} renamed ({input.Text.Length} chars)"); RefreshChatList(); CloseModal(); }), ButtonKind.Primary));
         ShowModal("Rename chat", form); input.Focus(); input.SelectAll();
     }
     private void ConfirmDeleteChat(SavedChat chat)
     {
+        Trace.WriteLine($"PersonaBotView.ConfirmDeleteChat: asking about {chat.Id}");
         var form = new StackPanel { Spacing = 12 };
         form.Children.Add(new TextBlock { Text = $"Delete “{chat.Title}” and its messages? The shared desktop and guest files remain.", TextWrapping = TextWrapping.Wrap });
         form.Children.Add(Button("Delete chat", async () =>
         {
             CloseModal();
+            Trace.WriteLine($"PersonaBotView.ConfirmDeleteChat: deleting {chat.Id}, open={_chatStore!.ActiveId == chat.Id}");
             if (_chatStore!.ActiveId == chat.Id) await SwitchChatAsync(null, chat.Id);
             else ChangeChat(() => { _chatStore.Delete(chat.Id); ForgetTaskList(chat.Id); RefreshChatList(); });
         }, ButtonKind.Destroy));
@@ -303,13 +360,20 @@ public sealed partial class PersonaBotView
     }
     private void CloseModal()
     {
+        if (_modal != null) Trace.WriteLine("PersonaBotView.CloseModal: closing the dialog");
         if (_modal != null && _workspace is Grid root) root.Children.Remove(_modal);
         _modal = null;
     }
     /// <param name="maxWidth">The dialog's widest size; wide views such as the calendar pass more.</param>
     private void ShowModal(string title, Control content, double maxWidth = 640)
     {
-        CloseModal(); if (_workspace is not Grid root) return;
+        CloseModal();
+        if (_workspace is not Grid root)
+        {
+            Trace.TraceWarning($"PersonaBotView.ShowModal: no workspace to show '{title}' over");
+            return;
+        }
+        Trace.WriteLine($"PersonaBotView.ShowModal: '{title}'");
         var form = new StackPanel { Spacing = 12, Margin = new Thickness(22), MaxWidth = maxWidth - 50 };
         var heading = new DockPanel(); var close = IconAction(UiIcons.Close, "Close", CloseModal); DockPanel.SetDock(close, Dock.Right); heading.Children.Add(close);
         heading.Children.Add(new TextBlock { Text = title, FontSize = 23, FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center });

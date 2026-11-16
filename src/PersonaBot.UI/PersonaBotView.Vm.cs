@@ -32,6 +32,7 @@ public sealed partial class PersonaBotView
     /// <summary>The three buttons, for the right of the desktop's header.</summary>
     private Control BuildVmControls()
     {
+        Trace.WriteLine($"PersonaBotView.BuildVmControls enter: preview={_preview}");
         _vmStart.Click += async (_, _) => await StartVmAsync();
         _vmStop.Click += (_, _) => ConfirmVmChange(restart: false);
         _vmRestart.Click += (_, _) => ConfirmVmChange(restart: true);
@@ -40,6 +41,7 @@ public sealed partial class PersonaBotView
         row.Children.Add(new TextBlock { Text = "VM", FontSize = 11, FontWeight = FontWeight.Bold, Foreground = Brush("#A9B5CC"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(2, 0, 4, 0) });
         row.Children.Add(_vmStart); row.Children.Add(_vmStop); row.Children.Add(_vmRestart);
         UpdateVmButtons();
+        Trace.WriteLine("PersonaBotView.BuildVmControls exit");
         return new Border
         {
             Child = row, Padding = new Thickness(6, 3), CornerRadius = new CornerRadius(8), Background = Brush("#0F172A"),
@@ -55,8 +57,13 @@ public sealed partial class PersonaBotView
         UpdateSplash();
         UpdateDesktopCursor();
         MachineStateChanged?.Invoke();
+        var couldStart = _vmStart.IsEnabled; var couldStop = _vmStop.IsEnabled;
         _vmStart.IsEnabled = !busy && _vm == null;
         _vmStop.IsEnabled = _vmRestart.IsEnabled = !busy && _vm != null;
+        if (couldStart != _vmStart.IsEnabled || couldStop != _vmStop.IsEnabled)
+        {
+            Trace.WriteLine($"PersonaBotView.UpdateVmButtons: start={_vmStart.IsEnabled}, stop/restart={_vmStop.IsEnabled} (booting={_booting}, closing={_closing}, changing={_vmChanging}, running={_vm != null})");
+        }
     }
 
     /// <summary>Shutting down or restarting always asks first; it says so plainly when a bot's task would be stopped.</summary>
@@ -73,12 +80,13 @@ public sealed partial class PersonaBotView
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
         var confirm = Button(_run != null ? (restart ? "Stop the task and restart" : "Stop the task and shut down") : (restart ? "Restart" : "Shut down"), () =>
         {
+            Trace.WriteLine($"PersonaBotView.ConfirmVmChange: confirmed, restart={restart}, working={_run != null}");
             CloseModal();
             _ = restart ? RestartVmAsync() : StopVmAsync();
         });
         UiKit.Kind(confirm, restart ? ButtonKind.Primary : ButtonKind.Destroy);
         buttons.Children.Add(confirm);
-        buttons.Children.Add(Button("Cancel", CloseModal));
+        buttons.Children.Add(Button("Cancel", () => { Trace.WriteLine($"PersonaBotView.ConfirmVmChange: cancelled, restart={restart}"); CloseModal(); }));
         form.Children.Add(buttons);
         ShowModal(restart ? "Restart the Linux computer?" : "Shut down the Linux computer?", form);
     }
@@ -86,7 +94,14 @@ public sealed partial class PersonaBotView
     private async Task RestartVmAsync()
     {
         Trace.WriteLine("PersonaBotView.RestartVmAsync enter");
-        if (await StopVmAsync()) await StartVmAsync();
+        if (await StopVmAsync())
+        {
+            await StartVmAsync();
+        }
+        else
+        {
+            Trace.WriteLine("PersonaBotView.RestartVmAsync: the stop did not happen, so no start");
+        }
         Trace.WriteLine("PersonaBotView.RestartVmAsync exit");
     }
 
@@ -100,17 +115,29 @@ public sealed partial class PersonaBotView
         ArgumentException.ThrowIfNullOrWhiteSpace(why);
         Trace.WriteLine($"PersonaBotView.MachineStoppedAsync enter: {why}");
         // Only the machine that is on show, and not while the app is already stopping or starting it.
-        if (!ReferenceEquals(_vm, vm) || _closing) return;
+        if (!ReferenceEquals(_vm, vm) || _closing)
+        {
+            Trace.WriteLine($"PersonaBotView.MachineStoppedAsync exit: ignored (not the machine on show={!ReferenceEquals(_vm, vm)}, closing={_closing})");
+            return;
+        }
         for (var i = 0; i < 100 && (_booting || _vmChanging || _switchingChat); i++) await Task.Delay(200);
-        if (!ReferenceEquals(_vm, vm) || _closing) return;
-        if (!await StopVmAsync(unexpected: why)) return;
+        if (!ReferenceEquals(_vm, vm) || _closing)
+        {
+            Trace.WriteLine($"PersonaBotView.MachineStoppedAsync exit: ignored after waiting (not the machine on show={!ReferenceEquals(_vm, vm)}, closing={_closing})");
+            return;
+        }
+        if (!await StopVmAsync(unexpected: why))
+        {
+            Trace.TraceWarning($"PersonaBotView.MachineStoppedAsync exit: could not tidy up after the stop (booting={_booting}, changing={_vmChanging}, switching chat={_switchingChat})");
+            return;
+        }
         var log = _machine == null ? "guest-boot.log" : System.IO.Path.Combine(_machine.Folder, "guest-boot.log");
         var form = new StackPanel { Spacing = 12 };
         form.Children.Add(new TextBlock { Text = $"The Linux computer stopped by itself: {why}. Your chats are saved.", TextWrapping = TextWrapping.Wrap });
         form.Children.Add(new TextBlock { Text = "What it said last is in " + log, TextWrapping = TextWrapping.Wrap, FontSize = 12, Foreground = Brush("#A9B5CC") });
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
-        buttons.Children.Add(Button("Start it again", () => { CloseModal(); _ = StartVmAsync(); }, ButtonKind.Primary));
-        buttons.Children.Add(Button("Not now", CloseModal));
+        buttons.Children.Add(Button("Start it again", () => { Trace.WriteLine("PersonaBotView.MachineStoppedAsync: Start it again clicked"); CloseModal(); _ = StartVmAsync(); }, ButtonKind.Primary));
+        buttons.Children.Add(Button("Not now", () => { Trace.WriteLine("PersonaBotView.MachineStoppedAsync: Not now clicked"); CloseModal(); }));
         form.Children.Add(buttons);
         ShowModal("The Linux computer stopped", form);
         Trace.WriteLine("PersonaBotView.MachineStoppedAsync exit");
@@ -122,7 +149,11 @@ public sealed partial class PersonaBotView
     /// </summary>
     private async Task<bool> StopVmAsync(string? unexpected = null)
     {
-        if (_vm == null || _booting || _closing || _vmChanging || _switchingChat) return false;
+        if (_vm == null || _booting || _closing || _vmChanging || _switchingChat)
+        {
+            Trace.WriteLine($"PersonaBotView.StopVmAsync: skipped (running={_vm != null}, booting={_booting}, closing={_closing}, changing={_vmChanging}, switching chat={_switchingChat})");
+            return false;
+        }
         Trace.WriteLine($"PersonaBotView.StopVmAsync enter{(unexpected != null ? ": it stopped by itself, " + unexpected : "")}");
         _vmChanging = true; UpdateVmButtons();
         try
@@ -130,7 +161,11 @@ public sealed partial class PersonaBotView
             ShowActivity("Stopping…");
             _pointerGesture?.Writer.TryComplete();
             _run?.Cancel();
-            if (_runFinished != null) await _runFinished.Task;
+            if (_runFinished != null)
+            {
+                Trace.WriteLine("PersonaBotView.StopVmAsync: waiting for the bot's run to finish");
+                await _runFinished.Task;
+            }
             await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
             try
             {
@@ -139,9 +174,11 @@ public sealed partial class PersonaBotView
                 state.SnapshotTag = null; state.CpuCount = _vm.CpuCount; state.MemoryMb = _vm.MemoryMb;
                 if (!_preview) SaveVmSession(state);
                 _savedSession = state;
+                Trace.WriteLine($"PersonaBotView.StopVmAsync: chat {_chatStore?.ActiveId} saved, entries={_entries.Count}");
             }
             catch (Exception ex) when (ex is IOException or InvalidOperationException or ArgumentException or Microsoft.Data.Sqlite.SqliteException)
             {
+                Trace.TraceError($"PersonaBotView.StopVmAsync exit: chat could not be saved, machine left running: {ex}");
                 SetStatus("The chat could not be saved, so the Linux computer was left running: " + ex.Message);
                 return false;
             }
@@ -155,6 +192,7 @@ public sealed partial class PersonaBotView
             _tools?.Dispose(); _tools = null;
             _screen.ClearAiMarks();
             _chat?.Dispose(); _chat = null;
+            Trace.WriteLine($"PersonaBotView.StopVmAsync: powering off {_machine?.Id}");
             await vm.DisposeAsync();
             _machineLease?.Dispose(); _machineLease = null;
             // ▶ and ↻ bring back the machine that was running, unless a switch chose another.
@@ -176,8 +214,12 @@ public sealed partial class PersonaBotView
     /// <summary>Boots the guest again and reconnects the open chat, as at start-up.</summary>
     private async Task StartVmAsync()
     {
-        if (_vm != null || _booting || _closing || _vmChanging) return;
-        Trace.WriteLine("PersonaBotView.StartVmAsync enter");
+        if (_vm != null || _booting || _closing || _vmChanging)
+        {
+            Trace.WriteLine($"PersonaBotView.StartVmAsync: skipped (running={_vm != null}, booting={_booting}, closing={_closing}, changing={_vmChanging})");
+            return;
+        }
+        Trace.WriteLine($"PersonaBotView.StartVmAsync enter: next machine={_nextMachineId ?? _machine?.Id}");
         _vmChanging = true; UpdateVmButtons();
         try
         {

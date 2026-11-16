@@ -30,7 +30,7 @@ public sealed partial class PersonaBotView
         // One quiet bar: float, the four dock sides (the lit one is where it's docked), then what the chat shows.
         var bar = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2 };
         _floatChat = new ToggleButton();
-        _floatChat.Click += (_, _) => { _settings.ChatFloating = !_settings.ChatFloating; ApplyChatLayout(); SaveChatPreferences(); };
+        _floatChat.Click += (_, _) => { _settings.ChatFloating = !_settings.ChatFloating; Trace.WriteLine($"PersonaBotView: chat float toggled to {_settings.ChatFloating}"); ApplyChatLayout(); SaveChatPreferences(); };
         AddChatHeaderLook(_floatChat, UiIcons.Float, "Float", "Float the chat over the desktop, as a window you can move and resize");
         bar.Children.Add(_floatChat);
         bar.Children.Add(UiKit.Separator());
@@ -53,6 +53,7 @@ public sealed partial class PersonaBotView
         {
             if (!ChatFloats || _layoutBody == null || _chatCard == null || !e.GetCurrentPoint(dragHandle).Properties.IsLeftButtonPressed) return;
             _chatDragStart = e.GetPosition(_layoutBody); _chatDragBounds = _chatCard.Bounds;
+            Trace.WriteLine($"PersonaBotView.BuildChatLayoutToolbar: chat move started from {_chatDragBounds}");
             e.Pointer.Capture(dragHandle); e.Handled = true;
         };
         dragHandle.PointerMoved += (_, e) =>
@@ -64,9 +65,11 @@ public sealed partial class PersonaBotView
         dragHandle.PointerReleased += (_, e) =>
         {
             if (_chatDragStart == null) return;
-            _chatDragStart = null; e.Pointer.Capture(null); SaveChatPreferences(); e.Handled = true;
+            _chatDragStart = null; e.Pointer.Capture(null);
+            Trace.WriteLine($"PersonaBotView.BuildChatLayoutToolbar: chat moved to x={_settings.ChatOverlayX:0.###}, y={_settings.ChatOverlayY:0.###}");
+            SaveChatPreferences(); e.Handled = true;
         };
-        dragHandle.PointerCaptureLost += (_, _) => { if (_chatDragStart != null) { _chatDragStart = null; SaveChatPreferences(); } };
+        dragHandle.PointerCaptureLost += (_, _) => { if (_chatDragStart != null) { _chatDragStart = null; Trace.WriteLine("PersonaBotView.BuildChatLayoutToolbar: chat move ended by capture loss"); SaveChatPreferences(); } };
         Trace.WriteLine("PersonaBotView.BuildChatLayoutToolbar exit");
         return bar;
     }
@@ -98,6 +101,7 @@ public sealed partial class PersonaBotView
 
     private void InitializeChatLayout(Grid body, Control desktop, Border chat, GridSplitter splitter, Thumb resize)
     {
+        Trace.WriteLine($"PersonaBotView.InitializeChatLayout enter: floating={_settings.ChatFloating}, dock={_settings.ChatDockPosition}, minimized={_settings.ChatMinimized}");
         _layoutBody = body; _desktopCard = desktop; _chatCard = chat; _chatSplitter = splitter; _chatResize = resize;
         body.SizeChanged += (_, _) => { if (ChatFloats) { PlaceChatOverlay(); PlaceChatBubble(); } };
         resize.DragDelta += (_, e) =>
@@ -107,15 +111,24 @@ public sealed partial class PersonaBotView
             _settings.ChatOverlayHeight = _chatCard.Bounds.Height + e.Vector.Y;
             PlaceChatOverlay();
         };
-        resize.DragCompleted += (_, _) => SaveChatPreferences();
+        resize.DragCompleted += (_, _) =>
+        {
+            Trace.WriteLine($"PersonaBotView.InitializeChatLayout: chat resized to {_settings.ChatOverlayWidth:0}x{_settings.ChatOverlayHeight:0}");
+            SaveChatPreferences();
+        };
         ApplyChatLayout();
+        Trace.WriteLine("PersonaBotView.InitializeChatLayout exit");
     }
     /// <summary>Whether the chat floats now: the person's choice, or always in fullscreen (which never changes the choice).</summary>
     private bool ChatFloats => _settings.ChatFloating || _desktopFullscreen;
 
     private void ApplyChatLayout()
     {
-        if (_layoutBody == null || _desktopCard == null || _chatCard == null || _chatSplitter == null) return;
+        if (_layoutBody == null || _desktopCard == null || _chatCard == null || _chatSplitter == null)
+        {
+            Trace.WriteLine("PersonaBotView.ApplyChatLayout: skipped, the layout is not built yet");
+            return;
+        }
         var body = _layoutBody; var chat = _chatCard; var desktop = _desktopCard; var splitter = _chatSplitter;
         _settings.ChatDockPosition = ChatLayout.NormalizePosition(_settings.ChatDockPosition);
         body.Children.Clear(); body.ColumnDefinitions.Clear(); body.RowDefinitions.Clear();
@@ -137,6 +150,7 @@ public sealed partial class PersonaBotView
         foreach (var (position, side) in _chatDockSides) side.IsChecked = !ChatFloats && position == _settings.ChatDockPosition;
         if (_chatTitleDock != null) UiKit.SetIcon(_chatTitleDock, UiIcons.DockFor(_settings.ChatDockPosition), small: true);
         _updatingChatPosition = false;
+        Trace.WriteLine($"PersonaBotView.ApplyChatLayout: {(ChatFloats ? (_settings.ChatMinimized ? "floating, minimised to the bubble" : "floating") : "docked " + _settings.ChatDockPosition)} (fullscreen={_desktopFullscreen})");
         if (ChatFloats)
         {
             body.ColumnDefinitions = new ColumnDefinitions("*"); body.RowDefinitions = new RowDefinitions("*");

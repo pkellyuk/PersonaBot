@@ -36,18 +36,25 @@ public static class SessionStore
 
     public static SessionState? Load(string? path = null)
     {
+        System.Diagnostics.Trace.WriteLine($"SessionStore.Load enter: {path ?? "database"}");
         if (path == null)
         {
             return LoadFor(ActiveStore());
         }
-        if (!File.Exists(path)) return null;
+        if (!File.Exists(path))
+        {
+            System.Diagnostics.Trace.WriteLine($"SessionStore.Load exit: no file at {path}");
+            return null;
+        }
         var state = JsonSerializer.Deserialize<SessionState>(File.ReadAllText(path)) ?? throw new IOException("The saved session is empty.");
+        System.Diagnostics.Trace.WriteLine($"SessionStore.Load exit: {path}: {state.History.Count} AI messages, {state.Transcript.Count} transcript entries, checkpoint {state.SnapshotTag ?? "none"}");
         return Validate(state);
     }
 
     public static void Save(SessionState state, string? path = null)
     {
         ArgumentNullException.ThrowIfNull(state);
+        System.Diagnostics.Trace.WriteLine($"SessionStore.Save enter: {path ?? "database"}, checkpoint {state.SnapshotTag ?? "none"}");
         if (path == null)
         {
             SaveFor(ActiveStore(), state);
@@ -61,13 +68,21 @@ public static class SessionStore
             stream.Flush(flushToDisk: true);
         }
         File.Move(temporary, path, overwrite: true);
+        System.Diagnostics.Trace.WriteLine($"SessionStore.Save exit: wrote {path}");
     }
 
     private static SessionState Validate(SessionState state)
     {
-        if (state.Version != 1) throw new IOException("This saved session needs a compatible PersonaBot version.");
+        if (state.Version != 1)
+        {
+            System.Diagnostics.Trace.TraceWarning($"SessionStore.Validate: refused version {state.Version}");
+            throw new IOException("This saved session needs a compatible PersonaBot version.");
+        }
         if (state.SnapshotTag != null && (!GuestShellText.IsCheckpointTag(state.SnapshotTag) || state.CpuCount is < 1 or > 256 || state.MemoryMb is < 1024 or > 131072))
+        {
+            System.Diagnostics.Trace.TraceWarning($"SessionStore.Validate: refused checkpoint {state.SnapshotTag}: {state.CpuCount} CPUs, {state.MemoryMb} MB");
             throw new IOException("The saved VM checkpoint configuration is invalid.");
+        }
         return state;
     }
 
@@ -123,6 +138,7 @@ public static class SessionStore
     {
         ArgumentNullException.ThrowIfNull(store);
         ArgumentNullException.ThrowIfNull(state);
+        System.Diagnostics.Trace.WriteLine($"SessionStore.WriteSessionRow: project {store.ProjectId}, checkpoint {state.SnapshotTag ?? "none"}, {state.CpuCount} CPUs, {state.MemoryMb} MB, frozen frame {state.FrozenFrame?.Length ?? 0} bytes");
         store.Database.Execute(@"UPDATE PersonaBotSession SET Saved = 1, SnapshotTag = @Tag, CpuCount = @Cpu, MemoryMb = @Memory,
                 FrozenFrame = @Frame, UpdatedAt = @Now WHERE ProjectId = @Project",
             ChatStore.P("@Tag", state.SnapshotTag), ChatStore.P("@Cpu", state.CpuCount), ChatStore.P("@Memory", state.MemoryMb),

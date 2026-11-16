@@ -36,11 +36,13 @@ internal sealed class RfbInput : IGuestInput, IAsyncDisposable
         _connection = connection;
         _connector = connector;
         if (connector != null) Drain(stream);
+        System.Diagnostics.Trace.WriteLine($"RfbInput: created, reconnects={connector != null}");
     }
 
     /// <summary>Opens a connection of its own to a loopback RFB server.</summary>
     public static async Task<RfbInput> ConnectAsync(int port, CancellationToken token)
     {
+        System.Diagnostics.Trace.WriteLine($"RfbInput.ConnectAsync enter: loopback port {port}");
         async Task<(Stream, IAsyncDisposable?)> Open(CancellationToken t)
         {
             var connection = new QemuFramebuffer();
@@ -49,19 +51,23 @@ internal sealed class RfbInput : IGuestInput, IAsyncDisposable
                 await connection.ConnectAsync(port, t);
                 return (connection.Stream, connection);
             }
-            catch
+            catch (Exception ex)
             {
+                System.Diagnostics.Trace.TraceWarning($"RfbInput.ConnectAsync: port {port} failed: {ex.GetType().Name}: {ex.Message}");
                 await connection.DisposeAsync();
                 throw;
             }
         }
-        return await ConnectAsync(Open, token);
+        var input = await ConnectAsync(Open, token);
+        System.Diagnostics.Trace.WriteLine($"RfbInput.ConnectAsync exit: connected on port {port}");
+        return input;
     }
 
     /// <summary>Opens a connection through <paramref name="connector"/>, which is used again whenever it breaks.</summary>
     internal static async Task<RfbInput> ConnectAsync(Connector connector, CancellationToken token)
     {
         ArgumentNullException.ThrowIfNull(connector);
+        System.Diagnostics.Trace.WriteLine("RfbInput.ConnectAsync: opening the first connection");
         var (stream, connection) = await connector(token);
         return new RfbInput(stream, connection, connector);
     }
@@ -79,7 +85,10 @@ internal sealed class RfbInput : IGuestInput, IAsyncDisposable
             {
                 while (await stream.ReadAsync(buffer) > 0) { }
             }
-            catch (Exception ex) when (ex is IOException or ObjectDisposedException or System.Net.Sockets.SocketException) { }
+            catch (Exception ex) when (ex is IOException or ObjectDisposedException or System.Net.Sockets.SocketException)
+            {
+                System.Diagnostics.Trace.WriteLine($"RfbInput.Drain: read ended: {ex.GetType().Name}: {ex.Message}");
+            }
             lock (_gate)
             {
                 if (ReferenceEquals(stream, _stream) && !_disposed)
@@ -115,17 +124,33 @@ internal sealed class RfbInput : IGuestInput, IAsyncDisposable
     /// <summary>Replaces the connection with a new one (the connector may restart the display server). Called with the gate held.</summary>
     private void Reconnect()
     {
-        if (_connector == null) throw new IOException("The connection to the display was lost.");
+        if (_connector == null)
+        {
+            System.Diagnostics.Trace.TraceError("RfbInput.Reconnect: the connection was lost and this input can't reconnect");
+            throw new IOException("The connection to the display was lost.");
+        }
+        System.Diagnostics.Trace.WriteLine($"RfbInput.Reconnect enter: waiting up to {ReconnectWait.TotalSeconds:0}s");
+        var watch = System.Diagnostics.Stopwatch.StartNew();
         var old = _connection;
         using var timeout = new CancellationTokenSource(ReconnectWait);
-        var (stream, connection) = Task.Run(() => _connector(timeout.Token)).GetAwaiter().GetResult();
+        (Stream Stream, IAsyncDisposable? Connection) opened;
+        try
+        {
+            opened = Task.Run(() => _connector(timeout.Token)).GetAwaiter().GetResult();
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Trace.TraceError($"RfbInput.Reconnect: failed after {watch.ElapsedMilliseconds}ms: {ex.GetType().Name}: {ex.Message}");
+            throw;
+        }
+        var (stream, connection) = opened;
         _stream = stream;
         _connection = connection;
         _broken = false;
         Drain(stream);
         if (old != null) _ = Task.Run(async () => { try { await old.DisposeAsync(); } catch (Exception ex) { System.Diagnostics.Trace.WriteLine("RfbInput: closing the old connection: " + ex.Message); } });
         // The server forgets held buttons with the connection; the next pointer message restates them.
-        System.Diagnostics.Trace.WriteLine("RfbInput.Reconnect: connected again");
+        System.Diagnostics.Trace.WriteLine($"RfbInput.Reconnect exit: connected again after {watch.ElapsedMilliseconds}ms");
     }
 
     public void MoveTo(ScreenPoint point)
@@ -144,13 +169,19 @@ internal sealed class RfbInput : IGuestInput, IAsyncDisposable
             MouseButton.Left => 1,
             MouseButton.Middle => 2,
             MouseButton.Right => 4,
-            _ => throw new ArgumentException("Unsupported guest mouse button: " + button)
+            _ => throw UnsupportedButton(button)
         };
         lock (_gate)
         {
             _buttons = down ? _buttons | bit : _buttons & ~bit;
             SendPointer();
         }
+    }
+
+    private static ArgumentException UnsupportedButton(MouseButton button)
+    {
+        System.Diagnostics.Trace.TraceWarning($"RfbInput.Button: unsupported mouse button {button}");
+        return new ArgumentException("Unsupported guest mouse button: " + button);
     }
 
     public void Wheel(bool positive, bool horizontal)
@@ -170,7 +201,11 @@ internal sealed class RfbInput : IGuestInput, IAsyncDisposable
     {
         ArgumentNullException.ThrowIfNull(keys);
         var symbols = keys.Split('+', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).Select(KeySymbol).ToArray();
-        if (symbols.Length == 0 || symbols.Length > 6) throw new ArgumentException("Use a simple guest key combination.");
+        if (symbols.Length == 0 || symbols.Length > 6)
+        {
+            System.Diagnostics.Trace.TraceWarning($"RfbInput.PressKeys: rejected a combination of {symbols.Length} keys");
+            throw new ArgumentException("Use a simple guest key combination.");
+        }
         lock (_gate)
         {
             foreach (var symbol in symbols) SendKey(symbol, true);
@@ -182,9 +217,15 @@ internal sealed class RfbInput : IGuestInput, IAsyncDisposable
     public void TypeText(string text, Func<bool>? shouldStop)
     {
         ArgumentNullException.ThrowIfNull(text);
+        System.Diagnostics.Trace.WriteLine($"RfbInput.TypeText enter: {text.Length} chars");
+        var typed = 0;
         foreach (var rune in text.EnumerateRunes())
         {
-            if (shouldStop?.Invoke() == true) break;
+            if (shouldStop?.Invoke() == true)
+            {
+                System.Diagnostics.Trace.WriteLine($"RfbInput.TypeText: stopped after {typed} characters");
+                break;
+            }
             var symbol = TextSymbol(rune.Value);
             lock (_gate)
             {
@@ -192,7 +233,9 @@ internal sealed class RfbInput : IGuestInput, IAsyncDisposable
                 SendKey(symbol, false);
             }
             Thread.Sleep(12);
+            typed++;
         }
+        System.Diagnostics.Trace.WriteLine($"RfbInput.TypeText exit: typed {typed} characters");
     }
 
     private static readonly Dictionary<string, uint> KeyNames = new(StringComparer.OrdinalIgnoreCase)
@@ -213,6 +256,7 @@ internal sealed class RfbInput : IGuestInput, IAsyncDisposable
         key = key.ToLowerInvariant();
         if (key.Length == 1 && char.IsAsciiLetterOrDigit(key[0])) return key[0];
         if (key.StartsWith('f') && int.TryParse(key[1..], out var f) && f >= 1 && f <= 12) return (uint)(0xffbe + f - 1);
+        System.Diagnostics.Trace.TraceWarning($"RfbInput.KeySymbol: unsupported guest key '{key}'");
         throw new ArgumentException("Unsupported guest key: " + key);
     }
 
@@ -254,6 +298,7 @@ internal sealed class RfbInput : IGuestInput, IAsyncDisposable
             connection = _connection;
             _connection = null;
         }
+        System.Diagnostics.Trace.WriteLine($"RfbInput.DisposeAsync: closing (had connection={connection != null})");
         return connection?.DisposeAsync() ?? ValueTask.CompletedTask;
     }
 }

@@ -46,6 +46,7 @@ public sealed partial class PersonaBotView
     private void EnableAttachmentDrop(Control chat)
     {
         ArgumentNullException.ThrowIfNull(chat);
+        Trace.WriteLine($"PersonaBotView.EnableAttachmentDrop: drop enabled on {chat.GetType().Name}");
         DragDrop.SetAllowDrop(chat, true);
         chat.AddHandler(DragDrop.DragOverEvent, (_, e) =>
         {
@@ -55,7 +56,11 @@ public sealed partial class PersonaBotView
         chat.AddHandler(DragDrop.DropEvent, async (_, e) =>
         {
             e.Handled = true;
-            if (!e.DataTransfer.Contains(DataFormat.File)) return;
+            if (!e.DataTransfer.Contains(DataFormat.File))
+            {
+                Trace.WriteLine("PersonaBotView.EnableAttachmentDrop: drop carried no files, ignored");
+                return;
+            }
             var paths = LocalPaths(e.DataTransfer.TryGetFiles());
             Trace.WriteLine($"PersonaBotView: {paths.Count} file(s) dropped on the chat");
             await AddFilesFromPathsAsync(paths);
@@ -68,6 +73,7 @@ public sealed partial class PersonaBotView
         var storage = TopLevel.GetTopLevel(this)?.StorageProvider;
         if (storage == null)
         {
+            Trace.TraceWarning("PersonaBotView.PickFilesAsync exit: no storage provider, files can't be picked");
             SetStatus("Files can't be picked on this device.");
             return;
         }
@@ -88,15 +94,18 @@ public sealed partial class PersonaBotView
     private async Task AddFilesFromPathsAsync(IReadOnlyList<string> paths)
     {
         ArgumentNullException.ThrowIfNull(paths);
+        Trace.WriteLine($"PersonaBotView.AddFilesFromPathsAsync enter: {paths.Count} path(s)");
         foreach (var path in paths.Where(p => !string.IsNullOrWhiteSpace(p)))
         {
             if (Directory.Exists(path))
             {
+                Trace.WriteLine($"PersonaBotView.AddFilesFromPathsAsync: skipped folder '{Path.GetFileName(path)}'");
                 SetStatus($"'{Path.GetFileName(path)}' is a folder; attach individual files instead.");
                 continue;
             }
             AddFile(await AttachmentPreparer.PrepareFromFileAsync(path));
         }
+        Trace.WriteLine($"PersonaBotView.AddFilesFromPathsAsync exit: {_files.Count} file(s) staged");
     }
 
     private void AddFile(ChatAttachment attachment)
@@ -120,6 +129,7 @@ public sealed partial class PersonaBotView
             _fileChips.Children.Add(FileChip(file));
         }
         _fileChips.IsVisible = _files.Count > 0;
+        Trace.WriteLine($"PersonaBotView.RefreshFileChips: {_files.Count} chip(s)");
     }
 
     private Control FileChip(ChatAttachment file)
@@ -149,7 +159,12 @@ public sealed partial class PersonaBotView
             Content = new TextBlock { Text = "✕", FontSize = 11, Foreground = Brush("#A9B5CC") }
         };
         ToolTip.SetTip(remove, "Remove this attachment");
-        remove.Click += (_, _) => { _files.Remove(file); RefreshFileChips(); };
+        remove.Click += (_, _) =>
+        {
+            Trace.WriteLine($"PersonaBotView.FileChip: remove clicked for '{file.FileName}'");
+            _files.Remove(file);
+            RefreshFileChips();
+        };
         row.Children.Add(remove);
         return new Border
         {
@@ -169,6 +184,7 @@ public sealed partial class PersonaBotView
     private List<ChatAttachment> TakeFiles()
     {
         var taken = _files.ToList();
+        Trace.WriteLine($"PersonaBotView.TakeFiles: taking {taken.Count} file(s) for sending");
         _files.Clear();
         RefreshFileChips();
         return taken;
@@ -198,11 +214,20 @@ public sealed partial class PersonaBotView
     private async Task PasteIntoComposerAsync()
     {
         var clipboard = TopLevel.GetTopLevel(this)?.Clipboard;
-        if (clipboard == null) return;
+        if (clipboard == null)
+        {
+            Trace.TraceWarning("PersonaBotView.PasteIntoComposerAsync: no clipboard, nothing pasted");
+            return;
+        }
+        Trace.WriteLine("PersonaBotView.PasteIntoComposerAsync enter");
         try
         {
             using var transfer = await clipboard.TryGetDataAsync();
-            if (transfer == null) return;
+            if (transfer == null)
+            {
+                Trace.WriteLine("PersonaBotView.PasteIntoComposerAsync exit: clipboard is empty");
+                return;
+            }
             Trace.WriteLine($"PersonaBotView.PasteIntoComposerAsync: formats=[{string.Join(", ", transfer.Formats)}]");
             if (transfer.Contains(DataFormat.Bitmap) && await transfer.TryGetBitmapAsync() is { } bitmap)
             {
@@ -211,25 +236,30 @@ public sealed partial class PersonaBotView
                     using var stream = new MemoryStream();
                     bitmap.Save(stream);
                     var bytes = stream.ToArray();
+                    Trace.WriteLine($"PersonaBotView.PasteIntoComposerAsync: pasting an image, {bytes.Length} bytes");
                     AddFile(await Task.Run(() => AttachmentPreparer.Prepare($"pasted-{DateTime.Now:yyyyMMdd-HHmmss}.png", bytes)));
                 }
+                Trace.WriteLine("PersonaBotView.PasteIntoComposerAsync exit: image attached");
                 return;
             }
             if (transfer.Contains(DataFormat.File))
             {
                 var paths = LocalPaths(await transfer.TryGetFilesAsync());
+                Trace.WriteLine($"PersonaBotView.PasteIntoComposerAsync: clipboard has {paths.Count} local file(s)");
                 if (paths.Count > 0)
                 {
                     await AddFilesFromPathsAsync(paths);
+                    Trace.WriteLine("PersonaBotView.PasteIntoComposerAsync exit: files attached");
                     return;
                 }
             }
             var text = await transfer.TryGetTextAsync();
             if (!string.IsNullOrEmpty(text)) InsertIntoPrompt(text);
+            Trace.WriteLine($"PersonaBotView.PasteIntoComposerAsync exit: text pasted, {text?.Length ?? 0} chars");
         }
         catch (Exception ex)
         {
-            Trace.WriteLine($"PersonaBotView.PasteIntoComposerAsync: {ex.GetType().Name}: {ex.Message}");
+            Trace.TraceWarning($"PersonaBotView.PasteIntoComposerAsync: {ex.GetType().Name}: {ex.Message}");
         }
     }
 

@@ -22,13 +22,16 @@ public sealed class SmokeFixtureProvider : IAIProvider
     {
         ArgumentNullException.ThrowIfNull(messages);
         ArgumentNullException.ThrowIfNull(tools);
+        System.Diagnostics.Trace.WriteLine($"SmokeFixtureProvider.GenerateResponseAsync enter: {messages.Count} messages, {tools.Count} tools, first call={!_called}");
         if (tools.ContainsKey("powershell") || tools.ContainsKey("remote"))
         {
+            System.Diagnostics.Trace.TraceError("SmokeFixtureProvider.GenerateResponseAsync: host tools were offered");
             throw new IOException("Host tools were exposed.");
         }
         if (!_called)
         {
             _called = true;
+            System.Diagnostics.Trace.WriteLine("SmokeFixtureProvider.GenerateResponseAsync exit: asking for cu_grid and bash");
             return Task.FromResult(new AIResponse
             {
                 ToolCalls =
@@ -40,8 +43,10 @@ public sealed class SmokeFixtureProvider : IAIProvider
         }
         if (!messages.Any(m => m.Attachments.Count > 0) || !messages.Any(m => m.Role == "tool" && m.Content.Contains(ShellMarker)))
         {
+            System.Diagnostics.Trace.TraceError($"SmokeFixtureProvider.GenerateResponseAsync: image={messages.Any(m => m.Attachments.Count > 0)}, shell marker={messages.Any(m => m.Role == "tool" && m.Content.Contains(ShellMarker))}");
             throw new IOException("The provider did not receive the guest image and tool result.");
         }
+        System.Diagnostics.Trace.WriteLine("SmokeFixtureProvider.GenerateResponseAsync exit: passed");
         return Task.FromResult(new AIResponse { Text = "Offline provider fixture passed: guest tool calls and image feedback are working." });
     }
 }

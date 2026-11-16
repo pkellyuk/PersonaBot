@@ -20,6 +20,7 @@ public sealed partial class PersonaBotView
 
     private Control BuildRecordingSearch()
     {
+        Trace.WriteLine($"PersonaBotView.BuildRecordingSearch: tagger available={_platform.ScreenTagger != null}");
         ToolTip.SetTip(_recordingQuery, "Search the screenshots and recordings for what they show, e.g. person, dog, car, laptop (the local vision model's tags)");
         _recordingQuery.Margin = new Thickness(0, 0, 8, 0);
         _recordingQuery.TextChanged += (_, _) =>
@@ -55,21 +56,29 @@ public sealed partial class PersonaBotView
     private async Task OpenRecordingFolderAsync(Recording recording)
     {
         ArgumentNullException.ThrowIfNull(recording);
-        Trace.WriteLine($"PersonaBotView.OpenRecordingFolderAsync: {recording.Folder}");
+        Trace.WriteLine($"PersonaBotView.OpenRecordingFolderAsync enter: {recording.Folder}");
         var launcher = TopLevel.GetTopLevel(this)?.Launcher;
+        if (launcher == null) Trace.TraceWarning("PersonaBotView.OpenRecordingFolderAsync: no launcher, folder not opened");
         if (launcher != null) await launcher.LaunchDirectoryInfoAsync(new DirectoryInfo(recording.Folder));
+        Trace.WriteLine($"PersonaBotView.OpenRecordingFolderAsync exit: launched={launcher != null}");
     }
 
     /// <summary>Puts a recorded frame on the next message, to show the bot or ask about it.</summary>
     private void AttachRecordingFrame(string framePath)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(framePath);
+        Trace.WriteLine($"PersonaBotView.AttachRecordingFrame enter: {framePath}");
         try
         {
             StageImageAttachment(File.ReadAllBytes(framePath));
             SetStatus("Attached the screenshot to your next message.");
+            Trace.WriteLine("PersonaBotView.AttachRecordingFrame exit: frame staged");
         }
-        catch (IOException ex) { SetStatus("Couldn't attach it: " + ex.Message); }
+        catch (IOException ex)
+        {
+            Trace.TraceWarning($"PersonaBotView.AttachRecordingFrame: {framePath} - {ex.Message}");
+            SetStatus("Couldn't attach it: " + ex.Message);
+        }
     }
 
     /// <summary>A quiet icon-and-label button for an icon bar.</summary>
@@ -86,13 +95,19 @@ public sealed partial class PersonaBotView
     private async Task TagRecordingAsync(Recording recording)
     {
         ArgumentNullException.ThrowIfNull(recording);
-        if (_platform.ScreenTagger is not { } tagger) return;
+        if (_platform.ScreenTagger is not { } tagger)
+        {
+            Trace.WriteLine($"PersonaBotView.TagRecordingAsync: no vision model, {recording.Id} not tagged");
+            return;
+        }
+        Trace.WriteLine($"PersonaBotView.TagRecordingAsync enter: {recording.Id} ({recording.Kind})");
         try
         {
             await _recordingTagGate.WaitAsync(_lifetime.Token);
         }
         catch (OperationCanceledException)
         {
+            Trace.WriteLine($"PersonaBotView.TagRecordingAsync exit: closing, {recording.Id} not tagged");
             return;
         }
         try
@@ -102,7 +117,7 @@ public sealed partial class PersonaBotView
         }
         catch (Exception ex) when (ex is IOException or OperationCanceledException or ArgumentException or UnauthorizedAccessException)
         {
-            Trace.WriteLine($"PersonaBotView.TagRecordingAsync: {recording.Id}: {ex.Message}");
+            Trace.TraceWarning($"PersonaBotView.TagRecordingAsync: {recording.Id}: {ex.Message}");
         }
         finally
         {
@@ -113,29 +128,46 @@ public sealed partial class PersonaBotView
     /// <summary>At start: recordings saved before tagging existed, or left part-tagged when the app closed; newest first.</summary>
     private async Task TagUntaggedRecordingsAsync()
     {
-        if (_platform.ScreenTagger == null || _recordings == null) return;
+        if (_platform.ScreenTagger == null || _recordings == null)
+        {
+            Trace.WriteLine($"PersonaBotView.TagUntaggedRecordingsAsync: skipped (tagger={_platform.ScreenTagger != null}, recordings={_recordings != null})");
+            return;
+        }
         var store = _recordings;
         var pending = await Task.Run(() => store.List(null, 500).Where(r => !r.IsLive && !RecordingTags.IsComplete(r)).OrderByDescending(r => r.StartedAt).ToList());
         Trace.WriteLine($"PersonaBotView.TagUntaggedRecordingsAsync: {pending.Count} to tag");
         foreach (var recording in pending)
         {
-            if (_lifetime.IsCancellationRequested) return;
+            if (_lifetime.IsCancellationRequested)
+            {
+                Trace.WriteLine("PersonaBotView.TagUntaggedRecordingsAsync exit: closing, stopped tagging");
+                return;
+            }
             await TagRecordingAsync(recording);
         }
+        Trace.WriteLine($"PersonaBotView.TagUntaggedRecordingsAsync exit: {pending.Count} done");
     }
 
     /// <summary>The strip shows the search's results: the frame of each sighting, with its label and times.</summary>
     private async Task SearchRecordingsAsync()
     {
-        if (_recordings == null) return;
+        if (_recordings == null)
+        {
+            Trace.WriteLine("PersonaBotView.SearchRecordingsAsync: no recording store, nothing to search");
+            return;
+        }
         var store = _recordings;
         var query = _recordingQuery.Text ?? "";
         var persona = _persona.Id;
         var project = _machineTabs ? _chatStore?.ProjectId : null;
         var generation = _recordingSearchGeneration;
         var matches = await Task.Run(() => RecordingTags.Search(store.List(persona, projectId: project), query));
-        if (generation != _recordingSearchGeneration) return;
-        Trace.WriteLine($"PersonaBotView.SearchRecordingsAsync: \"{query}\": {matches.Count} matches");
+        if (generation != _recordingSearchGeneration)
+        {
+            Trace.WriteLine("PersonaBotView.SearchRecordingsAsync: a newer search replaced this one, results dropped");
+            return;
+        }
+        Trace.WriteLine($"PersonaBotView.SearchRecordingsAsync: a query of {query.Length} characters: {matches.Count} matches");
         _timeline.Children.Clear();
         if (matches.Count == 0)
         {
@@ -163,11 +195,16 @@ public sealed partial class PersonaBotView
                 ToolTip.SetTip(button, $"{match.Label} in {(match.Recording.Kind == RecordingKind.Screenshot ? "a screenshot" : "a recording")} by {match.Recording.MadeBy}: {match.Recording.Reason}");
                 var recordingId = match.Recording.Id;
                 var frame = span.Frame;
-                button.Click += (_, _) => ShowRecording(recordingId, frame);
+                button.Click += (_, _) =>
+                {
+                    Trace.WriteLine($"PersonaBotView.SearchRecordingsAsync: result clicked, {recordingId} frame {frame}");
+                    ShowRecording(recordingId, frame);
+                };
                 button.ContextMenu = RecordingMenu(match.Recording, path, frame);
                 _timeline.Children.Add(button);
             }
         }
         Dispatcher.UIThread.Post(() => _timelineScroll?.ScrollToHome(), DispatcherPriority.Background);
+        Trace.WriteLine($"PersonaBotView.SearchRecordingsAsync exit: {_timeline.Children.Count} results shown");
     }
 }

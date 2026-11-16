@@ -24,7 +24,11 @@ public static class QemuGraphics
     {
         // ANGLE's native GL backend presents the complete X11 desktop on Windows. Its D3D
         // backend can render GL clients while losing the desktop's 2D scanout updates.
-        if (OperatingSystem.IsWindows() && shared) info.Environment["ANGLE_DEFAULT_PLATFORM"] = "gl";
+        if (OperatingSystem.IsWindows() && shared)
+        {
+            Trace.WriteLine($"QemuGraphics.ConfigureEnvironment: shared GPU for {Path.GetFileName(info.FileName)}, ANGLE_DEFAULT_PLATFORM=gl");
+            info.Environment["ANGLE_DEFAULT_PLATFORM"] = "gl";
+        }
     }
 
     /// <summary>
@@ -35,13 +39,20 @@ public static class QemuGraphics
     public static Task<QemuGraphicsSupport> ProbeAsync(string qemuPath, string architecture, CancellationToken token)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(qemuPath);
+        Trace.WriteLine($"QemuGraphics.ProbeAsync: probing {qemuPath} for {architecture}, limit 15s");
         return ProbeAsync(new ProcessStartInfo(qemuPath), architecture, TimeSpan.FromSeconds(15), token);
     }
 
     internal static async Task<QemuGraphicsSupport> ProbeAsync(ProcessStartInfo startInfo, string architecture, TimeSpan limit, CancellationToken token)
     {
-        if (architecture is not ("x86_64" or "aarch64")) throw new ArgumentException("Unsupported QEMU architecture.", nameof(architecture));
+        if (architecture is not ("x86_64" or "aarch64"))
+        {
+            Trace.TraceWarning($"QemuGraphics.ProbeAsync: unsupported architecture '{architecture}'");
+            throw new ArgumentException("Unsupported QEMU architecture.", nameof(architecture));
+        }
         token.ThrowIfCancellationRequested();
+        Trace.WriteLine($"QemuGraphics.ProbeAsync enter: {startInfo.FileName}, {architecture}, limit {limit.TotalSeconds}s");
+        var watch = Stopwatch.StartNew();
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
         timeout.CancelAfter(limit);
         var folder = Path.Combine(Path.GetTempPath(), "personabot-gpu-" + Guid.NewGuid().ToString("N"));
@@ -63,18 +74,27 @@ public static class QemuGraphics
                 "-serial", "none", "-nic", "none", "-qmp", "stdio" }.Concat(Arguments(640, 480, true)))
                 process.StartInfo.ArgumentList.Add(arg);
             started = process.Start();
+            Trace.WriteLine($"QemuGraphics.ProbeAsync: probe QEMU started={started}, pid {(started ? process.Id : 0)}");
             errors = process.StandardError.ReadToEndAsync();
             var greeting = await process.StandardOutput.ReadLineAsync(timeout.Token);
             if (greeting == null) throw new IOException("QEMU exited before the graphics probe was ready.");
             using (var doc = JsonDocument.Parse(greeting))
                 if (!doc.RootElement.TryGetProperty("QMP", out _)) throw new IOException("QEMU did not send a QMP greeting.");
+            Trace.WriteLine($"QemuGraphics.ProbeAsync: QMP greeting after {watch.ElapsedMilliseconds}ms");
             await CommandAsync(process, "qmp_capabilities", new { }, timeout.Token);
             await CommandAsync(process, "screendump", new { filename = image, format = "png" }, timeout.Token);
             var png = await File.ReadAllBytesAsync(image, timeout.Token);
-            if (WindowsPlatform.PngSize(png) != (640, 480)) throw new IOException("GPU framebuffer readback returned the wrong size.");
+            var probeSize = WindowsPlatform.PngSize(png);
+            Trace.WriteLine($"QemuGraphics.ProbeAsync: readback {probeSize.Width}x{probeSize.Height}, {png.Length} bytes");
+            if (probeSize != (640, 480)) throw new IOException("GPU framebuffer readback returned the wrong size.");
             await CommandAsync(process, "quit", new { }, timeout.Token);
             await process.WaitForExitAsync(timeout.Token);
-            if (process.ExitCode != 0) throw new IOException("QEMU's graphics probe failed.");
+            if (process.ExitCode != 0)
+            {
+                Trace.TraceWarning($"QemuGraphics.ProbeAsync: probe QEMU exited with code {process.ExitCode}");
+                throw new IOException("QEMU's graphics probe failed.");
+            }
+            Trace.WriteLine($"QemuGraphics.ProbeAsync exit: shared GPU available ({architecture}) after {watch.ElapsedMilliseconds}ms");
             return new(true, null);
         }
         catch (Exception ex) when (ex is IOException or Win32Exception or JsonException or OperationCanceledException)
@@ -85,7 +105,7 @@ public static class QemuGraphics
             var reason = ex is OperationCanceledException ? "GPU initialization timed out. " + detail
                 : detail.Length > 0 ? detail : ex.Message;
             // Keep the UI readable; the trace retains QEMU's complete diagnostic.
-            Trace.WriteLine($"QemuGraphics.ProbeAsync: {reason}");
+            Trace.TraceWarning($"QemuGraphics.ProbeAsync exit: shared GPU unavailable ({ex.GetType().Name}) after {watch.ElapsedMilliseconds}ms: {reason}");
             return new(false, reason.Length > 500 ? reason[..500] + "…" : reason);
         }
         finally
@@ -102,6 +122,7 @@ public static class QemuGraphics
     {
         if (!process.HasExited)
         {
+            Trace.WriteLine($"QemuGraphics.StopAsync: killing probe QEMU pid {process.Id}");
             try { process.Kill(entireProcessTree: true); }
             catch (InvalidOperationException) when (process.HasExited)
             {
@@ -113,25 +134,45 @@ public static class QemuGraphics
 
     private static async Task CommandAsync(Process process, string operation, object arguments, CancellationToken token)
     {
+        Trace.WriteLine($"QemuGraphics.CommandAsync enter: {operation}");
         await process.StandardInput.WriteLineAsync(JsonSerializer.Serialize(new { execute = operation, arguments, id = operation }).AsMemory(), token);
         await process.StandardInput.FlushAsync(token);
         while (true)
         {
-            var line = await process.StandardOutput.ReadLineAsync(token) ?? throw new IOException("QEMU disconnected during the graphics probe.");
+            var line = await process.StandardOutput.ReadLineAsync(token);
+            if (line is null)
+            {
+                Trace.TraceWarning($"QemuGraphics.CommandAsync: QEMU disconnected during '{operation}'");
+                throw new IOException("QEMU disconnected during the graphics probe.");
+            }
             using var doc = JsonDocument.Parse(line);
             var root = doc.RootElement;
             if (!root.TryGetProperty("id", out var id) || id.GetString() != operation) continue;
-            if (root.TryGetProperty("error", out var error)) throw new IOException(error.GetRawText());
-            if (!root.TryGetProperty("return", out _)) throw new IOException("QEMU returned an invalid probe response.");
+            if (root.TryGetProperty("error", out var error))
+            {
+                Trace.TraceWarning($"QemuGraphics.CommandAsync: '{operation}' failed: {error.GetRawText()}");
+                throw new IOException(error.GetRawText());
+            }
+            if (!root.TryGetProperty("return", out _))
+            {
+                Trace.TraceWarning($"QemuGraphics.CommandAsync: '{operation}' returned no 'return' member");
+                throw new IOException("QEMU returned an invalid probe response.");
+            }
+            Trace.WriteLine($"QemuGraphics.CommandAsync exit: {operation} ok");
             return;
         }
     }
 
-    public static bool IsHardwareVirgl(string output) =>
-        output.Contains("OpenGL renderer string: virgl", StringComparison.OrdinalIgnoreCase)
-        && output.Contains("direct rendering: Yes", StringComparison.OrdinalIgnoreCase)
-        && !new[] { "llvmpipe", "softpipe", "swrast", "SwiftShader", "GDI Generic", "software rasterizer", "Microsoft Basic Render", "WARP" }
-            .Any(name => output.Contains(name, StringComparison.OrdinalIgnoreCase));
+    public static bool IsHardwareVirgl(string output)
+    {
+        var virgl = output.Contains("OpenGL renderer string: virgl", StringComparison.OrdinalIgnoreCase);
+        var direct = output.Contains("direct rendering: Yes", StringComparison.OrdinalIgnoreCase);
+        var software = new[] { "llvmpipe", "softpipe", "swrast", "SwiftShader", "GDI Generic", "software rasterizer", "Microsoft Basic Render", "WARP" }
+            .FirstOrDefault(name => output.Contains(name, StringComparison.OrdinalIgnoreCase));
+        var hardware = virgl && direct && software == null;
+        Trace.WriteLine($"QemuGraphics.IsHardwareVirgl: {hardware} (virgl={virgl}, direct={direct}, software renderer={software ?? "none"})");
+        return hardware;
+    }
 
     /// <summary>At startup Firefox and the window manager must produce more than an empty scanout.</summary>
     internal static bool HasDesktopContent(byte[] png)

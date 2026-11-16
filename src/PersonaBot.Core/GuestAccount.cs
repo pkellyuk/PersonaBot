@@ -84,7 +84,11 @@ public sealed class GuestAccount
     /// <summary>This account with its commands, terminal and browser opening on its own display.</summary>
     public GuestAccount OnDisplay(int number)
     {
-        if (number is < 1 or > 99) throw new ArgumentOutOfRangeException(nameof(number));
+        if (number is < 1 or > 99)
+        {
+            Trace.TraceWarning($"GuestAccount.OnDisplay: refused display :{number} for {User}");
+            throw new ArgumentOutOfRangeException(nameof(number));
+        }
         return new GuestAccount(User, Uid, Home, IsDesktopUser, Profile, DisplayName, FullSudo) { Display = number, CarriesDesktopUser = CarriesDesktopUser };
     }
 
@@ -104,6 +108,7 @@ public sealed class GuestAccount
     /// </summary>
     private string CarryDesktopUserScript()
     {
+        Trace.WriteLine($"GuestAccount.CarryDesktopUserScript: {Profile.DesktopUser}'s files to {User}, if not already carried");
         var from = GuestShellText.Quote(Profile.DesktopHome);
         var fromBrowser = GuestShellText.Quote(Profile.DesktopBrowserProfile);
         var home = GuestShellText.Quote(Home);
@@ -141,10 +146,15 @@ public sealed class GuestAccount
     {
         ArgumentNullException.ThrowIfNull(persona);
         ArgumentNullException.ThrowIfNull(profile);
+        Trace.WriteLine($"GuestAccount.For enter: persona {persona.Id} ({persona.Name}), user {persona.LinuxUser ?? "(tester)"}, style {profile.AccountStyle}");
         if (profile.AccountStyle == GuestAccountStyle.Android)
+        {
+            Trace.WriteLine($"GuestAccount.For exit: Android, root in /data/local/tmp/personabot/{persona.Id}");
             return new GuestAccount("root", 0, "/data/local/tmp/personabot/" + persona.Id, isDesktopUser: true, profile, persona.Name);
+        }
         if (persona.LinuxUser == null)
         {
+            Trace.WriteLine($"GuestAccount.For exit: Website Tester as {(profile.TesterUser is { } t ? t + " (own user)" : profile.DesktopUser + " (desktop user)")}");
             // The Website Tester: a Linux user of its own where the guest gives it one, else the desktop's own user.
             // It used to be the desktop's user, so its account carries that user's files and logins over, but only from
             // PersonaBot's own desktop user: never from the person's own account (PersonAccounts), whose logins are theirs.
@@ -155,12 +165,15 @@ public sealed class GuestAccount
         }
         if (!System.Text.RegularExpressions.Regex.IsMatch(persona.LinuxUser, "^[a-z][a-z0-9]{1,23}$") || PersonaStore.ReservedUsers.Contains(persona.LinuxUser))
         {
+            Trace.TraceWarning($"GuestAccount.For: refused: '{persona.LinuxUser}' is not a usable Linux user name (persona {persona.Id})");
             throw new ArgumentException($"'{persona.LinuxUser}' is not a usable Linux user name.");
         }
         if (persona.Uid is < 1000 or > 60000)
         {
+            Trace.TraceWarning($"GuestAccount.For: refused: uid {persona.Uid} out of range (persona {persona.Id})");
             throw new ArgumentException($"{persona.Name}'s Linux user id {persona.Uid} is out of range.");
         }
+        Trace.WriteLine($"GuestAccount.For exit: {persona.LinuxUser} ({persona.Uid}), full sudo={persona.FullSudo}");
         return new GuestAccount(persona.LinuxUser, persona.Uid, "/home/" + persona.LinuxUser, isDesktopUser: false, profile, persona.Name, persona.FullSudo);
     }
 
@@ -248,6 +261,7 @@ public sealed class GuestAccount
         }
         lines.Add("sync");
         lines.Add("echo PERSONABOT_ACCOUNT_READY");
+        Trace.WriteLine($"GuestAccount.ProvisionScript exit: {User}, {lines.Count} steps, carries desktop user={CarriesDesktopUser}");
         return string.Join("\n", lines);
     }
 
@@ -293,26 +307,29 @@ public sealed class AccountShell(IGuestShell root, GuestAccount account) : IGues
     public async Task<string> ExecuteAsync(string script, CancellationToken token = default)
     {
         ArgumentNullException.ThrowIfNull(script);
-        Trace.WriteLine($"AccountShell.ExecuteAsync enter: as {Account.User}");
+        Trace.WriteLine($"AccountShell.ExecuteAsync enter: as {Account.User}{(Account.Display is { } display ? $" on :{display}" : "")}, {script.Length} chars");
+        var watch = Stopwatch.StartNew();
         var output = await _root.ExecuteAsync(Account.Wrap(script), token);
         if (!IsMissing(output))
         {
-            Trace.WriteLine("AccountShell.ExecuteAsync exit");
+            Trace.WriteLine($"AccountShell.ExecuteAsync exit: {Account.User} in {watch.ElapsedMilliseconds} ms, {output.Length} chars");
             return output;
         }
         Trace.WriteLine($"AccountShell.ExecuteAsync: setting up {Account.User}");
         var setup = await _root.ExecuteAsync(Account.ProvisionScript(), token);
         if (!setup.Contains("PERSONABOT_ACCOUNT_READY", StringComparison.Ordinal))
         {
-            Trace.WriteLine("AccountShell.ExecuteAsync exit: setup failed: " + setup);
+            Trace.TraceError($"AccountShell.ExecuteAsync exit: setup of {Account.User} failed after {watch.ElapsedMilliseconds} ms: " + setup);
             throw new IOException($"Could not set up the Linux user {Account.User}: {Tail(setup)}");
         }
+        Trace.WriteLine($"AccountShell.ExecuteAsync: {Account.User} set up, running the script again");
         output = await _root.ExecuteAsync(Account.Wrap(script), token);
         if (IsMissing(output))
         {
+            Trace.TraceError($"AccountShell.ExecuteAsync: {Account.User} still missing after setup ({watch.ElapsedMilliseconds} ms)");
             throw new IOException($"The Linux user {Account.User} is still missing after setting it up.");
         }
-        Trace.WriteLine("AccountShell.ExecuteAsync exit: after setup");
+        Trace.WriteLine($"AccountShell.ExecuteAsync exit: {Account.User} after setup in {watch.ElapsedMilliseconds} ms, {output.Length} chars");
         return output;
     }
 

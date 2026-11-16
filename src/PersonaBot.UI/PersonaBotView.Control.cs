@@ -51,14 +51,23 @@ public sealed partial class PersonaBotView
     /// <summary>The "Control Off | On | Shared" pill.</summary>
     private Control BuildControlSwitch()
     {
-        if (_controlSwitch != null) return _controlSwitch;
+        if (_controlSwitch != null)
+        {
+            Trace.WriteLine("PersonaBotView.BuildControlSwitch: already built, reusing it");
+            return _controlSwitch;
+        }
+        Trace.WriteLine($"PersonaBotView.BuildControlSwitch enter: mode={_controlMode}");
         var segments = new StackPanel { Orientation = Orientation.Horizontal };
         foreach (var (segment, mode) in new[] { (_controlOff, ControlMode.Off), (_controlOn, ControlMode.On), (_controlShared, ControlMode.Shared) })
         {
             segment.MinWidth = 46; segment.Padding = new Thickness(14, 3); segment.FontSize = 12; segment.FontWeight = FontWeight.SemiBold;
             segment.CornerRadius = new CornerRadius(20); segment.HorizontalContentAlignment = HorizontalAlignment.Center;
             segment.Cursor = new Cursor(StandardCursorType.Hand);
-            segment.Click += (_, _) => SetControl(mode);
+            segment.Click += (_, _) =>
+            {
+                Trace.WriteLine($"PersonaBotView.BuildControlSwitch: the person chose Control {mode} (was {_controlMode})");
+                SetControl(mode);
+            };
             segments.Children.Add(segment);
         }
         var stack = new StackPanel();
@@ -80,6 +89,7 @@ public sealed partial class PersonaBotView
             r[key] = Brushes.Transparent;
         ToolTip.SetTip(_controlSwitch, "Who uses the desktop. Off: the bots, while you watch. On: you, and the bots can look but not touch until you switch back, when the bot that was working carries on. " +
             "Shared: you and the bots at the same time.");
+        Trace.WriteLine("PersonaBotView.BuildControlSwitch exit");
         return _controlSwitch;
     }
 
@@ -103,6 +113,7 @@ public sealed partial class PersonaBotView
             _desktopState.Text = "YOU HAVE CONTROL"; _desktopState.Foreground = Brush(SwitchAccent);
             UpdateDesktopHint();
             SetStatus("You have the desktop: the bots can look but not touch until you give it back.");
+            Trace.WriteLine($"PersonaBotView.SetControl exit: person has control, working bot told={_run != null && _chat != null}");
             return;
         }
         if (mode == ControlMode.Shared) { _desktopState.Text = "SHARED"; _desktopState.Foreground = Brush(SwitchAccent); }
@@ -112,22 +123,30 @@ public sealed partial class PersonaBotView
             _desktopState.Foreground = Brush(_pauseReady || _frozen ? "#FBBF24" : "#34D399");
         }
         UpdateDesktopHint();
-        if (!announce) { _refusedChat = null; return; }
+        if (!announce)
+        {
+            Trace.WriteLine($"PersonaBotView.SetControl exit: {mode} without telling the bots (a bot took it back)");
+            _refusedChat = null;
+            return;
+        }
         if (before == ControlMode.On)
         {
             // The bots were stopped: the one working, or the one that was refused, carries on.
             var back = mode == ControlMode.Shared
                 ? "You can use the desktop again, and I'm sharing it with you: I may click and type on it while you work. Carry on where you left off: look at the screen before each action, as I may have changed it."
                 : "I've given you control of the desktop back. Carry on where you left off: look at the screen first, as I may have changed it.";
+            Trace.WriteLine($"PersonaBotView.SetControl: given back ({mode}); {(_run != null ? "working bot told" : _refusedChat != null && _refusedChat == _chatStore?.ActiveId && _chat != null ? "refused chat " + _refusedChat + " restarting" : "no bot to tell")}");
             if (_run != null) _chat?.QueueInstruction(back);
             else if (_refusedChat != null && _refusedChat == _chatStore?.ActiveId && _chat != null) _ = StartRunAsync(back, null);
             else SetStatus(mode == ControlMode.Shared ? "You and the bots share the desktop." : "You gave the desktop back.");
             _refusedChat = null;
+            Trace.WriteLine("PersonaBotView.SetControl exit: given back");
             return;
         }
         // Between Off and Shared the bots never stopped: a working bot just hears who else is on the desktop.
         if (_run != null) _chat?.QueueInstruction(mode == ControlMode.Shared ? GuestTools.DesktopSharedMessage : GuestTools.DesktopYoursMessage);
         SetStatus(mode == ControlMode.Shared ? "You and the bots share the desktop: both can click and type." : "The bots have the desktop.");
+        Trace.WriteLine($"PersonaBotView.SetControl exit: {before} -> {mode}, working bot told={_run != null && _chat != null}");
     }
 
     private long _lastNudge;

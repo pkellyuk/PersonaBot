@@ -9,6 +9,7 @@ internal static class Program
     [STAThread]
     public static void Main(string[] args)
     {
+        System.Diagnostics.Trace.WriteLine($"Program.Main enter: {args.Length} argument(s)");
         Settings.QemuPathOverride = BundledQemu.ExecutablePath;
         // "--data-dir <folder>": a separate PersonaBot with its own settings, chats and machines, e.g. to
         // try the setup wizard without touching the normal install.
@@ -17,6 +18,7 @@ internal static class Program
         {
             if (dataAt + 1 >= args.Length || string.IsNullOrWhiteSpace(args[dataAt + 1]))
             {
+                System.Diagnostics.Trace.TraceWarning("Program.Main: --data-dir without a folder");
                 Console.Error.WriteLine("--data-dir needs a folder.");
                 Environment.ExitCode = 2;
                 return;
@@ -28,6 +30,7 @@ internal static class Program
         }
         // Automaton's database and files go in PersonaBot's folder, never %USERPROFILE%\.automaton.
         PersonaBotDatabase.ConfigureAutomatonHome();
+        System.Diagnostics.Trace.WriteLine($"Program.Main: Automaton home configured; QEMU {BundledQemu.ExecutablePath}");
         Settings.KeyStore = new DpapiKeyStore();
         // Syslog, before anything else logs: everything PersonaBot and Automaton write, and the machines' logs if chosen.
         try { PersonaBotLogging.Apply(Settings.Load().Logging ?? new LogSettings()); }
@@ -37,36 +40,44 @@ internal static class Program
         }
         if (args.Length == 2 && args[0] == "--smoke-android")
         {
+            System.Diagnostics.Trace.WriteLine("Program.Main: running the Android smoke check");
             Environment.ExitCode = AndroidGuestSmokeCheck.RunAsync(args[1]).GetAwaiter().GetResult();
             return;
         }
         if (args.SequenceEqual(new[] { "--smoke-resume" }))
         {
+            System.Diagnostics.Trace.WriteLine("Program.Main: running the session resume smoke check");
             SessionSmokeCheck.RunAsync().GetAwaiter().GetResult();
             return;
         }
         if (args.Length == 4 && args[0] == "--smoke-cloud")
         {
+            System.Diagnostics.Trace.WriteLine($"Program.Main: running the cloud smoke check for {args[1]} {args[2]}");
             Environment.ExitCode = CloudSmokeCheck.RunAsync(args[1], args[2], args[3]).GetAwaiter().GetResult();
             return;
         }
         if (args.Length == 4 && args[0] == "--smoke-gpu")
         {
+            System.Diagnostics.Trace.WriteLine($"Program.Main: running the shared GPU smoke check for {args[1]} {args[2]}");
             Environment.ExitCode = CloudSmokeCheck.RunAsync(args[1], args[2], args[3], requireSharedGpu: true).GetAwaiter().GetResult();
             return;
         }
         if (args.Length is 4 or 5 && args[0] == "--smoke-vps")
         {
+            System.Diagnostics.Trace.WriteLine($"Program.Main: running the bot display smoke check for {args[1]} {args[2]}");
             Environment.ExitCode = BotDisplaySmokeCheck.RunAsync(args[1], args[2], args[3], args.Length == 5 ? args[4] : "gnome").GetAwaiter().GetResult();
             return;
         }
         if (args.SequenceEqual(new[] { "--smoke-vm" }))
         {
+            System.Diagnostics.Trace.WriteLine("Program.Main: running the Tiny Core smoke check");
             SmokeCheck.RunAsync().GetAwaiter().GetResult();
             return;
         }
+        if (args.Length > 0 && args[0].StartsWith("--smoke", StringComparison.Ordinal)) System.Diagnostics.Trace.TraceWarning($"Program.Main: unrecognised smoke check '{args[0]}' with {args.Length - 1} argument(s); starting the app");
         PersonaBotApp.Preview = args.SequenceEqual(new[] { "--preview-vm" });
         PersonaBotApp.RestartVm = args.Contains("--restart-vm");
+        System.Diagnostics.Trace.WriteLine($"Program.Main: starting the desktop app, preview={PersonaBotApp.Preview}, restartVm={PersonaBotApp.RestartVm}");
         AppBuilder.Configure<PersonaBotApp>().UsePlatformDetect().WithInterFont().StartWithClassicDesktopLifetime(args);
     }
 }
@@ -84,6 +95,7 @@ public sealed class PersonaBotApp : Application
 
     public override void OnFrameworkInitializationCompleted()
     {
+        System.Diagnostics.Trace.WriteLine($"PersonaBotApp.OnFrameworkInitializationCompleted: lifetime {ApplicationLifetime?.GetType().Name ?? "none"}");
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
             desktop.MainWindow = new MainWindow(Preview, RestartVm);

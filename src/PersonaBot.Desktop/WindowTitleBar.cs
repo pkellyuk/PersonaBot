@@ -88,6 +88,7 @@ public sealed class WindowTitleBar : Grid
     private void UpdateState(Button maximise)
     {
         var maximised = _window.WindowState == WindowState.Maximized;
+        Trace.WriteLine($"WindowTitleBar.UpdateState: {_window.WindowState}");
         // Restore: two overlapping squares, as Windows draws it.
         _maxGlyph.Data = Geometry.Parse(maximised ? "M 2.5,0.5 L 9.5,0.5 L 9.5,7.5 M 0.5,2.5 L 7.5,2.5 L 7.5,9.5 L 0.5,9.5 Z" : "M 0.5,0.5 L 9.5,0.5 L 9.5,9.5 L 0.5,9.5 Z");
         ToolTip.SetTip(maximise, maximised ? "Restore" : "Maximise");
@@ -119,9 +120,17 @@ public sealed class WindowTitleBar : Grid
     /// <summary>The window menu (Restore, Move, Size, Minimise, Maximise, Close) under the logo, as clicking a window's icon shows.</summary>
     private void ShowWindowMenu(Control under)
     {
-        if (!OperatingSystem.IsWindows() || _window.TryGetPlatformHandle()?.Handle is not { } handle || handle == IntPtr.Zero) return;
+        if (!OperatingSystem.IsWindows() || _window.TryGetPlatformHandle()?.Handle is not { } handle || handle == IntPtr.Zero)
+        {
+            Trace.WriteLine("WindowTitleBar.ShowWindowMenu: no window handle");
+            return;
+        }
         var menu = GetSystemMenu(handle, false);
-        if (menu == IntPtr.Zero) return;
+        if (menu == IntPtr.Zero)
+        {
+            Trace.TraceWarning("WindowTitleBar.ShowWindowMenu: GetSystemMenu returned no menu");
+            return;
+        }
         var corner = under.PointToScreen(new Point(0, under.Bounds.Height));
         var command = TrackPopupMenuEx(menu, TpmReturnCommand | TpmLeftAlign | TpmTopAlign, corner.X, corner.Y, handle, IntPtr.Zero);
         Trace.WriteLine($"WindowTitleBar.ShowWindowMenu: command {command}");

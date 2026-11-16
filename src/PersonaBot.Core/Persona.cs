@@ -192,7 +192,9 @@ public sealed class PersonaStore
     public Persona Get(string id)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(id);
-        return All.FirstOrDefault(p => p.Id == id) ?? throw new ArgumentException($"There is no persona '{id}'.");
+        if (All.FirstOrDefault(p => p.Id == id) is { } persona) return persona;
+        Trace.TraceWarning($"PersonaStore.Get: there is no persona '{id}'");
+        throw new ArgumentException($"There is no persona '{id}'.");
     }
 
     public void Activate(string id)
@@ -212,9 +214,11 @@ public sealed class PersonaStore
         var existing = All;
         if (existing.Any(p => string.Equals(p.Name, cleanName, StringComparison.OrdinalIgnoreCase)))
         {
+            Trace.TraceWarning($"PersonaStore.Create: refused '{cleanName}': the name is taken");
             throw new ArgumentException($"There is already a persona called {cleanName}.");
         }
         var user = SuggestLinuxUser(cleanName, existing, PersonAccounts.Load()?.LinuxUser);
+        Trace.WriteLine($"PersonaStore.Create: '{cleanName}' gets Linux user {user}, avatar {avatar}, instructions {instructions?.Length ?? 0} chars");
         var persona = new Persona
         {
             Id = user, ProjectId = "persona-" + user, Name = cleanName, LinuxUser = user,
@@ -241,9 +245,11 @@ public sealed class PersonaStore
         ValidateAvatar(persona.Avatar);
         if (All.Any(p => p.Id != persona.Id && string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase)))
         {
+            Trace.TraceWarning($"PersonaStore.Update: refused {persona.Id} as '{name}': the name is taken");
             throw new ArgumentException($"There is already a persona called {name}.");
         }
         var colour = HexColour.IsMatch(persona.Colour ?? "") ? persona.Colour! : current.Colour;
+        Trace.WriteLine($"PersonaStore.Update: {persona.Id} as '{name}', avatar {persona.Avatar}, colour {colour}{(colour == persona.Colour ? "" : " (kept: given colour invalid)")}, full sudo {current.FullSudo} -> {persona.FullSudo}, instructions {persona.Instructions?.Length ?? 0} chars");
         _db.ExecuteInTransaction((_, _) =>
         {
             _db.Execute("UPDATE PersonaBotPersonas SET Name = @Name, Avatar = @Avatar, Colour = @Colour, Tagline = @Tagline, Instructions = @Instructions, FullSudo = @Sudo WHERE Id = @Id",
@@ -252,7 +258,7 @@ public sealed class PersonaStore
             _db.Execute("UPDATE Projects SET Name = @Name, UpdatedAt = @Now WHERE Id = @Project",
                 ChatStore.P("@Name", name), ChatStore.P("@Now", DateTime.UtcNow.ToString("O")), ChatStore.P("@Project", current.ProjectId));
         });
-        Trace.WriteLine("PersonaStore.Update exit");
+        Trace.WriteLine($"PersonaStore.Update exit: {persona.Id}");
     }
 
     /// <summary>
@@ -264,10 +270,12 @@ public sealed class PersonaStore
         var persona = Get(id);
         if (persona.BuiltIn)
         {
+            Trace.TraceWarning($"PersonaStore.Delete: refused {id}: built in");
             throw new InvalidOperationException($"{persona.Name} is built in and can't be deleted.");
         }
         Trace.WriteLine($"PersonaStore.Delete enter: {id}");
         var chats = new ChatStore(persona.ProjectId, projectName: persona.Name);
+        Trace.WriteLine($"PersonaStore.Delete: removing {id}'s project {persona.ProjectId}, its chats and bookings");
         _db.ExecuteInTransaction((_, _) =>
         {
             foreach (var chat in chats.Chats)
@@ -285,7 +293,7 @@ public sealed class PersonaStore
                 _db.Execute("DELETE FROM PersonaBotPreferences WHERE Key = 'ActivePersona'");
             }
         });
-        Trace.WriteLine("PersonaStore.Delete exit");
+        Trace.WriteLine($"PersonaStore.Delete exit: {id} deleted (its Linux user {persona.LinuxUser} stays in the guest)");
     }
 
     /// <summary>
@@ -297,6 +305,7 @@ public sealed class PersonaStore
     {
         ArgumentNullException.ThrowIfNull(name);
         ArgumentNullException.ThrowIfNull(existing);
+        Trace.WriteLine($"PersonaStore.SuggestLinuxUser enter: '{name}', {existing.Count} personas, person's user {person ?? "none"}");
         var letters = new string(name.ToLowerInvariant().Where(char.IsAsciiLetterOrDigit).ToArray());
         if (letters.Length < 2 || char.IsAsciiDigit(letters[0]))
         {
@@ -312,22 +321,36 @@ public sealed class PersonaStore
         }
         if (!LinuxName.IsMatch(candidate))
         {
+            Trace.TraceWarning($"PersonaStore.SuggestLinuxUser: '{candidate}' from '{name}' is not a valid Linux name");
             throw new ArgumentException($"Could not make a Linux user name from '{name}'.");
         }
+        Trace.WriteLine($"PersonaStore.SuggestLinuxUser exit: {candidate}{(candidate == letters ? "" : $" ({letters} was taken)")}");
         return candidate;
     }
 
     private static string CleanName(string name)
     {
         var clean = (name ?? "").Trim();
-        if (clean.Length == 0) throw new ArgumentException("Enter a name for the persona.");
-        if (clean.Length > 40) throw new ArgumentException("Keep the persona's name to 40 characters.");
+        if (clean.Length == 0)
+        {
+            Trace.TraceWarning("PersonaStore.CleanName: refused an empty name");
+            throw new ArgumentException("Enter a name for the persona.");
+        }
+        if (clean.Length > 40)
+        {
+            Trace.TraceWarning($"PersonaStore.CleanName: refused a {clean.Length}-char name");
+            throw new ArgumentException("Keep the persona's name to 40 characters.");
+        }
         return clean;
     }
 
     private static void ValidateAvatar(string avatar)
     {
-        if (!Avatars.Contains(avatar)) throw new ArgumentException($"Unknown avatar '{avatar}'.");
+        if (!Avatars.Contains(avatar))
+        {
+            Trace.TraceWarning($"PersonaStore.ValidateAvatar: refused unknown avatar '{avatar}'");
+            throw new ArgumentException($"Unknown avatar '{avatar}'.");
+        }
     }
 
     private static string ColourFor(string avatar) =>
@@ -335,6 +358,7 @@ public sealed class PersonaStore
 
     private void Insert(Persona persona)
     {
+        Trace.WriteLine($"PersonaStore.Insert: {persona.Id} (project {persona.ProjectId}, user {persona.LinuxUser ?? "desktop"} {persona.Uid}, built in={persona.BuiltIn})");
         _db.Execute(@"INSERT INTO PersonaBotPersonas (Id, ProjectId, Name, LinuxUser, Uid, Avatar, Colour, Tagline, Instructions, BuiltIn, Position, CreatedAt, FullSudo)
                 VALUES (@Id, @Project, @Name, @User, @Uid, @Avatar, @Colour, @Tagline, @Instructions, @BuiltIn, @Position, @Now, @Sudo)",
             ChatStore.P("@Sudo", persona.FullSudo ? 1 : 0),
@@ -366,6 +390,7 @@ public sealed class PersonaStore
         // Left for ChatStore to create when the default project is new: it imports the old JSON chats then.
         if (persona.ProjectId == ChatStore.DefaultProjectId)
         {
+            Trace.WriteLine($"PersonaStore.EnsureProject: {persona.ProjectId} is left for ChatStore to create");
             return;
         }
         _db.Execute("INSERT INTO Projects (Id, Name, Path, CreatedAt, UpdatedAt) VALUES (@Id, @Name, @Path, @Now, @Now)",

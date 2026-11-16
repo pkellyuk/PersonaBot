@@ -13,13 +13,23 @@ public sealed class DpapiKeyStore : IKeyStore
     public string Protect(string plain)
     {
         ArgumentNullException.ThrowIfNull(plain);
+        System.Diagnostics.Trace.WriteLine("DpapiKeyStore.Protect: encrypting a value for the current Windows user");
         return Convert.ToBase64String(ProtectedData.Protect(Encoding.UTF8.GetBytes(plain), null, DataProtectionScope.CurrentUser));
     }
 
     public string Unprotect(string protectedValue)
     {
         ArgumentNullException.ThrowIfNull(protectedValue);
-        return Encoding.UTF8.GetString(ProtectedData.Unprotect(Convert.FromBase64String(protectedValue), null, DataProtectionScope.CurrentUser));
+        System.Diagnostics.Trace.WriteLine("DpapiKeyStore.Unprotect: decrypting a stored value for the current Windows user");
+        try
+        {
+            return Encoding.UTF8.GetString(ProtectedData.Unprotect(Convert.FromBase64String(protectedValue), null, DataProtectionScope.CurrentUser));
+        }
+        catch (Exception ex) when (ex is CryptographicException or FormatException)
+        {
+            System.Diagnostics.Trace.TraceWarning($"DpapiKeyStore.Unprotect: couldn't decrypt the stored value: {ex.GetType().Name}: {ex.Message}");
+            throw;
+        }
     }
 }
 
@@ -57,10 +67,15 @@ public sealed class WindowsPlatform : IPersonaBotPlatform
         ArgumentNullException.ThrowIfNull(settings);
         ArgumentNullException.ThrowIfNull(machine);
         ArgumentNullException.ThrowIfNull(status);
+        System.Diagnostics.Trace.WriteLine($"WindowsPlatform.PrepareAsync enter: {machine.Id} ({machine.Distribution}, {machine.Architecture}, original={machine.IsOriginal})");
         BundledQemu.Validate();
         _status = status;
         if (machine.Distribution == AndroidGuestInstaller.Distribution)
+        {
+            System.Diagnostics.Trace.WriteLine($"WindowsPlatform.PrepareAsync exit: {machine.Id} prepared by the Android installer");
             return AndroidGuestInstaller.PrepareAsync(machine, settings, status, token);
+        }
+        System.Diagnostics.Trace.WriteLine($"WindowsPlatform.PrepareAsync exit: {machine.Id} prepared by {(machine.IsOriginal ? "VmImage" : "CloudInstaller")}");
         return machine.IsOriginal ? VmImage.PrepareAsync(settings, status, token) : CloudInstaller.PrepareAsync(machine, settings, status, token);
     }
 
@@ -80,13 +95,27 @@ public sealed class WindowsPlatform : IPersonaBotPlatform
     {
         ArgumentNullException.ThrowIfNull(settings);
         ArgumentNullException.ThrowIfNull(machine);
-        if (CannotRun(machine) is { } reason) throw new InvalidOperationException(reason);
-        if (machine.Distribution == AndroidGuestInstaller.Distribution) return new AndroidGuestRuntime(machine, text => _status?.Invoke(text));
+        System.Diagnostics.Trace.WriteLine($"WindowsPlatform.CreateRuntime enter: {machine.Id} ({machine.Distribution}, {machine.Architecture}, original={machine.IsOriginal}, useHypervisor={settings.UseHypervisor}, hasHypervisor={HasHypervisor})");
+        if (CannotRun(machine) is { } reason)
+        {
+            System.Diagnostics.Trace.TraceWarning($"WindowsPlatform.CreateRuntime: {machine.Id} can't run: {reason}");
+            throw new InvalidOperationException(reason);
+        }
+        if (machine.Distribution == AndroidGuestInstaller.Distribution)
+        {
+            System.Diagnostics.Trace.WriteLine($"WindowsPlatform.CreateRuntime exit: {machine.Id} as an Android guest");
+            return new AndroidGuestRuntime(machine, text => _status?.Invoke(text));
+        }
         var accelerator = QemuAcceleration.Choose(machine.Architecture, MachineCatalog.HostArchitecture, HasHypervisor, settings.UseHypervisor);
         System.Diagnostics.Trace.WriteLine($"WindowsPlatform.CreateRuntime: {machine.Id} with {accelerator}");
         _accelerators[machine.Id] = accelerator;
-        if (!machine.IsOriginal) return new CloudRuntime(machine, text => _status?.Invoke(text), accelerator);
+        if (!machine.IsOriginal)
+        {
+            System.Diagnostics.Trace.WriteLine($"WindowsPlatform.CreateRuntime exit: {machine.Id} as a cloud machine");
+            return new CloudRuntime(machine, text => _status?.Invoke(text), accelerator);
+        }
         var runtime = new QemuRuntime(machine.Folder, _restartVm, machine.Resolution, accelerator);
+        System.Diagnostics.Trace.WriteLine($"WindowsPlatform.CreateRuntime exit: {machine.Id} as the Tiny Core install, restart={_restartVm}, resolution {machine.Resolution}");
         _restartVm = false;
         return runtime;
     }
@@ -97,16 +126,36 @@ public sealed class WindowsPlatform : IPersonaBotPlatform
     public string? CannotRun(Machine machine)
     {
         ArgumentNullException.ThrowIfNull(machine);
-        if (machine.IsOriginal) return machine.Distribution == "tinycore-17" ? null : $"{machine.Name} isn't a Windows install.";
-        if (machine.Distribution == AndroidGuestInstaller.Distribution && machine.Architecture != "aarch64") return "This Android image requires ARM64.";
-        if (machine.Distribution != AndroidGuestInstaller.Distribution && CloudImages.For(machine) == null) return $"{machine.Name} can't be installed on Windows.";
+        if (machine.IsOriginal)
+        {
+            if (machine.Distribution != "tinycore-17") System.Diagnostics.Trace.WriteLine($"WindowsPlatform.CannotRun: {machine.Id} is an original install of {machine.Distribution}, not tinycore-17");
+            return machine.Distribution == "tinycore-17" ? null : $"{machine.Name} isn't a Windows install.";
+        }
+        if (machine.Distribution == AndroidGuestInstaller.Distribution && machine.Architecture != "aarch64")
+        {
+            System.Diagnostics.Trace.WriteLine($"WindowsPlatform.CannotRun: {machine.Id} is Android on {machine.Architecture}, not aarch64");
+            return "This Android image requires ARM64.";
+        }
+        if (machine.Distribution != AndroidGuestInstaller.Distribution && CloudImages.For(machine) == null)
+        {
+            System.Diagnostics.Trace.WriteLine($"WindowsPlatform.CannotRun: {machine.Id} has no cloud image for {machine.Distribution} {machine.Architecture}");
+            return $"{machine.Name} can't be installed on Windows.";
+        }
         var qemuPath = BundledQemu.ExecutablePath;
         var qemu = CloudRuntime.QemuFor(qemuPath, machine.Architecture);
-        if (!File.Exists(qemu)) return $"PersonaBot's bundled {Path.GetFileName(qemu)} is missing. Restore the complete app folder.";
+        if (!File.Exists(qemu))
+        {
+            System.Diagnostics.Trace.WriteLine($"WindowsPlatform.CannotRun: {machine.Id} needs {qemu}, which is missing");
+            return $"PersonaBot's bundled {Path.GetFileName(qemu)} is missing. Restore the complete app folder.";
+        }
         if (machine.Architecture == "aarch64")
         {
             try { CloudRuntime.FirmwareDirectory(qemuPath); }
-            catch (FileNotFoundException ex) { return ex.Message; }
+            catch (FileNotFoundException ex)
+            {
+                System.Diagnostics.Trace.WriteLine($"WindowsPlatform.CannotRun: {machine.Id} has no ARM64 UEFI firmware: {ex.Message}");
+                return ex.Message;
+            }
         }
         return null;
     }
@@ -154,45 +203,57 @@ public sealed class WindowsPlatform : IPersonaBotPlatform
 
     public async Task AfterStartAsync(IGuestRuntime runtime, Settings settings, Action<string> status, CancellationToken token)
     {
+        System.Diagnostics.Trace.WriteLine($"WindowsPlatform.AfterStartAsync enter: {runtime?.GetType().Name ?? "null"}");
+        var watch = System.Diagnostics.Stopwatch.StartNew();
         if (runtime is AndroidGuestRuntime)
         {
+            System.Diagnostics.Trace.WriteLine($"WindowsPlatform.AfterStartAsync exit: Android ready, graphics {runtime.GraphicsStatus}");
             status("Android is ready · " + runtime.GraphicsStatus);
             return;
         }
         if (runtime is CloudRuntime cloud)
         {
             await AfterCloudStartAsync(cloud, status, token);
+            System.Diagnostics.Trace.WriteLine($"WindowsPlatform.AfterStartAsync exit: {cloud.MachineId} checked after {watch.ElapsedMilliseconds}ms");
             return;
         }
         if (runtime is not QemuRuntime vm)
         {
+            System.Diagnostics.Trace.TraceError($"WindowsPlatform.AfterStartAsync: unexpected runtime {runtime?.GetType().Name ?? "null"}");
             throw new ArgumentException("The Windows platform runs only its QEMU guests.", nameof(runtime));
         }
         _accelerators[Machine.OriginalId] = vm.Accelerator;
         if (settings.UseSharedGpu) status("Tiny Core uses basic graphics. Shared GPU acceleration is available for Debian and Ubuntu machines.");
         if (vm.AcceleratorFallback is { } fallback)
         {
+            System.Diagnostics.Trace.TraceWarning($"WindowsPlatform.AfterStartAsync: Tiny Core fell back from the hypervisor: {fallback}");
             WindowsHypervisor.MarkFailed(fallback);
             status($"The {WindowsHypervisor.Name} didn't work for this machine ({fallback}); using software emulation.");
         }
         var asked = vm.Resolution;
+        System.Diagnostics.Trace.WriteLine($"WindowsPlatform.AfterStartAsync: Tiny Core on {vm.Accelerator}, ensuring the desktop at {asked}");
         await GuestDesktop.EnsureAsync(vm.Shell, status, token, asked);
         // VESA offers only the modes the virtual graphics card's BIOS lists; check what X really chose.
         var (width, height) = PngSize(await vm.CaptureAsync(token));
+        System.Diagnostics.Trace.WriteLine($"WindowsPlatform.AfterStartAsync: Tiny Core desktop is {width}x{height} (asked {asked.Width}x{asked.Height})");
         if (width != asked.Width || height != asked.Height)
         {
+            System.Diagnostics.Trace.TraceWarning($"WindowsPlatform.AfterStartAsync: adopting {width}x{height} instead of {asked.Width}x{asked.Height}");
             vm.AdoptScreenSize(width, height);
             status($"The desktop started at {width} × {height}: {asked} isn't available on this machine's display.");
         }
         if (!vm.Restored)
         {
+            System.Diagnostics.Trace.WriteLine("WindowsPlatform.AfterStartAsync: fresh boot, ensuring the browser");
             await GuestBrowser.EnsureAsync(vm.Shell, status, token);
         }
+        System.Diagnostics.Trace.WriteLine($"WindowsPlatform.AfterStartAsync exit: Tiny Core ready after {watch.ElapsedMilliseconds}ms, restored={vm.Restored}");
     }
 
     public Control CreateMachineSettings(Settings settings)
     {
         ArgumentNullException.ThrowIfNull(settings);
+        System.Diagnostics.Trace.WriteLine($"WindowsPlatform.CreateMachineSettings: cpus={settings.CpuCount}, ramMb={settings.MemoryMb}, diskGb={settings.DiskGb}, hypervisor={settings.UseHypervisor}, sharedGpu={settings.UseSharedGpu}, sound={settings.PlaySound}");
         _cpus = new NumericUpDown { Minimum = 1, Maximum = 256 };
         _ram = new NumericUpDown { Minimum = 1024, Maximum = 131072, Increment = 1024 };
         _disk = new NumericUpDown { Minimum = 4, Maximum = 512 };
@@ -239,6 +300,7 @@ public sealed class WindowsPlatform : IPersonaBotPlatform
         settings.UseHypervisor = _useHypervisor.IsChecked != false;
         settings.UseSharedGpu = _useSharedGpu.IsChecked == true;
         settings.PlaySound = _playSound.IsChecked == true;
+        System.Diagnostics.Trace.WriteLine($"WindowsPlatform.ApplyMachineSettings: cpus={settings.CpuCount}, ramMb={settings.MemoryMb}, diskGb={settings.DiskGb}, hypervisor={settings.UseHypervisor}, sharedGpu={settings.UseSharedGpu}, sound={settings.PlaySound}");
         ValidateMachine(settings);
     }
 
@@ -248,6 +310,7 @@ public sealed class WindowsPlatform : IPersonaBotPlatform
         BundledQemu.Validate();
         if (settings.CpuCount < 1 || settings.CpuCount > 256 || settings.MemoryMb < 1024 || settings.MemoryMb > 131072 || settings.DiskGb < 4 || settings.DiskGb > 512)
         {
+            System.Diagnostics.Trace.TraceWarning($"WindowsPlatform.ValidateMachine: rejected cpus={settings.CpuCount}, ramMb={settings.MemoryMb}, diskGb={settings.DiskGb}");
             throw new ArgumentException("Use 1–256 CPUs, 1024–131072 MB RAM and 4–512 GB disk.");
         }
     }
@@ -258,28 +321,49 @@ public sealed class WindowsPlatform : IPersonaBotPlatform
     /// </summary>
     private async Task AfterCloudStartAsync(CloudRuntime cloud, Action<string> status, CancellationToken token)
     {
+        System.Diagnostics.Trace.WriteLine($"WindowsPlatform.AfterCloudStartAsync enter: {cloud.MachineId} on {cloud.Accelerator}, graphics {cloud.GraphicsSummary}");
         _accelerators[cloud.MachineId] = cloud.Accelerator;
-        if (cloud.AcceleratorFallback is { } fallback) WindowsHypervisor.MarkFailed(fallback);
-        if (cloud.GraphicsFallback is { } graphicsFallback) status($"{cloud.GraphicsSummary}: {graphicsFallback}");
+        if (cloud.AcceleratorFallback is { } fallback)
+        {
+            System.Diagnostics.Trace.TraceWarning($"WindowsPlatform.AfterCloudStartAsync: {cloud.MachineId} fell back from the hypervisor: {fallback}");
+            WindowsHypervisor.MarkFailed(fallback);
+        }
+        if (cloud.GraphicsFallback is { } graphicsFallback)
+        {
+            System.Diagnostics.Trace.TraceWarning($"WindowsPlatform.AfterCloudStartAsync: {cloud.MachineId} graphics fallback: {graphicsFallback}");
+            status($"{cloud.GraphicsSummary}: {graphicsFallback}");
+        }
         status("Checking the desktop and Firefox…");
         var check = await cloud.Shell.ExecuteAsync($"test -f {GuestNames.ProvisionedMarker} && xdotool search --onlyvisible --classname Navigator >/dev/null", token);
-        if (!check.TrimEnd().EndsWith("Exit code: 0", StringComparison.Ordinal)) throw new IOException("The desktop isn't ready: " + check.Trim());
+        if (!check.TrimEnd().EndsWith("Exit code: 0", StringComparison.Ordinal))
+        {
+            System.Diagnostics.Trace.TraceError($"WindowsPlatform.AfterCloudStartAsync: {cloud.MachineId} desktop isn't ready (provisioned marker or Firefox missing): {check.Trim()}");
+            throw new IOException("The desktop isn't ready: " + check.Trim());
+        }
+        System.Diagnostics.Trace.WriteLine($"WindowsPlatform.AfterCloudStartAsync: {cloud.MachineId} desktop and Firefox found");
         var asked = new GuestResolution(cloud.ScreenBounds.Width, cloud.ScreenBounds.Height);
         var mode = $"{asked.Width}x{asked.Height}";
+        System.Diagnostics.Trace.WriteLine($"WindowsPlatform.AfterCloudStartAsync: {cloud.MachineId} setting xrandr mode {mode}");
         await cloud.Shell.ExecuteAsync($"output=$(xrandr --query | awk '/ connected/{{print $1; exit}}'); test -n \"$output\" && xrandr --output \"$output\" --mode {mode}", token);
         var (width, height) = PngSize(await cloud.CaptureAsync(token));
         if (width != asked.Width || height != asked.Height)
         {
+            System.Diagnostics.Trace.TraceWarning($"WindowsPlatform.AfterCloudStartAsync: {cloud.MachineId} came up at {width}x{height}, not {mode}; adopting it");
             cloud.AdoptScreenSize(width, height);
             status($"The desktop started at {width} × {height}: {asked} isn't available on this machine's display.");
         }
+        System.Diagnostics.Trace.WriteLine($"WindowsPlatform.AfterCloudStartAsync exit: {cloud.MachineId} desktop {width}x{height}");
     }
 
     /// <summary>A PNG's width and height, from its IHDR chunk.</summary>
     public static (int Width, int Height) PngSize(byte[] png)
     {
         ArgumentNullException.ThrowIfNull(png);
-        if (png.Length < 24 || png[0] != 0x89 || png[1] != (byte)'P' || png[12] != (byte)'I' || png[13] != (byte)'H') throw new IOException("The desktop capture isn't a PNG image.");
+        if (png.Length < 24 || png[0] != 0x89 || png[1] != (byte)'P' || png[12] != (byte)'I' || png[13] != (byte)'H')
+        {
+            System.Diagnostics.Trace.TraceError($"WindowsPlatform.PngSize: the capture isn't a PNG ({png.Length} bytes)");
+            throw new IOException("The desktop capture isn't a PNG image.");
+        }
         return (System.Buffers.Binary.BinaryPrimitives.ReadInt32BigEndian(png.AsSpan(16, 4)), System.Buffers.Binary.BinaryPrimitives.ReadInt32BigEndian(png.AsSpan(20, 4)));
     }
 

@@ -21,6 +21,7 @@ public sealed partial class PersonaBotView
 
     private void InitializeTags()
     {
+        Trace.WriteLine($"PersonaBotView.InitializeTags enter: tagger={_platform.ScreenTagger?.Description ?? "none"}");
         ToolTip.SetTip(_tagsButton, "Tag controls and everyday objects on the desktop live, with a local vision model on this PC's GPU");
         _tagsButton.IsCheckedChanged += (_, _) =>
         {
@@ -29,6 +30,7 @@ public sealed partial class PersonaBotView
             else { _taggedSince = 0; _tagClock.Restart(); _screen.ShowTags([], "Tags · starting the vision model…"); }
         };
         UpdateTagsButton();
+        Trace.WriteLine($"PersonaBotView.InitializeTags exit: button enabled={_tagsButton.IsEnabled}");
     }
 
     /// <summary>The button works once a desktop is running and the host has a tagger.</summary>
@@ -37,6 +39,8 @@ public sealed partial class PersonaBotView
         var available = _platform.ScreenTagger != null;
         _tagsButton.IsEnabled = available && _vm != null;
         if (!available) ToolTip.SetTip(_tagsButton, "No local vision model is installed with this copy of PersonaBot");
+        if (!_tagsButton.IsEnabled && _tagsButton.IsChecked == true)
+            Trace.WriteLine($"PersonaBotView.UpdateTagsButton: turning the overlay off (tagger={available}, vm running={_vm != null})");
         if (!_tagsButton.IsEnabled && _tagsButton.IsChecked == true) _tagsButton.IsChecked = false;
     }
 

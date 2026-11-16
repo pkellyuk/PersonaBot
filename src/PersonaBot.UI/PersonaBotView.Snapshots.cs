@@ -31,6 +31,7 @@ public sealed partial class PersonaBotView
         });
         if (_vm == null || !_vm.SupportsCheckpoints)
         {
+            Trace.WriteLine($"PersonaBotView.BuildSnapshotSection exit: no snapshots (vm running={_vm != null}, supports checkpoints={_vm?.SupportsCheckpoints == true})");
             content.Children.Add(new TextBlock
             {
                 Text = _vm == null ? "Start a machine to see its snapshots." : $"Snapshots aren't available on this machine ({_vm.Description}).",
@@ -56,9 +57,22 @@ public sealed partial class PersonaBotView
     /// <summary>Taking or restoring a snapshot changes the desktop under the AI, so the AI must be stopped first.</summary>
     private bool SnapshotAllowed()
     {
-        if (_snapshotBusy) { SnapshotMessage("Another snapshot action is still running."); return false; }
-        if (_run != null) { SnapshotMessage("Stop the AI first: a snapshot changes the desktop it is working on."); return false; }
-        if (_vm == null) { SnapshotMessage("The testing computer isn't running."); return false; }
+        if (_snapshotBusy)
+        {
+            Trace.WriteLine("PersonaBotView.SnapshotAllowed: no, another snapshot action is running");
+            SnapshotMessage("Another snapshot action is still running."); return false;
+        }
+        if (_run != null)
+        {
+            Trace.WriteLine("PersonaBotView.SnapshotAllowed: no, a run is active");
+            SnapshotMessage("Stop the AI first: a snapshot changes the desktop it is working on."); return false;
+        }
+        if (_vm == null)
+        {
+            Trace.WriteLine("PersonaBotView.SnapshotAllowed: no, the machine isn't running");
+            SnapshotMessage("The testing computer isn't running."); return false;
+        }
+        Trace.WriteLine("PersonaBotView.SnapshotAllowed: yes");
         return true;
     }
 
@@ -66,7 +80,11 @@ public sealed partial class PersonaBotView
 
     private async Task RefreshSnapshotListAsync()
     {
-        if (_snapshotList == null || _vm == null) return;
+        if (_snapshotList == null || _vm == null)
+        {
+            Trace.WriteLine($"PersonaBotView.RefreshSnapshotListAsync: skipped (list built={_snapshotList != null}, vm running={_vm != null})");
+            return;
+        }
         Trace.WriteLine("PersonaBotView.RefreshSnapshotListAsync enter");
         _snapshotList.Children.Clear();
         _snapshotList.Children.Add(new TextBlock { Text = "Loading…", Foreground = Brush("#A9B5CC") });
@@ -86,6 +104,7 @@ public sealed partial class PersonaBotView
         }
         catch (Exception ex)
         {
+            Trace.TraceWarning($"PersonaBotView.RefreshSnapshotListAsync: snapshots could not be listed, {ex.GetType().Name}: {ex.Message}");
             _snapshotList.Children.Clear();
             SnapshotMessage("Snapshots could not be listed: " + ex.Message);
         }
@@ -128,11 +147,13 @@ public sealed partial class PersonaBotView
         {
             if (!armed)
             {
+                Trace.WriteLine($"PersonaBotView.ConfirmingButton: '{label}' armed, waiting for a second click");
                 armed = true; Show(true);
                 await Task.Delay(5000);
                 armed = false; Show(false);
                 return;
             }
+            Trace.WriteLine($"PersonaBotView.ConfirmingButton: '{label}' confirmed");
             armed = false; Show(false);
             await action();
         };
@@ -141,12 +162,18 @@ public sealed partial class PersonaBotView
 
     private void ShowRename(DesktopSnapshot snapshot, StackPanel details)
     {
+        Trace.WriteLine($"PersonaBotView.ShowRename: {snapshot.Tag}");
         var box = new TextBox { Text = snapshot.Name };
         var note = new TextBox { Text = snapshot.Note, PlaceholderText = "Note (optional)" };
         var save = Button("Save", async () =>
         {
+            Trace.WriteLine($"PersonaBotView.ShowRename: Save clicked for {snapshot.Tag}");
             try { SnapshotStore.Name(snapshot.Tag, box.Text ?? "", note.Text ?? ""); await RefreshSnapshotListAsync(); }
-            catch (ArgumentException ex) { SnapshotMessage(ex.Message); }
+            catch (ArgumentException ex)
+            {
+                Trace.TraceWarning($"PersonaBotView.ShowRename: {snapshot.Tag} not renamed, {ex.Message}");
+                SnapshotMessage(ex.Message);
+            }
         }, ButtonKind.Primary);
         details.Children.Add(box); details.Children.Add(note); details.Children.Add(save);
         box.Focus();
@@ -155,7 +182,11 @@ public sealed partial class PersonaBotView
     private async Task TakeSnapshotAsync(TextBox nameBox)
     {
         ArgumentNullException.ThrowIfNull(nameBox);
-        if (!SnapshotAllowed()) return;
+        if (!SnapshotAllowed())
+        {
+            Trace.WriteLine("PersonaBotView.TakeSnapshotAsync: not allowed now, nothing taken");
+            return;
+        }
         var name = string.IsNullOrWhiteSpace(nameBox.Text) ? $"Snapshot {DateTime.Now:d MMM, HH:mm}" : nameBox.Text.Trim();
         var tag = SnapshotStore.NewTag();
         Trace.WriteLine($"PersonaBotView.TakeSnapshotAsync enter: '{name}' {tag}");
@@ -168,7 +199,9 @@ public sealed partial class PersonaBotView
             using var sync = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
             sync.CancelAfter(TimeSpan.FromSeconds(30));
             await _vm!.Shell.SynchronizeAsync(sync.Token);
+            Trace.WriteLine($"PersonaBotView.TakeSnapshotAsync: disks synchronised after {watch.Elapsed.TotalSeconds:F0}s, suspending to {tag}");
             await _vm.SuspendAsync(tag, _lifetime.Token);
+            Trace.WriteLine($"PersonaBotView.TakeSnapshotAsync: checkpoint written after {watch.Elapsed.TotalSeconds:F0}s, resuming");
             await _vm.ResumeAsync();
             SnapshotStore.Name(tag, name);
             nameBox.Text = "";
@@ -178,6 +211,7 @@ public sealed partial class PersonaBotView
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !_lifetime.IsCancellationRequested)
         {
+            Trace.TraceError($"PersonaBotView.TakeSnapshotAsync: {tag} failed after {watch.Elapsed.TotalSeconds:F0}s, {ex.GetType().Name}: {ex.Message}");
             SnapshotMessage("The snapshot could not be taken: " + ex.Message);
             SetStatus("Snapshot failed: " + ex.Message);
         }
@@ -191,7 +225,11 @@ public sealed partial class PersonaBotView
     private async Task RestoreSnapshotAsync(DesktopSnapshot snapshot)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
-        if (!SnapshotAllowed()) return;
+        if (!SnapshotAllowed())
+        {
+            Trace.WriteLine($"PersonaBotView.RestoreSnapshotAsync: not allowed now, {snapshot.Tag} not restored");
+            return;
+        }
         Trace.WriteLine($"PersonaBotView.RestoreSnapshotAsync enter: '{snapshot.Name}' {snapshot.Tag}");
         _snapshotBusy = true; _send.IsEnabled = false;
         SnapshotMessage($"Restoring '{snapshot.Name}'… the desktop is paused while its memory is loaded.");
@@ -199,6 +237,7 @@ public sealed partial class PersonaBotView
         try
         {
             await _vm!.RestoreCheckpointAsync(snapshot.Tag, _lifetime.Token);
+            Trace.WriteLine($"PersonaBotView.RestoreSnapshotAsync: {snapshot.Tag} loaded, telling the bot");
             var when = snapshot.Saved?.ToLocalTime().ToString("d MMM yyyy, HH:mm") ?? "an earlier time";
             _chat?.QueueInstruction($"The operator restored the desktop snapshot '{snapshot.Name}' from {when}. Open windows, pages and files may differ from what you last saw. Call cu_begin and inspect a fresh cu_grid before acting.");
             AddMessage("PersonaBot", $"Desktop restored to the snapshot '{snapshot.Name}' ({when}).");
@@ -209,6 +248,7 @@ public sealed partial class PersonaBotView
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !_lifetime.IsCancellationRequested)
         {
+            Trace.TraceError($"PersonaBotView.RestoreSnapshotAsync: {snapshot.Tag} failed, {ex.GetType().Name}: {ex.Message}");
             SnapshotMessage("The snapshot could not be restored: " + ex.Message);
             SetStatus("Restore failed: " + ex.Message);
         }
@@ -221,7 +261,11 @@ public sealed partial class PersonaBotView
     private async Task DeleteSnapshotAsync(DesktopSnapshot snapshot)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
-        if (_snapshotBusy || _vm == null) return;
+        if (_snapshotBusy || _vm == null)
+        {
+            Trace.WriteLine($"PersonaBotView.DeleteSnapshotAsync: skipped {snapshot.Tag} (busy={_snapshotBusy}, vm running={_vm != null})");
+            return;
+        }
         Trace.WriteLine($"PersonaBotView.DeleteSnapshotAsync enter: {snapshot.Tag}");
         _snapshotBusy = true;
         SnapshotMessage($"Deleting '{snapshot.Name}'…");
@@ -231,15 +275,18 @@ public sealed partial class PersonaBotView
             SnapshotStore.Forget(snapshot.Tag);
             if (_savedSession?.SnapshotTag == snapshot.Tag) _savedSession.SnapshotTag = null;
             SnapshotMessage($"Deleted '{snapshot.Name}'.");
+            Trace.WriteLine($"PersonaBotView.DeleteSnapshotAsync: {snapshot.Tag} deleted");
         }
         catch (Exception ex)
         {
+            Trace.TraceWarning($"PersonaBotView.DeleteSnapshotAsync: {snapshot.Tag} not deleted, {ex.GetType().Name}: {ex.Message}");
             SnapshotMessage("The snapshot could not be deleted: " + ex.Message);
         }
         finally
         {
             _snapshotBusy = false;
             await RefreshSnapshotListAsync();
+            Trace.WriteLine($"PersonaBotView.DeleteSnapshotAsync exit: {snapshot.Tag}");
         }
     }
 }

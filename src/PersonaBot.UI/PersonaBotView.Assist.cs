@@ -44,15 +44,22 @@ public sealed partial class PersonaBotView
     /// <summary>Where each chat's task list is kept: Automaton's store over PersonaBot's database. None in the preview.</summary>
     private ChatTaskListStore? CreateTaskListStore()
     {
-        if (_preview) return null;
+        if (_preview)
+        {
+            Trace.WriteLine("PersonaBotView.CreateTaskListStore: preview, no task lists");
+            return null;
+        }
+        Trace.WriteLine("PersonaBotView.CreateTaskListStore enter");
         try
         {
-            return new ChatTaskListStore(PersonaBotDatabase.EnsureReady());
+            var created = new ChatTaskListStore(PersonaBotDatabase.EnsureReady());
+            Trace.WriteLine("PersonaBotView.CreateTaskListStore exit: store ready");
+            return created;
         }
         catch (Exception ex)
         {
             // Bots work without the list; say why it is missing rather than failing the start.
-            Trace.WriteLine($"PersonaBotView.CreateTaskListStore: task lists are off, {ex.Message}");
+            Trace.TraceWarning($"PersonaBotView.CreateTaskListStore: task lists are off, {ex.Message}");
             SetStatus("Task lists are unavailable: " + ex.Message);
             return null;
         }
@@ -101,17 +108,21 @@ public sealed partial class PersonaBotView
         var store = _tools?.TaskLists;
         if (store == null || string.IsNullOrEmpty(id))
         {
+            Trace.WriteLine($"PersonaBotView.RefreshTaskList: no list to show (store={store != null}, chat={id ?? "none"})");
             ShowTaskList([]);
             return;
         }
+        Trace.WriteLine($"PersonaBotView.RefreshTaskList enter: chat {id}");
         try
         {
-            ShowTaskList(store.Get(id));
+            var items = store.Get(id);
+            Trace.WriteLine($"PersonaBotView.RefreshTaskList exit: chat {id}, {items.Count} items");
+            ShowTaskList(items);
         }
         catch (Exception ex)
         {
             // An unreadable list must not stop the chat opening.
-            Trace.WriteLine($"PersonaBotView.RefreshTaskList: {id} - {ex.Message}");
+            Trace.TraceWarning($"PersonaBotView.RefreshTaskList: {id} - {ex.Message}");
             ShowTaskList([]);
         }
     }
@@ -138,7 +149,12 @@ public sealed partial class PersonaBotView
         ];
         toggle.Content = title;
         ToolTip.SetTip(toggle, _taskListExpanded ? "Hide the steps" : "Show the steps");
-        toggle.Click += (_, _) => { _taskListExpanded = !_taskListExpanded; ShowTaskList(_taskItems); };
+        toggle.Click += (_, _) =>
+        {
+            _taskListExpanded = !_taskListExpanded;
+            Trace.WriteLine($"PersonaBotView.ShowTaskList: toggle clicked, expanded={_taskListExpanded}");
+            ShowTaskList(_taskItems);
+        };
         header.Children.Add(toggle);
         var clear = UiKit.IconButton(UiIcons.Close, "Clear this chat's task list. The bot can write a new one.", small: true, colour: UiKit.Muted);
         clear.Click += (_, _) => ClearTaskList();
@@ -176,19 +192,40 @@ public sealed partial class PersonaBotView
     private void ClearTaskList()
     {
         var id = _chatStore?.ActiveId;
-        Trace.WriteLine($"PersonaBotView.ClearTaskList: {id}");
-        if (_tools?.TaskLists is not { } store || string.IsNullOrEmpty(id)) return;
-        try { store.Clear(id); }
-        catch (Exception ex) { SetStatus("The task list could not be cleared: " + ex.Message); }
+        Trace.WriteLine($"PersonaBotView.ClearTaskList enter: {id}");
+        if (_tools?.TaskLists is not { } store || string.IsNullOrEmpty(id))
+        {
+            Trace.WriteLine("PersonaBotView.ClearTaskList exit: no store or no open chat");
+            return;
+        }
+        try
+        {
+            store.Clear(id);
+            Trace.WriteLine($"PersonaBotView.ClearTaskList exit: cleared {id}");
+        }
+        catch (Exception ex)
+        {
+            Trace.TraceWarning($"PersonaBotView.ClearTaskList: {id} - {ex.Message}");
+            SetStatus("The task list could not be cleared: " + ex.Message);
+        }
     }
 
     /// <summary>A deleted chat's list goes with it.</summary>
     private void ForgetTaskList(string chatId)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(chatId);
-        if (_tools?.TaskLists is not { } store) return;
-        try { store.Clear(chatId); }
-        catch (Exception ex) { Trace.WriteLine($"PersonaBotView.ForgetTaskList: {chatId} - {ex.Message}"); }
+        if (_tools?.TaskLists is not { } store)
+        {
+            Trace.WriteLine($"PersonaBotView.ForgetTaskList: no task list store, nothing to forget for {chatId}");
+            return;
+        }
+        Trace.WriteLine($"PersonaBotView.ForgetTaskList enter: {chatId}");
+        try
+        {
+            store.Clear(chatId);
+            Trace.WriteLine($"PersonaBotView.ForgetTaskList exit: {chatId} cleared");
+        }
+        catch (Exception ex) { Trace.TraceWarning($"PersonaBotView.ForgetTaskList: {chatId} - {ex.Message}"); }
     }
 
     // ---------------------------------------------------------------- suggested reply
@@ -200,8 +237,16 @@ public sealed partial class PersonaBotView
     private async Task SuggestReplyAsync()
     {
         var chat = _chat;
-        if (chat == null || _preview || _closing || !_settings.SuggestReplies) return;
-        if (_run != null || _queue.Count > 0 || !string.IsNullOrEmpty(_prompt.Text)) return;
+        if (chat == null || _preview || _closing || !_settings.SuggestReplies)
+        {
+            Trace.WriteLine($"PersonaBotView.SuggestReplyAsync: skipped (chat={chat != null}, preview={_preview}, closing={_closing}, enabled={_settings.SuggestReplies})");
+            return;
+        }
+        if (_run != null || _queue.Count > 0 || !string.IsNullOrEmpty(_prompt.Text))
+        {
+            Trace.WriteLine($"PersonaBotView.SuggestReplyAsync: skipped (run active={_run != null}, queued={_queue.Count}, box has text={!string.IsNullOrEmpty(_prompt.Text)})");
+            return;
+        }
         Trace.WriteLine($"PersonaBotView.SuggestReplyAsync enter: chat {chat.ChatId}");
         ClearSuggestion("a newer request replaces it");
         var generation = _chatGeneration;
@@ -245,6 +290,7 @@ public sealed partial class PersonaBotView
     private void ShowSuggestion(string suggestion)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(suggestion);
+        Trace.WriteLine($"PersonaBotView.ShowSuggestion: {suggestion.Length} chars, chip={_platform.PreferCompactLayout}");
         _suggestion = suggestion;
         _prompt.PlaceholderText = suggestion + "    [Tab]";
         // A phone has no Tab key: the chip is the way to take it there.

@@ -22,14 +22,19 @@ public sealed class RunControl
 
     public async Task PauseAsync(CancellationToken token)
     {
+        Trace.WriteLine($"RunControl.PauseAsync enter: already paused={IsPaused}");
+        var waited = Stopwatch.StartNew();
         lock (_sync) _resume ??= new(TaskCreationOptions.RunContinuationsAsynchronously);
         await _action.WaitAsync(token);
         _action.Release();
+        Trace.WriteLine($"RunControl.PauseAsync exit: paused after waiting {waited.ElapsedMilliseconds} ms for the action in flight");
     }
 
     public void Resume()
     {
-        lock (_sync) { var resume = _resume; _resume = null; resume?.TrySetResult(); }
+        bool wasPaused;
+        lock (_sync) { var resume = _resume; wasPaused = resume != null; _resume = null; resume?.TrySetResult(); }
+        Trace.WriteLine($"RunControl.Resume: {(wasPaused ? "resumed" : "was not paused")}");
     }
 
     public async Task WaitAsync(CancellationToken token)
@@ -53,7 +58,11 @@ public sealed class RunControl
             await _action.WaitAsync(token);
             try
             {
-                if (IsPaused) continue;
+                if (IsPaused)
+                {
+                    Trace.WriteLine("RunControl.ActAsync: paused after taking the action lock; waiting again");
+                    continue;
+                }
                 if (!usesInput) return await action();
                 var waited = Stopwatch.StartNew();
                 await _input.WaitAsync(token);

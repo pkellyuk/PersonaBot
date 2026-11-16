@@ -20,7 +20,11 @@ public static class GuestNames
     public static string CheckUser(string user)
     {
         ArgumentNullException.ThrowIfNull(user);
-        if (!System.Text.RegularExpressions.Regex.IsMatch(user, "^[a-z][a-z0-9]{1,23}$")) throw new ArgumentException($"'{user}' isn't a Linux user name PersonaBot uses.", nameof(user));
+        if (!System.Text.RegularExpressions.Regex.IsMatch(user, "^[a-z][a-z0-9]{1,23}$"))
+        {
+            System.Diagnostics.Trace.TraceWarning($"GuestNames.CheckUser: refused '{user}'");
+            throw new ArgumentException($"'{user}' isn't a Linux user name PersonaBot uses.", nameof(user));
+        }
         return user;
     }
 

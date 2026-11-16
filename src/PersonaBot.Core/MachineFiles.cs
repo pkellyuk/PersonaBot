@@ -56,7 +56,9 @@ public static class MachineFiles
     public static long SizeOf(string folder)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(folder);
-        return Directory.Exists(folder) ? Directory.EnumerateFiles(folder, "*", SearchOption.AllDirectories).Sum(f => new FileInfo(f).Length) : 0;
+        var bytes = Directory.Exists(folder) ? Directory.EnumerateFiles(folder, "*", SearchOption.AllDirectories).Sum(f => new FileInfo(f).Length) : 0;
+        Trace.WriteLine($"MachineFiles.SizeOf: {folder}: {(Directory.Exists(folder) ? Gb(bytes) : "no folder")}");
+        return bytes;
     }
 
     /// <summary>
@@ -71,15 +73,22 @@ public static class MachineFiles
         ArgumentNullException.ThrowIfNull(settings);
         ArgumentNullException.ThrowIfNull(progress);
         var from = Path.TrimEndingDirectorySeparator(Path.GetFullPath(Settings.VmDirectory));
-        if (Problem(from, to) is { } problem) throw new ArgumentException(problem);
+        if (Problem(from, to) is { } problem)
+        {
+            Trace.TraceWarning($"MachineFiles.MoveAsync: refused {from} -> {to}: {problem}");
+            throw new ArgumentException(problem);
+        }
+        var moveWatch = Stopwatch.StartNew();
         var target = Path.TrimEndingDirectorySeparator(Path.GetFullPath(to));
         Trace.WriteLine($"MachineFiles.MoveAsync enter: {from} -> {target}");
         if (!Directory.Exists(from))
         {
+            Trace.WriteLine($"MachineFiles.MoveAsync: {from} doesn't exist yet: creating {target} only");
             Directory.CreateDirectory(target);
         }
         else if (string.Equals(Path.GetPathRoot(from), Path.GetPathRoot(target), StringComparison.OrdinalIgnoreCase))
         {
+            Trace.WriteLine($"MachineFiles.MoveAsync: same drive ({Path.GetPathRoot(target)}): renaming");
             progress("Moving the machines' files…");
             Directory.CreateDirectory(Path.GetDirectoryName(target) ?? target);
             if (Directory.Exists(target)) Directory.Delete(target); // empty, checked above
@@ -100,9 +109,11 @@ public static class MachineFiles
         }
         else
         {
+            Trace.WriteLine($"MachineFiles.MoveAsync: across drives ({Path.GetPathRoot(from)} -> {Path.GetPathRoot(target)}): copying");
             await CopyAsync(from, target, progress, token);
         }
         store.Relocate(from, target);
+        Trace.WriteLine($"MachineFiles.MoveAsync: machines repointed; saving the VM folder as {(string.Equals(target, Path.TrimEndingDirectorySeparator(Path.GetFullPath(Settings.DefaultVmDirectory)), StringComparison.OrdinalIgnoreCase) ? "the default" : target)}");
         settings.VmFolder = string.Equals(target, Path.TrimEndingDirectorySeparator(Path.GetFullPath(Settings.DefaultVmDirectory)), StringComparison.OrdinalIgnoreCase) ? null : target;
         settings.Save();
         if (Directory.Exists(from))
@@ -119,7 +130,7 @@ public static class MachineFiles
                 progress($"The machines now use {target}, but the old copy in {from} couldn't be deleted ({ex.Message}). You can delete it yourself.");
             }
         }
-        Trace.WriteLine("MachineFiles.MoveAsync exit");
+        Trace.WriteLine($"MachineFiles.MoveAsync exit: now {target}, {moveWatch.ElapsedMilliseconds} ms");
     }
 
     /// <summary>Copies a folder to another drive with byte progress; a failure or cancel removes the partial copy.</summary>
@@ -128,7 +139,10 @@ public static class MachineFiles
         var files = Directory.EnumerateFiles(from, "*", SearchOption.AllDirectories).Select(f => new FileInfo(f)).ToList();
         var total = files.Sum(f => f.Length);
         if (FreeBytes(to) is { } free && free < total)
+        {
+            Trace.TraceWarning($"MachineFiles.CopyAsync: refused {from} -> {to}: {Gb(free)} free, {Gb(total)} needed");
             throw new IOException($"The drive has {Gb(free)} free; the machines need {Gb(total)}.");
+        }
         Trace.WriteLine($"MachineFiles.CopyAsync enter: {files.Count} files, {total} bytes");
         var createdTarget = !Directory.Exists(to);
         long done = 0;
@@ -157,7 +171,7 @@ public static class MachineFiles
             // Empty folders too (a machine's seed folder, say).
             foreach (var folder in Directory.EnumerateDirectories(from, "*", SearchOption.AllDirectories))
                 Directory.CreateDirectory(Path.Combine(to, Path.GetRelativePath(from, folder)));
-            Trace.WriteLine("MachineFiles.CopyAsync exit");
+            Trace.WriteLine($"MachineFiles.CopyAsync exit: {files.Count} files, {Gb(done)} copied to {to}");
         }
         catch
         {

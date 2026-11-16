@@ -93,11 +93,14 @@ public static class GuestCheckpoints
     public static IReadOnlyList<GuestCheckpoint> ParseQemuInfoSnapshots(string output)
     {
         ArgumentNullException.ThrowIfNull(output);
-        return Row.Matches(output)
+        System.Diagnostics.Trace.WriteLine($"GuestCheckpoints.ParseQemuInfoSnapshots enter: {output.Length} chars");
+        var checkpoints = Row.Matches(output)
             .Select(m => new GuestCheckpoint(m.Groups["tag"].Value, m.Groups["size"].Value.Trim(),
                 DateTime.TryParse(m.Groups["date"].Value, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeLocal, out var saved)
                     ? new DateTimeOffset(saved) : null))
             .ToList();
+        System.Diagnostics.Trace.WriteLine($"GuestCheckpoints.ParseQemuInfoSnapshots exit: {checkpoints.Count} PersonaBot checkpoints ({checkpoints.Count(c => c.Saved == null)} without a readable date)");
+        return checkpoints;
     }
 }
 
@@ -148,4 +151,54 @@ public static class GuestShellText
     /// <summary>The checkpoint tags PersonaBot writes (<see cref="GuestNames.CheckpointTagPrefix"/> and 32 hex digits).</summary>
     public static bool IsCheckpointTag(string tag) =>
         GuestNames.IsCheckpointTag(tag);
+
+    private static readonly System.Text.RegularExpressions.Regex AsAccount = new(@"exec su -s /bin/sh ([a-z][a-z0-9]*) -c ", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+    private static readonly System.Text.RegularExpressions.Regex PasswordHash = new(@"\$6\$[./0-9A-Za-z=$]+", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+    /// <summary>name=value, name: value and --name value for words that name a credential, and Bearer/Basic auth values.</summary>
+    private static readonly System.Text.RegularExpressions.Regex Credential = new(
+        @"(?<name>(?:--?)?[A-Za-z_\-]*(?:pass(?:word|wd)?|pwd|token|secret|api[_-]?key|auth(?:orization)?|bearer|basic)[A-Za-z_\-]*)(?<sep>\s*[=:]\s*|\s+)(?<value>""[^""]*""|'[^']*'|[^\s""']+)",
+        System.Text.RegularExpressions.RegexOptions.CultureInvariant | System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+
+    /// <summary>An HTTP auth value: Bearer or Basic and its token.</summary>
+    private static readonly System.Text.RegularExpressions.Regex AuthValue = new(@"\b(?:Bearer|Basic)\s+[^\s'""]+", System.Text.RegularExpressions.RegexOptions.CultureInvariant | System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+
+    /// <summary>scheme://user:password@ in a URL.</summary>
+    private static readonly System.Text.RegularExpressions.Regex UrlCredential = new(@"(?<scheme>[a-z][a-z0-9+.\-]*://)[^\s/@:]+:[^\s/@]+@", System.Text.RegularExpressions.RegexOptions.CultureInvariant | System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+
+    /// <summary>curl's -u / --user user:password.</summary>
+    private static readonly System.Text.RegularExpressions.Regex CurlUser = new(@"(?<flag>(?:\s|^)(?:-u|--user)\s+)\S+", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// A one-line description of a script run in the guest, for the log: who it runs as (a bot's account, or root),
+    /// and its start, with whitespace folded and password hashes hidden. A bot's command is shown without the
+    /// account wrapper around it (GuestAccount.Wrap).
+    /// </summary>
+    public static string Describe(string script, int length = 240)
+    {
+        ArgumentNullException.ThrowIfNull(script);
+        if (length < 20) throw new ArgumentOutOfRangeException(nameof(length));
+        var who = "root";
+        var body = script;
+        if (AsAccount.Match(script) is { Success: true } match)
+        {
+            who = match.Groups[1].Value;
+            // The command follows the account's environment, after its "cd" into the home folder.
+            const string start = "cd \"$HOME\" || exit 1\n";
+            var at = script.IndexOf(start, match.Index, StringComparison.Ordinal);
+            var inner = (at >= 0 ? script[(at + start.Length)..] : script[(match.Index + match.Length)..]).TrimEnd();
+            // The wrapper's own closing quote, and its escaped quotes inside.
+            if (inner.EndsWith('\'')) inner = inner[..^1];
+            body = inner.Replace("'\"'\"'", "'", StringComparison.Ordinal);
+        }
+        // Credentials a command may carry (a password, token, secret, API key, auth header, user:password in curl or a
+        // URL) are masked: the log may go to a syslog server, and bots work in mail and web accounts.
+        var masked = AuthValue.Replace(PasswordHash.Replace(body, "$6$…"), "…");
+        masked = Credential.Replace(masked, match => match.Groups["name"].Value + match.Groups["sep"].Value + "…");
+        masked = UrlCredential.Replace(masked, "${scheme}…@");
+        masked = CurlUser.Replace(masked, "${flag}…");
+        var oneLine = System.Text.RegularExpressions.Regex.Replace(masked, @"\s+", " ").Trim();
+        if (oneLine.Length > length) oneLine = oneLine[..(length - 1)] + "…";
+        return $"as {who}: {oneLine}";
+    }
 }

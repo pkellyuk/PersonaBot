@@ -27,6 +27,7 @@ public sealed partial class PersonaBotView
     private Control BuildSplash()
     {
         if (_splash != null) return _splash;
+        Trace.WriteLine("PersonaBotView.BuildSplash enter: building the start-up splash");
         var stack = new StackPanel { Spacing = 18, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
         var logo = BrandMarks.Logo(300);
         logo.HorizontalAlignment = HorizontalAlignment.Center;
@@ -39,6 +40,7 @@ public sealed partial class PersonaBotView
             var phase = _splashClock.Elapsed.TotalSeconds * Math.PI * 2 / 3;
             logo.Opacity = 0.825 + 0.175 * Math.Sin(phase);
         });
+        Trace.WriteLine("PersonaBotView.BuildSplash exit: splash built (hidden until needed)");
         return _splash;
     }
 

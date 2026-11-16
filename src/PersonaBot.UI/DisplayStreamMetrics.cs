@@ -25,6 +25,6 @@ internal sealed class DisplayStreamMetrics
     private static async Task WriteAsync(string line)
     {
         try { await File.AppendAllTextAsync(Path.Combine(Settings.Root, "display-stream.log"), line + Environment.NewLine); }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Trace.WriteLine(ex.Message); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Trace.TraceWarning($"DisplayStreamMetrics.WriteAsync: could not append to display-stream.log: {ex.Message}"); }
     }
 }

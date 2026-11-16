@@ -41,7 +41,11 @@ public static class BotTerminal
     {
         ArgumentNullException.ThrowIfNull(command);
         ArgumentNullException.ThrowIfNull(account);
-        if (account.Style == GuestAccountStyle.Android) return command;
+        if (account.Style == GuestAccountStyle.Android)
+        {
+            Trace.WriteLine($"BotTerminal.VisibleCommand: Android has no terminal window; {command.Length} chars run as they are");
+            return command;
+        }
         var shown = ShownCommand(command, account.User);
         Trace.WriteLine($"BotTerminal.VisibleCommand: {account.User}, {command.Length} chars");
         return Setup.Replace("MAXLOG", MaxLogBytes.ToString(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal)
@@ -61,7 +65,12 @@ public static class BotTerminal
         ArgumentException.ThrowIfNullOrWhiteSpace(note);
         ArgumentNullException.ThrowIfNull(script);
         ArgumentNullException.ThrowIfNull(account);
-        if (account.Style == GuestAccountStyle.Android) return script;
+        if (account.Style == GuestAccountStyle.Android)
+        {
+            Trace.WriteLine("BotTerminal.WithNote: Android has no terminal window; script runs as it is");
+            return script;
+        }
+        Trace.WriteLine($"BotTerminal.WithNote: {account.User}: {note}");
         return Setup.Replace("MAXLOG", MaxLogBytes.ToString(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal)
             + $"{Helper} {GuestShellText.Quote(Title(account))} >/dev/null 2>&1\n"
             + $"printf '\\033[36m%s\\033[0m\\n' {GuestShellText.Quote(note)} >> \"$pb_log\"\n"

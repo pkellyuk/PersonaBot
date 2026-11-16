@@ -77,22 +77,32 @@ public sealed class PersonaCalendar
     {
         _personas = personas ?? throw new ArgumentNullException(nameof(personas));
         _db = PersonaBotDatabase.EnsureReady();
+        Trace.WriteLine("PersonaCalendar ctor: ready");
     }
 
     /// <summary>Every booking (each occurrence of a repeating one) that starts between <paramref name="from"/> and <paramref name="to"/>.</summary>
     public async Task<IReadOnlyList<Booking>> ListAsync(DateTime from, DateTime to)
     {
-        if (to <= from) throw new ArgumentException("The end of the range must be after its start.");
+        if (to <= from)
+        {
+            Trace.TraceWarning($"PersonaCalendar.ListAsync: refused range {from:yyyy-MM-dd HH:mm} to {to:yyyy-MM-dd HH:mm}");
+            throw new ArgumentException("The end of the range must be after its start.");
+        }
         Trace.WriteLine($"PersonaCalendar.ListAsync enter: {from:yyyy-MM-dd HH:mm} to {to:yyyy-MM-dd HH:mm}");
         var extras = _db.Query("SELECT TaskId, PersonaId, DurationMinutes, NeedsDesktop FROM PersonaBotBookings")
             .ToDictionary(r => (string)r["TaskId"]!, r => r);
         // Automaton filters by due date; a day either side catches entries that cross midnight.
         var tasks = await _calendar.ListTasksAsync(from.Date.AddDays(-1), to.Date.AddDays(1));
         var result = new List<Booking>();
+        var badTimes = 0;
         foreach (var task in tasks)
         {
             if (task.IsWatch || task.Status is CalendarTaskStatus.Cancelled || !extras.TryGetValue(task.Id, out var extra)) continue;
-            if (!TimeSpan.TryParseExact(task.DueTime, @"hh\:mm", CultureInfo.InvariantCulture, out var time)) continue;
+            if (!TimeSpan.TryParseExact(task.DueTime, @"hh\:mm", CultureInfo.InvariantCulture, out var time))
+            {
+                badTimes++;
+                continue;
+            }
             var booking = new Booking
             {
                 TaskId = task.Id, PersonaId = (string)extra["PersonaId"]!, Title = task.Title, Instructions = task.Description ?? "",
@@ -101,7 +111,8 @@ public sealed class PersonaCalendar
             };
             if (booking.End > from && booking.Start < to) result.Add(booking);
         }
-        Trace.WriteLine($"PersonaCalendar.ListAsync exit: {result.Count} bookings");
+        if (badTimes > 0) Trace.TraceWarning($"PersonaCalendar.ListAsync: skipped {badTimes} task(s) with an unreadable due time");
+        Trace.WriteLine($"PersonaCalendar.ListAsync exit: {result.Count} bookings of {tasks.Count} calendar tasks ({extras.Count} PersonaBot bookings)");
         return result.OrderBy(b => b.Start).ToList();
     }
 
@@ -128,27 +139,38 @@ public sealed class PersonaCalendar
         ArgumentException.ThrowIfNullOrWhiteSpace(booking.TaskId);
         Trace.WriteLine($"PersonaCalendar.UpdateAsync enter: {booking.TaskId}");
         var persona = Validate(booking);
-        var existing = await _calendar.GetTaskAsync(booking.TaskId) ?? throw new ArgumentException("That calendar entry no longer exists.");
+        var existing = await _calendar.GetTaskAsync(booking.TaskId);
+        if (existing == null)
+        {
+            Trace.TraceWarning($"PersonaCalendar.UpdateAsync: {booking.TaskId} no longer exists");
+            throw new ArgumentException("That calendar entry no longer exists.");
+        }
         await RefuseClashAsync(booking, ignoreTaskId: booking.TaskId);
         var task = ToTask(booking, persona, existing);
         await _calendar.SaveDefinitionAsync(task, reschedule: true);
         SaveExtras(task.Id, booking);
-        Trace.WriteLine("PersonaCalendar.UpdateAsync exit");
+        Trace.WriteLine($"PersonaCalendar.UpdateAsync exit: {booking.TaskId} {booking.Start:yyyy-MM-dd HH:mm} {booking.DurationMinutes}m, repeat {booking.Repeat}");
         return booking;
     }
 
     public async Task DeleteAsync(string taskId)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(taskId);
-        Trace.WriteLine($"PersonaCalendar.DeleteAsync: {taskId}");
+        Trace.WriteLine($"PersonaCalendar.DeleteAsync enter: {taskId}");
         await _calendar.DeleteTaskAsync(taskId, onlyIfIdle: true);
         _db.Execute("DELETE FROM PersonaBotBookings WHERE TaskId = @Id", ChatStore.P("@Id", taskId));
+        Trace.WriteLine($"PersonaCalendar.DeleteAsync exit: {taskId}");
     }
 
     /// <summary>The next <paramref name="count"/> start times after <paramref name="after"/> when the desktop is free for <paramref name="minutes"/>, on the quarter hour.</summary>
     public async Task<IReadOnlyList<DateTime>> FreeSlotsAsync(DateTime after, int minutes, int count = 3, string? ignoreTaskId = null)
     {
-        if (minutes <= 0) throw new ArgumentException("The duration must be positive.");
+        if (minutes <= 0)
+        {
+            Trace.TraceWarning($"PersonaCalendar.FreeSlotsAsync: refused {minutes} minutes");
+            throw new ArgumentException("The duration must be positive.");
+        }
+        Trace.WriteLine($"PersonaCalendar.FreeSlotsAsync enter: after {after:yyyy-MM-dd HH:mm}, {minutes}m, {count} wanted, ignoring {ignoreTaskId ?? "none"}");
         var start = RoundUpToQuarter(after);
         var taken = (await ListAsync(start, start.AddDays(14))).Where(b => b.NeedsDesktop && b.TaskId != ignoreTaskId).ToList();
         var slots = new List<DateTime>();
@@ -164,12 +186,17 @@ public sealed class PersonaCalendar
             slots.Add(candidate);
             candidate = end.AddMinutes(-15);
         }
+        Trace.WriteLine($"PersonaCalendar.FreeSlotsAsync exit: {slots.Count} free slot(s) around {taken.Count} desktop booking(s){(slots.Count > 0 ? $", first {slots[0]:yyyy-MM-dd HH:mm}" : "")}");
         return slots;
     }
 
     private async Task RefuseClashAsync(Booking booking, string? ignoreTaskId)
     {
-        if (!booking.NeedsDesktop) return;
+        if (!booking.NeedsDesktop)
+        {
+            Trace.WriteLine($"PersonaCalendar.RefuseClashAsync: {booking.PersonaId}'s booking doesn't need the desktop");
+            return;
+        }
         var window = booking.Repeat == BookingRepeat.None ? booking.DurationMinutes : RepeatCheckWindow.TotalMinutes;
         var others = (await ListAsync(booking.Start.AddDays(-1), booking.Start.AddMinutes(window).AddDays(1)))
             .Where(b => b.NeedsDesktop && b.TaskId != ignoreTaskId).ToList();
@@ -182,6 +209,7 @@ public sealed class PersonaCalendar
             Trace.WriteLine($"PersonaCalendar: refused, clashes with {clash.TaskId} ({holder})");
             throw new BookingClashException(clash, holder, free);
         }
+        Trace.WriteLine($"PersonaCalendar.RefuseClashAsync: no clash with {others.Count} other desktop booking(s)");
     }
 
     /// <summary>The occurrences of a booking starting before <paramref name="until"/>.</summary>
@@ -202,10 +230,26 @@ public sealed class PersonaCalendar
 
     private Persona Validate(Booking booking)
     {
-        if (string.IsNullOrWhiteSpace(booking.Title)) throw new ArgumentException("Enter what the booking is for.");
-        if (string.IsNullOrWhiteSpace(booking.Instructions)) throw new ArgumentException("Enter what the bot should do.");
-        if (booking.DurationMinutes is < 5 or > 24 * 60) throw new ArgumentException("A booking lasts from 5 minutes to 24 hours.");
-        if (booking.Start.Second != 0 || booking.Start.Millisecond != 0) throw new ArgumentException("Bookings start on the minute.");
+        if (string.IsNullOrWhiteSpace(booking.Title))
+        {
+            Trace.TraceWarning($"PersonaCalendar.Validate: refused {booking.PersonaId}'s booking: no title");
+            throw new ArgumentException("Enter what the booking is for.");
+        }
+        if (string.IsNullOrWhiteSpace(booking.Instructions))
+        {
+            Trace.TraceWarning($"PersonaCalendar.Validate: refused {booking.PersonaId}'s booking: no instructions");
+            throw new ArgumentException("Enter what the bot should do.");
+        }
+        if (booking.DurationMinutes is < 5 or > 24 * 60)
+        {
+            Trace.TraceWarning($"PersonaCalendar.Validate: refused {booking.PersonaId}'s booking: {booking.DurationMinutes} minutes");
+            throw new ArgumentException("A booking lasts from 5 minutes to 24 hours.");
+        }
+        if (booking.Start.Second != 0 || booking.Start.Millisecond != 0)
+        {
+            Trace.TraceWarning($"PersonaCalendar.Validate: refused {booking.PersonaId}'s booking: start {booking.Start:HH:mm:ss.fff} isn't on the minute");
+            throw new ArgumentException("Bookings start on the minute.");
+        }
         return _personas.Get(booking.PersonaId);
     }
 
@@ -228,6 +272,7 @@ public sealed class PersonaCalendar
         // Automaton routes a scheduled run to its target chat: the persona's open chat.
         var chats = new ChatStore(persona.ProjectId, projectName: persona.Name);
         task.Schedule.TargetSessionId = chats.StateId(chats.ActiveId);
+        Trace.WriteLine($"PersonaCalendar.ToTask: {persona.Id} {task.TaskType} at {task.DueDate:yyyy-MM-dd} {task.DueTime}, repeat {booking.Repeat}, target chat {task.Schedule.TargetSessionId}");
         if (!task.Tags.Contains(Tag)) task.Tags.Add(Tag);
         if (!task.Tags.Contains("persona:" + persona.Id))
         {
@@ -239,6 +284,7 @@ public sealed class PersonaCalendar
 
     private void SaveExtras(string taskId, Booking booking)
     {
+        Trace.WriteLine($"PersonaCalendar.SaveExtras: {taskId} for {booking.PersonaId}, {booking.DurationMinutes}m, needs desktop={booking.NeedsDesktop}");
         _db.Execute(@"INSERT INTO PersonaBotBookings (TaskId, PersonaId, DurationMinutes, NeedsDesktop) VALUES (@Id, @Persona, @Minutes, @Desktop)
                 ON CONFLICT(TaskId) DO UPDATE SET PersonaId = excluded.PersonaId, DurationMinutes = excluded.DurationMinutes, NeedsDesktop = excluded.NeedsDesktop",
             ChatStore.P("@Id", taskId), ChatStore.P("@Persona", booking.PersonaId), ChatStore.P("@Minutes", booking.DurationMinutes), ChatStore.P("@Desktop", booking.NeedsDesktop ? 1 : 0));

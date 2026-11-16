@@ -66,6 +66,7 @@ public sealed class MascotLayer : Control, ICustomHitTest
     /// <summary>Puts a bot on the layer at <paramref name="at"/> and starts the animation.</summary>
     public MascotActor Add(string name, MascotModel model, Vector2 at, float height = 110)
     {
+        if (Broken) Trace.TraceWarning($"MascotLayer.Add: {name} added after the bots were taken away; it won't be shown");
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
         ArgumentNullException.ThrowIfNull(model);
         Trace.WriteLine($"MascotLayer.Add: {name} at {at}, {height} px tall ({_actors.Count} already here)");
@@ -114,6 +115,7 @@ public sealed class MascotLayer : Control, ICustomHitTest
 
     private void RequestFrame()
     {
+        if (Broken) return;
         if (_frameRequested) return;
         if (TopLevel.GetTopLevel(this) is not { } top) return;
         _frameRequested = true;
@@ -134,16 +136,54 @@ public sealed class MascotLayer : Control, ICustomHitTest
             return;
         }
         var area = new Vector2((float)Bounds.Width, (float)Bounds.Height);
-        // Whoever steers the bots (the companion) goes first, so they move this frame.
-        Frame?.Invoke(Math.Clamp(dt, 0, 0.05f));
-        foreach (var actor in _actors.ToArray())
+        try
         {
-            actor.Area = area;
-            actor.Update(dt);
-            if (actor.Loose) KeepOnScreen(actor);
+            // Whoever steers the bots (the companion) goes first, so they move this frame.
+            Frame?.Invoke(Math.Clamp(dt, 0, 0.05f));
+            foreach (var actor in _actors.ToArray())
+            {
+                actor.Area = area;
+                actor.Update(dt);
+                if (actor.Loose) KeepOnScreen(actor);
+            }
+            _failures = 0;
+        }
+        catch (Exception ex)
+        {
+            if (Fail("OnFrame", ex)) return;
         }
         InvalidateVisual();
         RequestFrame();
+    }
+
+    /// <summary>Errors in a row; at <see cref="FailureLimit"/> the bots are taken away rather than the app.</summary>
+    private int _failures;
+
+    public const int FailureLimit = 5;
+
+    /// <summary>True once the bots were taken away after repeated errors (until the app starts again).</summary>
+    public bool Broken { get; private set; }
+
+    /// <summary>
+    /// The bots are decoration: an error in them (16 Nov 2026: an exception in the companion's sums took the whole app
+    /// down) is logged and the frame skipped, and if it keeps happening the bots leave and the animation stops.
+    /// Returns true when the bots have been taken away.
+    /// </summary>
+    private bool Fail(string where, Exception ex)
+    {
+        _failures++;
+        Trace.TraceError($"MascotLayer.{where}: error {_failures} of {FailureLimit} in a row: {ex}");
+        if (_failures < FailureLimit) return false;
+        Broken = true;
+        Trace.TraceError("MascotLayer: the bots keep failing; taking them away for the rest of this run");
+        foreach (var actor in _actors.ToArray())
+        {
+            try { actor.Clear(); } catch (Exception clearing) { Trace.TraceWarning($"MascotLayer.Fail: clearing {actor.Name}: {clearing.Message}"); }
+        }
+        _actors.Clear();
+        Frame = null;
+        InvalidateVisual();
+        return true;
     }
 
     /// <summary>Stops a bot that has nothing to do (or was thrown) from drifting off the edges.</summary>
@@ -175,7 +215,19 @@ public sealed class MascotLayer : Control, ICustomHitTest
 
     public override void Render(DrawingContext context)
     {
-        if (_actors.Count == 0) return;
+        if (_actors.Count == 0 || Broken) return;
+        try
+        {
+            RenderBots(context);
+        }
+        catch (Exception ex)
+        {
+            Fail("Render", ex);
+        }
+    }
+
+    private void RenderBots(DrawingContext context)
+    {
         var started = Stopwatch.GetTimestamp();
         var sprites = new List<Sprite>(_actors.Count);
         var units = SpriteUnits();
@@ -244,7 +296,8 @@ public sealed class MascotLayer : Control, ICustomHitTest
         var box = new Rect(x, y, width, height);
         var radius = Math.Min(16, height / 2);
         // The tail leaves the bubble's edge nearest the bot and points at its head (or feet).
-        var baseX = Math.Clamp(centre.X, box.Left + radius + 8, box.Right - radius - 8);
+        // (A very short bubble has no room between its rounded ends: then the tail leaves from its middle.)
+        var baseX = box.Left + radius + 8 > box.Right - radius - 8 ? box.Center.X : Math.Clamp(centre.X, box.Left + radius + 8, box.Right - radius - 8);
         var edgeY = above ? box.Bottom : box.Top;
         var tip = new Point(Math.Clamp(centre.X, box.Left, box.Right) + (centre.X < baseX ? -4 : 4), above ? headTop - 2 : feet + 2);
         var inward = above ? -2 : 2;

@@ -261,6 +261,15 @@ public sealed class MascotTests
         Assert.True(actor.Yaw > 0.3f, $"pointing right, yaw {actor.Yaw}");
     }
 
+    [Theory]
+    // 16 Nov 2026: a wide but short control (top 204, bottom 221.6) gave a range of 224..201.6, and Math.Clamp threw.
+    [InlineData(300f, 224f, 201.6f, 212.8f)]
+    [InlineData(150f, 100f, 200f, 150f)]
+    [InlineData(50f, 100f, 200f, 100f)]
+    [InlineData(250f, 100f, 200f, 200f)]
+    public void PointingAtAThinControlNeverThrows(float value, float low, float high, float expected) =>
+        Assert.Equal(expected, MascotCompanion.Within(value, low, high), 3);
+
     [Fact]
     public void AThrownBotTumblesThenSettles()
     {

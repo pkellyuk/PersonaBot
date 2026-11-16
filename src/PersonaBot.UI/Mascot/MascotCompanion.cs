@@ -52,6 +52,11 @@ public sealed class MascotCompanion
     public void Start()
     {
         if (Running) return;
+        if (_layer.Broken)
+        {
+            Trace.WriteLine("MascotCompanion.Start: the bots were taken away after errors this run; not started");
+            return;
+        }
         _top = TopLevel.GetTopLevel(_layer);
         if (_top == null)
         {
@@ -200,9 +205,16 @@ public sealed class MascotCompanion
     {
         var centre = new Vector2((float)r.Center.X, (float)r.Center.Y);
         if (r.Width < 260 && r.Height < 160) return centre;
-        var near = new Vector2(Math.Clamp(bot.Position.X, (float)r.Left + 20, (float)r.Right - 20), Math.Clamp(bot.Position.Y, (float)r.Top + 20, (float)r.Bottom - 20));
+        var near = new Vector2(Within(bot.Position.X, (float)r.Left + 20, (float)r.Right - 20), Within(bot.Position.Y, (float)r.Top + 20, (float)r.Bottom - 20));
         return Vector2.Distance(near, bot.Position) < bot.Height * 0.6f ? centre : near;
     }
+
+    /// <summary>
+    /// <paramref name="value"/> kept between <paramref name="low"/> and <paramref name="high"/>, or their middle when the
+    /// range is empty: a wide but short control (a slim text box) has no room 20 pixels in from both its top and its
+    /// bottom, and Math.Clamp throws for that (16 Nov 2026, it took the app down).
+    /// </summary>
+    internal static float Within(float value, float low, float high) => low > high ? (low + high) / 2 : Math.Clamp(value, low, high);
 
     private void SetTarget(Control? control)
     {

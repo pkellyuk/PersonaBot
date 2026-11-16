@@ -31,6 +31,11 @@ public static class MascotTour
         Trace.WriteLine($"MascotTour.RunAsync enter: run {run}, layer {layer.Bounds.Size}");
         var width = (float)layer.Bounds.Width;
         var height = (float)layer.Bounds.Height;
+        if (layer.Broken)
+        {
+            Trace.WriteLine("MascotTour.RunAsync exit: the bots were taken away after errors this run");
+            return;
+        }
         if (width < 200 || height < 200)
         {
             Trace.WriteLine("MascotTour.RunAsync exit: the window is too small for a tour");

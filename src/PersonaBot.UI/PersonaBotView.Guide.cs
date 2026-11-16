@@ -139,7 +139,7 @@ public sealed partial class PersonaBotView
         {
             Trace.WriteLine($"PersonaBotView.GuidePen: {value}");
             _pendingHover = null;
-            _screen.Annotating = value || _draw.IsChecked == true && _pauseReady && _frozen;
+            _screen.Annotating = value || _draw.IsChecked == true;
             UpdateDesktopHint();
         }
     }

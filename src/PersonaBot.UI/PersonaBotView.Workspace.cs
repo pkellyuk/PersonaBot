@@ -24,7 +24,7 @@ public sealed partial class PersonaBotView
     private readonly DispatcherTimer _hoverTimer = new() { Interval = TimeSpan.FromMilliseconds(50) };
     private readonly Button _pause = new() { Content = "Ⅱ Pause AI", IsEnabled = false };
     private readonly Button _freeze = new() { Content = "Freeze & annotate", IsEnabled = false };
-    private readonly ToggleButton _draw = new() { Content = "✎ Draw", IsEnabled = false };
+    private readonly ToggleButton _draw = new() { Content = "✎ Draw" };
     private readonly Button _attach = new() { Content = "Attach screenshot", IsEnabled = false };
     private readonly TextBlock _desktopState = new() { Text = "LIVE", Foreground = Brush("#34D399"), FontSize = 11, FontWeight = FontWeight.Bold };
     private readonly TextBlock _hint = new() { Text = "", FontSize = 12, Foreground = Brush("#A9B5CC"), TextWrapping = TextWrapping.Wrap };
@@ -310,7 +310,7 @@ public sealed partial class PersonaBotView
         _pause.Click += async (_, _) => { System.Diagnostics.Trace.WriteLine($"PersonaBotView.ShowWorkspace: Pause AI clicked, paused={_pauseReady}"); if (_pauseReady) ResumeDesktop(); else await PauseDesktopAsync(); };
         _freeze.Click += async (_, _) => { System.Diagnostics.Trace.WriteLine($"PersonaBotView.ShowWorkspace: Freeze clicked, frozen={_frozen}"); if (_frozen) SetScreenFrozen(false); else await PauseDesktopAsync(freeze: true); };
         ToolTip.SetTip(_freeze, "Pause AI and freeze a frame for annotation. Unfreeze keeps AI paused and restores the live view.");
-        _draw.IsCheckedChanged += (_, _) => { System.Diagnostics.Trace.WriteLine($"PersonaBotView.ShowWorkspace: Draw set to {_draw.IsChecked == true}"); _pendingHover = null; _screen.Annotating = _draw.IsChecked == true && _pauseReady && _frozen; UpdateDesktopHint(); };
+        _draw.IsCheckedChanged += (_, _) => { System.Diagnostics.Trace.WriteLine($"PersonaBotView.ShowWorkspace: Draw set to {_draw.IsChecked == true}"); _pendingHover = null; _screen.Annotating = _draw.IsChecked == true; UpdateDesktopHint(); };
         _attach.Click += (_, _) => { System.Diagnostics.Trace.WriteLine("PersonaBotView.ShowWorkspace: Attach screenshot clicked"); StageScreenshot(); };
         // Movements go to the machine as they happen (the newest one, while the last is still being sent), so its
         // cursor follows smoothly; the timer below only catches a move that arrived while other input was busy.
@@ -389,7 +389,7 @@ public sealed partial class PersonaBotView
         try
         {
             await _chat.Control.PauseAsync(_lifetime.Token);
-            _pauseReady = true; _draw.IsEnabled = _frozen; _attach.IsEnabled = _frozen;
+            _pauseReady = true; _attach.IsEnabled = _frozen;
             UpdateBusyIndicator();
             _desktopState.Text = _frozen ? "FROZEN" : "AI PAUSED · LIVE"; UpdateToolbarLooks();
             UpdateDesktopHint();
@@ -405,13 +405,14 @@ public sealed partial class PersonaBotView
         System.Diagnostics.Trace.WriteLine($"PersonaBotView.SetScreenFrozen enter: {_frozen} -> {frozen}, AI paused={_pauseReady}, annotations={_screen.HasAnnotations}");
         if (!frozen)
         {
+            // A drawing made on the frozen frame goes with the next message; the pen stays as it was (it draws live too).
             if (_screen.HasAnnotations) SetAttachment(_screen.ExportAnnotatedPng());
-            _draw.IsChecked = false; _screen.Annotating = false; _screen.ClearAnnotations();
+            _screen.ClearAnnotations();
         }
         _frozen = frozen;
         if (!frozen) RestoreLiveDisplayFrame();
         UpdateToolbarLooks();
-        _draw.IsEnabled = _attach.IsEnabled = frozen && _pauseReady;
+        _attach.IsEnabled = frozen && _pauseReady;
         _desktopState.Text = frozen ? "FROZEN" : _pauseReady ? "AI PAUSED · LIVE" : "LIVE";
         _desktopState.Foreground = Brush(_pauseReady || frozen ? "#FBBF24" : "#34D399");
         UpdateDesktopHint();
@@ -419,7 +420,7 @@ public sealed partial class PersonaBotView
     }
 
     private void UpdateDesktopHint() => _hint.Text = _screen.Annotating
-        ? "Draw on the frozen screen, then attach it to your message."
+        ? "Drawing: circle or point at something to show the bot. It goes with your next message."
         : _frozen ? "Frozen frame · unfreeze to see your desktop interactions. AI stays paused."
         : _pauseReady ? "AI paused · desktop is live. Hover, click, scroll or type; resume AI when ready."
         : "";
@@ -427,11 +428,17 @@ public sealed partial class PersonaBotView
     private void ResumeDesktop()
     {
         System.Diagnostics.Trace.WriteLine($"PersonaBotView.ResumeDesktop enter: paused={_pauseReady}, frozen={_frozen}, annotations={_screen.HasAnnotations}, run active={_run != null}");
-        if (_pauseReady && _screen.HasAnnotations) StageScreenshot();
-        _draw.IsChecked = false; _screen.Annotating = false;
-        _screen.ClearAnnotations(); _frozen = false; _pauseReady = false;
+        // Leaving a pause or freeze: a drawing made there goes with the message. Drawing on the live desktop (the pen,
+        // or Guide Me's) carries on untouched.
+        if (_pauseReady || _frozen)
+        {
+            if (_screen.HasAnnotations) StageScreenshot();
+            _draw.IsChecked = false; _screen.Annotating = false;
+            _screen.ClearAnnotations();
+        }
+        _frozen = false; _pauseReady = false;
         RestoreLiveDisplayFrame();
-        _draw.IsEnabled = false; _attach.IsEnabled = false; UpdateToolbarLooks();
+        _attach.IsEnabled = false; UpdateToolbarLooks();
         _desktopState.Text = "LIVE"; _desktopState.Foreground = Brush("#34D399");
         UpdateDesktopHint();
         if (_computer != null) _screen.SetAiPointer(_computer.GetCursorPosition());
@@ -580,14 +587,19 @@ public sealed partial class PersonaBotView
             System.Diagnostics.Trace.WriteLine($"PersonaBotView.SendAsync: not sent (chat={_chat != null}, preview={_preview}, switching chat={_switchingChat}, pause pending={_pausePending}, input busy={_manualInput.CurrentCount == 0})");
             return;
         }
-        if (string.IsNullOrWhiteSpace(_prompt.Text) && _attachment == null && _files.Count == 0 && !(_pauseReady && _screen.HasAnnotations))
+        if (string.IsNullOrWhiteSpace(_prompt.Text) && _attachment == null && _files.Count == 0 && !_screen.HasAnnotations)
         {
             System.Diagnostics.Trace.WriteLine("PersonaBotView.SendAsync: nothing to send");
             return;
         }
         System.Diagnostics.Trace.WriteLine($"PersonaBotView.SendAsync enter: chat {_chatStore?.ActiveId}, {_prompt.Text?.Length ?? 0} chars, screenshot={_attachment != null}, files={_files.Count}, run active={_run != null}, paused={_pauseReady}");
         ClearSuggestion("a message was sent");
-        if (_pauseReady && _screen.HasAnnotations) StageScreenshot();
+        // A drawing (live or on a frozen frame) goes with the message: as a screenshot with the ink, and in words with
+        // exact positions, as the bot's own screenshots never show the person's ink.
+        var drawing = _screen.HasAnnotations ? TakeNewDrawing() : null;
+        if (_screen.HasAnnotations) StageScreenshot();
+        if (drawing != null) _chat.QueueInstruction(drawing);
+        _drawingSent = null;
         _screen.ClearAiMarks();
         var image = _attachment;
         var files = TakeFiles();

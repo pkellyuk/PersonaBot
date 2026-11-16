@@ -118,7 +118,7 @@ public sealed partial class PersonaBotView
         else UiKit.Look(_pause, UiIcons.Pause, "Pause AI", icons, tip: "Pause the AI after its current action; the desktop stays live for you");
         UiKit.Look(_freeze, UiIcons.Freeze, _frozen ? "Unfreeze" : "Freeze", icons, _frozen ? "#7DD3FC" : null,
             tip: _frozen ? "Back to the live desktop" : "Freeze the screen (pausing the AI) to draw on it and attach it");
-        UiKit.Look(_draw, UiIcons.Draw, "Draw", icons, tip: "Draw on the frozen screen");
+        UiKit.Look(_draw, UiIcons.Draw, "Draw", icons, tip: "Draw on the screen to show the bot something (circle it, point at it). It goes with your next message.");
         UiKit.Look(_undoDrawing, UiIcons.Undo, "Undo", icons, tip: "Undo your last stroke");
         UiKit.Look(_clearDrawing, UiIcons.Erase, "Clear", icons, tip: "Clear your drawing");
         UiKit.Look(_attach, UiIcons.Attach, "Attach", icons, tip: "Attach the frozen, annotated screen to your message");

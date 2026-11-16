@@ -131,10 +131,19 @@ public sealed partial class PersonaBotView
             Trace.TraceWarning($"PersonaBotView.MachineStoppedAsync exit: could not tidy up after the stop (booting={_booting}, changing={_vmChanging}, switching chat={_switchingChat})");
             return;
         }
+        // The crash report written for this stop (the Windows app writes one into crashes\ beside the machine), else the console log.
         var log = _machine == null ? "guest-boot.log" : System.IO.Path.Combine(_machine.Folder, "guest-boot.log");
+        var crashes = _machine == null ? null : System.IO.Path.Combine(_machine.Folder, "crashes");
+        if (crashes != null && System.IO.Directory.Exists(crashes)
+            && System.IO.Directory.GetDirectories(crashes).OrderByDescending(d => d, StringComparer.Ordinal).FirstOrDefault() is { } latest
+            && DateTime.Now - System.IO.Directory.GetCreationTime(latest) < TimeSpan.FromMinutes(5))
+        {
+            log = latest;
+            Trace.WriteLine($"PersonaBotView.MachineStoppedAsync: crash report in {latest}");
+        }
         var form = new StackPanel { Spacing = 12 };
         form.Children.Add(new TextBlock { Text = $"The Linux computer stopped by itself: {why}. Your chats are saved.", TextWrapping = TextWrapping.Wrap });
-        form.Children.Add(new TextBlock { Text = "What it said last is in " + log, TextWrapping = TextWrapping.Wrap, FontSize = 12, Foreground = Brush("#A9B5CC") });
+        form.Children.Add(new TextBlock { Text = (log.EndsWith(".log", StringComparison.OrdinalIgnoreCase) ? "What it said last is in " : "What happened (its last words, the PC's view and Windows' logs) is in ") + log, TextWrapping = TextWrapping.Wrap, FontSize = 12, Foreground = Brush("#A9B5CC") });
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
         buttons.Children.Add(Button("Start it again", () => { Trace.WriteLine("PersonaBotView.MachineStoppedAsync: Start it again clicked"); CloseModal(); _ = StartVmAsync(); }, ButtonKind.Primary));
         buttons.Children.Add(Button("Not now", () => { Trace.WriteLine("PersonaBotView.MachineStoppedAsync: Not now clicked"); CloseModal(); }));

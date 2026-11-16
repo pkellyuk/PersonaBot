@@ -345,7 +345,9 @@ public static class CloudGuestRepair
         personabot_tty=ttyS0
         if [ -e /dev/ttyAMA0 ]; then personabot_tty=ttyAMA0; fi
         mkdir -p /etc/systemd/journald.conf.d
-        printf '[Journal]\nForwardToConsole=yes\nTTYPath=/dev/%s\nMaxLevelConsole=warning\n' "$personabot_tty" > /etc/systemd/journald.conf.d/personabot-console.conf.new
+        # The journal also kept on disk (so the next start can read the boot that died) and written out every 10
+        # seconds rather than every 5 minutes, so a panic loses at most the last few seconds.
+        printf '[Journal]\nForwardToConsole=yes\nTTYPath=/dev/%s\nMaxLevelConsole=warning\nStorage=persistent\nSyncIntervalSec=10s\n' "$personabot_tty" > /etc/systemd/journald.conf.d/personabot-console.conf.new
         if cmp -s /etc/systemd/journald.conf.d/personabot-console.conf.new /etc/systemd/journald.conf.d/personabot-console.conf; then
             rm -f /etc/systemd/journald.conf.d/personabot-console.conf.new
         else
@@ -366,7 +368,11 @@ public static class CloudGuestRepair
         load=$(cut -d' ' -f1-3 /proc/loadavg)
         disk=$(df -h / | awk 'NR==2 {print $3 "/" $2 " (" $5 ")"}')
         processes=$(ps -e --no-headers | wc -l)
-        echo "{{HealthMarker}} memory $memory; swap $swap; load $load; disk $disk; $processes processes" > "$console"
+        kernel=$(awk '/^(Slab|PageTables|Shmem):/ {sub(":", "", $1); printf "%s %d MB, ", $1, $2 / 1024}' /proc/meminfo)
+        biggest=$(ps -eo rss=,comm= --sort=-rss | head -4 | awk '{printf "%s %d MB, ", $2, $1 / 1024}')
+        crashes=$(dmesg 2>/dev/null | grep -c 'segfault at\|potentially unexpected fatal signal')
+        up=$(cut -d' ' -f1 /proc/uptime | cut -d. -f1)
+        echo "{{HealthMarker}} up ${up}s; memory $memory; swap $swap; load $load; disk $disk; $processes processes; kernel ${kernel%, }; biggest ${biggest%, }; $crashes program crashes since boot" > "$console"
         PERSONABOT_EOF
         chmod 755 {{HealthScript}}.new
         mv -f {{HealthScript}}.new {{HealthScript}}
@@ -376,6 +382,21 @@ public static class CloudGuestRepair
             systemctl daemon-reload
             systemctl enable --now personabot-health.timer >/dev/null 2>&1 || true
         fi
+        # When a program crashes, the kernel says which, where (the faulting address, the instruction, its registers)
+        # on the console, every time rather than a few a minute: a burst of crashes across unrelated programs points at
+        # memory going bad underneath them, and the addresses say where. Takes effect now and at every start.
+        printf '%s\n' '# PersonaBot: report every crashing program on the console, with where it crashed.' 'kernel.printk = 7 4 1 7' 'kernel.print-fatal-signals = 1' 'debug.exception-trace = 1' 'kernel.printk_ratelimit = 0' > /etc/sysctl.d/90-personabot-crash-log.conf.new
+        if cmp -s /etc/sysctl.d/90-personabot-crash-log.conf.new /etc/sysctl.d/90-personabot-crash-log.conf; then
+            rm -f /etc/sysctl.d/90-personabot-crash-log.conf.new
+        else
+            mv -f /etc/sysctl.d/90-personabot-crash-log.conf.new /etc/sysctl.d/90-personabot-crash-log.conf
+            echo "{{CrashLogMarker}}: crashing programs are reported on the console"
+        fi
+        sysctl -q -p /etc/sysctl.d/90-personabot-crash-log.conf >/dev/null 2>&1 || true
+        # The journal on disk from now (journald moves to /var/log/journal when it exists and is flushed).
+        mkdir -p /var/log/journal
+        systemd-tmpfiles --create --prefix /var/log/journal >/dev/null 2>&1 || true
+        journalctl --flush >/dev/null 2>&1 || true
         chmod 755 /usr/local/bin/personabot-desktop.new /usr/local/bin/personabot-session.new {{SetDesktopHelper}}.new
         mv -f /usr/local/bin/personabot-desktop.new /usr/local/bin/personabot-desktop
         mv -f /usr/local/bin/personabot-session.new /usr/local/bin/personabot-session
@@ -388,6 +409,32 @@ public static class CloudGuestRepair
         echo "PersonaBot desktop: $(cat {{DesktopFile}}), switcher ready"
         """;
     }
+
+    /// <summary>The ensure script's line when it turns on reporting crashing programs (the first start after this update).</summary>
+    public const string CrashLogMarker = "PERSONABOT_CRASH_LOG";
+
+    /// <summary>
+    /// Run as root at the start after a crash: the guest's own record of the boot that died, from its journal on disk
+    /// (the kernel's messages, every warning and error, crashed programs). Read-only; the app saves it in the crash's
+    /// folder (CrashReport). A machine whose journal wasn't kept on disk yet says so.
+    /// </summary>
+    public const string PostMortemScript = """
+        echo "== Boots the journal remembers =="
+        journalctl --list-boots --no-pager 2>&1 | tail -n 5
+        echo
+        echo "== The kernel's messages from the boot that died (last 400) =="
+        journalctl -k -b -1 --no-pager -o short-precise 2>&1 | tail -n 400
+        echo
+        echo "== Warnings and errors from the boot that died (last 300) =="
+        journalctl -b -1 -p warning --no-pager -o short-precise 2>&1 | tail -n 300
+        echo
+        echo "== The last 200 lines of the boot that died =="
+        journalctl -b -1 --no-pager -o short-precise 2>&1 | tail -n 200
+        echo
+        echo "== Programs that crashed (core dumps) =="
+        coredumpctl list --no-pager 2>&1 | tail -n 20
+        ls -la /var/crash 2>&1 | tail -n 20
+        """;
 
     /// <summary>Run as root on the machine's console: switch the login screens off, install the drop-in, restart the desktop.</summary>
     public static string DisplayManagerScript => $$"""

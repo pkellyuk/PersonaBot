@@ -61,6 +61,23 @@ public sealed class CloudGuestRepairTests
     }
 
     [Fact]
+    public void TheCrashLoggingScriptsAreSoundShell()
+    {
+        if (Bash() == null) return;
+        var script = CloudGuestRepair.EnsureScript.Replace("\r\n", "\n");
+        Assert.Equal(0, RunBash(script, syntaxOnly: true).Code);
+        Assert.Equal(0, RunBash(CloudGuestRepair.PostMortemScript, syntaxOnly: true).Code);
+        // The health script is written out by a here-document, so check it on its own too.
+        var start = script.IndexOf(CloudGuestRepair.HealthScript + ".new <<'PERSONABOT_EOF'\n", StringComparison.Ordinal);
+        Assert.True(start >= 0);
+        start = script.IndexOf('\n', start) + 1;
+        var health = script[start..script.IndexOf("\nPERSONABOT_EOF", start, StringComparison.Ordinal)];
+        Assert.StartsWith("#!/bin/sh", health);
+        var checkedHealth = RunBash(health, syntaxOnly: true);
+        Assert.True(checkedHealth.Code == 0, checkedHealth.Error);
+    }
+
+    [Fact]
     public void NewMachinesGetTheSameDropInAsTheRepair()
     {
         var script = ProvisionScript();

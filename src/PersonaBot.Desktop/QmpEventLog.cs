@@ -16,17 +16,18 @@ public static class QmpEventLog
     private static readonly HashSet<string> Trouble = new(StringComparer.Ordinal) { "GUEST_PANICKED", "GUEST_CRASHLOADED", "BLOCK_IO_ERROR", "WATCHDOG" };
 
     /// <summary>Starts listening on a loopback port for one QEMU; cancel the result to stop.</summary>
-    public static CancellationTokenSource Listen(int port, string machineId)
+    public static CancellationTokenSource Listen(int port, string machineId, string machineFolder)
     {
         if (port is < 1 or > 65535) throw new ArgumentOutOfRangeException(nameof(port));
         ArgumentException.ThrowIfNullOrWhiteSpace(machineId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(machineFolder);
         var stop = new CancellationTokenSource();
         Trace.WriteLine($"QmpEventLog.Listen: {machineId} events on port {port}");
-        _ = Task.Run(() => RunAsync(port, machineId, stop.Token));
+        _ = Task.Run(() => RunAsync(port, machineId, machineFolder, stop.Token));
         return stop;
     }
 
-    private static async Task RunAsync(int port, string machineId, CancellationToken token)
+    private static async Task RunAsync(int port, string machineId, string machineFolder, CancellationToken token)
     {
         Trace.WriteLine($"QmpEventLog.RunAsync enter: {machineId} on port {port}");
         try
@@ -54,7 +55,8 @@ public static class QmpEventLog
                 var (name, text) = described;
                 if (Trouble.Contains(name)) Trace.TraceError($"QEMU event on {machineId}: {text}");
                 else Trace.WriteLine($"QEMU event on {machineId}: {text}");
-                PersonaBotLogging.Machine(machineId, "qemu-event", text);
+                // Always into the machine's diary (and syslog when machine logs are on).
+                MachineDiary.Write(machineFolder, machineId, "qemu-event", text);
             }
             Trace.WriteLine($"QmpEventLog.RunAsync exit: {machineId}'s QEMU closed the connection");
         }

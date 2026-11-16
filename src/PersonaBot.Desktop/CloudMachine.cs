@@ -524,6 +524,47 @@ public sealed class CloudRuntime : IGuestRuntime, IGuestDisplayStream, IQmpRunti
 
     private CancellationTokenSource? _consoleFollow;
     private CancellationTokenSource? _events;
+    private HostWatch? _hostWatch;
+
+    /// <summary>Copies the last run's guest-boot.log to guest-boot.previous.log before a new start empties it.</summary>
+    private void KeepPreviousBootLog(string bootLog)
+    {
+        try
+        {
+            var info = new FileInfo(bootLog);
+            if (!info.Exists || info.Length == 0) return;
+            using var source = new FileStream(bootLog, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using var target = File.Create(Path.Combine(_machine.Folder, "guest-boot.previous.log"));
+            source.CopyTo(target);
+            Trace.WriteLine($"CloudRuntime.KeepPreviousBootLog: {_machine.Id} kept {info.Length} bytes as guest-boot.previous.log");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Trace.WriteLine($"CloudRuntime.KeepPreviousBootLog: {_machine.Id} couldn't keep the last console: {ex.Message}");
+        }
+    }
+
+    /// <summary>
+    /// After a crash, the next start reads the guest's own journal of the boot that died (its kernel messages, every
+    /// warning, the crashed programs) into that crash's folder: the journal sees far more than the console did.
+    /// </summary>
+    private async Task CollectPostMortemAsync(CancellationToken token)
+    {
+        if (CrashReport.PendingPostMortem(_machine.Folder) is not { } crashFolder) return;
+        Trace.WriteLine($"CloudRuntime.CollectPostMortemAsync enter: {_machine.Id} for {crashFolder}");
+        try
+        {
+            var journal = await Transport.ExecuteAsync(CloudGuestRepair.PostMortemScript, token);
+            CrashReport.CompletePostMortem(_machine.Folder, crashFolder, journal);
+            MachineDiary.Write(_machine.Folder, _machine.Id, "crash", $"the guest's journal of the boot that died saved in {crashFolder} ({journal.Length} characters)");
+            Trace.WriteLine($"CloudRuntime.CollectPostMortemAsync exit: {journal.Length} characters");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException || ex is OperationCanceledException && !token.IsCancellationRequested)
+        {
+            // Not worth failing a start over: the note stays and the next start tries again.
+            Trace.TraceWarning($"CloudRuntime.CollectPostMortemAsync: {_machine.Id} couldn't collect the guest's journal: {ex.GetType().Name}: {ex.Message}");
+        }
+    }
 
     /// <summary>
     /// Sends the guest's serial console (guest-boot.log, which QEMU writes) to the log line by line as it grows, while
@@ -594,12 +635,21 @@ public sealed class CloudRuntime : IGuestRuntime, IGuestDisplayStream, IQmpRunti
             }
             int? code = null;
             try { code = process.ExitCode; } catch (InvalidOperationException) { }
+            var stoppedAt = DateTimeOffset.Now;
+            var samples = _hostWatch?.Recent ?? [];
+            _hostWatch?.Dispose();
             var bootLog = ReadShared(Path.Combine(_machine.Folder, "guest-boot.log"));
             var tail = bootLog.Length > 20000 ? bootLog[^20000..] : bootLog;
             var why = WhyStopped(tail, QemuLog.LastLine(Path.Combine(_machine.Folder, "qemu.log")), code);
             // The console's last lines reach the log before the reason does.
             await Task.Delay(1200);
             _consoleFollow?.Cancel();
+            // Everything that might say why, saved before a restart can overwrite it.
+            try { CrashReport.Write(_machine.Folder, _machine.Id, why, code, samples, stoppedAt); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                Trace.TraceWarning($"CloudRuntime.WatchForUnexpectedStop: {_machine.Id} crash report failed: {ex.Message}");
+            }
             Trace.TraceError($"CloudRuntime: {_machine.Id} stopped unexpectedly: {why}");
             Stopped?.Invoke(why);
         });
@@ -803,7 +853,10 @@ public sealed class CloudRuntime : IGuestRuntime, IGuestDisplayStream, IQmpRunti
             return info;
         }
         var bootLog = Path.Combine(_machine.Folder, "guest-boot.log");
+        // The last run's console is kept (a crash's last words survive "Start it again"), then the log starts afresh.
+        KeepPreviousBootLog(bootLog);
         await ClearBootLogAsync(bootLog, _machine.Name, _progress, BootLogWait, token);
+        MachineDiary.Write(_machine.Folder, _machine.Id, "start", $"starting: {Accelerator}, {CpuCount} CPUs, {MemoryMb} MB, shared GPU {(SharedGpuEnabled ? "on" : "off")}, app pid {Environment.ProcessId}");
         FollowConsole(bootLog);
         var firstBoot = !File.Exists(Path.Combine(_machine.Folder, "provisioned.txt"));
         Trace.WriteLine($"CloudRuntime.StartAsync: {_machine.Id} firstBoot={firstBoot}");
@@ -874,7 +927,7 @@ public sealed class CloudRuntime : IGuestRuntime, IGuestDisplayStream, IQmpRunti
                 }
                 // Each QEMU (a guest restart starts another) gets its events listened to.
                 _events?.Cancel();
-                _events = QmpEventLog.Listen(eventsPort, _machine.Id);
+                _events = QmpEventLog.Listen(eventsPort, _machine.Id, _machine.Folder);
             }
             await ConnectQmpAsync();
             var guestRestarts = 0;
@@ -1030,8 +1083,15 @@ public sealed class CloudRuntime : IGuestRuntime, IGuestDisplayStream, IQmpRunti
                     return;
                 }
             }
+            await CollectPostMortemAsync(bootTimeout.Token);
             DisplayReady?.Invoke();
-            if (_process != null) WatchForUnexpectedStop(_process);
+            if (_process != null)
+            {
+                WatchForUnexpectedStop(_process);
+                _hostWatch?.Dispose();
+                _hostWatch = HostWatch.Start(_process, _machine.Folder, _machine.Id);
+            }
+            MachineDiary.Write(_machine.Folder, _machine.Id, "start", $"ready after {watch.Elapsed.TotalSeconds:0}s: QEMU pid {_process?.Id}, shared GPU {(SharedGpuEnabled ? "on" : "off")}");
             Trace.WriteLine($"CloudRuntime.StartAsync exit: ready after {watch.Elapsed.TotalSeconds:F0}s");
         }
         catch (OperationCanceledException ex) when (!token.IsCancellationRequested)
@@ -1257,6 +1317,9 @@ public sealed class CloudRuntime : IGuestRuntime, IGuestDisplayStream, IQmpRunti
         await StopProcessAsync();
         _consoleFollow?.Cancel();
         _events?.Cancel();
+        _hostWatch?.Dispose();
+        _hostWatch = null;
+        MachineDiary.Write(_machine.Folder, _machine.Id, "stop", "stopped by PersonaBot");
     }
 
     private async Task StopProcessAsync()

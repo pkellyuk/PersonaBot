@@ -119,6 +119,7 @@ public sealed class MascotCompanion
         bot.SayNow(null);
         bot.Goal = null;
         bot.PointTarget = null;
+        bot.LookAt = null;
         bot.Clear();
         await bot.FlyTo(new Vector2((float)_layer.Bounds.Width + 160, bot.Position.Y - 120));
         _layer.Remove(bot);
@@ -144,6 +145,7 @@ public sealed class MascotCompanion
             SetTarget(null);
             bot.Goal = new Vector2(width - bot.Scale * 1.2f, height - bot.Scale * MascotActor.CentreHeight - 12);
             bot.PointTarget = null;
+            bot.LookAt = null;
             bot.SayNow(null);
             return;
         }
@@ -171,6 +173,8 @@ public sealed class MascotCompanion
             bot.Goal = _restGoal;
         }
         bot.PointTarget = _target != null && bounds is { } target ? PointFor(target, bot) : null;
+        // When it isn't pointing something out, it faces the pointer.
+        bot.LookAt = _pointer;
     }
 
     /// <summary>How far (in its own heights) the bot rests from the pointer.</summary>

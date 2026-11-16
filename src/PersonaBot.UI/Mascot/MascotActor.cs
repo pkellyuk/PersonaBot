@@ -252,6 +252,9 @@ public sealed class MascotActor
     /// <summary>What to point at when nothing is queued; null to let the arms hang.</summary>
     public Vector2? PointTarget { get; set; }
 
+    /// <summary>What to face when nothing is queued and it isn't pointing (the companion sets the pointer); null for none.</summary>
+    public Vector2? LookAt { get; set; }
+
     /// <summary>
     /// Says <paramref name="words"/> now, outside the queue (the companion's remarks), or clears the bubble with null.
     /// The same words again don't start the bubble over. Ignored while a queued step is running.
@@ -290,9 +293,21 @@ public sealed class MascotActor
         _lastVelocity = Velocity;
         var speed = Velocity.Length();
         // Facing: along a fast sideways flight, otherwise three-quarters to the viewer.
-        if (MathF.Abs(Velocity.X) > 80) _yawTarget = MathF.Sign(Velocity.X) * MathF.Min(1.1f, MathF.Abs(Velocity.X) / 400);
-        else if (_current == null && PointTarget is { } target) _yawTarget = MathF.Sign(target.X - Position.X) * 0.55f;
+        // Free, it faces what it points at, else whoever it's with (the pointer), even while flying; with neither, or
+        // on a queued move, it faces its way when flying fast, else three-quarters to the viewer.
+        var neckPitch = 0f;
+        if (_current == null && PointTarget is { } target) _yawTarget = MathF.Sign(target.X - Position.X) * 0.55f;
+        else if (_current == null && LookAt is { } look)
+        {
+            var toward = look - (Position + new Vector2(0, -Scale * 1.0f));
+            _yawTarget = Math.Clamp(toward.X / (Height * 1.2f), -1, 1) * 0.9f;
+            // Its head tips up or down towards it too.
+            neckPitch = Math.Clamp(toward.Y / (Height * 2.5f), -0.35f, 0.35f);
+        }
+        else if (MathF.Abs(Velocity.X) > 80) _yawTarget = MathF.Sign(Velocity.X) * MathF.Min(1.1f, MathF.Abs(Velocity.X) / 400);
         else if (_current is not PointStep and not TapStep) _yawTarget = 0.45f;
+        var neck = Model.Neck.Rotation;
+        Model.Neck.Rotation = neck with { X = neck.X + (neckPitch - neck.X) * (1 - MathF.Exp(-dt * 6)) };
         Yaw += (_yawTarget - Yaw) * (1 - MathF.Exp(-dt * 7));
         // Lean into the move: bank against sideways motion, pitch forward with speed.
         var bank = Standing ? 0 : -Math.Clamp(Velocity.X / MaxSpeed, -1, 1) * 0.35f - Math.Clamp(acceleration.X / MaxAcceleration, -1, 1) * 0.12f;

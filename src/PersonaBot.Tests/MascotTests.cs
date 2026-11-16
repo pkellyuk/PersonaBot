@@ -243,6 +243,25 @@ public sealed class MascotTests
     }
 
     [Fact]
+    public void AFreeBotFacesThePointerUnlessItsPointing()
+    {
+        var actor = new MascotActor("test", new MascotModel(), new Vector2(600, 400)) { Goal = new Vector2(600, 400) };
+        void Settle() { for (var frame = 0; frame < 90; frame++) actor.Update(1 / 60f); }
+        actor.LookAt = new Vector2(900, 400);
+        Settle();
+        Assert.True(actor.Yaw > 0.3f, $"pointer to the right, yaw {actor.Yaw}");
+        actor.LookAt = new Vector2(300, 150);
+        Settle();
+        Assert.True(actor.Yaw < -0.3f, $"pointer to the left, yaw {actor.Yaw}");
+        // Above it: the head tips back (a negative pitch about X lifts the face).
+        Assert.True(actor.Model.Neck.Rotation.X < -0.05f, $"pointer above, neck {actor.Model.Neck.Rotation.X}");
+        // Pointing something out wins: the pointer is left, the thing it's explaining is right.
+        actor.PointTarget = new Vector2(1000, 400);
+        Settle();
+        Assert.True(actor.Yaw > 0.3f, $"pointing right, yaw {actor.Yaw}");
+    }
+
+    [Fact]
     public void AThrownBotTumblesThenSettles()
     {
         var actor = new MascotActor("test", new MascotModel(), new Vector2(500, 300));

@@ -168,6 +168,54 @@ public sealed class CloudMachineTests
     }
 
     [Fact]
+    public async Task ABiggerDiskSizeGrowsTheDiskButNeverShrinksIt()
+    {
+        // The bundled QEMU tools (git-ignored, built by scripts/qemu); skipped where they aren't built.
+        var qemuFolder = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "artifacts", "qemu-shared-gpu"));
+        var qemuImg = Path.Combine(qemuFolder, "qemu-img.exe");
+        if (!File.Exists(qemuImg)) return;
+        var folder = Path.Combine(Path.GetTempPath(), "personabot-disk-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(folder);
+        try
+        {
+            var machine = Make("ubuntu-24.04", "x86_64", folder);
+            await VmImage.RunAsync(qemuImg, folder, CancellationToken.None, "create", "-f", "qcow2", CloudInstaller.DiskName, "1G");
+            async Task<long> Size() => CloudInstaller.VirtualSize(await VmImage.RunAsync(qemuImg, folder, CancellationToken.None, "info", "--output=json", CloudInstaller.DiskName));
+            var said = new List<string>();
+            var settings = new Settings { QemuPath = Path.Combine(qemuFolder, "qemu-system-x86_64.exe"), DiskGb = 3 };
+
+            await CloudInstaller.GrowDiskAsync(machine, settings, said.Add, CancellationToken.None);
+            Assert.Equal(3L << 30, await Size());
+            Assert.Contains(said, s => s.Contains("from 1 GB to 3 GB", StringComparison.Ordinal));
+            Assert.Contains(MachineDiary.Tail(folder, 5), l => l.Contains("disk grown from 1 GB to 3 GB", StringComparison.Ordinal));
+
+            // A smaller setting never shrinks it, and the same size does nothing.
+            said.Clear();
+            await CloudInstaller.GrowDiskAsync(machine, new Settings { QemuPath = settings.QemuPath, DiskGb = 2 }, said.Add, CancellationToken.None);
+            await CloudInstaller.GrowDiskAsync(machine, settings, said.Add, CancellationToken.None);
+            Assert.Equal(3L << 30, await Size());
+            Assert.Empty(said);
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void QemuImgInfoGivesTheGuestsDiskSize() =>
+        Assert.Equal(10737418240L, CloudInstaller.VirtualSize("""{ "virtual-size": 10737418240, "filename": "desktop.qcow2", "format": "qcow2", "actual-size": 9264168960 }"""));
+
+    [Fact]
+    public void LinuxGrowsIntoABiggerDiskAtEveryStart()
+    {
+        var script = CloudGuestRepair.EnsureScript.Replace("\r\n", "\n");
+        Assert.Contains("growpart \"/dev/$personabot_disk\" \"$personabot_partno\"", script);
+        Assert.Contains("resize2fs \"$personabot_root\"", script);
+        Assert.Contains(CloudGuestRepair.DiskGrownMarker + ": / grew from", script);
+    }
+
+    [Fact]
     public void QemuArgumentsSuitEachArchitecture()
     {
         var x86 = CloudRuntime.BuildArguments(Make("ubuntu-24.04", "x86_64", "."), 2, 4096, "", 1111, 2222);

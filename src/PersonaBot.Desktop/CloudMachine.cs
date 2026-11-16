@@ -213,6 +213,7 @@ public static class CloudInstaller
         else
         {
             Trace.WriteLine($"CloudInstaller.PrepareAsync: {machine.Id} disk already installed");
+            await GrowDiskAsync(machine, settings, status, token);
         }
         if (machine.Architecture == "aarch64")
         {
@@ -227,6 +228,55 @@ public static class CloudInstaller
         WriteSeed(machine);
         status($"{machine.Name} is ready to start. Its first start installs the desktop and Firefox, which takes a while under emulation.");
         Trace.WriteLine($"CloudInstaller.PrepareAsync exit: {machine.Id} ready after {watch.Elapsed.TotalSeconds:0}s");
+    }
+
+    private const long GiB = 1024L * 1024 * 1024;
+
+    /// <summary>
+    /// Grows an existing machine's disk to the Disk size setting when that's bigger (never smaller: shrinking would
+    /// cut off data). Runs before QEMU starts, so the disk isn't in use; the guest's start-up repair then grows its
+    /// partition and filesystem into the new space (CloudGuestRepair.DiskGrownMarker). A disk that can't be grown
+    /// (a QEMU still holding it, a snapshot inside it) is left as it is and the machine starts anyway.
+    /// </summary>
+    public static async Task GrowDiskAsync(Machine machine, Settings settings, Action<string> status, CancellationToken token)
+    {
+        ArgumentNullException.ThrowIfNull(machine);
+        ArgumentNullException.ThrowIfNull(settings);
+        ArgumentNullException.ThrowIfNull(status);
+        var disk = Path.Combine(machine.Folder, DiskName);
+        if (!File.Exists(disk)) return;
+        var wanted = settings.DiskGb * GiB;
+        var qemuImg = Path.Combine(Path.GetDirectoryName(settings.QemuPath)!, OperatingSystem.IsWindows() ? "qemu-img.exe" : "qemu-img");
+        Trace.WriteLine($"CloudInstaller.GrowDiskAsync enter: {machine.Id}, wanted {settings.DiskGb} GB");
+        try
+        {
+            var current = VirtualSize(await VmImage.RunAsync(qemuImg, machine.Folder, token, "info", "--output=json", DiskName));
+            if (current >= wanted)
+            {
+                Trace.WriteLine($"CloudInstaller.GrowDiskAsync exit: {machine.Id} is {current / (double)GiB:0.#} GB, at least the {settings.DiskGb} GB wanted; nothing to do");
+                return;
+            }
+            status($"Growing {machine.Name}'s disk from {current / (double)GiB:0.#} GB to {settings.DiskGb} GB…");
+            await VmImage.RunAsync(qemuImg, machine.Folder, token, "resize", DiskName, settings.DiskGb + "G");
+            var grown = VirtualSize(await VmImage.RunAsync(qemuImg, machine.Folder, token, "info", "--output=json", DiskName));
+            MachineDiary.Write(machine.Folder, machine.Id, "disk", $"disk grown from {current / (double)GiB:0.#} GB to {grown / (double)GiB:0.#} GB; Linux grows into it at this start");
+            Trace.WriteLine($"CloudInstaller.GrowDiskAsync exit: {machine.Id} grown {current} -> {grown} bytes");
+        }
+        catch (Exception ex) when (ex is IOException or System.Text.Json.JsonException or System.ComponentModel.Win32Exception)
+        {
+            // Not worth refusing to start over: it runs at its old size, and the next start tries again.
+            Trace.TraceWarning($"CloudInstaller.GrowDiskAsync: {machine.Id} couldn't be grown to {settings.DiskGb} GB: {ex.Message.Trim()}");
+            MachineDiary.Write(machine.Folder, machine.Id, "disk", $"couldn't grow the disk to {settings.DiskGb} GB: {ex.Message.Trim()}");
+            status($"{machine.Name}'s disk couldn't be grown to {settings.DiskGb} GB ({ex.Message.Trim()}); starting at its current size.");
+        }
+    }
+
+    /// <summary>The disk's size as the guest sees it ("virtual-size"), from qemu-img info's JSON.</summary>
+    public static long VirtualSize(string infoJson)
+    {
+        ArgumentNullException.ThrowIfNull(infoJson);
+        using var document = System.Text.Json.JsonDocument.Parse(infoJson);
+        return document.RootElement.GetProperty("virtual-size").GetInt64();
     }
 
     /// <summary>
@@ -1035,6 +1085,11 @@ public sealed class CloudRuntime : IGuestRuntime, IGuestDisplayStream, IQmpRunti
             {
                 var ensured = await Transport.ExecuteAsync(CloudGuestRepair.EnsureScriptFor(_machine.DesktopUser), bootTimeout.Token);
                 Trace.WriteLine($"CloudRuntime.StartAsync: {ensured.Trim()}");
+                if (ensured.Split('\n').FirstOrDefault(l => l.Contains(CloudGuestRepair.DiskGrownMarker, StringComparison.Ordinal)) is { } grown)
+                {
+                    MachineDiary.Write(_machine.Folder, _machine.Id, "disk", grown.Trim());
+                    _progress($"Starting {_machine.Name}: its disk has grown ({grown[(grown.IndexOf(':') + 1)..].Trim()})…");
+                }
                 if (ensured.Contains(CloudGuestRepair.CursorMarker, StringComparison.Ordinal))
                 {
                     // A machine made before the software cursor: X reads it only when it starts, so restart the desktop once.

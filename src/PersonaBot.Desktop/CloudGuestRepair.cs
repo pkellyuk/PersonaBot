@@ -393,6 +393,26 @@ public static class CloudGuestRepair
             echo "{{CrashLogMarker}}: crashing programs are reported on the console"
         fi
         sysctl -q -p /etc/sysctl.d/90-personabot-crash-log.conf >/dev/null 2>&1 || true
+        # A disk grown on the Windows side (Settings, Disk size): the root partition and its filesystem grow into the
+        # new space. growpart only grows into free space after the partition and says NOCHANGE otherwise; growing a
+        # filesystem that already fills its partition does nothing. Ubuntu's cloud-init may have grown the partition
+        # at boot already, so the filesystem is grown either way and the size compared before and after.
+        personabot_root=$(findmnt -n -o SOURCE /)
+        personabot_disk=$(lsblk -no PKNAME "$personabot_root" 2>/dev/null | head -n 1)
+        personabot_partno=$(cat "/sys/class/block/$(basename "$personabot_root")/partition" 2>/dev/null)
+        personabot_before=$(df -B1 --output=size / | tail -n 1 | tr -d ' ')
+        if [ -n "$personabot_disk" ] && [ -n "$personabot_partno" ] && command -v growpart >/dev/null 2>&1; then
+            growpart "/dev/$personabot_disk" "$personabot_partno" >/dev/null 2>&1 || true
+        fi
+        case "$(findmnt -n -o FSTYPE /)" in
+            ext2|ext3|ext4) resize2fs "$personabot_root" >/dev/null 2>&1 || true ;;
+            xfs) xfs_growfs / >/dev/null 2>&1 || true ;;
+            btrfs) btrfs filesystem resize max / >/dev/null 2>&1 || true ;;
+        esac
+        personabot_after=$(df -B1 --output=size / | tail -n 1 | tr -d ' ')
+        if [ "$personabot_after" -gt "$personabot_before" ] 2>/dev/null; then
+            echo "{{DiskGrownMarker}}: / grew from $((personabot_before / 1048576)) MB to $((personabot_after / 1048576)) MB"
+        fi
         # The journal on disk from now (journald moves to /var/log/journal when it exists and is flushed).
         mkdir -p /var/log/journal
         systemd-tmpfiles --create --prefix /var/log/journal >/dev/null 2>&1 || true
@@ -409,6 +429,9 @@ public static class CloudGuestRepair
         echo "PersonaBot desktop: $(cat {{DesktopFile}}), switcher ready"
         """;
     }
+
+    /// <summary>The ensure script's line when Linux has grown into a disk made bigger on the Windows side.</summary>
+    public const string DiskGrownMarker = "PERSONABOT_DISK_GROWN";
 
     /// <summary>The ensure script's line when it turns on reporting crashing programs (the first start after this update).</summary>
     public const string CrashLogMarker = "PERSONABOT_CRASH_LOG";

@@ -89,7 +89,8 @@ public static class VmImage
         await File.WriteAllTextAsync(Path.Combine(root, "ready.txt"), "Tiny Core 17.1; PersonaBot guest disk v1", token);
         Trace.WriteLine($"VmImage.PrepareAsync exit: prepared after {watch.Elapsed.TotalSeconds:0}s");
     }
-    internal static async Task RunAsync(string executable, string directory, CancellationToken token, params string[] args)
+    /// <summary>Runs a tool (qemu-img) to completion and returns what it printed; throws with its error text if it fails.</summary>
+    internal static async Task<string> RunAsync(string executable, string directory, CancellationToken token, params string[] args)
     {
         var info = new ProcessStartInfo(executable) { WorkingDirectory = directory, UseShellExecute = false, CreateNoWindow = true, RedirectStandardError = true, RedirectStandardOutput = true };
         foreach (var arg in args) info.ArgumentList.Add(arg);
@@ -105,14 +106,15 @@ public static class VmImage
             if (!process.HasExited) process.Kill(true);
             throw;
         }
-        await stdout;
+        var output = await stdout;
         if (process.ExitCode != 0)
         {
             var errorText = await stderr;
             Trace.TraceError($"VmImage.RunAsync: {Path.GetFileName(executable)} exited with code {process.ExitCode}: {errorText.Trim()}");
             throw new IOException(errorText);
         }
-        Trace.WriteLine($"VmImage.RunAsync exit: {Path.GetFileName(executable)} succeeded in {watch.Elapsed.TotalSeconds:0.0}s");
+        Trace.WriteLine($"VmImage.RunAsync exit: {Path.GetFileName(executable)} succeeded in {watch.Elapsed.TotalSeconds:0.0}s, {output.Length} characters of output");
+        return output;
     }
     public static void BuildInitrd(string source, string destination, IReadOnlyDictionary<string, byte[]> replacements)
     {

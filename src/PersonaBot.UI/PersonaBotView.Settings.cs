@@ -91,7 +91,7 @@ public sealed partial class PersonaBotView
         var machineBody = Fields();
         machineBody.Children.Add(new TextBlock { Text = _vm == null ? "The Linux computer isn't running." : $"Running: {_vm.CpuCount} cores · {_vm.MemoryMb} MB RAM", TextWrapping = TextWrapping.Wrap });
         machineBody.Children.Add(_platform.CreateMachineSettings(candidate));
-        machineBody.Children.Add(UiKit.Hint("CPU and RAM changes apply when the computer next starts; a saved RAM checkpoint keeps its original size. Disk size applies when a new disk is made."));
+        machineBody.Children.Add(UiKit.Hint("CPU and RAM changes apply when the computer next starts; a saved RAM checkpoint keeps its original size. A bigger disk size grows each machine's disk at its next start; disks never shrink."));
 
         // 5 Logging: Automaton's syslog settings, and whether the machines' own logs go there too.
         var log = candidate.Logging;

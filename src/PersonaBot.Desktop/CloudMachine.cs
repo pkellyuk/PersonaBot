@@ -156,6 +156,9 @@ public static class CloudInstaller
     public const string DiskName = "desktop.qcow2";
     public const string ReadyName = "image-ready.txt";
 
+    /// <summary>Written in the machine's folder when its first start has finished provisioning it.</summary>
+    public const string ProvisionedName = "provisioned.txt";
+
     public static bool IsInstalled(Machine machine)
     {
         ArgumentNullException.ThrowIfNull(machine);
@@ -226,7 +229,14 @@ public static class CloudInstaller
         Trace.WriteLine($"CloudInstaller.PrepareAsync exit: {machine.Id} ready after {watch.Elapsed.TotalSeconds:0}s");
     }
 
-    /// <summary>The cloud-init NoCloud seed: an ISO 9660 volume labelled "cidata" with meta-data and user-data.</summary>
+    /// <summary>
+    /// The cloud-init NoCloud seed: an ISO 9660 volume labelled "cidata" with meta-data and user-data. Its
+    /// instance-id carries the configuration's revision, so a machine not yet provisioned picks up a changed
+    /// configuration. A provisioned machine keeps the seed it was provisioned with: a new instance-id makes cloud-init
+    /// treat it as a brand-new machine at its next start (new SSH host keys, its first-boot jobs again), and on
+    /// 16 Nov 2026 that first-boot run left an existing Ubuntu machine in emergency mode, its /boot partition lost
+    /// mid-boot. Provisioned machines are kept current by the start-up repair (CloudGuestRepair.EnsureScript) instead.
+    /// </summary>
     public static void WriteSeed(Machine machine)
     {
         ArgumentNullException.ThrowIfNull(machine);
@@ -234,10 +244,23 @@ public static class CloudInstaller
         var revision = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(config))).ToLowerInvariant()[..16];
         var seed = Path.Combine(machine.Folder, "seed.iso");
         var revisionFile = Path.Combine(machine.Folder, "seed.revision");
-        if (File.Exists(seed) && File.Exists(revisionFile) && File.ReadAllText(revisionFile).Trim() == revision)
+        var provisioned = File.Exists(Path.Combine(machine.Folder, ProvisionedName));
+        var recorded = File.Exists(revisionFile) ? File.ReadAllText(revisionFile).Trim() : null;
+        if (provisioned && File.Exists(seed))
+        {
+            Trace.WriteLine($"CloudInstaller.WriteSeed: {machine.Id} is provisioned; keeping its seed (revision {recorded ?? "unrecorded"}{(recorded == revision ? "" : $", the current configuration is {revision}")})");
+            return;
+        }
+        if (File.Exists(seed) && recorded == revision)
         {
             Trace.WriteLine($"CloudInstaller.WriteSeed: {machine.Id} seed is current (revision {revision})");
             return;
+        }
+        // A provisioned machine whose seed went missing gets it back under the identity it was provisioned with.
+        if (provisioned && recorded is { Length: > 0 })
+        {
+            Trace.WriteLine($"CloudInstaller.WriteSeed: {machine.Id} is provisioned but its seed is missing; rebuilding it as revision {recorded}");
+            revision = recorded;
         }
         Trace.WriteLine($"CloudInstaller.WriteSeed enter: {machine.Id} revision {revision}");
         var builder = new CDBuilder { UseJoliet = true, VolumeIdentifier = "cidata" };
@@ -858,7 +881,7 @@ public sealed class CloudRuntime : IGuestRuntime, IGuestDisplayStream, IQmpRunti
         await ClearBootLogAsync(bootLog, _machine.Name, _progress, BootLogWait, token);
         MachineDiary.Write(_machine.Folder, _machine.Id, "start", $"starting: {Accelerator}, {CpuCount} CPUs, {MemoryMb} MB, shared GPU {(SharedGpuEnabled ? "on" : "off")}, app pid {Environment.ProcessId}");
         FollowConsole(bootLog);
-        var firstBoot = !File.Exists(Path.Combine(_machine.Folder, "provisioned.txt"));
+        var firstBoot = !File.Exists(Path.Combine(_machine.Folder, CloudInstaller.ProvisionedName));
         Trace.WriteLine($"CloudRuntime.StartAsync: {_machine.Id} firstBoot={firstBoot}");
         try
         {
@@ -1032,7 +1055,7 @@ public sealed class CloudRuntime : IGuestRuntime, IGuestDisplayStream, IQmpRunti
             if (firstBoot)
             {
                 Trace.WriteLine($"CloudRuntime.StartAsync: {_machine.Id} first boot complete; writing provisioned.txt");
-                await File.WriteAllTextAsync(Path.Combine(_machine.Folder, "provisioned.txt"), DateTimeOffset.Now.ToString("O") + "\n", token);
+                await File.WriteAllTextAsync(Path.Combine(_machine.Folder, CloudInstaller.ProvisionedName), DateTimeOffset.Now.ToString("O") + "\n", token);
             }
             Trace.WriteLine($"CloudRuntime.StartAsync: {_machine.Id} checking Firefox's window");
             var browser = await Shell.ExecuteAsync(CloudGuestRepair.BrowserStartupScript, bootTimeout.Token);

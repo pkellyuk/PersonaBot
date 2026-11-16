@@ -120,6 +120,54 @@ public sealed class CloudMachineTests
     }
 
     [Fact]
+    public void AProvisionedMachineKeepsItsCloudInitIdentity()
+    {
+        // 16 Nov 2026: an update changed the guest scripts, the seed's instance-id changed with them, cloud-init took the
+        // existing machine for a new one, and that start ended in emergency mode. Once provisioned, the identity stays.
+        var folder = Path.Combine(Path.GetTempPath(), "personabot-seed-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(folder);
+        try
+        {
+            var machine = Make("ubuntu-24.04", "x86_64", folder);
+            static Machine As(Machine m, string user) => new()
+            {
+                Id = m.Id, Name = m.Name, Distribution = m.Distribution, Architecture = m.Architecture, Folder = m.Folder,
+                ScreenWidth = m.ScreenWidth, ScreenHeight = m.ScreenHeight, DesktopUser = user
+            };
+            string InstanceId()
+            {
+                using var stream = File.OpenRead(Path.Combine(folder, "seed.iso"));
+                using var iso = new CDReader(stream, joliet: true);
+                using var meta = new StreamReader(iso.OpenFile("meta-data", FileMode.Open));
+                return meta.ReadLine()!;
+            }
+            CloudInstaller.WriteSeed(machine);
+            var original = InstanceId();
+
+            // Not provisioned yet: a changed configuration (another desktop user here) gets a new seed and identity.
+            machine = As(machine, "alice");
+            CloudInstaller.WriteSeed(machine);
+            var beforeProvisioning = InstanceId();
+            Assert.NotEqual(original, beforeProvisioning);
+
+            // Provisioned: the configuration changes again, but the seed and its identity stay as they were.
+            File.WriteAllText(Path.Combine(folder, CloudInstaller.ProvisionedName), "done\n");
+            machine = As(machine, "bob");
+            CloudInstaller.WriteSeed(machine);
+            Assert.Equal(beforeProvisioning, InstanceId());
+
+            // A provisioned machine whose seed went missing gets it back under the same identity.
+            File.Delete(Path.Combine(folder, "seed.iso"));
+            CloudInstaller.WriteSeed(machine);
+            Assert.Equal(beforeProvisioning, InstanceId());
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    [Fact]
     public void QemuArgumentsSuitEachArchitecture()
     {
         var x86 = CloudRuntime.BuildArguments(Make("ubuntu-24.04", "x86_64", "."), 2, 4096, "", 1111, 2222);

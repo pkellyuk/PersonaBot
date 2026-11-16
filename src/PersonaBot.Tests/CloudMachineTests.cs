@@ -207,6 +207,19 @@ public sealed class CloudMachineTests
         Assert.Equal(10737418240L, CloudInstaller.VirtualSize("""{ "virtual-size": 10737418240, "filename": "desktop.qcow2", "format": "qcow2", "actual-size": 9264168960 }"""));
 
     [Fact]
+    public void ProgramShadowStacksAreSwitchedOffFromTheNextStart()
+    {
+        // 16 Nov 2026: shadow-stack faults (error 0x44/0x46) in unrelated programs, all on one virtual CPU, all at one
+        // address, under the Windows hypervisor. The kernel's switch goes into GRUB's defaults, once.
+        var script = CloudGuestRepair.EnsureScript.Replace("\r\n", "\n");
+        Assert.Contains("GRUB_CMDLINE_LINUX_DEFAULT=\"$GRUB_CMDLINE_LINUX_DEFAULT clearcpuid=user_shstk\"", script);
+        Assert.Contains("/etc/default/grub.d/90-personabot-no-shadow-stacks.cfg", script);
+        Assert.Contains("update-grub", script);
+        Assert.Contains("grep -qw user_shstk /proc/cpuinfo", script);
+        Assert.Contains(CloudGuestRepair.ShadowStackMarker, script);
+    }
+
+    [Fact]
     public void LinuxGrowsIntoABiggerDiskAtEveryStart()
     {
         var script = CloudGuestRepair.EnsureScript.Replace("\r\n", "\n");

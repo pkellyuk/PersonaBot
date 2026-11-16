@@ -57,29 +57,45 @@ public sealed partial class PersonaBotView
             return _controlSwitch;
         }
         Trace.WriteLine($"PersonaBotView.BuildControlSwitch enter: mode={_controlMode}");
-        var segments = new StackPanel { Orientation = Orientation.Horizontal };
-        foreach (var (segment, mode) in new[] { (_controlOff, ControlMode.Off), (_controlOn, ControlMode.On), (_controlShared, ControlMode.Shared) })
+        _controlSwitch = SwitchPill("Control", [
+            (_controlOff, () => ChooseControl(ControlMode.Off)), (_controlOn, () => ChooseControl(ControlMode.On)), (_controlShared, () => ChooseControl(ControlMode.Shared))]);
+        void ChooseControl(ControlMode mode)
+        {
+            Trace.WriteLine($"PersonaBotView.BuildControlSwitch: the person chose Control {mode} (was {_controlMode})");
+            SetControl(mode);
+        }
+        ToolTip.SetTip(_controlSwitch, "Who uses the desktop. Off: the bots, while you watch. On: you, and the bots can look but not touch until you switch back, when the bot that was working carries on. " +
+            "Shared: you and the bots at the same time.");
+        Trace.WriteLine("PersonaBotView.BuildControlSwitch exit");
+        return _controlSwitch;
+    }
+
+    /// <summary>
+    /// A switch in VRX's style: a small caption over a pill of segments (toggles), the chosen one filled with the accent,
+    /// the others transparent with a hover tint. Each segment runs its action when clicked.
+    /// </summary>
+    private static Border SwitchPill(string caption, IReadOnlyList<(ToggleButton Segment, Action Chosen)> segments)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(caption);
+        ArgumentNullException.ThrowIfNull(segments);
+        var row = new StackPanel { Orientation = Orientation.Horizontal };
+        foreach (var (segment, chosen) in segments)
         {
             segment.MinWidth = 46; segment.Padding = new Thickness(14, 3); segment.FontSize = 12; segment.FontWeight = FontWeight.SemiBold;
             segment.CornerRadius = new CornerRadius(20); segment.HorizontalContentAlignment = HorizontalAlignment.Center;
             segment.Cursor = new Cursor(StandardCursorType.Hand);
-            segment.Click += (_, _) =>
-            {
-                Trace.WriteLine($"PersonaBotView.BuildControlSwitch: the person chose Control {mode} (was {_controlMode})");
-                SetControl(mode);
-            };
-            segments.Children.Add(segment);
+            segment.Click += (_, _) => chosen();
+            row.Children.Add(segment);
         }
         var stack = new StackPanel();
-        stack.Children.Add(new TextBlock { Text = "Control", FontSize = 11, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 0, 0, 1), Foreground = Brush("#C9D5E8") });
-        stack.Children.Add(segments);
-        _controlSwitch = new Border
+        stack.Children.Add(new TextBlock { Text = caption, FontSize = 11, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 0, 0, 1), Foreground = Brush("#C9D5E8") });
+        stack.Children.Add(row);
+        var pill = new Border
         {
             Child = stack, Background = Brush(SwitchBar), BorderBrush = Brush(SwitchEdge), BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(18), Padding = new Thickness(3), VerticalAlignment = VerticalAlignment.Center
         };
-        // The segments are toggles styled as VRX's: transparent, hover tint, the chosen one filled with the accent.
-        var r = _controlSwitch.Resources;
+        var r = pill.Resources;
         IBrush B(string c) => Brush(c);
         r["ToggleButtonBackground"] = Brushes.Transparent; r["ToggleButtonBackgroundPointerOver"] = B(SwitchHover); r["ToggleButtonBackgroundPressed"] = B(SwitchHover);
         r["ToggleButtonBackgroundChecked"] = B(SwitchAccent); r["ToggleButtonBackgroundCheckedPointerOver"] = B(SwitchAccent); r["ToggleButtonBackgroundCheckedPressed"] = B(SwitchAccent);
@@ -87,10 +103,47 @@ public sealed partial class PersonaBotView
         r["ToggleButtonForegroundChecked"] = B(SwitchOnAccent); r["ToggleButtonForegroundCheckedPointerOver"] = B(SwitchOnAccent); r["ToggleButtonForegroundCheckedPressed"] = B(SwitchOnAccent);
         foreach (var key in new[] { "ToggleButtonBorderBrush", "ToggleButtonBorderBrushPointerOver", "ToggleButtonBorderBrushPressed", "ToggleButtonBorderBrushChecked", "ToggleButtonBorderBrushCheckedPointerOver", "ToggleButtonBorderBrushCheckedPressed" })
             r[key] = Brushes.Transparent;
-        ToolTip.SetTip(_controlSwitch, "Who uses the desktop. Off: the bots, while you watch. On: you, and the bots can look but not touch until you switch back, when the bot that was working carries on. " +
-            "Shared: you and the bots at the same time.");
-        Trace.WriteLine("PersonaBotView.BuildControlSwitch exit");
-        return _controlSwitch;
+        return pill;
+    }
+
+    private readonly Dictionary<string, ToggleButton> _botSegments = new(StringComparer.Ordinal);
+    private Border? _botSwitch;
+
+    /// <summary>
+    /// The "Bot control Helpful | Quiet | Off" pill, beside Control: how the helper bot behaves. One setting for the
+    /// whole app (Mascot.HelperBotMode), so every tab's switch shows the same and follows a change made anywhere.
+    /// </summary>
+    private Control BuildBotSwitch()
+    {
+        if (_botSwitch != null) return _botSwitch;
+        Trace.WriteLine($"PersonaBotView.BuildBotSwitch enter: {Mascot.HelperBotMode.Current}");
+        var segments = new List<(ToggleButton, Action)>();
+        foreach (var mode in Mascot.HelperBotMode.All)
+        {
+            var segment = new ToggleButton { Content = mode };
+            _botSegments[mode] = segment;
+            segments.Add((segment, () =>
+            {
+                Trace.WriteLine($"PersonaBotView.BuildBotSwitch: the person chose Bot control {mode} (was {Mascot.HelperBotMode.Current})");
+                Mascot.HelperBotMode.Set(mode, _settings, save: !_preview);
+                ShowBotMode(Mascot.HelperBotMode.Current);
+            }));
+        }
+        _botSwitch = SwitchPill("Bot control", segments);
+        ToolTip.SetTip(_botSwitch, Mascot.HelperBotMode.Explained);
+        ShowBotMode(Mascot.HelperBotMode.Current);
+        // Follow a change made elsewhere (another tab, Settings, Shift+F1) while on screen.
+        void Follow(string mode) => Avalonia.Threading.Dispatcher.UIThread.Post(() => ShowBotMode(mode));
+        _botSwitch.AttachedToVisualTree += (_, _) => { Mascot.HelperBotMode.Changed += Follow; ShowBotMode(Mascot.HelperBotMode.Current); };
+        _botSwitch.DetachedFromVisualTree += (_, _) => Mascot.HelperBotMode.Changed -= Follow;
+        Trace.WriteLine("PersonaBotView.BuildBotSwitch exit");
+        return _botSwitch;
+    }
+
+    /// <summary>Exactly one segment of the Bot control switch checked: the one for <paramref name="mode"/>.</summary>
+    private void ShowBotMode(string mode)
+    {
+        foreach (var (key, segment) in _botSegments) segment.IsChecked = key == mode;
     }
 
     /// <summary>Sets who may use the desktop, and tells the bot that is working, or was stopped, what changed.</summary>

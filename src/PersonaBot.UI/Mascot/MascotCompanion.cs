@@ -46,6 +46,11 @@ public sealed class MascotCompanion
 
     public bool Running { get; private set; }
 
+    /// <summary>
+    /// Quiet (Bot control): the bot stays in its corner, turned to watch the pointer, and doesn't follow, point or talk.
+    /// </summary>
+    public bool Quiet { get; set; }
+
     /// <summary>The companion's bot, while running.</summary>
     public MascotActor? Bot => _bot;
 
@@ -116,7 +121,7 @@ public sealed class MascotCompanion
         var height = (float)Math.Max(_layer.Bounds.Height, 300);
         var model = new MascotModel(MascotModel.OutfitFor(persona?.Avatar ?? "accountant"), MascotModel.ParseColour(persona?.Colour));
         _bot = _layer.Add(persona?.Name ?? "Accountant", model, new Vector2(width + 120, height * 0.4f));
-        _bot.SayNow(persona == null ? "Hello!" : $"Hi, I'm {persona.Name}.");
+        if (!Quiet) _bot.SayNow(persona == null ? "Hello!" : $"Hi, I'm {persona.Name}.");
     }
 
     private async Task FlyOffAsync(MascotActor bot)
@@ -144,6 +149,16 @@ public sealed class MascotCompanion
         }
         var width = (float)_layer.Bounds.Width;
         var height = (float)_layer.Bounds.Height;
+        if (Quiet && width >= 100)
+        {
+            // In its corner, keeping an eye on the pointer, saying nothing.
+            SetTarget(null);
+            bot.Goal = new Vector2(width - bot.Scale * 1.2f, height - bot.Scale * MascotActor.CentreHeight - 12);
+            bot.PointTarget = null;
+            bot.LookAt = _pointerIn ? _pointer : null;
+            bot.SayNow(null);
+            return;
+        }
         if (!_pointerIn || width < 100)
         {
             // Off in the corner until the pointer comes back.

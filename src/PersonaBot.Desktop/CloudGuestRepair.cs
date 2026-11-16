@@ -413,6 +413,23 @@ public static class CloudGuestRepair
         if [ "$personabot_after" -gt "$personabot_before" ] 2>/dev/null; then
             echo "{{DiskGrownMarker}}: / grew from $((personabot_before / 1048576)) MB to $((personabot_after / 1048576)) MB"
         fi
+        # Program shadow stacks (Intel CET) off, from the next start. Under the Windows hypervisor one virtual CPU's
+        # shadow-stack pointer leaked between programs: on 16 Nov 2026 some twenty unrelated programs (systemd,
+        # journald, bash, Xorg...) crashed within seconds, all on CPU 14, all at one address, all shadow-stack faults
+        # (page fault error 0x44/0x46), and earlier the same took down systemd itself (a kernel panic). Glibc turns
+        # shadow stacks on for every program when the CPU offers them; clearcpuid=user_shstk is the kernel's switch.
+        if [ -d /etc/default/grub.d ] && command -v update-grub >/dev/null 2>&1; then
+            printf '%s\n' '# PersonaBot: no program shadow stacks (they crash under the Windows hypervisor).' 'GRUB_CMDLINE_LINUX_DEFAULT="$GRUB_CMDLINE_LINUX_DEFAULT clearcpuid=user_shstk"' > /etc/default/grub.d/90-personabot-no-shadow-stacks.cfg.new
+            if cmp -s /etc/default/grub.d/90-personabot-no-shadow-stacks.cfg.new /etc/default/grub.d/90-personabot-no-shadow-stacks.cfg; then
+                rm -f /etc/default/grub.d/90-personabot-no-shadow-stacks.cfg.new
+            else
+                mv -f /etc/default/grub.d/90-personabot-no-shadow-stacks.cfg.new /etc/default/grub.d/90-personabot-no-shadow-stacks.cfg
+                update-grub >/dev/null 2>&1 || true
+            fi
+        fi
+        if grep -qw user_shstk /proc/cpuinfo; then
+            echo "{{ShadowStackMarker}}: shadow stacks are on until the next start"
+        fi
         # The journal on disk from now (journald moves to /var/log/journal when it exists and is flushed).
         mkdir -p /var/log/journal
         systemd-tmpfiles --create --prefix /var/log/journal >/dev/null 2>&1 || true
@@ -432,6 +449,9 @@ public static class CloudGuestRepair
 
     /// <summary>The ensure script's line when Linux has grown into a disk made bigger on the Windows side.</summary>
     public const string DiskGrownMarker = "PERSONABOT_DISK_GROWN";
+
+    /// <summary>The ensure script's line while program shadow stacks are still on (until the machine next starts).</summary>
+    public const string ShadowStackMarker = "PERSONABOT_SHADOW_STACKS";
 
     /// <summary>The ensure script's line when it turns on reporting crashing programs (the first start after this update).</summary>
     public const string CrashLogMarker = "PERSONABOT_CRASH_LOG";

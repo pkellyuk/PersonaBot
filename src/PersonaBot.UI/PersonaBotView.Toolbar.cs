@@ -98,6 +98,8 @@ public sealed partial class PersonaBotView
         // Control Off | On first, on its own like VRX's Controllers switch: who has the desktop matters most.
         var line = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, HorizontalAlignment = HorizontalAlignment.Left };
         line.Children.Add(BuildControlSwitch());
+        // Bot control beside it, in the same style: how the helper bot behaves.
+        line.Children.Add(BuildBotSwitch());
         line.Children.Add(frame);
         _compactToolbar = compact;
         _toolbarToggle.IsVisible = !compact;

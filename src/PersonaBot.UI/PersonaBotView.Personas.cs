@@ -25,9 +25,6 @@ public sealed partial class PersonaBotView
     /// <summary>Every persona, or the built-ins before the database is open (preview).</summary>
     private IReadOnlyList<Persona> Household => _personas?.All ?? DefaultPersonas.All;
 
-    /// <summary>The helper bot was switched on (true) or off in Settings; the window starts or stops it.</summary>
-    public static event Action<bool>? CompanionPreferenceChanged;
-
     /// <summary>The persona whose chats are open (the mascot dresses as it).</summary>
     public Persona CurrentPersona => _persona;
 

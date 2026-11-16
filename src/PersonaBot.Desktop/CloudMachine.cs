@@ -1085,6 +1085,12 @@ public sealed class CloudRuntime : IGuestRuntime, IGuestDisplayStream, IQmpRunti
             {
                 var ensured = await Transport.ExecuteAsync(CloudGuestRepair.EnsureScriptFor(_machine.DesktopUser), bootTimeout.Token);
                 Trace.WriteLine($"CloudRuntime.StartAsync: {ensured.Trim()}");
+                if (ensured.Contains(CloudGuestRepair.ShadowStackMarker, StringComparison.Ordinal))
+                {
+                    // The kernel switch that stops the shadow-stack crashes is in place; it applies from the next start.
+                    MachineDiary.Write(_machine.Folder, _machine.Id, "stability", "program shadow stacks are still on; clearcpuid=user_shstk applies from the next start");
+                    _progress($"Starting {_machine.Name}: a stability fix is ready and takes effect the next time it starts.");
+                }
                 if (ensured.Split('\n').FirstOrDefault(l => l.Contains(CloudGuestRepair.DiskGrownMarker, StringComparison.Ordinal)) is { } grown)
                 {
                     MachineDiary.Write(_machine.Folder, _machine.Id, "disk", grown.Trim());

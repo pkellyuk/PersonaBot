@@ -60,6 +60,9 @@ public sealed class MascotLayer : Control, ICustomHitTest
 
     public IReadOnlyList<MascotActor> Actors => _actors;
 
+    /// <summary>Quiet (Bot control): a poked bot spins happily but says nothing.</summary>
+    public bool Quiet { get; set; }
+
     /// <summary>Each animation frame, before the bots move, with the seconds since the last.</summary>
     public event Action<float>? Frame;
 
@@ -392,7 +395,7 @@ public sealed class MascotLayer : Control, ICustomHitTest
             actor.Release(Vector2.Zero);
             var line = PokeLines[Random.Shared.Next(PokeLines.Length)];
             Trace.WriteLine($"MascotLayer.OnPointerReleased: {actor.Name} poked");
-            actor.Poke(line);
+            actor.Poke(Quiet ? null : line);
             return;
         }
         // Thrown at the speed the pointer was moving over its last tenth of a second.

@@ -49,8 +49,20 @@ public sealed class Settings
     public bool ToolbarCollapsed { get; set; }
     public bool ChatListCollapsed { get; set; }
 
-    /// <summary>The open persona's bot flies beside the pointer and explains what it's near, as on personabot.uk (Shift+F1). On unless turned off.</summary>
-    public bool MascotCompanion { get; set; } = true;
+    /// <summary>
+    /// The helper bot (the open persona's 3D bot): "Helpful" keeps you company beside the pointer and explains what it's
+    /// near, as on personabot.uk; "Quiet" stays in its corner, watching, saying nothing; "Off" has none. The Bot control
+    /// switch, Settings → Helper bot, and Shift+F1 set it.
+    /// </summary>
+    public string HelperBot { get; set; } = "Helpful";
+
+    /// <summary>The first helper bot setting (16 Nov 2026 builds): read once (false meant Off), never written.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public bool? MascotCompanion
+    {
+        get => null;
+        set { if (value == false) HelperBot = "Off"; }
+    }
 
     /// <summary>The bottom panel (recordings strip and toolbar) folded down to a slim icon row.</summary>
     public bool BottomPanelCollapsed { get; set; }

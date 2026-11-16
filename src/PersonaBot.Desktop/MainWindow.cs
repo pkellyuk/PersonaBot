@@ -21,6 +21,26 @@ public sealed class MainWindow : Window
     private Mascot.MascotCompanion Companion => _companion ??= new Mascot.MascotCompanion(_mascots, this, () => _view.ActiveView?.CurrentPersona);
 
     /// <summary>
+    /// The helper bot as <paramref name="mode"/> says: Off stops it; Helpful and Quiet run it (Quiet keeps it in its corner,
+    /// silent). During a tour it waits, and comes back as the mode says when the tour ends.
+    /// </summary>
+    private void ApplyHelperBot(string mode)
+    {
+        Trace.WriteLine($"MainWindow.ApplyHelperBot: {mode} (running={_companion?.Running == true}, tours={_tours})");
+        var quiet = mode == Mascot.HelperBotMode.Quiet;
+        Companion.Quiet = quiet;
+        _mascots.Quiet = quiet;
+        if (mode == Mascot.HelperBotMode.Off)
+        {
+            _companionAfterTour = false;
+            Companion.Stop();
+            return;
+        }
+        if (_tours > 0) { _companionAfterTour = true; return; }
+        if (!Companion.Running) Companion.Start();
+    }
+
+    /// <summary>
     /// The mascot's tour (F1), guided by the open persona's bot, with the rest of its team at the end. The companion
     /// steps aside for it and comes back after.
     /// </summary>
@@ -59,22 +79,17 @@ public sealed class MainWindow : Window
         // PERSONABOT_MASCOT_TOUR=1 starts the mascot's tour once the window has laid out (for trying it out).
         if (Environment.GetEnvironmentVariable("PERSONABOT_MASCOT_TOUR") == "1")
             Opened += (_, _) => Avalonia.Threading.DispatcherTimer.RunOnce(() => _ = RunTourAsync(), TimeSpan.FromSeconds(2));
-        // The helper bot follows the pointer from the start, unless it was turned off (Settings → Helper bot, or Shift+F1).
+        // The helper bot as the setting says from the start (Bot control: Helpful, Quiet, Off), and as it changes.
         Opened += (_, _) => Avalonia.Threading.DispatcherTimer.RunOnce(() =>
         {
-            var on = _view.SharedSettings?.MascotCompanion ?? true;
-            Trace.WriteLine($"MainWindow: helper bot {(on ? "starting" : "off by setting")}");
-            if (on && _tours == 0) Companion.Start();
+            ApplyHelperBot(Mascot.HelperBotMode.Current);
         }, TimeSpan.FromSeconds(2));
-        PersonaBotView.CompanionPreferenceChanged += on =>
-        {
-            Trace.WriteLine($"MainWindow: helper bot switched {(on ? "on" : "off")} in Settings");
-            if (on && !Companion.Running && _tours == 0) Companion.Start();
-            else if (!on) { _companionAfterTour = false; Companion.Stop(); }
-        };
+        Mascot.HelperBotMode.Changed += mode => Avalonia.Threading.Dispatcher.UIThread.Post(() => ApplyHelperBot(mode));
         Background = new SolidColorBrush(Color.Parse("#0B1020"));
         Icon = AppIcon.Load();
         _view = new VmWorkspace(() => new WindowsPlatform(restartVm), preview);
+        // The helper bot's saved mode, before any tab builds its Bot control switch.
+        Mascot.HelperBotMode.Load(_view.SharedSettings);
         _view.FullscreenChanged += fullscreen =>
         {
             Trace.WriteLine($"MainWindow: fullscreen={fullscreen}, state before {WindowState}");
@@ -98,16 +113,10 @@ public sealed class MainWindow : Window
             }
             else if (e.Key == Avalonia.Input.Key.F1 && e.KeyModifiers == Avalonia.Input.KeyModifiers.Shift)
             {
-                var on = !Companion.Running;
-                Trace.WriteLine($"MainWindow: Shift+F1, the helper bot {(on ? "on" : "off")}");
-                if (on) Companion.Start(); else Companion.Stop();
-                // Remembered, as the Settings switch is.
-                if (_view.SharedSettings is { } settings)
-                {
-                    settings.MascotCompanion = on;
-                    try { settings.Save(); }
-                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Trace.TraceWarning($"MainWindow: couldn't save the helper bot switch: {ex.Message}"); }
-                }
+                // Helpful, Quiet, Off and round again; remembered, as the Bot control switch is.
+                var next = Mascot.HelperBotMode.Next(Mascot.HelperBotMode.Current);
+                Trace.WriteLine($"MainWindow: Shift+F1, the helper bot {Mascot.HelperBotMode.Current} -> {next}");
+                Mascot.HelperBotMode.Set(next, _view.SharedSettings);
                 e.Handled = true;
             }
         }, Avalonia.Interactivity.RoutingStrategies.Tunnel);

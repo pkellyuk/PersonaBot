@@ -261,6 +261,33 @@ public sealed class MascotTests
         Assert.True(actor.Yaw > 0.3f, $"pointing right, yaw {actor.Yaw}");
     }
 
+    [Fact]
+    public void BotControlHasThreeModesInOrder()
+    {
+        Assert.Equal(new[] { "Helpful", "Quiet", "Off" }, HelperBotMode.All);
+        Assert.Equal("Quiet", HelperBotMode.Next("Helpful"));
+        Assert.Equal("Off", HelperBotMode.Next("Quiet"));
+        Assert.Equal("Helpful", HelperBotMode.Next("Off"));
+        Assert.Equal("Quiet", HelperBotMode.Normalize(" quiet "));
+        Assert.Equal("Helpful", HelperBotMode.Normalize(null));
+        Assert.Equal("Helpful", HelperBotMode.Normalize("loud"));
+    }
+
+    [Fact]
+    public void TheFirstOnOffSettingBecomesBotControl()
+    {
+        // Settings saved by the 16 Nov builds had "MascotCompanion": false for a bot switched off.
+        var off = System.Text.Json.JsonSerializer.Deserialize<PersonaBot.Settings>("""{ "MascotCompanion": false }""")!;
+        Assert.Equal("Off", off.HelperBot);
+        var on = System.Text.Json.JsonSerializer.Deserialize<PersonaBot.Settings>("""{ "MascotCompanion": true }""")!;
+        Assert.Equal("Helpful", on.HelperBot);
+        Assert.Equal("Helpful", new PersonaBot.Settings().HelperBot);
+        // Written back, only the new setting remains.
+        var json = System.Text.Json.JsonSerializer.Serialize(off);
+        Assert.DoesNotContain("MascotCompanion", json);
+        Assert.Contains("\"HelperBot\":\"Off\"", json);
+    }
+
     [Theory]
     // 16 Nov 2026: a wide but short control (top 204, bottom 221.6) gave a range of 224..201.6, and Math.Clamp threw.
     [InlineData(300f, 224f, 201.6f, 212.8f)]

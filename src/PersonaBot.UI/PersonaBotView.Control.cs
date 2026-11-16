@@ -215,6 +215,13 @@ public sealed partial class PersonaBotView
         // The blue AI pointer marks where the bots point, so it shows while they can use the desktop (Control off
         // or shared); with Control on the pointer is the person's alone and the marker would be a stranger there.
         _screen.ShowAiPointer = !BotsMustNotTouch;
+        // Drawing: a crayon shows where the ink goes.
+        if (_screen.Annotating)
+        {
+            Trace.WriteLine("PersonaBotView.UpdateDesktopCursor: drawing; the pointer is a crayon");
+            _screen.Cursor = DesktopSurface.PenCursor;
+            return;
+        }
         Trace.WriteLine($"PersonaBotView.UpdateDesktopCursor: control={_controlMode}, AI pointer={_screen.ShowAiPointer}, hide PC arrow={own}");
         _screen.Cursor = new Avalonia.Input.Cursor(own ? Avalonia.Input.StandardCursorType.None : Avalonia.Input.StandardCursorType.Arrow);
     }

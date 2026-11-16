@@ -166,6 +166,8 @@ public sealed partial class PersonaBotView
         _viewCancel?.Cancel();
         _viewCancel = null;
         _botScreen = bot;
+        // A guide looks where the person looks.
+        UpdateGuideScreen(announce: false);
         IGuestScreen source = bot ?? (IGuestScreen)_vm;
         _screen.GuestSize = new Avalonia.Size(source.ScreenBounds.Width, source.ScreenBounds.Height);
         if (bot == null) _humanComputer = _mainHumanComputer;

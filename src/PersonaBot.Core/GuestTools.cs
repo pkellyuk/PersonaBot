@@ -68,6 +68,11 @@ public sealed class GuestTools : IDisposable
         _tools[take.Id] = take;
         var find = new FindInRecordingsTool(() => RecordingSearch);
         _tools[find.Id] = find;
+        // Guide Me: pointing, offering, and Automaton's question tool (answered in the guide's bubble).
+        _tools[GuidePointTool.ToolId] = new GuidePointTool(() => Guide, computer.GetVirtualDesktopBounds);
+        _tools[GuideOfferTool.ToolId] = new GuideOfferTool(() => Guide, botMayTouch => SetGuideControl(personHasIt: !botMayTouch));
+        var question = new QuestionTool(new Automaton.Core.Services.InboxService());
+        _tools[question.Id] = question;
         System.Diagnostics.Trace.WriteLine($"GuestTools: {_tools.Count} tools, task lists {(taskLists == null ? "off" : "on")}");
     }
     /// <summary>The main display's computer-use session.</summary>
@@ -217,7 +222,40 @@ public sealed class GuestTools : IDisposable
 
     /// <summary>Raised when a bot draws on the person's view with cu_mark: the marks, and whether they replace those shown.</summary>
     public event Action<IReadOnlyList<ScreenMark>, bool>? MarksChanged;
-    public Dictionary<string, JsonSchema> Schemas => _tools.ToDictionary(p => p.Key, p => { p.Value.Parameters.Description = p.Value.Description; return p.Value.Parameters; });
+    public Dictionary<string, JsonSchema> Schemas => SchemasFor(guide: false);
+
+    /// <summary>
+    /// The tools a run gets: in Guide Me the guide's (pointing, offering, questions) and never cu_take_control; otherwise
+    /// everything but the guide's.
+    /// </summary>
+    public Dictionary<string, JsonSchema> SchemasFor(bool guide) => _tools
+        .Where(p => guide ? !GuideRules.Withheld.Contains(p.Key) : !GuideRules.GuideOnly.Contains(p.Key))
+        .ToDictionary(p => p.Key, p => { p.Value.Parameters.Description = p.Value.Description; return p.Value.Parameters; });
+
+    /// <summary>Whatever shows Guide Me (the 3D bot); null when no guide is on screen.</summary>
+    public IGuide? Guide { get; set; }
+
+    /// <summary>True while a Guide Me session runs: the person has the desktop except during an offer they accepted.</summary>
+    public bool GuideActive { get; set; }
+
+    /// <summary>
+    /// In a Guide Me session, whether the person is looking at the main display (their desktop) rather than the bot's
+    /// own screen. While true, a bot with a screen of its own looks and points at the main display instead, so it sees
+    /// what the person sees.
+    /// </summary>
+    public bool GuideOnMainDisplay { get; set; } = true;
+
+    /// <summary>Raised when Guide Me hands the desktop to the person (true) or, for an accepted offer, to the bot (false).</summary>
+    public event Action<bool>? GuideControlChanged;
+
+    /// <summary>Gives the desktop to the person (true) or the bot (false) within a guide session, and says so.</summary>
+    public void SetGuideControl(bool personHasIt)
+    {
+        if (PersonHasControl == personHasIt) return;
+        System.Diagnostics.Trace.WriteLine($"GuestTools.SetGuideControl: the {(personHasIt ? "person" : "bot")} has the desktop (guide active={GuideActive})");
+        PersonHasControl = personHasIt;
+        GuideControlChanged?.Invoke(personHasIt);
+    }
     /// <summary>
     /// Runs one tool. With an <paramref name="account"/> (a persona's), bash, read and write run as that
     /// Linux user in its home folder; without one they run as root (the platform smoke checks).
@@ -237,6 +275,8 @@ public sealed class GuestTools : IDisposable
             System.Diagnostics.Trace.TraceWarning($"GuestTools.ExecuteAsync: unknown tool {id} (chat {chatId ?? "?"})");
             throw new ArgumentException("This tool is unavailable in PersonaBot: " + id);
         }
+        // A guide pointing at the next step hands the desktop back to the person after an accepted offer.
+        if (id == GuidePointTool.ToolId && GuideActive) SetGuideControl(personHasIt: true);
         if (PersonHasControl && UsesInput(id))
         {
             // Take control / give back (as Automaton's VPS handover): the bot may look, not touch.
@@ -244,7 +284,8 @@ public sealed class GuestTools : IDisposable
             InputRefused?.Invoke(chatId);
             return new ToolResult { Title = "The person has control", Output = PersonHasControlMessage };
         }
-        if (account != null && UsesOwnScreen(account))
+        // A guide sees what the person sees: on the main display, a bot's own screen is set aside.
+        if (account != null && UsesOwnScreen(account) && !(GuideActive && GuideOnMainDisplay))
         {
             // This bot works on its own screen: its computer-use tools are that screen's, and its shell, terminal
             // and browser open there.
@@ -266,7 +307,9 @@ public sealed class GuestTools : IDisposable
         if (account != null && tool is SnapshotTool snapshot) tool = snapshot.For(account.DisplayName);
         if (account != null && tool is RecordTool record) tool = record.For(account.DisplayName);
         var home = account?.Home ?? "/home/tc";
-        var result = await Task.Run(() => tool.ExecuteAsync(arguments, new ToolContext { SessionId = chatId ?? "", Directory = home, Worktree = home, CancellationToken = token }), token);
+        // Questions go to the guide's bubble when one is on screen; without one the question tool says it can't ask.
+        Func<QuestionRequest, Task<QuestionResponse>>? ask = Guide is { } guide ? request => guide.AskAsync(request, token) : null;
+        var result = await Task.Run(() => tool.ExecuteAsync(arguments, new ToolContext { SessionId = chatId ?? "", Directory = home, Worktree = home, CancellationToken = token, AskQuestionCallback = ask }), token);
         System.Diagnostics.Trace.WriteLine($"GuestTools.ExecuteAsync exit: {id} for {account?.User ?? "root"} in {watch.ElapsedMilliseconds} ms: \"{result.Title}\", {result.Output?.Length ?? 0} chars");
         return result;
     }

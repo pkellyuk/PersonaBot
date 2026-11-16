@@ -50,6 +50,15 @@ public sealed class TestingChat(Settings settings, GuestTools tools, IAIProvider
     public string? ChatId { get; set; }
 
     /// <summary>
+    /// Guide Me: the bot guides the person through their goal on their own desktop instead of doing it (GuideRules):
+    /// the guide's instructions are added to the system prompt and its tools offered.
+    /// </summary>
+    public bool Guide { get; set; }
+
+    /// <summary>The tools this chat's requests offer (the guide's in Guide Me).</summary>
+    private Dictionary<string, Automaton.Core.Interfaces.JsonSchema> Schemas => tools.SchemasFor(Guide);
+
+    /// <summary>
     /// What one request sends, from the history: the persona's chosen verbosity on the system prompt and the
     /// chat's task list on the last user message (Automaton's RequestContextProviders.Attach, so the cached
     /// prefix of the conversation stays valid while the list changes).
@@ -60,6 +69,7 @@ public sealed class TestingChat(Settings settings, GuestTools tools, IAIProvider
         var verbosityInstruction = ResponseVerbosity.InstructionFor(settings.Verbosity);
         if (verbosityInstruction != null)
             messages[0] = new Message { Role = "system", Content = _history[0].Content + "\n\n" + verbosityInstruction };
+        if (Guide) messages[0] = new Message { Role = "system", Content = messages[0].Content + "\n\n" + GuideRules.Prompt };
         var taskList = TaskListContext();
         Trace.WriteLine($"TestingChat.BuildRequestMessages: chat {ChatId}, {messages.Count} messages, verbosity {(verbosityInstruction == null ? "default" : settings.Verbosity ?? "default")}, task list {(taskList == null ? "none" : taskList.Length + " chars")}");
         return taskList == null ? messages : RequestContextProviders.Attach(messages, taskList);
@@ -109,7 +119,7 @@ public sealed class TestingChat(Settings settings, GuestTools tools, IAIProvider
         var budget = ReplySuggestions.OutputBudget(thinkingOff, settings.EffectiveOutputTokens);
         var watch = Stopwatch.StartNew();
         // The same tools as the turn, so the provider's prompt cache still matches everything before the instruction.
-        var response = await provider.GenerateResponseAsync(request, tools.Schemas, settings.Model, maxTokens: budget, cancellationToken: token);
+        var response = await provider.GenerateResponseAsync(request, Schemas, settings.Model, maxTokens: budget, cancellationToken: token);
         if (response.ToolCalls.Count > 0)
         {
             Trace.WriteLine($"TestingChat.SuggestReplyAsync exit: the model called {response.ToolCalls[0].Tool} instead of answering ({watch.ElapsedMilliseconds} ms)");
@@ -308,7 +318,7 @@ public sealed class TestingChat(Settings settings, GuestTools tools, IAIProvider
             await CompactAsync(provider, emit, force: false, token);
             var messages = BuildRequestMessages();
             var requestWatch = Stopwatch.StartNew();
-            var response = await provider.GenerateResponseAsync(messages, tools.Schemas, settings.Model, maxTokens: settings.EffectiveOutputTokens, cancellationToken: token);
+            var response = await provider.GenerateResponseAsync(messages, Schemas, settings.Model, maxTokens: settings.EffectiveOutputTokens, cancellationToken: token);
             Trace.WriteLine($"TestingChat.RunAsync: chat {ChatId} turn {turn + 1} reply in {requestWatch.ElapsedMilliseconds} ms: {response.Text?.Length ?? 0} chars, {response.ToolCalls.Count} tool call(s){(response.ToolCalls.Count > 0 ? " (" + string.Join(", ", response.ToolCalls.Select(c => c.Tool)) + ")" : "")}");
             await Control.WaitAsync(token);
             var assistant = new Message { Role = "assistant", Content = response.Text ?? "", Id = Guid.NewGuid().ToString() };
@@ -395,7 +405,7 @@ public sealed class TestingChat(Settings settings, GuestTools tools, IAIProvider
         {
             var provider = suppliedProvider ?? new ProviderFactory(_logs, _http).CreateProvider("personabot", settings.CreateProviderConfig());
             await CompactAsync(provider, emit, force: false, token);
-            var response = await provider.GenerateResponseAsync(BuildRequestMessages(), tools.Schemas, settings.Model, maxTokens: settings.EffectiveOutputTokens, cancellationToken: token);
+            var response = await provider.GenerateResponseAsync(BuildRequestMessages(), Schemas, settings.Model, maxTokens: settings.EffectiveOutputTokens, cancellationToken: token);
             var assistant = new Message { Role = "assistant", Content = response.Text ?? "", Id = Guid.NewGuid().ToString() };
             foreach (var call in response.ToolCalls)
                 assistant.Parts.Add(new MessagePart { Type = "tool", Tool = call.Tool, CallId = call.Id,

@@ -103,8 +103,66 @@ public sealed class DesktopSurface : Control, IDisposable
     private bool _touchMoved;
     private long _touchStarted;
     private bool _mouseDown;
-    public bool Annotating { get; set; }
+    private bool _annotating;
+
+    /// <summary>Drawing on the desktop (the person's pen) rather than using it; the pointer is a crayon meanwhile.</summary>
+    public bool Annotating
+    {
+        get => _annotating;
+        set
+        {
+            if (_annotating == value) return;
+            _annotating = value;
+            Trace.WriteLine($"DesktopSurface.Annotating: {value}");
+            AnnotatingChanged?.Invoke(value);
+        }
+    }
+
+    /// <summary>Raised when drawing starts or stops.</summary>
+    public event Action<bool>? AnnotatingChanged;
+
     public bool HasAnnotations => _strokes.Count > 0;
+
+    /// <summary>The person's strokes, in guest screen pixels.</summary>
+    public IReadOnlyList<IReadOnlyList<Point>> Strokes => _strokes;
+
+    private static Cursor? _penCursor;
+
+    /// <summary>
+    /// The pointer while drawing: a crayon in the strokes' pink, its tip (the hot spot) at the bottom left where the ink
+    /// goes, so the person can see where they'll draw.
+    /// </summary>
+    public static Cursor PenCursor => _penCursor ??= MakePenCursor();
+
+    private static Cursor MakePenCursor()
+    {
+        const int Size = 32;
+        var bitmap = new RenderTargetBitmap(new PixelSize(Size, Size));
+        var tip = new Point(2, 29);
+        var axis = new Vector(0.7071, -0.7071);
+        var across = new Vector(0.7071, 0.7071);
+        Point At(double along, double width) => tip + axis * along + across * width;
+        StreamGeometry Shape(params Point[] points)
+        {
+            var geometry = new StreamGeometry();
+            using var g = geometry.Open();
+            g.BeginFigure(points[0], true);
+            foreach (var p in points.Skip(1)) g.LineTo(p);
+            g.EndFigure(true);
+            return geometry;
+        }
+        var outline = new Pen(new SolidColorBrush(Color.Parse("#2B0B1B")), 1.4);
+        using (var context = bitmap.CreateDrawingContext())
+        {
+            // Body, a paper band, and the sharpened point.
+            context.DrawGeometry(Brushes.HotPink, outline, Shape(At(8, -4), At(27, -4), At(29, 0), At(27, 4), At(8, 4)));
+            context.DrawGeometry(new SolidColorBrush(Color.Parse("#FCE4EC")), null, Shape(At(13, -3.4), At(17, -3.4), At(17, 3.4), At(13, 3.4)));
+            context.DrawGeometry(new SolidColorBrush(Color.Parse("#F8C9A0")), outline, Shape(At(0, 0), At(8, -4), At(8, 4)));
+            context.DrawGeometry(new SolidColorBrush(Color.Parse("#C2185B")), null, Shape(At(0, 0), At(3.2, -1.6), At(3.2, 1.6)));
+        }
+        Trace.WriteLine("DesktopSurface.MakePenCursor: crayon cursor made");
+        return new Cursor(bitmap, new PixelPoint((int)tip.X, (int)tip.Y));
+    }
     public event Action<ScreenPoint, Automaton.Core.Services.ComputerUse.MouseButton, int>? GuestClick;
     public event Action<ScreenPoint, int>? GuestScroll;
     public event Action<ScreenPoint>? GuestHover;
@@ -164,6 +222,17 @@ public sealed class DesktopSurface : Control, IDisposable
     }
 
     public void SetAiPointer(ScreenPoint point) { _ai = new Point(point.X, point.Y); InvalidateVisual(); }
+    /// <summary>Puts strokes (guest pixels) back, replacing any: a drawing kept across a chat switch.</summary>
+    public void SetAnnotations(IEnumerable<IReadOnlyList<Point>> strokes)
+    {
+        ArgumentNullException.ThrowIfNull(strokes);
+        _strokes.Clear();
+        foreach (var stroke in strokes) _strokes.Add([.. stroke]);
+        _stroke = null;
+        Trace.WriteLine($"DesktopSurface.SetAnnotations: {_strokes.Count} strokes");
+        AnnotationsChanged?.Invoke();
+        InvalidateVisual();
+    }
     public void ClearAnnotations() { Trace.WriteLine($"DesktopSurface.ClearAnnotations: clearing {_strokes.Count} strokes"); _strokes.Clear(); _stroke = null; AnnotationsChanged?.Invoke(); InvalidateVisual(); }
     public void UndoAnnotation() { Trace.WriteLine($"DesktopSurface.UndoAnnotation: {_strokes.Count} strokes before undo"); if (_strokes.Count > 0) _strokes.RemoveAt(_strokes.Count - 1); _stroke = null; AnnotationsChanged?.Invoke(); InvalidateVisual(); }
     public static Rect ImageRect(Size size, Size? guest = null)

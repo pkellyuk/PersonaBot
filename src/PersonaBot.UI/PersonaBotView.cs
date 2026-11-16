@@ -311,6 +311,9 @@ public sealed partial class PersonaBotView : UserControl
             _tools.PersonHasControl = BotsMustNotTouch;
             _tools.InputRefused += chat => Dispatcher.UIThread.Post(() => NoteInputRefused(chat));
             _tools.ControlTakenBack += (reason, chat) => Dispatcher.UIThread.Post(() => NoteControlTakenBack(reason, chat));
+            _tools.GuideControlChanged += OnGuideControlChanged;
+            _screen.AnnotatingChanged -= OnAnnotatingChanged;
+            _screen.AnnotatingChanged += OnAnnotatingChanged;
             _tools.MarksChanged += (marks, replace) => Dispatcher.UIThread.Post(() => { if (_botScreen == null) _screen.ShowAiMarks(marks, replace); });
             ConnectBotScreens(_tools);
             // cu_snapshot and cu_record save to the timeline under the desktop.

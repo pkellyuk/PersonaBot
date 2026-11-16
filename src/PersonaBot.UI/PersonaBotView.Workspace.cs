@@ -566,6 +566,7 @@ public sealed partial class PersonaBotView
         if (wasAtEnd || role == "You") Dispatcher.UIThread.Post(() => _scroll?.ScrollToEnd(), DispatcherPriority.Loaded);
         // Minimised to the bot: new replies (not a reopened chat's history) pop up beside it.
         if (time == null && role is "PersonaBot" or "Error") ShowSpeech(role, text);
+        if (time == null) NoteGuideSaid(role, text);
     }
     /// <summary>
     /// The composer's Send: idle, it starts an instruction; while the AI runs it queues the message
@@ -662,6 +663,7 @@ public sealed partial class PersonaBotView
             _ = RefreshSkillsAsync("a task ended", backup: true);
             UpdateBusyIndicator();
             _runFinished.TrySetResult();
+            NoteGuideRunFinished();
             try { SaveCurrentChat(); RefreshChatList(); } catch (Exception ex) { System.Diagnostics.Trace.TraceWarning($"PersonaBotView.StartRunAsync: chat could not be saved: {ex.Message}"); SetStatus("Chat could not be saved: " + ex.Message); }
             System.Diagnostics.Trace.WriteLine($"PersonaBotView.StartRunAsync exit: replied={replied}, queued={_queue.Count}");
             ContinueQueueAfterRun();

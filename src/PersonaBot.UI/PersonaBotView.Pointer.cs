@@ -20,6 +20,8 @@ public sealed partial class PersonaBotView
             NudgeTakeControl();
             return;
         }
+        // A guide waiting for the person to do a step hears the click.
+        NotePersonClicked(point.X, point.Y);
         var gesture = Channel.CreateBounded<ScreenPoint>(new BoundedChannelOptions(1) { FullMode = BoundedChannelFullMode.DropOldest, SingleReader = true, SingleWriter = true });
         _pointerGesture = gesture; _pendingHover = null;
         await _manualInput.WaitAsync();

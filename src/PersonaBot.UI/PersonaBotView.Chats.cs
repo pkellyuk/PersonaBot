@@ -246,6 +246,8 @@ public sealed partial class PersonaBotView
             return;
         }
         Trace.WriteLine($"PersonaBotView.SwitchChatAsync enter: {id ?? "(new)"}{(deleting != null ? ", deleting " + deleting : "")}{(clear ? ", clearing " + _chatStore.ActiveId : "")}");
+        // Leaving a guide session's chat ends the session.
+        EndGuide("switched chats");
         _pointerGesture?.Writer.TryComplete();
         _switchingChat = true; _send.IsEnabled = false;
         ClearSuggestion("switching chats");

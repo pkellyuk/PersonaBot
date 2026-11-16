@@ -13,12 +13,46 @@ public sealed class MainWindow : Window
     private WindowTitleBar? _titleBar;
     private Border? _frame;
     private readonly Mascot.MascotLayer _mascots = new();
+    private readonly Mascot.GuideOverlay _guideOverlay = new();
+    private Mascot.GuideSession? _guide;
+
+    /// <summary>
+    /// Guide Me pressed: the open persona's bot flies to the button and asks how it can help (Mascot.GuideSession). The
+    /// helper bot steps aside for the session and comes back as Bot control says when it ends.
+    /// </summary>
+    private void StartGuide()
+    {
+        var view = _view.ActiveView;
+        Trace.WriteLine($"MainWindow.StartGuide enter: session open={_guide != null}, view={view != null}, can guide={view?.CanGuide == true}, bots taken away={_mascots.Broken}");
+        if (_guide != null || view is not { CanGuide: true } || _mascots.Broken) return;
+        _companionAfterTour = false;
+        _companion?.Stop();
+        _guide = new Mascot.GuideSession(_mascots, _guideOverlay, view);
+        _guide.Ended += () =>
+        {
+            Trace.WriteLine("MainWindow: the guide session ended");
+            _guide = null;
+            ApplyHelperBot(Mascot.HelperBotMode.Current);
+        };
+        Trace.WriteLine("MainWindow.StartGuide exit: session started");
+    }
+
+    /// <summary>Keeps the Guide Me button on the desktop's bottom-right while a machine is ready and no session is open.</summary>
+    private void PlaceGuideButton()
+    {
+        var view = _view.ActiveView;
+        _guideOverlay.PlaceButton(_guide == null && view is { CanGuide: true } && !_mascots.Broken ? view.DesktopBounds(_guideOverlay) : null);
+    }
     private Mascot.MascotCompanion? _companion;
     private int _tours;
     private bool _companionAfterTour;
 
     /// <summary>The open persona's bot following the pointer (Shift+F1).</summary>
-    private Mascot.MascotCompanion Companion => _companion ??= new Mascot.MascotCompanion(_mascots, this, () => _view.ActiveView?.CurrentPersona);
+    private Mascot.MascotCompanion Companion => _companion ??= new Mascot.MascotCompanion(_mascots, this, () => _view.ActiveView?.CurrentPersona)
+    {
+        // Resting in its corner, it keeps clear of the Guide Me button (both span the window, so their coordinates agree).
+        KeepClearOf = () => _guideOverlay.ButtonBounds
+    };
 
     /// <summary>
     /// The helper bot as <paramref name="mode"/> says: Off stops it; Helpful and Quiet run it (Quiet keeps it in its corner,
@@ -36,6 +70,7 @@ public sealed class MainWindow : Window
             Companion.Stop();
             return;
         }
+        if (_guide != null) return;
         if (_tours > 0) { _companionAfterTour = true; return; }
         if (!Companion.Running) Companion.Start();
     }
@@ -139,6 +174,12 @@ public sealed class MainWindow : Window
         var stage = new Panel();
         stage.Children.Add(layout);
         stage.Children.Add(_mascots);
+        // Guide Me's button and the guide's bubble, above the bots.
+        stage.Children.Add(_guideOverlay);
+        _guideOverlay.GuideMePressed += StartGuide;
+        var guideButtonTimer = new Avalonia.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
+        guideButtonTimer.Tick += (_, _) => PlaceGuideButton();
+        guideButtonTimer.Start();
         var frame = new Border { Child = stage, BorderThickness = new Thickness(1), BorderBrush = new SolidColorBrush(Color.Parse("#2A3B57")) };
         _frame = frame;
         Content = frame;

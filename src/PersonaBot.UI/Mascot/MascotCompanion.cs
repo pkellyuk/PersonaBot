@@ -153,7 +153,7 @@ public sealed class MascotCompanion
         {
             // In its corner, keeping an eye on the pointer, saying nothing.
             SetTarget(null);
-            bot.Goal = new Vector2(width - bot.Scale * 1.2f, height - bot.Scale * MascotActor.CentreHeight - 12);
+            bot.Goal = Corner(bot, width, height);
             bot.PointTarget = null;
             bot.LookAt = _pointerIn ? _pointer : null;
             bot.SayNow(null);
@@ -163,7 +163,7 @@ public sealed class MascotCompanion
         {
             // Off in the corner until the pointer comes back.
             SetTarget(null);
-            bot.Goal = new Vector2(width - bot.Scale * 1.2f, height - bot.Scale * MascotActor.CentreHeight - 12);
+            bot.Goal = Corner(bot, width, height);
             bot.PointTarget = null;
             bot.LookAt = null;
             bot.SayNow(null);
@@ -195,6 +195,20 @@ public sealed class MascotCompanion
         bot.PointTarget = _target != null && bounds is { } target ? PointFor(target, bot) : null;
         // When it isn't pointing something out, it faces the pointer.
         bot.LookAt = _pointer;
+    }
+
+    /// <summary>Something the bot mustn't rest on (the Guide Me button), in the layer's coordinates; null for nothing.</summary>
+    public Func<Rect?>? KeepClearOf { get; set; }
+
+    /// <summary>Its corner, bottom right, or just left of anything there it must keep clear of (the Guide Me button).</summary>
+    private Vector2 Corner(MascotActor bot, float width, float height)
+    {
+        var corner = new Vector2(width - bot.Scale * 1.2f, height - bot.Scale * MascotActor.CentreHeight - 12);
+        if (KeepClearOf?.Invoke() is not { } clear) return corner;
+        // The bot's own box at the corner: if it overlaps, it rests beside the thing, on its left.
+        var box = new Rect(corner.X - bot.Scale * 0.8f, corner.Y - bot.Scale * 1.5f, bot.Scale * 1.6f, bot.Scale * (1.5f + MascotActor.CentreHeight));
+        if (!box.Intersects(clear.Inflate(8))) return corner;
+        return new Vector2((float)clear.Left - bot.Scale * 1.0f - 10, corner.Y);
     }
 
     /// <summary>How far (in its own heights) the bot rests from the pointer.</summary>

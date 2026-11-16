@@ -1,0 +1,223 @@
+using System.Diagnostics;
+using Avalonia;
+using Avalonia.Threading;
+
+namespace PersonaBot;
+
+/// <summary>
+/// Guide Me, the view's side (PersonaBot.Core/Guide.cs has the tools). A guide session runs in a chat of its own
+/// ("Guide: …"), with the chat in guide mode and the desktop in the person's hands (Control On), except for a step they
+/// let the bot do. Whatever shows the guide (the 3D bot, Mascot/GuideSession) is given the screen-to-window mapping,
+/// the person's clicks on the desktop, and the bot's replies.
+/// </summary>
+public sealed partial class PersonaBotView
+{
+    private bool _guiding;
+
+    /// <summary>The person pressed on the desktop (guest screen pixels): a guide waiting for a click hears it.</summary>
+    public event Action<double, double>? PersonClickedDesktop;
+
+    /// <summary>The bot said something in a guide session (each reply as it comes).</summary>
+    public event Action<string>? GuideSaid;
+
+    /// <summary>A guide session's run ended (the bot finished, was stopped, or failed).</summary>
+    public event Action? GuideRunFinished;
+
+    /// <summary>The guide session ended (closed, replaced, or its chat left): whatever shows the guide goes.</summary>
+    public event Action? GuideEnded;
+
+    /// <summary>A guide session is open in this view.</summary>
+    public bool Guiding => _guiding;
+
+    /// <summary>Guide Me can start: a machine is up, its chats are open, and nothing is being switched or closed.</summary>
+    public bool CanGuide => _tools != null && _chatStore != null && _humanComputer != null && !_booting && !_closing && !_switchingChat;
+
+    /// <summary>A point on the desktop (guest screen pixels) in <paramref name="to"/>'s coordinates, or null when the desktop isn't showing.</summary>
+    public Point? GuestToVisual(double x, double y, Visual to)
+    {
+        ArgumentNullException.ThrowIfNull(to);
+        if (!_screen.IsEffectivelyVisible || _screen.GuestSize.Width < 1 || _screen.Bounds.Width < 1) return null;
+        var view = DesktopSurface.ToView(new Point(x, y), _screen.Bounds.Size, _screen.GuestSize);
+        return _screen.TranslatePoint(view, to);
+    }
+
+    /// <summary>The desktop view's bounds in <paramref name="to"/>'s coordinates (where the Guide Me button sits), or null when it isn't showing.</summary>
+    public Rect? DesktopBounds(Visual to)
+    {
+        ArgumentNullException.ThrowIfNull(to);
+        if (!_screen.IsEffectivelyVisible || _screen.Bounds.Width < 1) return null;
+        return _screen.TranslatePoint(default, to) is { } topLeft ? new Rect(topLeft, _screen.Bounds.Size) : null;
+    }
+
+    /// <summary>
+    /// Starts a guide session for <paramref name="question"/>: a new "Guide: …" chat in guide mode, the desktop handed to
+    /// the person, <paramref name="guide"/> on screen for the bot's pointing and questions, and the question sent.
+    /// Returns false when Guide Me can't start now.
+    /// </summary>
+    public async Task<bool> StartGuideAsync(string question, IGuide guide)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(question);
+        ArgumentNullException.ThrowIfNull(guide);
+        Trace.WriteLine($"PersonaBotView.StartGuideAsync enter: {question.Length} chars, can guide={CanGuide}, persona {_persona.Id}");
+        if (!CanGuide)
+        {
+            Trace.WriteLine("PersonaBotView.StartGuideAsync exit: not now");
+            return false;
+        }
+        EndGuide("a new guide session");
+        // What the person drew to show the guide stays on screen across the new chat, and goes with the question.
+        var strokes = _screen.Strokes.Select(s => (IReadOnlyList<Point>)s.ToList()).ToList();
+        var drawn = strokes.Count > 0 ? _screen.ExportAnnotatedPng() : null;
+        var pen = _screen.Annotating;
+        await SwitchChatAsync(null);
+        if (strokes.Count > 0) _screen.SetAnnotations(strokes);
+        _screen.Annotating = pen;
+        if (_chatStore?.ActiveId is not { } chatId || _chat == null || _tools == null)
+        {
+            Trace.TraceWarning("PersonaBotView.StartGuideAsync exit: no chat to guide in");
+            return false;
+        }
+        _chatStore.Rename(chatId, GuideRules.ChatTitle(question));
+        RefreshChatList();
+        _guiding = true;
+        _chat.Guide = true;
+        _tools.Guide = guide;
+        _tools.GuideActive = true;
+        // The desktop is the person's: the bot looks, points and asks, at the screen they have on show.
+        SetControl(ControlMode.On, announce: false);
+        _tools.PersonHasControl = true;
+        UpdateGuideScreen(announce: true);
+        SetStatus("Guide Me: the desktop is yours, and the bot will show you what to do.");
+        Trace.WriteLine($"PersonaBotView.StartGuideAsync: chat {chatId} is a guide session, drawing {(drawn == null ? "none" : strokes.Count + " strokes")}");
+        if (TakeNewDrawing() is { } drawing) _chat.QueueInstruction(drawing);
+        _ = StartRunAsync(question, drawn);
+        Trace.WriteLine("PersonaBotView.StartGuideAsync exit");
+        return true;
+    }
+
+    /// <summary>
+    /// A guide looks at the screen the person has on show (theirs or the bot's), and is told which; called at the start
+    /// and whenever the screen on show changes.
+    /// </summary>
+    private void UpdateGuideScreen(bool announce)
+    {
+        if (_tools == null) return;
+        var main = _botScreen == null;
+        var changed = _tools.GuideOnMainDisplay != main;
+        _tools.GuideOnMainDisplay = main;
+        if (!_guiding || _chat == null || (!announce && !changed)) return;
+        Trace.WriteLine($"PersonaBotView.UpdateGuideScreen: the person is looking at {(main ? "the main display" : "the bot's own screen")}");
+        _chat.QueueInstruction(GuideRules.ScreenNote(main, _persona.Name));
+    }
+
+    /// <summary>Asks the guide something more in the same session (the person typed in the guide's bubble after a reply).</summary>
+    public void ContinueGuide(string text)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(text);
+        if (!_guiding || _chat == null)
+        {
+            Trace.WriteLine("PersonaBotView.ContinueGuide: no guide session");
+            return;
+        }
+        Trace.WriteLine($"PersonaBotView.ContinueGuide: {text.Length} chars, running={_run != null}");
+        var drawing = TakeNewDrawing();
+        if (_run != null) { _chat.QueueInstruction(drawing == null ? text : text + "\n\n" + drawing); return; }
+        if (drawing != null) _chat.QueueInstruction(drawing);
+        _ = StartRunAsync(text, drawing != null && _screen.HasAnnotations ? _screen.ExportAnnotatedPng() : null);
+    }
+
+    private string? _drawingSent;
+
+    /// <summary>
+    /// The person's pen for showing the guide something: on, they draw on the live desktop (no freeze) with a crayon
+    /// pointer; off, they use it again.
+    /// </summary>
+    public bool GuidePen
+    {
+        get => _screen.Annotating;
+        set
+        {
+            Trace.WriteLine($"PersonaBotView.GuidePen: {value}");
+            _pendingHover = null;
+            _screen.Annotating = value || _draw.IsChecked == true && _pauseReady && _frozen;
+            UpdateDesktopHint();
+        }
+    }
+
+    /// <summary>Whether anything is drawn on the desktop.</summary>
+    public bool HasDrawing => _screen.HasAnnotations;
+
+    /// <summary>Rubs out the drawing.</summary>
+    public void ClearDrawing()
+    {
+        _screen.ClearAnnotations();
+        _drawingSent = null;
+    }
+
+    /// <summary>
+    /// The drawing in words for the guide (GuideDrawing), if it's new since it was last told; null when there's nothing new.
+    /// </summary>
+    public string? TakeNewDrawing()
+    {
+        var described = GuideDrawing.Describe(_screen.Strokes.Select(s => (IReadOnlyList<(double X, double Y)>)s.Select(p => (p.X, p.Y)).ToList()).ToList());
+        if (described == null || described == _drawingSent) return null;
+        _drawingSent = described;
+        Trace.WriteLine($"PersonaBotView.TakeNewDrawing: {_screen.Strokes.Count} strokes described ({described.Length} chars)");
+        return described;
+    }
+
+    /// <summary>Drawing started or stopped: the pointer follows (a crayon while drawing).</summary>
+    private void OnAnnotatingChanged(bool drawing) => UpdateDesktopCursor();
+
+    /// <summary>Ends the guide session: the bot stops, its guide goes, and the person keeps the desktop.</summary>
+    public void EndGuide(string why)
+    {
+        if (!_guiding) return;
+        Trace.WriteLine($"PersonaBotView.EndGuide: {why}");
+        _guiding = false;
+        _run?.Cancel();
+        if (_chat != null) _chat.Guide = false;
+        if (_tools != null)
+        {
+            _tools.Guide = null;
+            _tools.GuideActive = false;
+        }
+        SetControl(ControlMode.On, announce: false);
+        _screen.ClearAiMarks();
+        GuidePen = false;
+        _drawingSent = null;
+        GuideEnded?.Invoke();
+    }
+
+    /// <summary>The guide gave the desktop to the person (true) or to the bot for an accepted offer (false): the switch follows.</summary>
+    private void OnGuideControlChanged(bool personHasIt)
+    {
+        Trace.WriteLine($"PersonaBotView.OnGuideControlChanged: the {(personHasIt ? "person" : "bot")} has the desktop");
+        Dispatcher.UIThread.Post(() =>
+        {
+            SetControl(personHasIt ? ControlMode.On : ControlMode.Off, announce: false);
+            SetStatus(personHasIt ? "Guide Me: the desktop is yours again." : "Guide Me: the bot is doing that step for you.");
+        });
+    }
+
+    /// <summary>Tells a waiting guide the person clicked the desktop.</summary>
+    private void NotePersonClicked(double x, double y)
+    {
+        if (!_guiding) return;
+        PersonClickedDesktop?.Invoke(x, y);
+    }
+
+    /// <summary>A live reply from the bot in a guide session goes to the guide's bubble.</summary>
+    private void NoteGuideSaid(string role, string text)
+    {
+        if (!_guiding || role != "PersonaBot" || string.IsNullOrWhiteSpace(text)) return;
+        GuideSaid?.Invoke(text);
+    }
+
+    private void NoteGuideRunFinished()
+    {
+        if (!_guiding) return;
+        Trace.WriteLine("PersonaBotView.NoteGuideRunFinished");
+        GuideRunFinished?.Invoke();
+    }
+}

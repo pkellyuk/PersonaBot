@@ -114,6 +114,9 @@ public sealed class Settings
     /// <summary>Syslog, and whether the machines' own logs go there too (PersonaBotLogging).</summary>
     public LogSettings Logging { get; set; } = new();
 
+    /// <summary>The bots' voice: which one, how fast, and when they speak (see <see cref="VoiceModels"/>).</summary>
+    public VoiceSettings Voice { get; set; } = new();
+
     /// <summary>Which sections of the Settings window are open, by name; missing ones use their default.</summary>
     public Dictionary<string, bool> SettingsSections { get; set; } = [];
     public int DiskGb { get; set; } = 10;

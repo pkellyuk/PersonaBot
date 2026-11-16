@@ -94,6 +94,9 @@ public sealed partial class PersonaBotView
         helperBody.Children.Add(Label("Bot control")); helperBody.Children.Add(helperMode);
         helperBody.Children.Add(UiKit.Hint("Helpful: it keeps you company by the pointer and tells you what things do as you go near them. Quiet: it stays in its corner, watching, and says nothing. Off: no bot. It dresses as the persona you have open; the Bot control switch beside Control and Shift+F1 change it too, and F1 gives the tour."));
 
+        // 3c Voice: the bots speak and listen (on this computer).
+        var (voiceBody, voiceSummary, applyVoice) = VoiceSettingsSection(candidate);
+
         // 4 Linux computer.
         var machineBody = Fields();
         machineBody.Children.Add(new TextBlock { Text = _vm == null ? "The Linux computer isn't running." : $"Running: {_vm.CpuCount} cores · {_vm.MemoryMb} MB RAM", TextWrapping = TextWrapping.Wrap });
@@ -145,6 +148,7 @@ public sealed partial class PersonaBotView
         sections.Children.Add(Section("provider", "AI provider", providerBody, openByDefault: true, $"{candidate.Model} · {(candidate.ProviderType == "openai-responses" ? "OpenAI Responses" : "OpenAI-compatible")}"));
         sections.Children.Add(Section("chat", "Chat", chatBody, openByDefault: false, candidate.ChatFloating ? "Floating" : $"Docked {ChatLayout.NormalizePosition(candidate.ChatDockPosition).ToLowerInvariant()}"));
         sections.Children.Add(Section("helper", "Helper bot", helperBody, openByDefault: false, Mascot.HelperBotMode.Normalize(candidate.HelperBot)));
+        sections.Children.Add(Section("voice", "Voice", voiceBody, openByDefault: false, voiceSummary));
         sections.Children.Add(Section("machine", "Linux computer", machineBody, openByDefault: false, _vm == null ? "Not running" : $"{_vm.CpuCount} cores · {_vm.MemoryMb} MB"));
         sections.Children.Add(Section("logging", "Logging", loggingBody, openByDefault: false,
             log.SyslogEnabled ? $"Syslog to {log.SyslogServer}:{log.SyslogPort}{(log.MachineLogs ? ", with the machines' logs" : "")}" : "Syslog off"));
@@ -169,6 +173,7 @@ public sealed partial class PersonaBotView
                 candidate.MaxModelTurns = (int)(turns.Value ?? 300);
                 candidate.SuggestReplies = suggest.IsChecked == true;
                 candidate.HelperBot = Mascot.HelperBotMode.Normalize(helperMode.SelectedItem as string);
+                applyVoice(candidate);
                 candidate.MaxContextTokens = ParseOptionalTokens(maxContext.Text, "Max context tokens");
                 candidate.MaxOutputTokens = ParseOptionalTokens(maxOutput.Text, "Max output tokens");
                 if (!string.IsNullOrEmpty(key.Text)) candidate.ApiKey = key.Text;

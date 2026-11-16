@@ -37,6 +37,23 @@
     <Content Include="$(VisionModelsDirectory)\**\*" Link="vision\models\%(RecursiveDir)%(Filename)%(Extension)"
              CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Condition="Exists('$(VisionModelsDirectory)')" />
   </ItemGroup>
+  <!--
+    The voice: the personabot-voice helper (its own process: sherpa-onnx brings its own ONNX Runtime) is published
+    self-contained into "voice". Its models aren't shipped: the app downloads them when the person turns voice on.
+  -->
+  <ItemGroup>
+    <Compile Include="..\PersonaBot.Voice\VoiceProtocol.cs" Link="Voice\VoiceProtocol.cs" />
+  </ItemGroup>
+  <Target Name="BundleVoiceHelper" AfterTargets="Build" Condition="'$(DesignTimeBuild)' != 'true'">
+    <MSBuild Projects="..\PersonaBot.Voice\PersonaBot.Voice.csproj" Targets="Restore" RemoveProperties="OutDir;OutputPath;BaseOutputPath;BaseIntermediateOutputPath" Properties="Configuration=$(Configuration);SelfContained=true;RuntimeIdentifier=win-x64;PersonaBotVoiceRestore=true" />
+    <MSBuild Projects="..\PersonaBot.Voice\PersonaBot.Voice.csproj" Targets="Publish" RemoveProperties="OutDir;OutputPath;BaseOutputPath;BaseIntermediateOutputPath"
+             Properties="Configuration=$(Configuration);PublishDir=$(TargetDir)voice\;SelfContained=true;RuntimeIdentifier=win-x64" />
+  </Target>
+  <Target Name="BundleVoiceHelperOnPublish" AfterTargets="Publish" Condition="'$(DesignTimeBuild)' != 'true'">
+    <MSBuild Projects="..\PersonaBot.Voice\PersonaBot.Voice.csproj" Targets="Restore" RemoveProperties="OutDir;OutputPath;BaseOutputPath;BaseIntermediateOutputPath" Properties="Configuration=$(Configuration);SelfContained=true;RuntimeIdentifier=win-x64;PersonaBotVoiceRestore=true" />
+    <MSBuild Projects="..\PersonaBot.Voice\PersonaBot.Voice.csproj" Targets="Publish" RemoveProperties="OutDir;OutputPath;BaseOutputPath;BaseIntermediateOutputPath"
+             Properties="Configuration=$(Configuration);PublishDir=$([System.IO.Path]::GetFullPath($([System.IO.Path]::Combine($(MSBuildProjectDirectory), $(PublishDir)))))voice\;SelfContained=true;RuntimeIdentifier=win-x64" />
+  </Target>
   <Target Name="BundleVisionHelper" AfterTargets="Build" Condition="'$(DesignTimeBuild)' != 'true'">
     <!-- Restore first, in its own evaluation (a Publish in the same call would still see the project as before restoring). -->
     <MSBuild Projects="..\PersonaBot.Vision\PersonaBot.Vision.csproj" Targets="Restore" RemoveProperties="OutDir;OutputPath;BaseOutputPath;BaseIntermediateOutputPath" Properties="Configuration=$(Configuration);SelfContained=true;RuntimeIdentifier=win-x64;PersonaBotVisionRestore=true" />

@@ -1,0 +1,420 @@
+using System.Diagnostics;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
+using Avalonia.Layout;
+using Avalonia.Media;
+using Avalonia.Threading;
+
+namespace PersonaBot;
+
+/// <summary>
+/// The bots' voice in the app: speaking (Guide Me's bubbles, chat replies when asked, the read-aloud button on a reply),
+/// listening (the microphone buttons beside Send and in Guide Me's bubble), the speaking bot's mouth, and downloading
+/// the two voice models. Everything runs on this computer through <see cref="IVoice"/>.
+/// </summary>
+public sealed partial class PersonaBotView
+{
+    private static readonly HttpClient VoiceDownloads = new() { Timeout = Timeout.InfiniteTimeSpan };
+
+    /// <summary>A model being downloaded, shared by every row that shows it (Settings, the "turn on voice" prompt).</summary>
+    private sealed class VoiceInstall
+    {
+        public double Fraction;
+        public string Status = "";
+        public CancellationTokenSource Cancel = new();
+        public event Action? Changed;
+        public void Raise() => Changed?.Invoke();
+    }
+
+    private static readonly Dictionary<string, VoiceInstall> VoiceInstalls = [];
+    private static event Action? VoiceModelsChanged;
+
+    private readonly Queue<string> _sayQueue = new();
+    private CancellationTokenSource _sayStop = new();
+    private bool _saying;
+    private IVoice? _levelHookedTo;
+
+    /// <summary>This computer's voice, when it has one.</summary>
+    public IVoice? Voice => _platform.Voice;
+
+    /// <summary>The voice settings (made when missing, for settings saved before voice).</summary>
+    public VoiceSettings VoicePreferences => _settings.Voice ??= new VoiceSettings();
+
+    /// <summary>The chosen voice.</summary>
+    public VoiceChoice CurrentVoice => VoiceCatalog.Find(VoicePreferences.Name);
+
+    /// <summary>Guide Me's bot while it's guiding: its mouth moves when the app speaks.</summary>
+    public Mascot.MascotActor? GuideBot { get; set; }
+
+    /// <summary>The helper bot (when it's out): its mouth moves when the app speaks and no guide is.</summary>
+    public static Func<Mascot.MascotActor?>? HelperBotActor { get; set; }
+
+    /// <summary>
+    /// Says <paramref name="text"/> aloud in the chosen voice, if the voice model is installed. With
+    /// <paramref name="interrupt"/> it cuts off anything being said (Guide Me moving on); otherwise it waits its turn
+    /// (one reply after another).
+    /// </summary>
+    public void Say(string text, bool interrupt, string why)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        ArgumentException.ThrowIfNullOrWhiteSpace(why);
+        if (!Dispatcher.UIThread.CheckAccess())
+        {
+            Dispatcher.UIThread.Post(() => Say(text, interrupt, why));
+            return;
+        }
+        if (string.IsNullOrWhiteSpace(text) || Voice is not { CanSpeak: true } voice) return;
+        HookVoiceLevel(voice);
+        Trace.WriteLine($"PersonaBotView.Say: {text.Length} characters for {why}, interrupt={interrupt}, queued={_sayQueue.Count}, saying={_saying}");
+        if (interrupt) StopSaying();
+        _sayQueue.Enqueue(text);
+        if (!_saying) _ = SayQueuedAsync(voice);
+    }
+
+    /// <summary>Stops speaking, and forgets anything waiting to be said.</summary>
+    public void StopSaying()
+    {
+        if (!Dispatcher.UIThread.CheckAccess())
+        {
+            Dispatcher.UIThread.Post(StopSaying);
+            return;
+        }
+        if (_sayQueue.Count == 0 && !_saying) return;
+        Trace.WriteLine($"PersonaBotView.StopSaying: {_sayQueue.Count} waiting, saying={_saying}");
+        _sayQueue.Clear();
+        _sayStop.Cancel();
+        _sayStop.Dispose();
+        _sayStop = new CancellationTokenSource();
+        Voice?.StopSpeaking();
+    }
+
+    private async Task SayQueuedAsync(IVoice voice)
+    {
+        _saying = true;
+        try
+        {
+            while (_sayQueue.TryDequeue(out var text))
+            {
+                try
+                {
+                    await voice.SpeakAsync(text, CurrentVoice, VoicePreferences.Speed, _sayStop.Token);
+                }
+                catch (Exception ex) when (ex is IOException or InvalidOperationException or TimeoutException or OperationCanceledException)
+                {
+                    Trace.TraceWarning($"PersonaBotView.SayQueuedAsync: not said: {ex.GetType().Name}: {ex.Message}");
+                }
+            }
+        }
+        finally
+        {
+            _saying = false;
+        }
+    }
+
+    /// <summary>Moves the speaking bot's mouth with the voice's loudness.</summary>
+    private void HookVoiceLevel(IVoice voice)
+    {
+        if (ReferenceEquals(_levelHookedTo, voice)) return;
+        _levelHookedTo = voice;
+        voice.SpeechLevel += level => Dispatcher.UIThread.Post(() =>
+        {
+            var bot = GuideBot ?? HelperBotActor?.Invoke();
+            if (bot != null) bot.VoiceLevel = level;
+        });
+    }
+
+    /// <summary>
+    /// A microphone button: press it and talk; it stops when you pause (or press it again), then hands your words to
+    /// <paramref name="heard"/>. Without the speech recognition model it offers to download it.
+    /// </summary>
+    public Button MicButton(Action<string> heard, string tip, bool small = false)
+    {
+        ArgumentNullException.ThrowIfNull(heard);
+        ArgumentException.ThrowIfNullOrWhiteSpace(tip);
+        var button = UiKit.IconButton(UiIcons.Microphone, tip, small);
+        CancellationTokenSource? listening = null;
+        void Look(bool on, float level)
+        {
+            UiKit.SetIcon(button, UiIcons.Microphone, small, colour: on ? "#FCA5A5" : null);
+            button.Background = on ? new SolidColorBrush(Color.FromArgb((byte)(50 + Math.Clamp(level, 0, 1) * 170), 220, 38, 38)) : null;
+            ToolTip.SetTip(button, on ? "Listening… it stops when you pause, or press again when you've finished" : tip);
+        }
+        button.Click += async (_, _) =>
+        {
+            if (listening != null)
+            {
+                Trace.WriteLine("PersonaBotView.MicButton: pressed again: finish listening");
+                Voice?.FinishListening();
+                return;
+            }
+            if (Voice is not { } voice)
+            {
+                SetStatus("Voice isn't available on this computer.");
+                return;
+            }
+            if (!voice.CanHear)
+            {
+                OfferVoiceDownload(VoiceModels.Hearing, "To talk to your bot instead of typing, PersonaBot needs its speech recognition. It runs on this computer: nothing you say is sent anywhere.");
+                return;
+            }
+            Trace.WriteLine("PersonaBotView.MicButton: listening");
+            StopSaying();
+            listening = new CancellationTokenSource();
+            Look(true, 0);
+            try
+            {
+                var text = await voice.ListenAsync(new Progress<float>(level => { if (listening != null) Look(true, level); }), listening.Token);
+                Trace.WriteLine($"PersonaBotView.MicButton: heard {text.Length} characters");
+                if (string.IsNullOrWhiteSpace(text)) SetStatus("I didn't catch anything. Press the microphone and try again, a little closer to it.");
+                else heard(text);
+            }
+            catch (OperationCanceledException)
+            {
+                Trace.WriteLine("PersonaBotView.MicButton: listening cancelled");
+            }
+            catch (Exception ex) when (ex is IOException or InvalidOperationException or TimeoutException)
+            {
+                Trace.TraceWarning($"PersonaBotView.MicButton: listening failed: {ex.Message}");
+                SetStatus("Couldn't listen: " + ex.Message);
+            }
+            finally
+            {
+                listening?.Dispose();
+                listening = null;
+                Look(false, 0);
+            }
+        };
+        button.DetachedFromVisualTree += (_, _) => listening?.Cancel();
+        return button;
+    }
+
+    /// <summary>A small "read aloud" button for a reply.</summary>
+    private Button ReadAloudButton(string text)
+    {
+        var button = UiKit.IconButton(UiIcons.Speaker, "Read this aloud", small: true);
+        button.Click += (_, _) =>
+        {
+            Trace.WriteLine($"PersonaBotView.ReadAloudButton: {text.Length} characters");
+            if (Voice is not { } voice) return;
+            if (!voice.CanSpeak)
+            {
+                OfferVoiceDownload(VoiceModels.Speech, "To read replies aloud, PersonaBot needs its voice. It runs on this computer: nothing is sent anywhere.");
+                return;
+            }
+            Say(text, interrupt: true, "read aloud");
+        };
+        return button;
+    }
+
+    /// <summary>The words the composer's microphone heard, added to what's typed.</summary>
+    private void InsertSpoken(string text)
+    {
+        var existing = _prompt.Text?.TrimEnd() ?? "";
+        _prompt.Text = existing.Length == 0 ? text : existing + " " + text;
+        _prompt.CaretIndex = _prompt.Text.Length;
+        _prompt.Focus();
+        Trace.WriteLine($"PersonaBotView.InsertSpoken: {text.Length} characters added to the prompt");
+    }
+
+    /// <summary>A dialog offering to download <paramref name="model"/>, saying why it's wanted.</summary>
+    private void OfferVoiceDownload(VoiceModel model, string why)
+    {
+        Trace.WriteLine($"PersonaBotView.OfferVoiceDownload: {model.Kind}");
+        var body = new StackPanel { Spacing = 10 };
+        body.Children.Add(new TextBlock { Text = why, TextWrapping = TextWrapping.Wrap, Foreground = Brush("#D7E0F0") });
+        body.Children.Add(VoiceModelRow(model, installed: () =>
+        {
+            CloseModal();
+            SetStatus($"{model.Title} installed");
+        }));
+        ShowModal("Turn on voice", body, maxWidth: 560);
+    }
+
+    /// <summary>
+    /// One voice model: whether it's installed, a Download (or Remove) button, and the download's progress, which carries
+    /// on if the row closes and shows again in any row reopened meanwhile.
+    /// </summary>
+    private Control VoiceModelRow(VoiceModel model, Action? installed = null)
+    {
+        ArgumentNullException.ThrowIfNull(model);
+        var title = new TextBlock { Text = model.Title, FontWeight = FontWeight.SemiBold, Foreground = Brush("#F3F7FF") };
+        var status = new TextBlock { FontSize = 12, Foreground = Brush("#A9B5CC"), TextWrapping = TextWrapping.Wrap };
+        var bar = new ProgressBar { Minimum = 0, Maximum = 1, Height = 6, IsVisible = false, Margin = new Thickness(0, 4, 0, 0) };
+        var action = UiKit.TextButton("Download", ButtonKind.Primary, small: true);
+        action.VerticalAlignment = VerticalAlignment.Center;
+        var text = new StackPanel { Spacing = 2 };
+        text.Children.Add(title);
+        text.Children.Add(status);
+        text.Children.Add(bar);
+        var row = new DockPanel { LastChildFill = true };
+        DockPanel.SetDock(action, Dock.Right);
+        row.Children.Add(action);
+        row.Children.Add(text);
+        VoiceInstall? watching = null;
+
+        void Refresh()
+        {
+            VoiceInstalls.TryGetValue(model.Kind, out var install);
+            if (!ReferenceEquals(install, watching))
+            {
+                if (watching != null) watching.Changed -= OnChanged;
+                watching = install;
+                if (watching != null) watching.Changed += OnChanged;
+            }
+            if (install != null)
+            {
+                status.Text = install.Status;
+                bar.IsVisible = true;
+                bar.Value = install.Fraction;
+                action.Content = "Cancel";
+                return;
+            }
+            bar.IsVisible = false;
+            var isInstalled = VoiceModels.IsInstalled(model);
+            status.Text = isInstalled
+                ? $"Installed · runs on this computer · {model.Licence}"
+                : $"Not installed · {VoiceModels.Size(model.DownloadBytes)} download · runs on this computer · {model.Licence}";
+            action.Content = isInstalled ? "Remove" : "Download";
+        }
+
+        void OnChanged() => Dispatcher.UIThread.Post(Refresh);
+
+        action.Click += async (_, _) =>
+        {
+            if (VoiceInstalls.TryGetValue(model.Kind, out var running))
+            {
+                Trace.WriteLine($"PersonaBotView.VoiceModelRow: cancelling the {model.Kind} download");
+                running.Cancel.Cancel();
+                return;
+            }
+            if (VoiceModels.IsInstalled(model))
+            {
+                Trace.WriteLine($"PersonaBotView.VoiceModelRow: removing {model.Kind}");
+                if (Voice != null) await Voice.ReloadAsync();
+                VoiceModels.Remove(model);
+                VoiceModelsChanged?.Invoke();
+                return;
+            }
+            if (await InstallVoiceModelAsync(model)) installed?.Invoke();
+        };
+        VoiceModelsChanged += OnChanged;
+        row.DetachedFromVisualTree += (_, _) =>
+        {
+            VoiceModelsChanged -= OnChanged;
+            if (watching != null) watching.Changed -= OnChanged;
+        };
+        Refresh();
+        return row;
+    }
+
+    /// <summary>Downloads a voice model (once, however many rows ask), then restarts the voice with it.</summary>
+    private async Task<bool> InstallVoiceModelAsync(VoiceModel model)
+    {
+        var install = new VoiceInstall { Status = "Starting…" };
+        VoiceInstalls[model.Kind] = install;
+        VoiceModelsChanged?.Invoke();
+        var progress = new Progress<(double Fraction, string Status)>(p =>
+        {
+            install.Fraction = p.Fraction;
+            install.Status = p.Status;
+            install.Raise();
+        });
+        try
+        {
+            await VoiceModels.InstallAsync(model, VoiceDownloads, progress, install.Cancel.Token);
+            if (Voice != null) await Voice.ReloadAsync();
+            SetStatus($"{model.Title} installed");
+            return true;
+        }
+        catch (OperationCanceledException)
+        {
+            Trace.WriteLine($"PersonaBotView.InstallVoiceModelAsync: {model.Kind} cancelled");
+            SetStatus($"{model.Title}: download cancelled");
+            return false;
+        }
+        catch (Exception ex) when (ex is IOException or HttpRequestException or InvalidDataException or UnauthorizedAccessException or ICSharpCode.SharpZipLib.SharpZipBaseException)
+        {
+            Trace.TraceWarning($"PersonaBotView.InstallVoiceModelAsync: {model.Kind} failed: {ex}");
+            SetStatus($"{model.Title} couldn't be downloaded: {ex.Message}");
+            return false;
+        }
+        finally
+        {
+            VoiceInstalls.Remove(model.Kind);
+            install.Cancel.Dispose();
+            VoiceModelsChanged?.Invoke();
+        }
+    }
+
+    /// <summary>Settings' Voice section: the two models, the voice and its speed, and when the bots speak.</summary>
+    private (Control Body, string Summary, Action<Settings> Apply) VoiceSettingsSection(Settings candidate)
+    {
+        ArgumentNullException.ThrowIfNull(candidate);
+        var body = new StackPanel { Spacing = 8 };
+        if (Voice is not { } voice)
+        {
+            body.Children.Add(UiKit.Hint("Voice isn't available on this computer."));
+            return (body, "Not available", _ => { });
+        }
+        var preferences = candidate.Voice ??= new VoiceSettings();
+        body.Children.Add(UiKit.Hint("Your bots can talk, and listen. Both run on this computer, so nothing you say is sent anywhere. Each needs a one-off download."));
+        body.Children.Add(VoiceModelRow(VoiceModels.Speech));
+        body.Children.Add(VoiceModelRow(VoiceModels.Hearing));
+
+        var choice = UiKit.FieldLook(new ComboBox { ItemsSource = VoiceCatalog.All, SelectedItem = VoiceCatalog.Find(preferences.Name), HorizontalAlignment = HorizontalAlignment.Stretch });
+        var speed = new Slider { Minimum = 70, Maximum = 140, Value = Math.Clamp(preferences.Speed, 0.7, 1.4) * 100, TickFrequency = 5, IsSnapToTickEnabled = true };
+        var speedLabel = Label($"Speed · {speed.Value:0}%");
+        speed.PropertyChanged += (_, e) => { if (e.Property == RangeBase.ValueProperty) speedLabel.Text = $"Speed · {speed.Value:0}%"; };
+        var tryIt = UiKit.TextButton("Try it", ButtonKind.Secondary, UiIcons.Speaker, small: true);
+        tryIt.Click += async (_, _) =>
+        {
+            if (!voice.CanSpeak)
+            {
+                SetStatus("Download the voice first (the Download button above).");
+                return;
+            }
+            var picked = choice.SelectedItem as VoiceChoice ?? CurrentVoice;
+            Trace.WriteLine($"PersonaBotView.VoiceSettingsSection: trying {picked.Id} at {speed.Value:0}%");
+            StopSaying();
+            try
+            {
+                await voice.SpeakAsync($"Hi, I'm {BotName}. This is how I sound. Shall I show you around?", picked, speed.Value / 100, CancellationToken.None);
+            }
+            catch (Exception ex) when (ex is IOException or InvalidOperationException or TimeoutException)
+            {
+                SetStatus("Couldn't speak: " + ex.Message);
+            }
+        };
+        var choiceRow = new Grid { ColumnDefinitions = new ColumnDefinitions("*,8,Auto") };
+        Grid.SetColumn(tryIt, 2);
+        choiceRow.Children.Add(choice);
+        choiceRow.Children.Add(tryIt);
+        body.Children.Add(Label("Voice"));
+        body.Children.Add(choiceRow);
+        body.Children.Add(speedLabel);
+        body.Children.Add(speed);
+        var speakGuide = new CheckBox { Content = "Guide Me says what's in its bubble", IsChecked = preferences.SpeakGuide };
+        var readReplies = new CheckBox { Content = "Read the bot's chat replies aloud", IsChecked = preferences.ReadReplies };
+        var sendHeard = new CheckBox { Content = "In Guide Me, send what you say straight away", IsChecked = preferences.SendWhatIsHeard };
+        body.Children.Add(speakGuide);
+        body.Children.Add(readReplies);
+        body.Children.Add(sendHeard);
+        body.Children.Add(UiKit.Hint("To talk instead of typing, press the microphone beside Send (or in Guide Me's bubble) and speak; it stops when you pause. Every reply has a read-aloud button too."));
+
+        var summary = !voice.CanSpeak && !voice.CanHear ? "Off · not downloaded"
+            : $"{CurrentVoice.Name}{(voice.CanHear ? " · listening on" : "")}";
+        return (body, summary, settings =>
+        {
+            settings.Voice = new VoiceSettings
+            {
+                Name = (choice.SelectedItem as VoiceChoice ?? CurrentVoice).Id,
+                Speed = Math.Round(speed.Value) / 100,
+                SpeakGuide = speakGuide.IsChecked == true,
+                ReadReplies = readReplies.IsChecked == true,
+                SendWhatIsHeard = sendHeard.IsChecked == true
+            };
+            Trace.WriteLine($"PersonaBotView.VoiceSettingsSection: voice {settings.Voice.Name}, speed {settings.Voice.Speed:0.00}, guide speaks={settings.Voice.SpeakGuide}, replies={settings.Voice.ReadReplies}, send heard={settings.Voice.SendWhatIsHeard}");
+        });
+    }
+}

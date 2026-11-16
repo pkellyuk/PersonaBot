@@ -243,8 +243,19 @@ public sealed class MascotActor
             Aim(PointTarget);
             if (Speech != null) Model.SetMouthOpen((Time - SpeechStarted) * 45 < Speech.Length && MathF.Sin(Time * 18) > 0);
         }
+        // Speaking aloud: the mouth follows the voice's loudness, over any bubble-talk.
+        if (VoiceLevel > 0.02f || _voiceMouth)
+        {
+            Model.SetMouthOpen(VoiceLevel > 0.14f);
+            _voiceMouth = VoiceLevel > 0.02f;
+        }
         Animate(dt);
     }
+
+    private bool _voiceMouth;
+
+    /// <summary>How loud (0–1) this bot's voice is right now, while it speaks aloud; its mouth opens with it.</summary>
+    public float VoiceLevel { get; set; }
 
     /// <summary>Where to hover when nothing is queued (the companion sets it each frame); null to stay put.</summary>
     public Vector2? Goal { get; set; }

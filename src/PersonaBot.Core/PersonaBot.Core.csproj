@@ -17,6 +17,8 @@
     <NoWarn>$(NoWarn);CA1416</NoWarn>
   </PropertyGroup>
   <ItemGroup>
+    <!-- MIT. Only its bzip2 decoder: the voice models come as .tar.bz2 (VoiceModels). -->
+    <PackageReference Include="SharpZipLib" Version="1.4.2" />
     <ProjectReference Include="../Automaton.AI/Automaton.AI.csproj" />
     <ProjectReference Include="../PersonaBot.AutomatonTools/PersonaBot.AutomatonTools.csproj" />
     <InternalsVisibleTo Include="PersonaBot.Tests" />

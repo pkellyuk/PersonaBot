@@ -177,6 +177,8 @@ public sealed class MainWindow : Window
         // Guide Me's button and the guide's bubble, above the bots.
         stage.Children.Add(_guideOverlay);
         _guideOverlay.GuideMePressed += StartGuide;
+        // When the app speaks (a reply read aloud) and no guide is out, the helper bot's mouth moves.
+        PersonaBotView.HelperBotActor = () => _companion?.Bot;
         var guideButtonTimer = new Avalonia.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
         guideButtonTimer.Tick += (_, _) => PlaceGuideButton();
         guideButtonTimer.Start();

@@ -1,0 +1,136 @@
+using System.Collections.Concurrent;
+using System.Runtime.InteropServices;
+using PortAudioSharp;
+
+namespace PersonaBot.Voice;
+
+/// <summary>
+/// Plays mono float samples on the default output device through PortAudio. Samples are queued as they're made
+/// (Kokoro makes a sentence at a time), so speech starts after the first sentence rather than the whole text.
+/// <see cref="Level"/> is the loudness of what's playing now, for the bot's mouth.
+/// </summary>
+public sealed class AudioOut : IDisposable
+{
+    private readonly Action<string> _log;
+    private readonly ConcurrentQueue<float[]> _queue = new();
+    private readonly PortAudioSharp.Stream.Callback _callback;
+    private PortAudioSharp.Stream? _stream;
+    private float[]? _current;
+    private int _offset;
+    private int _sampleRate;
+    private volatile bool _ending;
+    private volatile bool _drained = true;
+    private volatile float _level;
+
+    public AudioOut(Action<string> log)
+    {
+        ArgumentNullException.ThrowIfNull(log);
+        _log = log;
+        _callback = Play;
+    }
+
+    /// <summary>The loudness (0–1) of the samples playing now.</summary>
+    public float Level => _drained ? 0 : _level;
+
+    /// <summary>Whether everything queued has been played (after <see cref="End"/>), or nothing was.</summary>
+    public bool Drained => _drained;
+
+    /// <summary>Starts a new utterance at <paramref name="sampleRate"/>: anything still playing is dropped.</summary>
+    public void Begin(int sampleRate)
+    {
+        if (sampleRate <= 0) throw new ArgumentOutOfRangeException(nameof(sampleRate));
+        _log($"AudioOut.Begin: {sampleRate} Hz (open stream at {_sampleRate} Hz)");
+        Clear();
+        _ending = false;
+        _drained = false;
+        if (_stream != null && _sampleRate == sampleRate) return;
+        Close();
+        var device = PortAudio.DefaultOutputDevice;
+        if (device == PortAudio.NoDevice) throw new IOException("There's no speaker or headphones to play speech on.");
+        var info = PortAudio.GetDeviceInfo(device);
+        var parameters = new StreamParameters
+        {
+            device = device,
+            channelCount = 1,
+            sampleFormat = SampleFormat.Float32,
+            suggestedLatency = info.defaultHighOutputLatency,
+            hostApiSpecificStreamInfo = IntPtr.Zero
+        };
+        _stream = new PortAudioSharp.Stream(inParams: null, outParams: parameters, sampleRate: sampleRate, framesPerBuffer: 0,
+            streamFlags: StreamFlags.ClipOff, callback: _callback, userData: IntPtr.Zero);
+        _stream.Start();
+        _sampleRate = sampleRate;
+        _log($"AudioOut.Begin: playing on device {device} ({info.name}) at {sampleRate} Hz");
+    }
+
+    /// <summary>Queues samples to play after those already queued.</summary>
+    public void Add(float[] samples)
+    {
+        ArgumentNullException.ThrowIfNull(samples);
+        if (samples.Length == 0) return;
+        _queue.Enqueue(samples);
+    }
+
+    /// <summary>No more samples for this utterance: <see cref="Drained"/> turns true once the queue has played.</summary>
+    public void End() => _ending = true;
+
+    /// <summary>Drops everything queued and stops at once.</summary>
+    public void Clear()
+    {
+        while (_queue.TryDequeue(out _)) { }
+        _current = null;
+        _offset = 0;
+        _ending = true;
+        _drained = true;
+        _level = 0;
+    }
+
+    private StreamCallbackResult Play(IntPtr input, IntPtr output, uint frameCount, ref StreamCallbackTimeInfo timeInfo, StreamCallbackFlags statusFlags, IntPtr userData)
+    {
+        var wanted = (int)frameCount;
+        var buffer = new float[wanted];
+        var filled = 0;
+        while (filled < wanted)
+        {
+            if (_current == null || _offset >= _current.Length)
+            {
+                if (!_queue.TryDequeue(out _current)) { _current = null; break; }
+                _offset = 0;
+            }
+            var take = Math.Min(wanted - filled, _current.Length - _offset);
+            Array.Copy(_current, _offset, buffer, filled, take);
+            _offset += take;
+            filled += take;
+        }
+        double sum = 0;
+        for (var i = 0; i < filled; i++) sum += buffer[i] * buffer[i];
+        _level = filled == 0 ? 0 : Math.Clamp((float)Math.Sqrt(sum / filled) * 5f, 0f, 1f);
+        if (filled == 0 && _ending && _queue.IsEmpty) _drained = true;
+        Marshal.Copy(buffer, 0, output, wanted);
+        return StreamCallbackResult.Continue;
+    }
+
+    /// <summary>Closes the output device (it reopens on the next <see cref="Begin"/>), so an idle helper holds no audio device.</summary>
+    public void Close()
+    {
+        if (_stream == null) return;
+        _log("AudioOut.Close");
+        try
+        {
+            _stream.Stop();
+        }
+        catch (PortAudioException ex)
+        {
+            _log("AudioOut.Close: stop failed: " + ex.Message);
+        }
+        _stream.Dispose();
+        _stream = null;
+        _sampleRate = 0;
+    }
+
+    public void Dispose()
+    {
+        Clear();
+        Close();
+    }
+}

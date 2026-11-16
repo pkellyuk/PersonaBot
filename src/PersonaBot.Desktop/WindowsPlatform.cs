@@ -179,6 +179,12 @@ public sealed class WindowsPlatform : IPersonaBotPlatform
     /// <summary>The personabot-vision helper with its models, when they ship with the app.</summary>
     public IScreenTagger? ScreenTagger => SharedTagger.Value;
 
+    // One voice for the whole app: the personabot-voice helper, its models downloaded when voice is turned on.
+    private static readonly Lazy<VoiceClient?> SharedVoice = new(VoiceClient.TryCreate);
+
+    /// <summary>The personabot-voice helper, when it ships with the app.</summary>
+    public IVoice? Voice => SharedVoice.Value;
+
     public string? HypervisorAdvice => WindowsHypervisor.Failure is { } failure
         ? $"QEMU couldn't use the {WindowsHypervisor.Name} ({failure}), so machines use software emulation until PersonaBot restarts."
         : WindowsHypervisor.IsPresent ? null : WindowsHypervisor.Advice;

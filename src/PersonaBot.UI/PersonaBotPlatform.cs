@@ -75,4 +75,7 @@ public interface IPersonaBotPlatform
 
     /// <summary>A local vision model that tags the desktop (xidentify), when this host has one; made on first use.</summary>
     IScreenTagger? ScreenTagger => null;
+
+    /// <summary>The bots' voice (speaking and listening), when this host has one.</summary>
+    IVoice? Voice => null;
 }

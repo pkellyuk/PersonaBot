@@ -62,7 +62,11 @@ public static class UiIcons
     public const string DockRight = "M3,5 H21 V19 H3 Z M15,5 V19";
     public const string DockTop = "M3,5 H21 V19 H3 Z M3,10 H21";
     public const string DockBottom = "M3,5 H21 V19 H3 Z M3,14 H21";
-    public const string Report = "M6,3 H14 L19,8 V21 H6 Z M14,3 V8 H19 M9,12 H16 M9,15.5 H16 M9,19 H13";
+    /// <summary>A microphone: speak instead of typing.</summary>
+    public const string Microphone = "M9,5.5 A3,3 0 0 1 15,5.5 V11 A3,3 0 0 1 9,11 Z M5.5,10.5 A6.5,6.5 0 0 0 18.5,10.5 M12,17 V21 M8.5,21 H15.5";
+    /// <summary>A loudspeaker with sound: read aloud.</summary>
+    public const string Speaker = "M4,9.5 H8 L13,5 V19 L8,14.5 H4 Z M16.2,9.2 A4,4 0 0 1 16.2,14.8 M18.8,6.6 A7.6,7.6 0 0 1 18.8,17.4";
+    public const string Report ="M6,3 H14 L19,8 V21 H6 Z M14,3 V8 H19 M9,12 H16 M9,15.5 H16 M9,19 H13";
 
     /// <summary>The dock icon for a chat position (Left, Right, Top or Bottom).</summary>
     public static string DockFor(string position) => position switch

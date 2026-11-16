@@ -256,7 +256,10 @@ public sealed partial class PersonaBotView
         composer.Children.Add(new Border { Background = Brush("#182235"), BorderBrush = Brush("#415271"), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8), Margin = new Thickness(12, 0), Child = _prompt });
         var actions = new DockPanel { Margin = new Thickness(12, 0, 12, 12) };
         var sendActions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
-        sendActions.Children.Add(BuildContextRing()); sendActions.Children.Add(_attachFiles); sendActions.Children.Add(_stop); sendActions.Children.Add(_send);
+        sendActions.Children.Add(BuildContextRing());
+        // Talk instead of typing: the words go into the box, to check before sending.
+        if (Voice != null) sendActions.Children.Add(MicButton(InsertSpoken, "Talk instead of typing: press, speak, and it stops when you pause"));
+        sendActions.Children.Add(_attachFiles); sendActions.Children.Add(_stop); sendActions.Children.Add(_send);
         _stop.Margin = new Thickness(4, 0, 0, 0);
         DockPanel.SetDock(sendActions, Dock.Right); actions.Children.Add(sendActions);
         var inputOptions = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*"), ColumnSpacing = 10, VerticalAlignment = VerticalAlignment.Center };
@@ -559,7 +562,19 @@ public sealed partial class PersonaBotView
         _entries.Add(new TranscriptEntry(role, text, image, timestamp));
         var wasAtEnd = _scroll == null || _scroll.Offset.Y >= _scroll.Extent.Height - _scroll.Viewport.Height - 60;
         var panel = new StackPanel { Spacing = 8 };
-        panel.Children.Add(new TextBlock { Text = (role == "PersonaBot" ? BotName : role) + "   ·   " + timestamp.ToLocalTime().ToString("HH:mm"), FontSize = 11, FontWeight = FontWeight.SemiBold, Foreground = Brush("#D7E0F0") });
+        var header = new TextBlock { Text = (role == "PersonaBot" ? BotName : role) + "   ·   " + timestamp.ToLocalTime().ToString("HH:mm"), FontSize = 11, FontWeight = FontWeight.SemiBold, Foreground = Brush("#D7E0F0"), VerticalAlignment = VerticalAlignment.Center };
+        if (role == "PersonaBot" && Voice != null)
+        {
+            // The bot's replies can be read aloud.
+            var heading = new DockPanel();
+            var readAloud = ReadAloudButton(text);
+            readAloud.Margin = new Thickness(0, -4, -6, -4);
+            DockPanel.SetDock(readAloud, Dock.Right);
+            heading.Children.Add(readAloud);
+            heading.Children.Add(header);
+            panel.Children.Add(heading);
+        }
+        else panel.Children.Add(header);
         if (role is "Tool" or "Result")
             panel.Children.Add(new Expander { Header = role == "Tool" ? text : "Tool result", IsExpanded = false, HorizontalAlignment = HorizontalAlignment.Stretch,
                 Content = new SelectableTextBlock { Text = text, TextWrapping = TextWrapping.Wrap, FontFamily = new FontFamily("Consolas"), FontSize = 12 } });
@@ -574,6 +589,8 @@ public sealed partial class PersonaBotView
         // Minimised to the bot: new replies (not a reopened chat's history) pop up beside it.
         if (time == null && role is "PersonaBot" or "Error") ShowSpeech(role, text);
         if (time == null) NoteGuideSaid(role, text);
+        // New replies are read aloud when that's turned on (Guide Me speaks its own).
+        if (time == null && role == "PersonaBot" && VoicePreferences.ReadReplies && !_guiding) Say(text, interrupt: false, "a reply");
     }
     /// <summary>
     /// The composer's Send: idle, it starts an instruction; while the AI runs it queues the message

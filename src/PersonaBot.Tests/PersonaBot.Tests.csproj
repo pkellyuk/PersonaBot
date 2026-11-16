@@ -5,6 +5,11 @@
     <PackageReference Include="xunit" Version="2.9.3" />
     <PackageReference Include="xunit.runner.visualstudio" Version="2.8.2"><PrivateAssets>all</PrivateAssets></PackageReference>
     <ProjectReference Include="../PersonaBot.Desktop/PersonaBot.Desktop.csproj" />
+    <!-- The voice helper's pure parts (no audio, no models): text preparation, phonemes, end of speech. -->
+    <Compile Include="..\PersonaBot.Voice\SpeechText.cs" Link="Voice\SpeechText.cs" />
+    <Compile Include="..\PersonaBot.Voice\Phonemizer.cs" Link="Voice\Phonemizer.cs" />
+    <Compile Include="..\PersonaBot.Voice\Endpointer.cs" Link="Voice\Endpointer.cs" />
+    <Compile Include="..\PersonaBot.Voice\LetterToSound.cs" Link="Voice\LetterToSound.cs" />
     <None Include="Fixtures\guest-frame.png" CopyToOutputDirectory="PreserveNewest" />
     <None Include="Fixtures\goldens\*" CopyToOutputDirectory="PreserveNewest" LinkBase="Fixtures\goldens" />
   </ItemGroup>

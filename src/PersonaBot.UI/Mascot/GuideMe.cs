@@ -44,6 +44,43 @@ public sealed class GuideOverlay : Canvas
     /// <summary>The Guide Me button was pressed.</summary>
     public event Action? GuideMePressed;
 
+    /// <summary>The bubble now says these words (to say them aloud).</summary>
+    public event Action<string>? BubbleShown;
+
+    private Control? _mic;
+
+    /// <summary>Puts a microphone button beside the text box (or takes it away with null).</summary>
+    public void SetMic(Control? mic)
+    {
+        if (_mic != null) _inputRow.Children.Remove(_mic);
+        _mic = mic;
+        if (mic == null) return;
+        mic.Margin = new Thickness(0, 0, 6, 0);
+        mic.VerticalAlignment = VerticalAlignment.Center;
+        _inputRow.Children.Insert(1, mic);
+    }
+
+    /// <summary>
+    /// What the person said into the microphone: sent as if typed and Enter pressed (<paramref name="send"/>), or put in
+    /// the box to check first. Ignored when the bubble has no box.
+    /// </summary>
+    public void Heard(string text, bool send)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        if (_onText == null || string.IsNullOrWhiteSpace(text)) return;
+        Trace.WriteLine($"GuideOverlay.Heard: {text.Length} chars, send={send}");
+        if (!send)
+        {
+            _input.Text = string.IsNullOrWhiteSpace(_input.Text) ? text : _input.Text.TrimEnd() + " " + text;
+            _input.CaretIndex = _input.Text.Length;
+            _input.Focus();
+            return;
+        }
+        var typed = string.IsNullOrWhiteSpace(_input.Text) ? text : _input.Text.TrimEnd() + " " + text;
+        _input.Text = "";
+        _onText(typed.Trim());
+    }
+
     public GuideOverlay()
     {
         Trace.WriteLine("GuideOverlay: created");
@@ -158,6 +195,7 @@ public sealed class GuideOverlay : Canvas
         _input.PlaceholderText = placeholder ?? "Type here…";
         _bubble.IsVisible = true;
         if (onText != null) Dispatcher.UIThread.Post(() => _input.Focus(), DispatcherPriority.Input);
+        BubbleShown?.Invoke(words);
     }
 
     public void HideBubble()
@@ -238,7 +276,23 @@ public sealed class GuideSession : IGuide
         _view.GuideSaid += OnGuideSaid;
         _view.GuideRunFinished += OnRunFinished;
         _view.GuideEnded += OnViewEnded;
+        // Its voice: it says what's in its bubble (mouth moving), and listens through the bubble's microphone.
+        _view.GuideBot = _bot;
+        _overlay.BubbleShown += OnBubbleShown;
+        if (_view.Voice != null) _overlay.SetMic(_view.MicButton(OnHeard, "Talk to me: press, speak, and I'll listen until you pause", small: true));
         AskHowToHelp();
+    }
+
+    private void OnBubbleShown(string words)
+    {
+        if (_ended || !_view.VoicePreferences.SpeakGuide) return;
+        _view.Say(words, interrupt: true, "Guide Me");
+    }
+
+    private void OnHeard(string text)
+    {
+        if (_ended) return;
+        _overlay.Heard(text, _view.VoicePreferences.SendWhatIsHeard);
     }
 
     private void OnPenToggled(bool on)
@@ -446,6 +500,11 @@ public sealed class GuideSession : IGuide
         _view.GuideSaid -= OnGuideSaid;
         _view.GuideRunFinished -= OnRunFinished;
         _view.GuideEnded -= OnViewEnded;
+        _overlay.BubbleShown -= OnBubbleShown;
+        _overlay.SetMic(null);
+        _view.StopSaying();
+        _view.GuideBot = null;
+        _bot.VoiceLevel = 0;
         _waitingPoint?.TrySetResult(new GuideReply(GuideOutcome.TimedOut));
         _overlay.HideBubble();
         _view.EndGuide(why);

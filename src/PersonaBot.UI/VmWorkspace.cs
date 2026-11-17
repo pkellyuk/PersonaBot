@@ -46,13 +46,7 @@ public sealed class VmWorkspace : UserControl
         // The tab bar lives in the open tab's own slot, under its header; until a tab has a workspace (setup), here.
         root.Children.Add(_ownSlot);
 
-        var add = new Button { IsEnabled = !preview };
-        UiKit.Look(add, UiIcons.Plus, "VM", iconOnly: false, tip: "Open another computer in its own tab, or make a new one");
-        add.Click += (_, _) =>
-        {
-            Trace.WriteLine($"VmWorkspace: + VM clicked, {_open.Count} tabs open");
-            ShowMachines(add);
-        };
+        // Opening another computer in a tab, or making one, is the VM window's (the VM button above): no "+ VM" here.
         var fullscreen = new Button();
         UiKit.Look(fullscreen, UiIcons.Fullscreen, "Fullscreen", iconOnly: false, tip: "Fill the screen with this computer (F11); the chat floats over it");
         fullscreen.Click += (_, _) =>
@@ -61,7 +55,7 @@ public sealed class VmWorkspace : UserControl
             ToggleFullscreen();
         };
         var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
-        actions.Children.Add(add); actions.Children.Add(fullscreen);
+        actions.Children.Add(fullscreen);
         var bar = new DockPanel();
         DockPanel.SetDock(actions, Dock.Right); bar.Children.Add(actions);
         _strip.ItemsSource = _items;
@@ -214,7 +208,7 @@ public sealed class VmWorkspace : UserControl
 
     /// <summary>
     /// The bar shows unless the desktop is fullscreen, or setup isn't finished: onboarding has no machines to tab
-    /// between, add or show fullscreen, so its "Setup" tab, "+ VM" and "Fullscreen" are only clutter. It appears with
+    /// between or show fullscreen, so its "Setup" tab and "Fullscreen" are only clutter. It appears with
     /// the first machine's workspace (which moves it into that tab).
     /// </summary>
     private void ShowTabBar(ContentControl host)
@@ -224,38 +218,6 @@ public sealed class VmWorkspace : UserControl
         if (_tabBar.IsVisible == show) return;
         _tabBar.IsVisible = show;
         Trace.WriteLine($"VmWorkspace.ShowTabBar: {(show ? "shown" : onboarding ? "hidden during setup" : "hidden in fullscreen")}");
-    }
-
-    private void ShowMachines(Control anchor)
-    {
-        if (IsClosing || _settings?.SetupComplete != true)
-        {
-            Trace.WriteLine($"VmWorkspace.ShowMachines: not offered (closing={IsClosing}, setup complete={_settings?.SetupComplete == true})");
-            ShowNotice("Finish setup before opening another computer.");
-            return;
-        }
-        var platform = _platformFactory();
-        var store = new MachineStore(platform.OriginalMachine);
-        Trace.WriteLine($"VmWorkspace.ShowMachines enter: {store.All.Count()} machines");
-        var menu = new ContextMenu();
-        foreach (var machine in store.All)
-        {
-            var chosen = machine;
-            menu.Items.Add(UiKit.MenuEntry(machine.Name, UiIcons.Machine, () => { ShowNotice(""); Open(chosen.Id); }, enabled: platform.CannotRun(machine) == null));
-        }
-        menu.Items.Add(new Separator());
-        foreach (var entry in MachineCatalog.Entries.Where(e => e.Offered && platform.CanInstall(e)))
-        {
-            var picked = entry;
-            menu.Items.Add(UiKit.MenuEntry($"New {entry.Name} · {MachineCatalog.ArchitectureName(entry.Architecture)}", UiIcons.Plus, () =>
-            {
-                Trace.WriteLine($"VmWorkspace.ShowMachines: new {picked.Distribution} {picked.Architecture} chosen");
-                try { Open(store.Add(picked.Distribution, picked.Architecture).Id); ShowNotice(""); }
-                catch (Exception ex) { Trace.TraceWarning($"VmWorkspace.ShowMachines: the new machine could not be added: {ex.Message}"); ShowNotice(ex.Message); }
-            }));
-        }
-        menu.Open(anchor);
-        Trace.WriteLine($"VmWorkspace.ShowMachines exit: {menu.Items.Count} menu items");
     }
 
     private async Task CloseTabAsync(Tab tab)

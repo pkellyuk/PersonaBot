@@ -40,6 +40,15 @@ public sealed class AudioOut : IDisposable
     /// <summary>The loudness (0–1) of the samples playing now.</summary>
     public float Level => _drained ? 0 : _level;
 
+    /// <summary>How loud it plays, 0 (silent) to 1 (as made): the app's volume and mute.</summary>
+    public float Gain
+    {
+        get => _gain;
+        set => _gain = Math.Clamp(value, 0f, 1f);
+    }
+
+    private volatile float _gain = 1f;
+
     /// <summary>Whether the output device is open.</summary>
     public bool IsOpen => _stream != null;
 
@@ -124,7 +133,10 @@ public sealed class AudioOut : IDisposable
         }
         double sum = 0;
         for (var i = 0; i < filled; i++) sum += buffer[i] * buffer[i];
+        // The mouth follows the voice as made; what reaches the speaker (and the echo canceller) is at the volume set.
         _level = filled == 0 ? 0 : Math.Clamp((float)Math.Sqrt(sum / filled) * 5f, 0f, 1f);
+        var gain = _gain;
+        if (gain < 0.999f) for (var i = 0; i < filled; i++) buffer[i] *= gain;
         if (filled == 0 && _ending && _queue.IsEmpty) _drained = true;
         Marshal.Copy(buffer, 0, output, wanted);
         // When this block will be heard: PortAudio's callback-to-speaker gap when it gives one, else the device's latency.

@@ -75,6 +75,8 @@ public sealed partial class PersonaBotView
             return;
         }
         if (_settings.BotsUseOwnScreens) tools.OwnScreens = (account, token) => host.OpenBotDisplayAsync(account, SetStatus, token);
+        // cu_switch_screen: the bot moves between its own screen and the main display, and the view goes with it.
+        tools.ScreenSwitcher = (account, own, reason, token) => Dispatcher.UIThread.InvokeAsync(() => SwitchForBotAsync(account, own, reason, token));
         Trace.WriteLine($"PersonaBotView.ConnectBotScreens: bots {(tools.OwnScreens != null ? "work on their own screens" : "share the main display")}");
         tools.BotScreenInUse += (screen, account) => Dispatcher.UIThread.Post(() => FollowBotScreen(screen, account));
         tools.BotPointerMoved += (screen, point) => Dispatcher.UIThread.Post(() =>
@@ -278,6 +280,73 @@ public sealed partial class PersonaBotView
             _movingBot = false;
             UpdateToolbarLooks();
             Trace.WriteLine("PersonaBotView.ToggleBotOnMainDisplayAsync exit");
+        }
+    }
+
+    /// <summary>
+    /// A bot asked to move (cu_switch_screen): to its own screen (<paramref name="own"/>) or the main display. Its
+    /// tools move there (with the main display opened to its Linux user, or closed again), and when it's the open
+    /// bot the person's view goes with it, so they watch where it works. Returns what the bot is told.
+    /// </summary>
+    private async Task<string> SwitchForBotAsync(GuestAccount account, bool own, string? reason, CancellationToken token)
+    {
+        ArgumentNullException.ThrowIfNull(account);
+        Trace.WriteLine($"PersonaBotView.SwitchForBotAsync enter: {account.User} to {(own ? "its own screen" : "the main display")}, reason {reason ?? "none"}");
+        if (_vm is not IBotDisplayHost host || _tools == null || _closing || _booting)
+        {
+            Trace.WriteLine("PersonaBotView.SwitchForBotAsync exit: the machine isn't ready");
+            return "Screens can't be switched just now: the computer isn't running (or is starting or stopping).";
+        }
+        var vm = _vm;
+        bool isOpenBot;
+        try { isOpenBot = GuestAccount.For(_persona, CurrentProfile).User == account.User; }
+        catch (ArgumentException) { isOpenBot = false; }
+        var name = isOpenBot ? _persona.Name : account.DisplayName;
+        var onMainNow = _tools.IsOnMainDisplay(account);
+        try
+        {
+            if (onMainNow == own)
+            {
+                // Its tools move: the main display is opened to its Linux user, or closed to it again.
+                var access = await vm.Shell.ExecuteAsync(account.MainDisplayAccessScript(!own), token);
+                Trace.WriteLine($"PersonaBotView.SwitchForBotAsync: {access.Trim()}");
+                _tools.SetOnMainDisplay(account, !own);
+            }
+            IGuestScreen? show = null;
+            if (own) show = await host.OpenBotDisplayAsync(account, SetStatus, token);
+            if (!ReferenceEquals(_vm, vm))
+            {
+                Trace.WriteLine("PersonaBotView.SwitchForBotAsync exit: the machine changed meanwhile");
+                return "The computer restarted while switching: call cu_begin and take a screenshot to see where you are.";
+            }
+            var viewMoved = false;
+            if (isOpenBot && !_frozen)
+            {
+                ShowScreen(show);
+                viewMoved = true;
+            }
+            if (isOpenBot) _chat?.RefreshPersona(_persona, Household);
+            UpdateToolbarLooks();
+            SetStatus($"{name} switched to {(own ? "its own screen" : "the main display")}{(reason == null ? "." : ": " + reason)}");
+            var view = viewMoved ? " The person is shown it now."
+                : _frozen ? " The person's view is frozen, so they still see the frozen picture; they'll see it when they unfreeze."
+                : " The person is looking at another bot's chat; they'll see it if they open yours.";
+            var told = own
+                ? $"You're on your own screen now: your computer-use tools, terminal and browser are there.{view} Call cu_begin, then take a fresh screenshot."
+                : $"You're on the main display now (the person's own desktop): your computer-use tools, terminal and browser are there.{view} " +
+                  "Call cu_begin, then take a fresh screenshot. Leave their windows as they are unless the task needs them.";
+            Trace.WriteLine($"PersonaBotView.SwitchForBotAsync exit: {account.User} on {(own ? "its own screen" : "the main display")}, view moved={viewMoved}");
+            return told;
+        }
+        catch (OperationCanceledException)
+        {
+            Trace.WriteLine("PersonaBotView.SwitchForBotAsync exit: cancelled");
+            throw;
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException)
+        {
+            Trace.TraceWarning($"PersonaBotView.SwitchForBotAsync: {ex}");
+            return $"Couldn't switch: {ex.Message}. You're still where you were; carry on there.";
         }
     }
 

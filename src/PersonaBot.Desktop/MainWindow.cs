@@ -190,6 +190,8 @@ public sealed class MainWindow : Window
         // Guide Me's button and the guide's bubble, above the bots.
         stage.Children.Add(_guideOverlay);
         _guideOverlay.GuideMePressed += StartGuide;
+        // Background bots' news: they fly in beside the bot on screen (the guide's, else the helper bot).
+        stage.Children.Add(new Mascot.BotNewsFlyIn(_mascots, () => _view.ActiveView?.GuideBot ?? _companion?.Bot));
         // When the app speaks (a reply read aloud) and no guide is out, the helper bot's mouth moves.
         PersonaBotView.HelperBotActor = () => _companion?.Bot;
         // Helpful mode's observer: the helper bot glances around the pointer and offers help (Mascot.MascotObserver).

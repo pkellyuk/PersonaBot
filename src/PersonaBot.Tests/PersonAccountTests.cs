@@ -54,7 +54,8 @@ public sealed class PersonAccountTests
     public void EveryMachineGetsTheAccountWithSudoAndNoPasswordPrompt()
     {
         var script = PersonAccounts.GuestScript(Alex);
-        Assert.Contains("useradd -m -s /bin/bash -U -c 'Alex Example' alex", script);
+        // Its id is kept below the bots' (2001 up): one machine gave it 2003, the Coder's, and the Coder couldn't be made.
+        Assert.Contains("useradd -m -s /bin/bash -U -K UID_MIN=1000 -K UID_MAX=1999 -K GID_MIN=1000 -K GID_MAX=1999 -c 'Alex Example' alex", script);
         Assert.Contains($"usermod -p '{Alex.PasswordHash}' alex", script);
         Assert.Contains("'alex ALL=(ALL:ALL) NOPASSWD: ALL'", script);
         Assert.Contains("visudo -cf", script);

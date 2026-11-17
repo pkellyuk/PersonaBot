@@ -241,6 +241,8 @@ public sealed partial class PersonaBotView
                 _desktopState.Text = "LIVE"; _desktopState.Foreground = Brush("#34D399");
                 // Control as it was left (On or Shared) shows instead.
                 ShowControlState();
+                // The machine plays at the app's volume (and is silent when muted).
+                if (SoundMuted || SoundVolume < 0.999) _ = ApplyGuestSoundAsync("the machine started");
             }
             else
             {

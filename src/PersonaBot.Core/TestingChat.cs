@@ -138,9 +138,11 @@ public sealed class TestingChat(Settings settings, GuestTools tools, IAIProvider
         _history.RemoveRange(1, _history.Count - 1);
         _history.AddRange(state.History.Where(m => m.Role != "system"));
         foreach (var instruction in state.PendingInstructions) _operatorMessages.Enqueue(instruction);
-        if (_history.Count > 1) QueueInstruction(reopenNote ?? (desktopRestarted
+        var note = reopenNote ?? (desktopRestarted
             ? "The operator restarted the Linux desktop from disk. Saved chat and files remain, but open applications and RAM state were not restored. Call cu_begin and inspect a fresh cu_grid before acting. Continue the user's existing scope when asked."
-            : _profile.ReopenNote));
+            : _profile.ReopenNote);
+        // Opened again without running: the note is already waiting, so it isn't queued a second time.
+        if (_history.Count > 1 && !_operatorMessages.Any(m => m.Content == note)) QueueInstruction(note);
         Trace.WriteLine($"TestingChat.Restore exit: {_history.Count} messages in the history, {_operatorMessages.Count} queued");
     }
     public void Capture(SessionState state)

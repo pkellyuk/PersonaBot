@@ -543,10 +543,16 @@ public sealed class GuideSession : IGuide
         });
     }
 
+    // A question or offer in the bubble still waiting when the session ends: answered "unanswered" / "no" then, so a
+    // task carrying on in the background (the person switched bots) isn't left waiting for its timeout.
+    private TaskCompletionSource<QuestionResponse>? _pendingAnswer;
+    private TaskCompletionSource<bool>? _pendingOffer;
+
     public Task<QuestionResponse> AskAsync(QuestionRequest request, CancellationToken token)
     {
         ArgumentNullException.ThrowIfNull(request);
         var answered = new TaskCompletionSource<QuestionResponse>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _pendingAnswer = answered;
         Dispatcher.UIThread.Post(() =>
         {
             if (_ended) { answered.TrySetResult(QuestionResponse.Unanswered()); return; }
@@ -576,6 +582,7 @@ public sealed class GuideSession : IGuide
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(step);
         var said = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _pendingOffer = said;
         Dispatcher.UIThread.Post(() =>
         {
             if (_ended) { said.TrySetResult(false); return; }
@@ -662,6 +669,8 @@ public sealed class GuideSession : IGuide
         _view.GuideBot = null;
         _bot.VoiceLevel = 0;
         _waitingPoint?.TrySetResult(new GuideReply(GuideOutcome.TimedOut));
+        _pendingAnswer?.TrySetResult(QuestionResponse.Unanswered());
+        _pendingOffer?.TrySetResult(false);
         _overlay.HideBubble();
         _view.EndGuide(why);
         _bot.Goal = null;

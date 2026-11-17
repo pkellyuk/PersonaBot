@@ -105,6 +105,55 @@ public sealed class OwnScreenTests
     }
 
     [Fact]
+    public void ABotWhoseIdIsTakenGetsAnotherRatherThanNoAccount()
+    {
+        var script = Account("coder").ProvisionScript();
+        // Its own id when free; another from 2500 when something else (the person's account) already has it.
+        Assert.Contains("if getent passwd 2003 >/dev/null 2>&1 || getent group 2003 >/dev/null 2>&1; then", script);
+        Assert.Contains("useradd -m -d '/home/coder' -U -K UID_MIN=2500 -K UID_MAX=2999 -K GID_MIN=2500 -K GID_MAX=2999 -s /bin/bash coder", script);
+        Assert.Contains("else useradd -m -d '/home/coder' -u 2003 -U -s /bin/bash coder; fi", script);
+    }
+
+    [Fact]
+    public async Task ABotCanSwitchBetweenItsOwnScreenAndTheMainDisplay()
+    {
+        var (tools, _, _, _, _) = Build();
+        using var _d = tools;
+        var asked = new List<string>();
+        tools.ScreenSwitcher = (account, own, reason, _) =>
+        {
+            asked.Add($"{account.User}:{(own ? "own" : "main")}:{reason}");
+            return Task.FromResult(own ? "on your own screen" : "on the main display");
+        };
+        var researcher = Account("researcher");
+
+        var toMain = await tools.ExecuteAsync(SwitchScreenTool.ToolId, """{"screen":"main","reason":"your Teams is there"}""", CancellationToken.None, researcher);
+        var toOwn = await tools.ExecuteAsync(SwitchScreenTool.ToolId, """{"screen":"own"}""", CancellationToken.None, researcher);
+
+        Assert.Equal(["researcher:main:your Teams is there", "researcher:own:"], asked);
+        Assert.Equal("on the main display", toMain.Output);
+        Assert.Equal("on your own screen", toOwn.Output);
+        Assert.Contains(SwitchScreenTool.ToolId, tools.SchemasFor(guide: true).Keys);
+        Assert.Contains(SwitchScreenTool.ToolId, tools.SchemasFor(guide: false).Keys);
+        await Assert.ThrowsAsync<ArgumentException>(() => tools.ExecuteAsync(SwitchScreenTool.ToolId, """{"screen":"sideways"}""", CancellationToken.None, researcher));
+    }
+
+    [Fact]
+    public async Task ABotWithoutAScreenOfItsOwnIsToldWhyItCantSwitch()
+    {
+        var (tools, _, _, _, _) = Build(ownScreens: false);
+        using var _d = tools;
+        var switched = false;
+        tools.ScreenSwitcher = (_, _, _, _) => { switched = true; return Task.FromResult(""); };
+
+        var noScreens = await tools.ExecuteAsync(SwitchScreenTool.ToolId, """{"screen":"own"}""", CancellationToken.None, Account("researcher"));
+
+        Assert.False(switched);
+        Assert.Contains("don't have screens of their own", noScreens.Output);
+        Assert.Contains("cu_switch_screen", Ubuntu.BuildSystemPrompt(DefaultPersonas.All.Single(p => p.Id == "researcher"), DefaultPersonas.All, ownScreen: true));
+    }
+
+    [Fact]
     public void TheTestersFirstAccountCopiesTheDesktopUsersFilesAndLoginsOnceAndLeavesTheOriginals()
     {
         var tester = Account("website-tester");

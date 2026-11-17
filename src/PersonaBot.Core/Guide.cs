@@ -253,9 +253,20 @@ public static class GuideRules
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(botName);
         return mainDisplay
-            ? "The person is looking at their own desktop (the main display). Your screenshots, cu_find_text, cu_tags and guide_point now all use that screen, not yours."
-            : $"The person is looking at your own screen ({botName}'s). Your screenshots, cu_find_text, cu_tags and guide_point use it.";
+            ? "The person is looking at their own desktop (the main display). Your screenshots, cu_find_text, cu_tags and guide_point now all use that screen, not yours. " +
+              "To show them your own screen instead (they ask to see your desktop), call cu_switch_screen with screen=\"own\"."
+            : $"The person is looking at your own screen ({botName}'s). Your screenshots, cu_find_text, cu_tags and guide_point use it. " +
+              "To go back to their desktop, call cu_switch_screen with screen=\"main\".";
     }
+
+    /// <summary>
+    /// What a guide's bot is told when the person switches to another bot mid-task: Guide Me has ended, but the task
+    /// carries on, in the background, without the bubble.
+    /// </summary>
+    public const string EndedButCarryOn =
+        "The person switched to another bot, so Guide Me has ended: there's no bubble now, so guide_point, guide_offer and questions in the bubble no longer reach them. " +
+        "Carry on with the task in the background: your screenshots and clicks are on your own screen again (if you have one). " +
+        "When you finish, or need them, say so in your reply: they see it in the bot timeline and you'll be brought to their attention.";
 
     /// <summary>"x,y" for a point, as the guide tools take it.</summary>
     public static string At(double x, double y) => string.Create(CultureInfo.InvariantCulture, $"{x:0},{y:0}");

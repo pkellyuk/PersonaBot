@@ -199,6 +199,7 @@ public sealed partial class PersonaBotView
             _refusedChat = null;
             // A bot mid-task hears at its next step, rather than finding out by being refused.
             if (_run != null) _chat?.QueueInstruction(GuestTools.PersonHasControlMessage);
+            TellBackground(GuestTools.PersonHasControlMessage);
             _desktopState.Text = "YOU HAVE CONTROL"; _desktopState.Foreground = Brush(SwitchAccent);
             UpdateDesktopHint();
             SetStatus("You have the desktop: the bots can look but not touch until you give it back.");
@@ -225,6 +226,7 @@ public sealed partial class PersonaBotView
                 ? "You can use the desktop again, and I'm sharing it with you: I may click and type on it while you work. Carry on where you left off: look at the screen before each action, as I may have changed it."
                 : "I've given you control of the desktop back. Carry on where you left off: look at the screen first, as I may have changed it.";
             Trace.WriteLine($"PersonaBotView.SetControl: given back ({mode}); {(_run != null ? "working bot told" : _refusedChat != null && _refusedChat == _chatStore?.ActiveId && _chat != null ? "refused chat " + _refusedChat + " restarting" : "no bot to tell")}");
+            TellBackground(back);
             if (_run != null) _chat?.QueueInstruction(back);
             else if (_refusedChat != null && _refusedChat == _chatStore?.ActiveId && _chat != null) _ = StartRunAsync(back, null);
             else SetStatus(mode == ControlMode.Shared ? "You and the bots share the desktop." : "You gave the desktop back.");
@@ -234,6 +236,7 @@ public sealed partial class PersonaBotView
         }
         // Between Off and Shared the bots never stopped: a working bot just hears who else is on the desktop.
         if (_run != null) _chat?.QueueInstruction(mode == ControlMode.Shared ? GuestTools.DesktopSharedMessage : GuestTools.DesktopYoursMessage);
+        TellBackground(mode == ControlMode.Shared ? GuestTools.DesktopSharedMessage : GuestTools.DesktopYoursMessage);
         SetStatus(mode == ControlMode.Shared ? "You and the bots share the desktop: both can click and type." : "The bots have the desktop.");
         Trace.WriteLine($"PersonaBotView.SetControl exit: {before} -> {mode}, working bot told={_run != null && _chat != null}");
     }

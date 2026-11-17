@@ -116,8 +116,13 @@ public sealed partial class PersonaBotView
         _desktopState.IsVisible = _desktopState.Text != "LIVE";
         _desktopState.PropertyChanged += (_, e) => { if (e.Property == TextBlock.TextProperty) _desktopState.IsVisible = (e.NewValue as string) != "LIVE"; };
         desktopHeader.Children.Add(_activity); desktop.Children.Add(desktopHeader);
-        Grid.SetRow(_screen, 1); desktop.Children.Add(_screen);
-        var splash = BuildSplash(); Grid.SetRow(splash, 1); desktop.Children.Add(splash);
+        // The bot timeline down the left of the desktop picture (it hides while empty).
+        var stage = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*") };
+        _desktopStage = stage;
+        stage.Children.Add(BuildBotTimeline());
+        Grid.SetColumn(_screen, 1); stage.Children.Add(_screen);
+        var splash = BuildSplash(); Grid.SetColumn(splash, 1); stage.Children.Add(splash);
+        Grid.SetRow(stage, 1); desktop.Children.Add(stage);
         var controls = new StackPanel { Spacing = 10, Margin = new Thickness(12) };
         var toolbar = BuildDesktopToolbar(compact);
         if (compact)
@@ -667,37 +672,71 @@ public sealed partial class PersonaBotView
         AppendMessage("You", WithFileNames(text, files), image ?? FirstImage(files));
         ResumeDesktop();
         _queueHeld = false;
-        _run = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
-        _runFinished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        // The run is its own: it may carry on in the background if the person switches away (PersonaBotView.Background.cs).
+        var chat = _chat;
+        var chatId = _chatStore?.ActiveId ?? chat.ChatId ?? "";
+        var run = new ChatRun(_persona, _chatStore!, chatId, _chatStore?.Chats.FirstOrDefault(c => c.Id == chatId)?.Title ?? text,
+            chat, CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token));
+        FollowActivity(run);
+        var emit = RunEmitter(run);
+        _current = run;
+        _run = run.Cancel;
+        _runFinished = run.Finished;
         _pendingHover = null;
         UpdateBusyIndicator();
         _stop.IsEnabled = true; UpdateSendEnabled();
         ClearSuggestion("the bot is working");
         var replied = false;
+        var cancelled = false;
+        string? failure = null;
         try
         {
             // Attached files land on the testing computer before the AI sees the message (GuestAttachments).
             var (aiText, images) = files is not { Count: > 0 } || _vm == null ? (text, new List<Automaton.Core.Models.ChatAttachment>())
-                : await GuestAttachments.MaterializeAsync(_vm.Shell, files, text, SetStatus, _run.Token, _chat.Account);
-            System.Diagnostics.Trace.WriteLine($"PersonaBotView.StartRunAsync: running chat {_chatStore?.ActiveId} as {_persona.Id}, {images.Count} attachment(s) on the guest");
-            await Task.Run(() => _chat.RunAsync(aiText, AddMessage, _run.Token, image, images));
+                : await GuestAttachments.MaterializeAsync(_vm.Shell, files, text, SetStatus, run.Cancel.Token, chat.Account);
+            System.Diagnostics.Trace.WriteLine($"PersonaBotView.StartRunAsync: running chat {chatId} as {run.Persona.Id}, {images.Count} attachment(s) on the guest");
+            await Task.Run(() => chat.RunAsync(aiText, emit, run.Cancel.Token, image, images));
             replied = true;
         }
         catch (OperationCanceledException)
         {
-            System.Diagnostics.Trace.WriteLine($"PersonaBotView.StartRunAsync: stopped (immediate message pending={_immediatePending})");
-            if (!_immediatePending) AddMessage("PersonaBot", "Stopped. Inspect the desktop or send another instruction when ready.");
-            ShowActivity("Stopped.");
+            cancelled = true;
+            System.Diagnostics.Trace.WriteLine($"PersonaBotView.StartRunAsync: stopped (immediate message pending={_immediatePending}, in the background={run.InBackground})");
+            if (run.InBackground) emit("PersonaBot", "Stopped.");
+            else
+            {
+                if (!_immediatePending) emit("PersonaBot", "Stopped. Inspect the desktop or send another instruction when ready.");
+                ShowActivity("Stopped.");
+            }
         }
-        catch (Exception ex) { System.Diagnostics.Trace.TraceError($"PersonaBotView.StartRunAsync: run failed: {ex}"); AddMessage("Error", ex.Message); ShowActivity("Something went wrong; see the chat."); }
-        finally
+        catch (Exception ex)
         {
-            if (_run.IsCancellationRequested == false) ShowActivity("Done. Waiting for your next message.");
-            _run.Dispose(); _run = null; _stop.IsEnabled = false; UpdateSendEnabled();
+            failure = ex.Message;
+            System.Diagnostics.Trace.TraceError($"PersonaBotView.StartRunAsync: run failed: {ex}");
+            emit("Error", ex.Message);
+            if (!run.InBackground) ShowActivity("Something went wrong; see the chat.");
+        }
+        // Carried on in the background: it finishes there (saved, and news), and the view on screen is left alone.
+        if (run.InBackground)
+        {
+            run.Finished.TrySetResult();
+            // Its last messages are posted to the UI thread: let them land in its record first.
+            await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+            FinishBackground(run, replied, cancelled, failure);
+            System.Diagnostics.Trace.WriteLine($"PersonaBotView.StartRunAsync exit: {run.Persona.Id} finished in the background");
+            return;
+        }
+        // Finished on screen.
+        {
+            if (run.Cancel.IsCancellationRequested == false) ShowActivity("Done. Waiting for your next message.");
+            run.Cancel.Dispose();
+            if (ReferenceEquals(_run, run.Cancel)) _run = null;
+            if (ReferenceEquals(_current, run)) _current = null;
+            _stop.IsEnabled = false; UpdateSendEnabled();
             // A task may have added or changed skills: list them for the bot, and copy them to the PC.
             _ = RefreshSkillsAsync("a task ended", backup: true);
             UpdateBusyIndicator();
-            _runFinished.TrySetResult();
+            run.Finished.TrySetResult();
             NoteGuideRunFinished();
             try { SaveCurrentChat(); RefreshChatList(); } catch (Exception ex) { System.Diagnostics.Trace.TraceWarning($"PersonaBotView.StartRunAsync: chat could not be saved: {ex.Message}"); SetStatus("Chat could not be saved: " + ex.Message); }
             System.Diagnostics.Trace.WriteLine($"PersonaBotView.StartRunAsync exit: replied={replied}, queued={_queue.Count}");

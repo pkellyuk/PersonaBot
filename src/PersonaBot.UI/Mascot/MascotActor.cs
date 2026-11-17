@@ -10,7 +10,7 @@ namespace PersonaBot.Mascot;
 /// edge, fall off one and catch itself. Each thing returns a task that completes when it's done. Pure logic: the
 /// overlay (MascotLayer) draws it.
 /// </summary>
-public sealed class MascotActor
+public sealed partial class MascotActor
 {
     /// <summary>Model units from the feet to the middle of the bot (the point <see cref="Position"/> names).</summary>
     public const float CentreHeight = 1.3f;
@@ -241,6 +241,8 @@ public sealed class MascotActor
             if (Goal is { } goal) Steer(goal, dt, MaxSpeed * 0.85f);
             else Hold(Position, dt);
             Aim(PointTarget);
+            // Working off-screen (code, commands, reading): a random run of small moves (MascotActor.Work.cs).
+            ActOutWork(dt);
             if (_typing > 0)
             {
                 // Typing: both hands forward and down, tapping in turn.

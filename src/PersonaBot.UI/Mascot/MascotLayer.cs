@@ -249,6 +249,7 @@ public sealed class MascotLayer : Control, ICustomHitTest
         {
             DrawTap(context, actor);
             DrawBubble(context, actor);
+            DrawTag(context, actor);
         }
         _renderTicks += Stopwatch.GetTimestamp() - started;
         if (++_frames % 600 == 0)
@@ -278,6 +279,30 @@ public sealed class MascotLayer : Control, ICustomHitTest
     /// The bot's words in a bubble above its head (or below its feet near the top), typed out as it talks, with a tail
     /// to the bot. The whole text is laid out from the start so the bubble doesn't grow as the words appear.
     /// </summary>
+    /// <summary>
+    /// The little tag over a working bot's head ("&lt;/&gt;", "$_"): a small rounded label that pops up, drifts up a
+    /// touch and fades, beside any speech bubble rather than on it.
+    /// </summary>
+    private void DrawTag(DrawingContext context, MascotActor actor)
+    {
+        if (actor.Tag is not { Length: > 0 } tag) return;
+        var age = actor.Time - actor.TagStarted;
+        var opacity = Math.Clamp(Math.Min(age * 6, (1.4 - age) * 3), 0, 1);
+        if (opacity <= 0) return;
+        var text = new FormattedText(tag, CultureInfo.InvariantCulture, FlowDirection.LeftToRight,
+            new Typeface(new FontFamily("Consolas, Cascadia Mono, monospace"), FontStyle.Normal, FontWeight.Bold), 13,
+            new SolidColorBrush(Color.Parse("#0E1A2A"), opacity));
+        var centre = actor.Position + new Vector2(0, actor.Bob);
+        var width = text.WidthIncludingTrailingWhitespace + 14;
+        var height = text.Height + 6;
+        // Up and to the side of its head, rising a little as it shows.
+        var x = centre.X + actor.Scale * 0.9f;
+        var y = centre.Y - actor.Scale * 1.6f - height - age * 10;
+        var box = new Rect(Math.Clamp(x, 4, Math.Max(4, Bounds.Width - width - 4)), Math.Max(4, y), width, height);
+        context.DrawRectangle(new SolidColorBrush(Color.Parse("#76DCC6"), opacity), null, box, height / 2, height / 2);
+        context.DrawText(text, new Point(box.Left + 7, box.Top + 3));
+    }
+
     private void DrawBubble(DrawingContext context, MascotActor actor)
     {
         if (actor.Speech is not { Length: > 0 } words)

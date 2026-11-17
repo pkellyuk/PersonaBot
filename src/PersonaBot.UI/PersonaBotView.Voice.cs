@@ -71,24 +71,30 @@ public sealed partial class PersonaBotView
     /// what they say is sent where Live sends it (else to <paramref name="answer"/>, as the microphone button there
     /// would), unless it was only "stop" or "hang on". Live's listening lets go of the microphone while it speaks.
     /// </summary>
-    public void Say(string text, bool interrupt, string why, Action<string>? answer = null)
+    public void Say(string text, bool interrupt, string why, Action<string>? answer = null, VoiceChoice? voice = null)
     {
         ArgumentNullException.ThrowIfNull(text);
         ArgumentException.ThrowIfNullOrWhiteSpace(why);
         if (!Dispatcher.UIThread.CheckAccess())
         {
-            Dispatcher.UIThread.Post(() => Say(text, interrupt, why, answer));
+            Dispatcher.UIThread.Post(() => Say(text, interrupt, why, answer, voice));
             return;
         }
-        if (string.IsNullOrWhiteSpace(text) || Voice is not { CanSpeak: true } voice) return;
-        HookVoiceLevel(voice);
+        if (string.IsNullOrWhiteSpace(text) || Voice is not { CanSpeak: true } speaker) return;
+        // Muted (the Sound pill): the bots don't speak; their words still show.
+        if (SoundMuted)
+        {
+            Trace.WriteLine($"PersonaBotView.Say: muted; {text.Length} characters for {why} not spoken");
+            return;
+        }
+        HookVoiceLevel(speaker);
         Trace.WriteLine($"PersonaBotView.Say: {text.Length} characters for {why}, interrupt={interrupt}, may be talked over={answer != null}, queued={_sayQueue.Count}, saying={_saying}");
         if (interrupt) StopSaying();
         PauseLiveListening();
         // In the voice of the bot that said it, even if another bot is opened before it's spoken.
-        _sayQueue.Enqueue((text, answer, CurrentVoice));
+        _sayQueue.Enqueue((text, answer, voice ?? CurrentVoice));
         _sayWhy.Enqueue(why);
-        if (!_saying) _ = SayQueuedAsync(voice);
+        if (!_saying) _ = SayQueuedAsync(speaker);
     }
 
     /// <summary>Whether the person may talk over the bots: only in Live voice, with the setting on and the models it needs.</summary>
@@ -136,6 +142,8 @@ public sealed partial class PersonaBotView
             _saying = false;
             _sayingAnswer = null;
             _sayingWhy = null;
+            // A background bot's news has been said: its mouth stops being the one that moves.
+            NewsBot = null;
         }
     }
 
@@ -155,6 +163,7 @@ public sealed partial class PersonaBotView
         // guide's bubble, a remark) gets them as its own answer.
         var answer = _live != null && (_sayingAnswer == null || _sayingAnswer == (Action<string>)InsertSpoken) ? _live.Send : _sayingAnswer;
         var why = _sayingWhy ?? "speech";
+        var generation = _chatGeneration;
         Trace.WriteLine($"PersonaBotView.OnTalkedOver enter: talked over {why}; {(answer == null ? "nowhere to send the words" : "listening for an answer")}");
         _sayQueue.Clear();
         _sayWhy.Clear();
@@ -169,6 +178,12 @@ public sealed partial class PersonaBotView
             if (words.Length == 0)
             {
                 SetStatus("I stopped. I didn't catch what you said: press the microphone to say it again.");
+                return;
+            }
+            if (generation != _chatGeneration)
+            {
+                Trace.WriteLine("PersonaBotView.OnTalkedOver: the chat changed while they talked; dropped");
+                SetStatus("");
                 return;
             }
             if (SpokenWords.IsJustStop(words))
@@ -207,7 +222,7 @@ public sealed partial class PersonaBotView
         voice.TalkedOver += talk => Dispatcher.UIThread.Post(() => OnTalkedOver(talk));
         voice.SpeechLevel += level => Dispatcher.UIThread.Post(() =>
         {
-            var bot = GuideBot ?? HelperBotActor?.Invoke();
+            var bot = NewsBot ?? GuideBot ?? HelperBotActor?.Invoke();
             if (bot != null) bot.VoiceLevel = level;
         });
     }
@@ -251,11 +266,17 @@ public sealed partial class PersonaBotView
             NoteMicButton(true);
             listening = new CancellationTokenSource();
             Look(true, 0);
+            var generation = _chatGeneration;
             try
             {
                 var text = await voice.ListenAsync(new Progress<float>(level => { if (listening != null) Look(true, level); }), listening.Token);
                 Trace.WriteLine($"PersonaBotView.MicButton: heard {text.Length} characters");
                 if (string.IsNullOrWhiteSpace(text)) SetStatus("I didn't catch anything. Press the microphone and try again, a little closer to it.");
+                else if (generation != _chatGeneration)
+                {
+                    Trace.WriteLine("PersonaBotView.MicButton: the chat changed while listening; dropped");
+                    SetStatus("You switched chats while I was listening, so I didn't send that. Press the microphone to say it again.");
+                }
                 else heard(text);
             }
             catch (OperationCanceledException)

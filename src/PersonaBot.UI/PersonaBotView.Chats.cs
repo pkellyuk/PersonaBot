@@ -246,16 +246,30 @@ public sealed partial class PersonaBotView
             return;
         }
         Trace.WriteLine($"PersonaBotView.SwitchChatAsync enter: {id ?? "(new)"}{(deleting != null ? ", deleting " + deleting : "")}{(clear ? ", clearing " + _chatStore.ActiveId : "")}");
-        // Leaving a guide session's chat ends the session.
-        EndGuide("switched chats");
+        // Leaving a guide session's chat ends the session; a task it's in the middle of carries on in the background.
+        EndGuide("switched chats", keepWorking: _guiding && _current is { } guided && CanRunInBackground(guided, deleting, clear));
+        // What the last chat's bot was saying stops, and anything half-heard for it is dropped: it isn't for the next one.
+        StopSaying();
+        PauseLiveListening();
         _pointerGesture?.Writer.TryComplete();
         _switchingChat = true; _send.IsEnabled = false;
         ClearSuggestion("switching chats");
         try
         {
-            if (_run != null) Trace.WriteLine("PersonaBotView.SwitchChatAsync: stopping the running instruction first");
-            _run?.Cancel();
-            if (_runFinished != null) await _runFinished.Task;
+            // A bot at work carries on in the background (shown in the bot timeline), unless it can't (a guide, paused,
+            // or this chat is being cleared or deleted): then it stops first, as before.
+            if (_run != null && _current is { } running && CanRunInBackground(running, deleting, clear))
+            {
+                Trace.WriteLine($"PersonaBotView.SwitchChatAsync: {running.Persona.Id} carries on in the background");
+                DetachRun(running);
+                SetStatus($"{running.Persona.Name} carries on in the background: see the bot timeline on the left.");
+            }
+            else
+            {
+                if (_run != null) Trace.WriteLine("PersonaBotView.SwitchChatAsync: stopping the running instruction first");
+                _run?.Cancel();
+                if (_runFinished != null) await _runFinished.Task;
+            }
             // Let the old run's queued transcript updates settle before saving it.
             await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
             SaveCurrentChat();
@@ -285,26 +299,41 @@ public sealed partial class PersonaBotView
             }
             else if (next == null) { next = _chatStore.Create().Id; Trace.WriteLine($"PersonaBotView.SwitchChatAsync: new chat {next} created"); }
             var state = _chatStore.Load(next!);
-            Trace.WriteLine($"PersonaBotView.SwitchChatAsync: loaded {next}, {state.Transcript.Count} entries, draft {state.Draft?.Length ?? 0} chars");
+            // A chat whose bot is still working in the background comes back live, rather than from its last save.
+            var resumed = BackgroundRunFor(_chatStore, next!);
+            Trace.WriteLine($"PersonaBotView.SwitchChatAsync: loaded {next}, {state.Transcript.Count} entries, draft {state.Draft?.Length ?? 0} chars, still working in the background={resumed != null}");
             _chatStore.Activate(next!);
             ResumeDesktop(); _screen.ClearAnnotations(); _screen.ClearAiMarks(); ClearAttachment();
             RefreshTimeline();
             _chatGeneration++;
             foreach (var image in _messages.GetVisualDescendants().OfType<Image>()) (image.Source as Bitmap)?.Dispose();
             _messages.Children.Clear(); _entries.Clear();
-            _chat?.Dispose(); _chat = NewTestingChat();
-            TrackContextUsage(_chat);
-            TrackActivity(_chat);
-            RefreshTaskList();
-            _chat.Restore(state, reopenNote: "The operator reopened this conversation. All PersonaBot bots and chats share the same live Linux desktop, and other bots, chats or the operator may have changed it. Call cu_begin and inspect a fresh cu_grid before acting. Wait for the operator's instruction.");
-            foreach (var entry in state.Transcript) AppendMessage(entry.Role, entry.Text, entry.Image, entry.Time);
-            UpdateContextRing(_chat.ContextUsage);
+            DismissTimelineResult(_persona.Id, next!);
+            if (resumed != null)
+            {
+                _chat?.Dispose();
+                AttachRun(resumed);
+                TrackContextUsage(_chat!);
+                TrackActivity(_chat!);
+                RefreshTaskList();
+                UpdateContextRing(_chat!.ContextUsage);
+            }
+            else
+            {
+                _chat?.Dispose(); _chat = NewTestingChat();
+                TrackContextUsage(_chat);
+                TrackActivity(_chat);
+                RefreshTaskList();
+                _chat.Restore(state, reopenNote: "The operator reopened this conversation. All PersonaBot bots and chats share the same live Linux desktop, and other bots, chats or the operator may have changed it. Call cu_begin and inspect a fresh cu_grid before acting. Wait for the operator's instruction.");
+                foreach (var entry in state.Transcript) AppendMessage(entry.Role, entry.Text, entry.Image, entry.Time);
+                UpdateContextRing(_chat.ContextUsage);
+                _prompt.Text = state.Draft;
+                if (state.Attachment != null) SetAttachment(state.Attachment);
+                RestoreQueue(state);
+            }
             _ = RefreshSkillsAsync("a chat opened", backup: false);
-            _prompt.Text = state.Draft;
-            if (state.Attachment != null) SetAttachment(state.Attachment);
-            RestoreQueue(state);
             RefreshChatList(); _prompt.Focus();
-            SetStatus("Ready · " + _persona.Name + " · " + _platform.MachineSummary(_vm!) + " · Bots share this desktop");
+            SetStatus(resumed != null ? $"{_persona.Name} is still working on this." : "Ready · " + _persona.Name + " · " + _platform.MachineSummary(_vm!) + " · Bots share this desktop");
             if ((persona != null || clear) && state.Transcript.Count == 0) AddMessage("PersonaBot", Greeting());
             if (clear) SetStatus("Chat cleared · " + _persona.Name + " · " + _platform.MachineSummary(_vm!));
             Trace.WriteLine($"PersonaBotView.SwitchChatAsync exit: {next}");

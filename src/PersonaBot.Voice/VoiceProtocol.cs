@@ -19,10 +19,11 @@ namespace PersonaBot.Voice;
 ///   cancel  — stop listening and forget it (heard follows with Cancelled).
 ///   devices — list the microphones (re-reading the devices when no audio is in use): devices follows, Text one per
 ///             line, "name, a tab, the full name to show", the system default first.
+///   volume  — play speech at <see cref="Volume"/> (0 silent, 1 as made), from now on.
 ///   mic     — record from the microphone named <see cref="Text"/> (empty: the system default), from the next time it opens.
 /// </summary>
 public sealed record VoiceRequest(string Op, long Id = 0, string? Text = null, int Speaker = 0, string? Accent = null, float Speed = 1f,
-    float MaxSeconds = 30f, float SilenceSeconds = 1.2f, bool Listen = false);
+    float MaxSeconds = 30f, float SilenceSeconds = 1.2f, bool Listen = false, float? Volume = null);
 
 /// <summary>
 /// The helper's side: one JSON line per event on its stdout.

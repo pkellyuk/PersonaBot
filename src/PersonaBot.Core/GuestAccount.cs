@@ -241,7 +241,12 @@ public sealed class GuestAccount
                     lines.Add($"su tc -c 'DISPLAY=:0 xhost +si:localuser:{user}' >/dev/null 2>&1 || true");
                     break;
                 case GuestAccountStyle.Debian:
-                    lines.Add($"id -u {user} >/dev/null 2>&1 || useradd -m -d {home} -u {uid} -U -s /bin/bash {user}");
+                    // Its fixed id, unless something else already has it (the person's own account, made before the
+                    // bots' ids were kept clear of, took 2003 on one machine): then the next free id from 2500.
+                    lines.Add($"id -u {user} >/dev/null 2>&1 || {{ if getent passwd {uid} >/dev/null 2>&1 || getent group {uid} >/dev/null 2>&1; then " +
+                              $"echo \"PersonaBot: user id {uid} is taken by $(getent passwd {uid} | cut -d: -f1); giving {user} another\" >&2; " +
+                              $"useradd -m -d {home} -U -K UID_MIN=2500 -K UID_MAX=2999 -K GID_MIN=2500 -K GID_MAX=2999 -s /bin/bash {user}; " +
+                              $"else useradd -m -d {home} -u {uid} -U -s /bin/bash {user}; fi; }}");
                     lines.Add($"mkdir -p {home} && chown {user}:{user} {home} && chmod 750 {home}");
                     lines.Add($"(DISPLAY=:0 xhost +si:localuser:{user} || su {Profile.DesktopUser} -c 'DISPLAY=:0 xhost +si:localuser:{user}') >/dev/null 2>&1 || true");
                     break;

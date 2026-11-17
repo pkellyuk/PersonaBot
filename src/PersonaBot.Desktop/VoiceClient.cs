@@ -25,6 +25,7 @@ public sealed class VoiceClient : IVoice, IAsyncDisposable
     private bool _canBargeInNow;
     private TalkedOver? _talkedOver;
     private string? _microphone;
+    private float _volume = 1f;
     private long _nextId;
     private long _speaking;
     private long _listening;
@@ -160,6 +161,13 @@ public sealed class VoiceClient : IVoice, IAsyncDisposable
         Send(new VoiceRequest("mic", Text: _microphone));
     }
 
+    public void SetVolume(float volume)
+    {
+        _volume = Math.Clamp(volume, 0f, 1f);
+        Trace.WriteLine($"VoiceClient.SetVolume: {_volume:P0}");
+        Send(new VoiceRequest("volume", Volume: _volume));
+    }
+
     public void FinishListening()
     {
         if (Interlocked.Read(ref _listening) == 0) return;
@@ -242,6 +250,8 @@ public sealed class VoiceClient : IVoice, IAsyncDisposable
             _canBargeInNow = first.BargeIn;
             // The microphone picked (a restarted helper starts with the default).
             if (_microphone != null) Send(new VoiceRequest("mic", Text: _microphone));
+            // And the volume (a restarted helper plays at full).
+            if (_volume < 1f) Send(new VoiceRequest("volume", Volume: _volume));
             // Load the models now, in the helper's background, so the first words aren't slow.
             Send(new VoiceRequest("warm", Accent: accent ?? VoiceCatalog.Find(null).Accent));
             Trace.WriteLine($"VoiceClient.EnsureStartedAsync exit: ready in {watch.ElapsedMilliseconds} ms (speak={_canSpeakNow}, hear={_canHearNow}, barge-in={_canBargeInNow})");

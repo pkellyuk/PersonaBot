@@ -120,6 +120,12 @@ public sealed class Settings
     /// <summary>Give Windows Debian/Ubuntu machines a sound card played on this PC, at the next boot.</summary>
     public bool PlaySound { get; set; } = true;
 
+    /// <summary>Everything PersonaBot plays is muted: the bots' voices and the computers' sound (the Sound pill).</summary>
+    public bool SoundMuted { get; set; }
+
+    /// <summary>The volume of everything PersonaBot plays, 0–1 (the Sound pill).</summary>
+    public double SoundVolume { get; set; } = 1.0;
+
     /// <summary>Syslog, and whether the machines' own logs go there too (PersonaBotLogging).</summary>
     public LogSettings Logging { get; set; } = new();
 

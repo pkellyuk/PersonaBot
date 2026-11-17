@@ -175,6 +175,9 @@ public interface IVoice
 
     /// <summary>Listens with the microphone named <paramref name="name"/> from now on (null: the system's default).</summary>
     void UseMicrophone(string? name);
+
+    /// <summary>Plays speech at <paramref name="volume"/> (0 silent, 1 full) from now on.</summary>
+    void SetVolume(float volume);
 }
 
 /// <summary>A downloadable voice model: where it comes from and which of the archive's files are kept.</summary>

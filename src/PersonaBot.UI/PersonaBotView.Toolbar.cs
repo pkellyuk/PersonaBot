@@ -100,6 +100,8 @@ public sealed partial class PersonaBotView
         line.Children.Add(BuildControlSwitch());
         // The microphone, right of Control: always in view, one click to change.
         if (BuildMicPicker() is { } microphone) line.Children.Add(microphone);
+        // Sound beside it: mute and volume for everything PersonaBot plays.
+        line.Children.Add(BuildSoundPill());
         // Bot control beside it, in the same style: how the helper bot behaves.
         line.Children.Add(BuildBotSwitch());
         line.Children.Add(frame);

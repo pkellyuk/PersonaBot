@@ -149,6 +149,10 @@ public sealed class VoiceServer : IDisposable
                 // One per line: the name to pick it by, a tab, and its full name to show.
                 Send(new VoiceEvent("devices", request.Id, Text: string.Join("\n", microphones.Select(m => m.Name + "\t" + m.Label))));
                 return;
+            case "volume":
+                _audioOut.Gain = request.Volume ?? 1f;
+                _log($"VoiceServer.Handle: volume {request.Volume ?? 1f:P0}");
+                return;
             case "mic":
                 _audioIn.Preferred = string.IsNullOrWhiteSpace(request.Text) ? null : request.Text;
                 _log($"VoiceServer.Handle: microphone {(_audioIn.Preferred ?? "the system default")} (from the next time it opens)");

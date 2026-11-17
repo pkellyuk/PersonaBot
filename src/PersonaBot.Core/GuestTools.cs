@@ -66,6 +66,8 @@ public sealed class GuestTools : IDisposable
             return true;
         });
         _tools[take.Id] = take;
+        // Its own screen or the main display: a bot moves between them, and the person's view goes with it.
+        _tools[SwitchScreenTool.ToolId] = new SwitchScreenTool();
         var find = new FindInRecordingsTool(() => RecordingSearch);
         _tools[find.Id] = find;
         // Guide Me: pointing, offering, and Automaton's question tool (answered in the guide's bubble).
@@ -117,6 +119,35 @@ public sealed class GuestTools : IDisposable
         lock (_onMainDisplay) changed = onMain ? _onMainDisplay.Add(account.User) : _onMainDisplay.Remove(account.User);
         System.Diagnostics.Trace.WriteLine($"GuestTools.SetOnMainDisplay: {account.User} {(onMain ? "on the main display" : "on its own screen")}{(changed ? "" : " (already)")}");
         return changed;
+    }
+
+    /// <summary>A tool call is starting (its id, and the chat it's for): the bots act out the kind of work.</summary>
+    public event Action<string, string?>? ToolStarted;
+
+    /// <summary>
+    /// Does cu_switch_screen for a bot: moves it to its own screen (true) or the main display (false), and the
+    /// person's view with it; returns what the bot is told. Null when the app can't switch screens.
+    /// </summary>
+    public Func<GuestAccount, bool, string?, CancellationToken, Task<string>>? ScreenSwitcher { get; set; }
+
+    /// <summary>cu_switch_screen with the calling bot's account: explains when it can't, else lets the app switch.</summary>
+    private async Task<ToolResult> SwitchScreenAsync(GuestAccount? account, string arguments, string? chatId, CancellationToken token)
+    {
+        var (own, reason) = SwitchScreenTool.Read(arguments);
+        System.Diagnostics.Trace.WriteLine($"GuestTools.SwitchScreenAsync enter: {account?.User ?? "root"} to {(own ? "its own screen" : "the main display")} (chat {chatId ?? "?"}), reason {reason?.Length ?? 0} chars");
+        string? cannot = account == null ? "You have no screen of your own here: you work on the main display."
+            : account.IsDesktopUser ? "You are the desktop's own user: the main display is your screen, so there's no other screen to switch to."
+            : account.Style != GuestAccountStyle.Debian || OwnScreens == null ? "Bots don't have screens of their own on this computer (or it's turned off in Settings): you work on the main display."
+            : ScreenSwitcher == null ? "Screens can't be switched just now."
+            : null;
+        if (cannot != null)
+        {
+            System.Diagnostics.Trace.WriteLine($"GuestTools.SwitchScreenAsync exit: not switched: {cannot}");
+            return new ToolResult { Title = "Can't switch screens", Output = cannot };
+        }
+        var told = await ScreenSwitcher!(account!, own, reason, token);
+        System.Diagnostics.Trace.WriteLine($"GuestTools.SwitchScreenAsync exit: {told.Length} chars told");
+        return new ToolResult { Title = own ? "On your own screen" : "On the main display", Output = told };
     }
 
     /// <summary>What a bot is told, mid-task, when the person moves it onto the main display or back.</summary>
@@ -293,6 +324,8 @@ public sealed class GuestTools : IDisposable
             return new ToolResult { Title = "The person has control", Output = PersonHasControlMessage };
         }
         if (UsesInput(id)) InputUsed?.Invoke(id);
+        ToolStarted?.Invoke(id, chatId);
+        if (id == SwitchScreenTool.ToolId) return await SwitchScreenAsync(account, arguments, chatId, token);
         // A guide sees what the person sees: on the main display, a bot's own screen is set aside.
         if (account != null && UsesOwnScreen(account) && !(GuideActive && GuideOnMainDisplay))
         {

@@ -136,6 +136,8 @@ public sealed partial class PersonaBotView
             }
             using var listening = CancellationTokenSource.CreateLinkedTokenSource(stop);
             live.Listening = listening;
+            // Words heard are for the chat open when listening began; switching chats drops them.
+            var generation = _chatGeneration;
             ShowLive(live, "listening", 0);
             string words;
             try
@@ -170,6 +172,11 @@ public sealed partial class PersonaBotView
             if (stop.IsCancellationRequested) break;
             // Nothing said (it gives up after a few quiet seconds): just listen again.
             if (words.Length == 0) continue;
+            if (generation != _chatGeneration)
+            {
+                Trace.WriteLine($"PersonaBotView.LiveLoopAsync: {words.Length} characters heard for a chat that's since been left; dropped");
+                continue;
+            }
             if (SpokenWords.IsJustStop(words))
             {
                 Trace.WriteLine("PersonaBotView.LiveLoopAsync: only \"stop\": nothing sent");

@@ -198,12 +198,17 @@ public sealed partial class PersonaBotView
     private void OnAnnotatingChanged(bool drawing) => UpdateDesktopCursor();
 
     /// <summary>Ends the guide session: the bot stops, its guide goes, and the person keeps the desktop.</summary>
-    public void EndGuide(string why)
+    /// <param name="keepWorking">
+    /// The person switched to another bot while the guide's bot was mid-task: the session ends (the bubble and the
+    /// guide's bot go) but the task carries on, in the background, with the bot told the guide has ended.
+    /// </param>
+    public void EndGuide(string why, bool keepWorking = false)
     {
         if (!_guiding) return;
-        Trace.WriteLine($"PersonaBotView.EndGuide: {why}");
+        Trace.WriteLine($"PersonaBotView.EndGuide: {why}{(keepWorking ? "; its task carries on" : "")}");
         _guiding = false;
-        _run?.Cancel();
+        if (keepWorking && _chat != null) _chat.QueueInstruction(GuideRules.EndedButCarryOn);
+        else _run?.Cancel();
         if (_chat != null) _chat.Guide = false;
         if (_tools != null)
         {

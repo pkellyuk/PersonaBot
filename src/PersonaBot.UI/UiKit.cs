@@ -66,6 +66,8 @@ public static class UiIcons
     public const string Microphone = "M9,5.5 A3,3 0 0 1 15,5.5 V11 A3,3 0 0 1 9,11 Z M5.5,10.5 A6.5,6.5 0 0 0 18.5,10.5 M12,17 V21 M8.5,21 H15.5";
     /// <summary>Broadcast waves round a dot: Live voice, a hands-free conversation.</summary>
     public const string Live = "M12,10.5 A1.5,1.5 0 1 1 12,13.5 A1.5,1.5 0 1 1 12,10.5 Z M8.2,8.2 A5.4,5.4 0 0 0 8.2,15.8 M15.8,8.2 A5.4,5.4 0 0 1 15.8,15.8 M5.3,5.3 A9.5,9.5 0 0 0 5.3,18.7 M18.7,5.3 A9.5,9.5 0 0 1 18.7,18.7";
+    /// <summary>A loudspeaker struck through: muted.</summary>
+    public const string SpeakerOff = "M4,9.5 H8 L13,5 V19 L8,14.5 H4 Z M16.5,9.5 L21.5,14.5 M21.5,9.5 L16.5,14.5";
     /// <summary>A loudspeaker with sound: read aloud.</summary>
     public const string Speaker = "M4,9.5 H8 L13,5 V19 L8,14.5 H4 Z M16.2,9.2 A4,4 0 0 1 16.2,14.8 M18.8,6.6 A7.6,7.6 0 0 1 18.8,17.4";
     public const string Report ="M6,3 H14 L19,8 V21 H6 Z M14,3 V8 H19 M9,12 H16 M9,15.5 H16 M9,19 H13";

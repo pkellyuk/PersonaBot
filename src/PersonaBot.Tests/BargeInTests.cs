@@ -222,6 +222,16 @@ public sealed class BargeInTests
     }
 
     [Fact]
+    public void AMutedVolumeIsSentAsNothingNotAsFull()
+    {
+        // The protocol leaves out defaults: a plain float 0 would be dropped and read back as full volume.
+        var muted = System.Text.Json.JsonSerializer.Serialize(new VoiceRequest("volume", Volume: 0f), VoiceJson.Default.VoiceRequest);
+        Assert.Contains("\"volume\":0", muted);
+        Assert.Equal(0f, System.Text.Json.JsonSerializer.Deserialize(muted, VoiceJson.Default.VoiceRequest)!.Volume);
+        Assert.Null(System.Text.Json.JsonSerializer.Deserialize("{\"op\":\"speak\"}", VoiceJson.Default.VoiceRequest)!.Volume);
+    }
+
+    [Fact]
     public void ASpeakRequestSaysWhetherItMayBeTalkedOver()
     {
         var line = System.Text.Json.JsonSerializer.Serialize(new VoiceRequest("speak", 4, "Hi", Listen: true), VoiceJson.Default.VoiceRequest);

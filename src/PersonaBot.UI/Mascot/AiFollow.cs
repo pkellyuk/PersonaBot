@@ -59,7 +59,12 @@ public sealed class AiFollow : IDisposable
     public bool Drive(MascotActor bot)
     {
         ArgumentNullException.ThrowIfNull(bot);
-        if (!Active || Pointer is not { } p) return false;
+        if (!Active || Pointer is not { } p)
+        {
+            // Not on the desktop just now, but busy (code, commands, reading, thinking): it acts that out where it is.
+            if (_view() is { WorkNow: { } work }) bot.AtWork(work);
+            return false;
+        }
         var width = (float)_layer.Bounds.Width;
         var height = (float)_layer.Bounds.Height;
         var side = p.X > width * 0.5f ? -1 : 1;

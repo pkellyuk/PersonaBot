@@ -174,7 +174,8 @@ public static class PersonAccounts
         return $$"""
             personabot_account_changed=""
             if ! id -u {{user}} >/dev/null 2>&1; then
-                useradd -m -s /bin/bash -U -c {{GuestShellText.Quote(account.Name)}} {{user}} && personabot_account_changed="$personabot_account_changed made"
+                # An id below the bots' (2001 up), so it never takes one a bot is given.
+                useradd -m -s /bin/bash -U -K UID_MIN=1000 -K UID_MAX=1999 -K GID_MIN=1000 -K GID_MAX=1999 -c {{GuestShellText.Quote(account.Name)}} {{user}} && personabot_account_changed="$personabot_account_changed made"
             fi
             if id -u {{user}} >/dev/null 2>&1; then
                 if [ "$(getent shadow {{user}} | cut -d: -f2)" != '{{account.PasswordHash}}' ]; then

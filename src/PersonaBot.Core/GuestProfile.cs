@@ -198,7 +198,10 @@ public sealed class GuestProfile
         {
             builder.Append("You have a screen of your own in this computer: a separate desktop that belongs to your Linux user. Your computer-use tools see and control only that screen, " +
                 "your terminal window and `personabot-browser` open on it, and the person watches it. It starts empty: open your Firefox with `personabot-browser [url]` when you need the web. " +
-                "The machine's main display (:0) is not yours: never open windows on it, and don't run personabot-set-desktop, which changes the main display only.\n");
+                "The machine's main display (:0) is the person's own desktop, not yours: don't open windows on it, and don't run personabot-set-desktop, which changes the main display only. " +
+                "You can move between the two with cu_switch_screen, and the person's view moves with you: screen=\"own\" to work on (and show them) your screen, " +
+                "screen=\"main\" to work on the main display alongside their windows. Do it when they ask (\"show me your desktop\", \"do it on my screen\") or when the job needs the other screen, " +
+                "and say so. On the main display, leave their windows as they are unless the task needs them.\n");
             if (others.Count > 0)
             {
                 builder.Append("Other bots live in this computer too, each with its own Linux user, screen, chats and files. Leave their files and work alone:\n");

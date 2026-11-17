@@ -124,6 +124,30 @@ public sealed class PersonaTests
     }
 
     [Fact]
+    public void ABotCanHaveItsOwnVoiceOrTheDefault()
+    {
+        var store = new PersonaStore();
+        var persona = store.Create("Narrator " + Guid.NewGuid().ToString("N")[..6], "Read things out.", "researcher");
+        try
+        {
+            Assert.Null(persona.Voice);
+            var own = VoiceCatalog.All[^1];
+            var updated = store.Get(persona.Id);
+            updated.Voice = own.Id;
+            store.Update(updated);
+            Assert.Equal(own.Id, new PersonaStore().Get(persona.Id).Voice);
+            // Back to the default (Settings → Voice).
+            updated.Voice = null;
+            store.Update(updated);
+            Assert.Null(new PersonaStore().Get(persona.Id).Voice);
+        }
+        finally
+        {
+            store.Delete(persona.Id);
+        }
+    }
+
+    [Fact]
     public void DeletingAPersonaRemovesItsChats()
     {
         var store = new PersonaStore();

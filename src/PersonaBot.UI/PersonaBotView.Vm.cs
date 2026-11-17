@@ -239,6 +239,8 @@ public sealed partial class PersonaBotView
             if (_vm != null)
             {
                 _desktopState.Text = "LIVE"; _desktopState.Foreground = Brush("#34D399");
+                // Control as it was left (On or Shared) shows instead.
+                ShowControlState();
             }
             else
             {

@@ -56,6 +56,7 @@ public sealed partial class PersonaBotView
             Trace.WriteLine("PersonaBotView.BuildControlSwitch: already built, reusing it");
             return _controlSwitch;
         }
+        RestoreControl();
         Trace.WriteLine($"PersonaBotView.BuildControlSwitch enter: mode={_controlMode}");
         _controlSwitch = SwitchPill("Control", [
             (_controlOff, () => ChooseControl(ControlMode.Off)), (_controlOn, () => ChooseControl(ControlMode.On)), (_controlShared, () => ChooseControl(ControlMode.Shared))]);
@@ -146,6 +147,33 @@ public sealed partial class PersonaBotView
         foreach (var (key, segment) in _botSegments) segment.IsChecked = key == mode;
     }
 
+    /// <summary>
+    /// The Control switch as it was left (Settings.Control), quietly: no status line and no bot told, as nothing is
+    /// working yet when the switch is first built.
+    /// </summary>
+    private void RestoreControl()
+    {
+        if (!Enum.TryParse<ControlMode>(_settings.Control, ignoreCase: true, out var saved))
+        {
+            Trace.TraceWarning($"PersonaBotView.RestoreControl: \"{_settings.Control}\" isn't a Control mode; staying {_controlMode}");
+            return;
+        }
+        _controlOff.IsChecked = saved == ControlMode.Off; _controlOn.IsChecked = saved == ControlMode.On; _controlShared.IsChecked = saved == ControlMode.Shared;
+        if (saved == _controlMode) return;
+        Trace.WriteLine($"PersonaBotView.RestoreControl: {_controlMode} -> {saved} (as it was left)");
+        _controlMode = saved;
+        if (_tools != null) _tools.PersonHasControl = BotsMustNotTouch;
+        UpdateDesktopCursor();
+        if (_vm != null) ShowControlState();
+    }
+
+    /// <summary>The label over the desktop, for a running machine whose Control is On or Shared (Off shows LIVE).</summary>
+    private void ShowControlState()
+    {
+        if (_controlMode == ControlMode.On) { _desktopState.Text = "YOU HAVE CONTROL"; _desktopState.Foreground = Brush(SwitchAccent); }
+        else if (_controlMode == ControlMode.Shared) { _desktopState.Text = "SHARED"; _desktopState.Foreground = Brush(SwitchAccent); }
+    }
+
     /// <summary>Sets who may use the desktop, and tells the bot that is working, or was stopped, what changed.</summary>
     /// <param name="announce">False when a bot took the desktop back itself: it needs no telling.</param>
     private void SetControl(ControlMode mode, bool announce = true)
@@ -156,6 +184,13 @@ public sealed partial class PersonaBotView
         var before = _controlMode;
         _controlMode = mode;
         Trace.WriteLine($"PersonaBotView.SetControl: {before} -> {mode}; running={_run != null}, refused chat={_refusedChat ?? "none"}");
+        // Kept for next time the app starts.
+        if (!_preview && _settings.Control != mode.ToString())
+        {
+            _settings.Control = mode.ToString();
+            try { _settings.Save(); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Trace.TraceWarning($"PersonaBotView.SetControl: couldn't save Control {mode}: {ex.Message}"); }
+        }
         if (_tools != null) _tools.PersonHasControl = BotsMustNotTouch;
         UpdateDesktopCursor();
         NoteControlChanged();

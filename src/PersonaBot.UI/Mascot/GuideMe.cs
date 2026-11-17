@@ -307,7 +307,14 @@ public sealed class GuideSession : IGuide
         // When it does a step itself (Do it for me, or an accepted offer), it goes with the AI's pointer and acts it out.
         _ai = new AiFollow(layer, () => _view, () => _bot);
         _overlay.BubbleShown += OnBubbleShown;
-        if (_view.Voice != null) _overlay.SetMic(_view.MicButton(OnHeard, "Talk to me: press, speak, and I'll listen until you pause", small: true));
+        if (_view.Voice != null)
+        {
+            // The microphone (press, speak) and Live voice (a hands-free conversation) side by side.
+            var mics = new StackPanel { Orientation = Avalonia.Layout.Orientation.Horizontal, Spacing = 4 };
+            mics.Children.Add(_view.MicButton(OnHeard, "Talk to me: press, speak, and I'll listen until you pause", small: true));
+            mics.Children.Add(_view.LiveButton("guide", OnLiveHeard, small: true));
+            _overlay.SetMic(mics);
+        }
         if (string.IsNullOrWhiteSpace(request))
         {
             AskHowToHelp();
@@ -321,14 +328,24 @@ public sealed class GuideSession : IGuide
 
     private void OnBubbleShown(string words)
     {
-        if (_ended || !_view.VoicePreferences.SpeakGuide) return;
-        _view.Say(words, interrupt: true, "Guide Me");
+        // In Live voice the guide always speaks: it's a spoken conversation.
+        if (_ended || !_view.VoicePreferences.SpeakGuide && !_view.IsLive("guide")) return;
+        // Talking over it is answering it, as the bubble's microphone would.
+        _view.Say(words, interrupt: true, "Guide Me", OnHeard);
     }
 
     private void OnHeard(string text)
     {
         if (_ended) return;
         _overlay.Heard(text, _view.VoicePreferences.SendWhatIsHeard);
+    }
+
+    /// <summary>What Live voice heard: always sent, as it's a conversation.</summary>
+    private void OnLiveHeard(string text)
+    {
+        if (_ended) return;
+        Trace.WriteLine($"GuideSession.OnLiveHeard: {text.Length} chars");
+        _overlay.Heard(text, send: true);
     }
 
     private void OnPenToggled(bool on)

@@ -22,6 +22,9 @@ public sealed class VoiceClient : IVoice, IAsyncDisposable
     private Task? _reader;
     private bool _canSpeakNow;
     private bool _canHearNow;
+    private bool _canBargeInNow;
+    private TalkedOver? _talkedOver;
+    private string? _microphone;
     private long _nextId;
     private long _speaking;
     private long _listening;
@@ -49,9 +52,13 @@ public sealed class VoiceClient : IVoice, IAsyncDisposable
 
     public bool IsSpeaking => Interlocked.Read(ref _speaking) != 0;
 
+    public bool CanBargeIn => CanHear && VoiceModels.IsInstalled(VoiceModels.Detector) && (_process is not { HasExited: false } || _canBargeInNow);
+
     public event Action<float>? SpeechLevel;
 
-    public async Task<bool> SpeakAsync(string text, VoiceChoice voice, double speed, CancellationToken token)
+    public event Action<TalkedOver>? TalkedOver;
+
+    public async Task<bool> SpeakAsync(string text, VoiceChoice voice, double speed, CancellationToken token, bool listen = false)
     {
         ArgumentNullException.ThrowIfNull(text);
         ArgumentNullException.ThrowIfNull(voice);
@@ -71,8 +78,9 @@ public sealed class VoiceClient : IVoice, IAsyncDisposable
         var id = Interlocked.Increment(ref _nextId);
         var done = Pending(id);
         Interlocked.Exchange(ref _speaking, id);
-        Trace.WriteLine($"VoiceClient.SpeakAsync enter: #{id}, {text.Length} characters, voice {voice.Id}, speed {speed:0.00}");
-        Send(new VoiceRequest("speak", id, text, voice.Speaker, voice.Accent, (float)Math.Clamp(speed, 0.5, 2)));
+        listen &= _canBargeInNow;
+        Trace.WriteLine($"VoiceClient.SpeakAsync enter: #{id}, {text.Length} characters, voice {voice.Id}, speed {speed:0.00}, may be talked over={listen}");
+        Send(new VoiceRequest("speak", id, text, voice.Speaker, voice.Accent, (float)Math.Clamp(speed, 0.5, 2), Listen: listen));
         await using var stop = token.Register(() => Send(new VoiceRequest("stop")));
         try
         {
@@ -121,6 +129,35 @@ public sealed class VoiceClient : IVoice, IAsyncDisposable
             _listenLevel = null;
             level?.Report(0);
         }
+    }
+
+    public async Task<IReadOnlyList<(string Name, string Label)>> MicrophonesAsync(CancellationToken token)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        await EnsureStartedAsync(null, token);
+        if (_process is not { HasExited: false })
+        {
+            Trace.TraceWarning("VoiceClient.MicrophonesAsync: the helper isn't running");
+            return [];
+        }
+        var id = Interlocked.Increment(ref _nextId);
+        var done = Pending(id);
+        Send(new VoiceRequest("devices", id));
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+        timeout.CancelAfter(TimeSpan.FromSeconds(10));
+        var result = await done.Task.WaitAsync(timeout.Token);
+        var microphones = (result.Text ?? "").Split('\n', StringSplitOptions.RemoveEmptyEntries)
+            .Select(line => line.Split('\t') is [var name, var label] ? (Name: name.Trim(), Label: label.Trim()) : (Name: line.Trim(), Label: line.Trim()))
+            .Where(m => m.Name.Length > 0).ToList();
+        Trace.WriteLine($"VoiceClient.MicrophonesAsync: {microphones.Count} microphone(s)");
+        return microphones;
+    }
+
+    public void UseMicrophone(string? name)
+    {
+        _microphone = string.IsNullOrWhiteSpace(name) ? null : name;
+        Trace.WriteLine($"VoiceClient.UseMicrophone: {_microphone ?? "the system default"}");
+        Send(new VoiceRequest("mic", Text: _microphone));
     }
 
     public void FinishListening()
@@ -177,6 +214,11 @@ public sealed class VoiceClient : IVoice, IAsyncDisposable
                 info.ArgumentList.Add("--stt");
                 info.ArgumentList.Add(VoiceModels.FolderOf(VoiceModels.Hearing));
             }
+            if (VoiceModels.IsInstalled(VoiceModels.Detector))
+            {
+                info.ArgumentList.Add("--vad");
+                info.ArgumentList.Add(VoiceModels.DetectorFile);
+            }
             var process = Process.Start(info) ?? throw new IOException("The voice helper couldn't start.");
             _process = process;
             Trace.WriteLine($"VoiceClient.EnsureStartedAsync: helper pid {process.Id} started");
@@ -197,9 +239,12 @@ public sealed class VoiceClient : IVoice, IAsyncDisposable
             var first = await ready.Task.WaitAsync(timeout.Token);
             _canSpeakNow = first.Speak;
             _canHearNow = first.Hear;
+            _canBargeInNow = first.BargeIn;
+            // The microphone picked (a restarted helper starts with the default).
+            if (_microphone != null) Send(new VoiceRequest("mic", Text: _microphone));
             // Load the models now, in the helper's background, so the first words aren't slow.
             Send(new VoiceRequest("warm", Accent: accent ?? VoiceCatalog.Find(null).Accent));
-            Trace.WriteLine($"VoiceClient.EnsureStartedAsync exit: ready in {watch.ElapsedMilliseconds} ms (speak={_canSpeakNow}, hear={_canHearNow})");
+            Trace.WriteLine($"VoiceClient.EnsureStartedAsync exit: ready in {watch.ElapsedMilliseconds} ms (speak={_canSpeakNow}, hear={_canHearNow}, barge-in={_canBargeInNow})");
         }
         finally
         {
@@ -247,14 +292,44 @@ public sealed class VoiceClient : IVoice, IAsyncDisposable
             case "level":
                 if (message.Id == Interlocked.Read(ref _speaking)) SpeechLevel?.Invoke(message.Level);
                 else if (message.Id == Interlocked.Read(ref _listening)) _listenLevel?.Report(message.Level);
+                else if (message.Id < 0 && _talkedOver != null) _talkedOver.ReportLevel(message.Level);
+                return;
+            case "barge":
+                OnBarge(message.Id);
                 return;
             case "spoken":
             case "heard":
+            case "devices":
                 if (_pending.TryRemove(message.Id, out var done)) done.TrySetResult(message);
                 return;
             default:
                 return;
         }
+    }
+
+    /// <summary>
+    /// The person talked over speak request <paramref name="id"/>: their words will come as heard −id. Listening is
+    /// marked as on (so FinishListening works), and <see cref="TalkedOver"/> is raised with the words to come.
+    /// </summary>
+    private void OnBarge(long id)
+    {
+        var listenId = -id;
+        Trace.WriteLine($"VoiceClient.OnBarge: the person talked over #{id}; listening as #{listenId}");
+        var heard = Pending(listenId);
+        Interlocked.Exchange(ref _listening, listenId);
+        var words = heard.Task.ContinueWith(task =>
+        {
+            Interlocked.CompareExchange(ref _listening, 0, listenId);
+            _talkedOver = null;
+            var result = task.Result;
+            Trace.WriteLine($"VoiceClient.OnBarge: #{listenId} heard {result.Text?.Length ?? 0} characters, cancelled={result.Cancelled}, error={result.Error ?? "none"}, {result.Ms:0} ms");
+            if (result.Cancelled) throw new OperationCanceledException("Listening was cancelled.");
+            if (result.Error != null) throw new IOException(result.Error);
+            return result.Text ?? "";
+        }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+        var talkedOver = new TalkedOver(words);
+        _talkedOver = talkedOver;
+        TalkedOver?.Invoke(talkedOver);
     }
 
     private void Send(VoiceRequest request)

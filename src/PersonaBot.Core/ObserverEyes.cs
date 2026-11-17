@@ -41,10 +41,13 @@ public static class ObserverEyes
         using var bar = Crop(frame, new SKRectI(0, 0, frame.Width, Math.Min(TopBarHeight, frame.Height)));
         var ocr = recognizer ?? Ocr.Value;
         var near = Read(ocr, area);
-        var topBar = Read(ocr, bar);
+        // The address bar's text is small: read at twice the size (within what the OCR takes) it comes out far truer.
+        var scale = Math.Min(2.0, ocr.MaxImageDimension / (double)Math.Max(bar.Width, 1));
+        using var bigBar = scale > 1.2 ? bar.Resize(new SKImageInfo((int)(bar.Width * scale), (int)(bar.Height * scale), SKColorType.Bgra8888, SKAlphaType.Premul), new SKSamplingOptions(SKCubicResampler.Mitchell)) : null;
+        var topBar = Read(ocr, bigBar ?? bar);
         var text = (topBar.Length > 0 ? topBar + "\n---\n" : "") + near;
         var place = Observer.Place(topBar, near);
-        Trace.WriteLine($"ObserverEyes.Look: {near.Length} chars near {x:0},{y:0}, {topBar.Length} in the top bar, place {place ?? "?"}, in {watch.ElapsedMilliseconds} ms");
+        Trace.WriteLine($"ObserverEyes.Look: {near.Length} chars near {x:0},{y:0}, {topBar.Length} in the top bar (read at {(bigBar == null ? 1 : scale):0.0}x), place {place ?? "?"}, in {watch.ElapsedMilliseconds} ms");
         return new ObserverLook(text, place, Thumbnail(area));
     }
 

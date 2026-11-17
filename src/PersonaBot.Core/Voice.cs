@@ -72,6 +72,52 @@ public sealed class VoiceSettings
 
     /// <summary>After the microphone hears you in Guide Me, your words are sent straight away (rather than left to check).</summary>
     public bool SendWhatIsHeard { get; set; } = true;
+
+    /// <summary>
+    /// Barge-in: while a bot speaks, the microphone listens, and talking over it stops it and is heard (needs the
+    /// speech recognition and the speech detector).
+    /// </summary>
+    public bool TalkOver { get; set; } = true;
+
+    /// <summary>The microphone to listen with (its name), or null for the system's default.</summary>
+    public string? Microphone { get; set; }
+}
+
+/// <summary>What the person said to a bot, read for what it means.</summary>
+public static partial class SpokenWords
+{
+    /// <summary>Whether <paramref name="words"/>, said over a bot, only mean "stop talking": it stops, and nothing is sent.</summary>
+    public static bool IsJustStop(string words)
+    {
+        ArgumentNullException.ThrowIfNull(words);
+        return JustStop().IsMatch(words.Trim());
+    }
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"^\W*(ok(ay)?[, ]+)?(stop|wait|hang on|hold on|shush|sh+|quiet|be quiet|shut up|pause|enough|that'?s enough|no+)(( it)?( please| thanks?( you)?)?)?\W*$",
+        System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant)]
+    private static partial System.Text.RegularExpressions.Regex JustStop();
+}
+
+/// <summary>
+/// The person talked over the bot (barge-in): the bot has stopped, and <see cref="Words"/> completes with what they
+/// said ("" for nothing) once they pause. <see cref="Level"/> reports the microphone's loudness meanwhile.
+/// </summary>
+public sealed class TalkedOver
+{
+    public TalkedOver(Task<string> words)
+    {
+        ArgumentNullException.ThrowIfNull(words);
+        Words = words;
+    }
+
+    /// <summary>What they said, once they pause.</summary>
+    public Task<string> Words { get; }
+
+    /// <summary>How loud (0–1) the microphone is as they talk.</summary>
+    public event Action<float>? Level;
+
+    /// <summary>Reports the microphone's loudness (the voice's side).</summary>
+    public void ReportLevel(float level) => Level?.Invoke(level);
 }
 
 /// <summary>
@@ -89,11 +135,21 @@ public interface IVoice
     /// <summary>Whether something is being said right now.</summary>
     bool IsSpeaking { get; }
 
+    /// <summary>Whether the bots can be talked over (barge-in): speech recognition, the speech detector and a microphone.</summary>
+    bool CanBargeIn { get; }
+
+    /// <summary>The person has talked over something said with listening on (raised on the voice's thread).</summary>
+    event Action<TalkedOver>? TalkedOver;
+
     /// <summary>How loud (0–1) the speech playing now is, about 20 times a second while speaking; 0 when it ends.</summary>
     event Action<float>? SpeechLevel;
 
-    /// <summary>Says <paramref name="text"/>, cutting off anything being said; true when it was said in full.</summary>
-    Task<bool> SpeakAsync(string text, VoiceChoice voice, double speed, CancellationToken token);
+    /// <summary>
+    /// Says <paramref name="text"/>, cutting off anything being said; true when it was said in full. With
+    /// <paramref name="listen"/> (and <see cref="CanBargeIn"/>) the microphone listens as it speaks: talking over it
+    /// stops it (false) and raises <see cref="TalkedOver"/>.
+    /// </summary>
+    Task<bool> SpeakAsync(string text, VoiceChoice voice, double speed, CancellationToken token, bool listen = false);
 
     /// <summary>Stops speaking at once.</summary>
     void StopSpeaking();
@@ -110,6 +166,15 @@ public interface IVoice
 
     /// <summary>Starts again with whatever models are installed now (after one is downloaded or removed).</summary>
     Task ReloadAsync();
+
+    /// <summary>
+    /// The microphones to choose from, the system's default first (none when the voice can't start): Name to pick it
+    /// by (<see cref="UseMicrophone"/>), Label to show.
+    /// </summary>
+    Task<IReadOnlyList<(string Name, string Label)>> MicrophonesAsync(CancellationToken token);
+
+    /// <summary>Listens with the microphone named <paramref name="name"/> from now on (null: the system's default).</summary>
+    void UseMicrophone(string? name);
 }
 
 /// <summary>A downloadable voice model: where it comes from and which of the archive's files are kept.</summary>
@@ -136,6 +201,20 @@ public static class VoiceModels
         111_300_000L,
         ["encoder_model.ort", "decoder_model_merged.ort", "tokens.txt", "LICENSE"],
         "MIT");
+
+    /// <summary>
+    /// Silero VAD (MIT, a single 644 KB file, checked 17 Nov 2026), for barge-in: it tells the person talking over a bot
+    /// from a cough or the keyboard.
+    /// </summary>
+    public static VoiceModel Detector { get; } = new(
+        "detector", "Talking over the bot (Silero speech detector)", "silero-vad",
+        "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx",
+        643_854L,
+        ["silero_vad.onnx"],
+        "MIT");
+
+    /// <summary>The speech detector's file, for the voice helper.</summary>
+    public static string DetectorFile => Path.Combine(FolderOf(Detector), "silero_vad.onnx");
 
     /// <summary>Where the models live: "voice" in PersonaBot's data folder.</summary>
     public static string Root => Path.Combine(Settings.Root, "voice");
@@ -183,8 +262,19 @@ public static class VoiceModels
             await using var network = await response.Content.ReadAsStreamAsync(token);
             await using var counted = new CountingStream(network, read =>
                 progress?.Report((Math.Clamp(read / (double)total, 0, 1), $"Downloading {model.Title}: {Size(read)} of {Size(total)}")));
-            // Bzip2 and tar are read on a worker thread: SharpZipLib's bzip2 reads synchronously.
-            var kept = await Task.Run(() => Unpack(counted, partial, model.Keep, token), token);
+            HashSet<string> kept;
+            if (!model.Url.EndsWith(".tar.bz2", StringComparison.OrdinalIgnoreCase))
+            {
+                // A single file (the speech detector): saved as it is.
+                var name = model.Keep[0];
+                await using (var file = File.Create(Path.Combine(partial, name))) await counted.CopyToAsync(file, token);
+                kept = [name];
+            }
+            else
+            {
+                // Bzip2 and tar are read on a worker thread: SharpZipLib's bzip2 reads synchronously.
+                kept = await Task.Run(() => Unpack(counted, partial, model.Keep, token), token);
+            }
             var missing = model.Keep.Where(f => f != "README.md" && !kept.Contains(f)).ToList();
             if (missing.Count > 0) throw new InvalidDataException($"The download was missing {string.Join(", ", missing)}.");
             if (Directory.Exists(folder)) Directory.Delete(folder, recursive: true);

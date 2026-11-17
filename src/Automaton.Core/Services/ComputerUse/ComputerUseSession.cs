@@ -485,7 +485,7 @@ public sealed class ComputerUseSession : IDisposable
 
         ClearStaleness();
         Touch();
-        RecordViewed(clamped, "the grid view");
+        RecordViewed(clamped, "the grid view", view);
 
         lock (_gate)
         {
@@ -566,7 +566,7 @@ public sealed class ComputerUseSession : IDisposable
 
         var view = _renderer.Render(bitmap, clamped, 1, 1, pointer: pointer);
         Touch();
-        RecordViewed(clamped, "the screenshot");
+        RecordViewed(clamped, "the screenshot", view);
 
         PublishView(view, "screenshot");
 
@@ -651,7 +651,11 @@ public sealed class ComputerUseSession : IDisposable
     /// was a crop. The rect itself never goes stale — a region is a region whatever
     /// happens inside it — so only the pixels within it can mislead.
     /// </summary>
-    public (ScreenRect Region, string Description)? LastViewed
+    /// <remarks>
+    /// <c>ImageWidth</c> and <c>ImageHeight</c> are the size of the picture as sent: a model that reads a point
+    /// off it in its own pixels is in those, not in screen pixels, whenever the picture was scaled.
+    /// </remarks>
+    public (ScreenRect Region, string Description, int ImageWidth, int ImageHeight)? LastViewed
     {
         get
         {
@@ -662,13 +666,13 @@ public sealed class ComputerUseSession : IDisposable
         }
     }
 
-    private (ScreenRect Region, string Description)? _lastViewed;
+    private (ScreenRect Region, string Description, int ImageWidth, int ImageHeight)? _lastViewed;
 
-    private void RecordViewed(ScreenRect region, string description)
+    private void RecordViewed(ScreenRect region, string description, GridView view)
     {
         lock (_gate)
         {
-            _lastViewed = (region, description);
+            _lastViewed = (region, description, view.ImageWidth > 0 ? view.ImageWidth : region.Width, view.ImageHeight > 0 ? view.ImageHeight : region.Height);
         }
     }
 
@@ -838,7 +842,7 @@ public sealed class ComputerUseSession : IDisposable
         var view = _renderer.RenderTextTargets(bitmap, crop, targets);
 
         Touch();
-        RecordViewed(crop, "the image of the text matches");
+        RecordViewed(crop, "the image of the text matches", view);
         PublishView(view, "find text");
         return view;
     }

@@ -245,11 +245,44 @@ public sealed partial class PersonaBotView
             sudoNote.Text = "Off: sudo only installs packages with apt. Takes effect on the bot's next command.";
         }
         var sudoAvailable = CurrentProfile.AccountStyle == GuestAccountStyle.Debian;
+        // Its voice: the default (Settings → Voice) or one of its own, with a Try button.
+        var defaultVoice = $"Default voice ({DefaultVoice.Label})";
+        var voices = new List<object> { defaultVoice };
+        voices.AddRange(VoiceCatalog.All);
+        var ownVoice = string.IsNullOrWhiteSpace(existing?.Voice) ? null : VoiceCatalog.Find(existing!.Voice);
+        var voicePick = UiKit.FieldLook(new ComboBox { ItemsSource = voices, SelectedItem = (object?)ownVoice ?? defaultVoice, HorizontalAlignment = HorizontalAlignment.Stretch });
+        var tryVoice = UiKit.TextButton("Try it", ButtonKind.Secondary, UiIcons.Speaker, small: true);
+        tryVoice.Click += async (_, _) =>
+        {
+            if (Voice is not { CanSpeak: true } speaker)
+            {
+                SetStatus("Download the voice first (Settings → Voice).");
+                return;
+            }
+            var picked = voicePick.SelectedItem as VoiceChoice ?? DefaultVoice;
+            var who = string.IsNullOrWhiteSpace(name.Text) ? "your new bot" : name.Text.Trim();
+            Trace.WriteLine($"PersonaBotView.ShowPersonaEditor: trying voice {picked.Id} for {who}");
+            StopSaying();
+            try
+            {
+                await speaker.SpeakAsync($"Hi, I'm {who}. This is how I'd sound.", picked, VoicePreferences.Speed, CancellationToken.None);
+            }
+            catch (Exception ex) when (ex is IOException or InvalidOperationException or TimeoutException)
+            {
+                SetStatus("Couldn't speak: " + ex.Message);
+            }
+        };
+        var voiceRow = new Grid { ColumnDefinitions = new ColumnDefinitions("*,8,Auto") };
+        Grid.SetColumn(tryVoice, 2);
+        voiceRow.Children.Add(voicePick);
+        voiceRow.Children.Add(tryVoice);
+        string? ChosenVoice() => (voicePick.SelectedItem as VoiceChoice)?.Id;
         var error = new TextBlock { Foreground = Brush("#F87171"), TextWrapping = TextWrapping.Wrap, IsVisible = false };
         var form = new StackPanel { Spacing = 4 };
         form.Children.Add(Label("Name")); form.Children.Add(name);
         form.Children.Add(user);
         form.Children.Add(Label("Avatar")); form.Children.Add(avatars);
+        if (Voice != null) { form.Children.Add(Label("Voice")); form.Children.Add(voiceRow); }
         form.Children.Add(Label("Tagline")); form.Children.Add(tagline);
         form.Children.Add(Label("Instructions")); form.Children.Add(instructions);
         if (sudoAvailable)
@@ -265,7 +298,7 @@ public sealed partial class PersonaBotView
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
         buttons.Children.Add(Button(existing == null ? "Create persona" : "Save persona", async () =>
         {
-            Trace.WriteLine($"PersonaBotView.ShowPersonaEditor: {(existing == null ? "Create" : "Save")} clicked for {existing?.Id ?? "a new persona"}, avatar {avatar}, instructions {instructions.Text?.Length ?? 0} chars, full sudo={fullSudo.IsChecked == true}");
+            Trace.WriteLine($"PersonaBotView.ShowPersonaEditor: {(existing == null ? "Create" : "Save")} clicked for {existing?.Id ?? "a new persona"}, avatar {avatar}, instructions {instructions.Text?.Length ?? 0} chars, full sudo={fullSudo.IsChecked == true}, voice {ChosenVoice() ?? "default"}");
             try
             {
                 Persona saved;
@@ -273,9 +306,10 @@ public sealed partial class PersonaBotView
                 {
                     saved = _personas.Create(name.Text ?? "", instructions.Text ?? "", avatar, tagline.Text);
                     Trace.WriteLine($"PersonaBotView.ShowPersonaEditor: created {saved.Id}, Linux user {saved.LinuxUser}");
-                    if (sudoAvailable && fullSudo.IsChecked == true)
+                    if (sudoAvailable && fullSudo.IsChecked == true || ChosenVoice() != null)
                     {
-                        saved.FullSudo = true;
+                        if (sudoAvailable && fullSudo.IsChecked == true) saved.FullSudo = true;
+                        saved.Voice = ChosenVoice();
                         _personas.Update(saved);
                         saved = _personas.Get(saved.Id);
                     }
@@ -285,6 +319,7 @@ public sealed partial class PersonaBotView
                     var updated = _personas.Get(existing.Id);
                     updated.Name = name.Text ?? ""; updated.Tagline = tagline.Text ?? ""; updated.Instructions = instructions.Text ?? ""; updated.Avatar = avatar;
                     if (sudoAvailable && !desktopBot) updated.FullSudo = fullSudo.IsChecked == true;
+                    updated.Voice = ChosenVoice();
                     _personas.Update(updated);
                     saved = _personas.Get(existing.Id);
                     Trace.WriteLine($"PersonaBotView.ShowPersonaEditor: updated {saved.Id}");

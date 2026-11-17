@@ -1,3 +1,5 @@
+using System.Diagnostics;
+
 namespace PersonaBot;
 
 /// <summary>
@@ -11,6 +13,14 @@ public sealed partial class PersonaBotView
 
     /// <summary>How recently the person must have moved their pointer over the desktop for the bot to look.</summary>
     public static readonly TimeSpan ObserverPresence = TimeSpan.FromMinutes(3);
+
+    /// <summary>How long after any bot last acted on screen the observer keeps quiet: what's there is the bot's work.</summary>
+    public static readonly TimeSpan ObserverAfterBots = TimeSpan.FromSeconds(90);
+
+    /// <summary>How long the window title may take to come back from the computer before the look goes without it.</summary>
+    private static readonly TimeSpan TitleWait = TimeSpan.FromSeconds(4);
+
+    private Task<string>? _titleAsk;
 
     /// <summary>The bot's memory of places (made on first use).</summary>
     public ObserverMemory ObserverMemory => _observerMemory ??= new ObserverMemory();
@@ -33,6 +43,9 @@ public sealed partial class PersonaBotView
         : _closing || _booting ? "the machine is starting or closing"
         : _guiding ? "Guide Me is on"
         : _run != null ? "the AI is working on a task"
+        : _botScreen != null ? "a bot's own screen is on show (its work, not the person's)"
+        : PersonaBotView.LastAiActionAt != 0 && Environment.TickCount64 - PersonaBotView.LastAiActionAt < ObserverAfterBots.TotalMilliseconds
+            ? $"a bot acted on screen {(Environment.TickCount64 - PersonaBotView.LastAiActionAt) / 1000}s ago (waits {ObserverAfterBots.TotalSeconds:0}s)"
         : !_screen.IsEffectivelyVisible ? "the desktop isn't on show"
         : _screen.PersonPointerMovedAt == 0 ? "the pointer hasn't been over the desktop yet"
         : Environment.TickCount64 - _screen.PersonPointerMovedAt >= ObserverPresence.TotalMilliseconds
@@ -40,16 +53,78 @@ public sealed partial class PersonaBotView
         : string.IsNullOrWhiteSpace(_settings.Model) ? "no AI model is set up"
         : null;
 
-    /// <summary>Reads the area around the person's pointer (and the window's top bar); null when there's nothing to read.</summary>
+    /// <summary>
+    /// Reads the area around the person's pointer (and the window's top bar), with the exact title of the window
+    /// it's over (asked of the computer, so a misread address can be checked); null when there's nothing to read.
+    /// </summary>
     public async Task<ObserverLook?> LookAroundPointerAsync(CancellationToken token)
     {
         var png = _screen.FramePng();
         if (png == null) return null;
         var at = _screen.PersonPointer;
-        return await Task.Run(() => ObserverEyes.Look(png, at.X, at.Y), token);
+        var titleTask = WindowTitleAsync();
+        var look = await Task.Run(() => ObserverEyes.Look(png, at.X, at.Y), token);
+        if (look == null) return null;
+        var title = await titleTask;
+        var place = Observer.ResolvePlace(look.Place, title);
+        if (place != look.Place) Trace.WriteLine($"PersonaBotView.LookAroundPointerAsync: the address read as \"{look.Place ?? "?"}\" isn't borne out by the title; the place is \"{place}\"");
+        return look with { Title = title, Place = place };
     }
 
-    /// <summary>Asks the AI for a remark on what the bot saw, with what it remembers of the place.</summary>
-    public Task<ObserverReply?> AskObserverAsync(ObserverLook look, IReadOnlyList<string> memories, CancellationToken token) =>
-        Observer.AskAsync(_settings, BotName, look, memories, token);
+    /// <summary>Why the last look had no window title (for observer.log), or null when it had one.</summary>
+    public string? ObserverTitleMissing { get; private set; }
+
+    /// <summary>
+    /// The title of the window under the person's pointer on the main display (else the active one), from xdotool in
+    /// the guest; null when it can't be had in <see cref="TitleWait"/> (not a Linux desktop, the shell busy, no window).
+    /// The command is never cancelled: cancelling the guest's shared shell would interrupt whatever else it's running.
+    /// </summary>
+    private async Task<string?> WindowTitleAsync()
+    {
+        if (_vm == null || CurrentProfile.AccountStyle is not (GuestAccountStyle.Debian or GuestAccountStyle.SharedRoot))
+        {
+            ObserverTitleMissing = _vm == null ? "no machine running" : $"not asked on a {CurrentProfile.AccountStyle} machine";
+            return null;
+        }
+        // One at a time: a slow answer still on its way is waited for, not asked again over it.
+        if (_titleAsk is { IsCompleted: false })
+        {
+            ObserverTitleMissing = "the last title asked for hasn't come back yet";
+            return null;
+        }
+        const string script = "export DISPLAY=:0; w=$(xdotool getmouselocation --shell 2>/dev/null | sed -n 's/^WINDOW=//p'); " +
+                              "n=$(xdotool getwindowname \"$w\" 2>/dev/null); [ -n \"$n\" ] || n=$(xdotool getactivewindow getwindowname 2>/dev/null); " +
+                              "printf 'PB_TITLE:%s\\n' \"$n\"";
+        var watch = Stopwatch.StartNew();
+        _titleAsk = _vm.Shell.ExecuteAsync(script, CancellationToken.None);
+        var finished = await Task.WhenAny(_titleAsk, Task.Delay(TitleWait));
+        if (finished != _titleAsk)
+        {
+            ObserverTitleMissing = $"the computer didn't say within {TitleWait.TotalSeconds:0}s";
+            Trace.WriteLine($"PersonaBotView.WindowTitleAsync: {ObserverTitleMissing}");
+            return null;
+        }
+        try
+        {
+            var output = await _titleAsk;
+            var line = output.Split('\n').Select(l => l.TrimEnd('\r')).FirstOrDefault(l => l.StartsWith("PB_TITLE:", StringComparison.Ordinal));
+            var title = line?["PB_TITLE:".Length..].Trim();
+            ObserverTitleMissing = string.IsNullOrEmpty(title) ? "no window title under the pointer" : null;
+            Trace.WriteLine($"PersonaBotView.WindowTitleAsync: {(ObserverTitleMissing ?? $"{title!.Length}-char title")} in {watch.ElapsedMilliseconds} ms");
+            return string.IsNullOrEmpty(title) ? null : title.Length > 200 ? title[..200] : title;
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or OperationCanceledException or ArgumentException)
+        {
+            ObserverTitleMissing = $"asking failed: {ex.Message}";
+            Trace.TraceWarning($"PersonaBotView.WindowTitleAsync: {ex.GetType().Name}: {ex.Message}");
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Asks the AI for a remark on what the bot saw, with what it remembers of the place, its own recent remarks, and
+    /// what the bots did lately.
+    /// </summary>
+    public Task<ObserverReply?> AskObserverAsync(ObserverLook look, IReadOnlyList<string> memories, IReadOnlyList<string> saidLately, IReadOnlyList<string> botsLately, CancellationToken token) =>
+        Observer.AskAsync(_settings, BotName, look, memories, saidLately, botsLately, token);
 }

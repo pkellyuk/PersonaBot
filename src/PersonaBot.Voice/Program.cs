@@ -5,7 +5,8 @@ namespace PersonaBot.Voice;
 
 /// <summary>
 /// personabot-voice: PersonaBot's voice, offline. Kokoro speaks, Moonshine listens, both through sherpa-onnx.
-///   --serve [--tts &lt;kokoro folder&gt;] [--stt &lt;moonshine folder&gt;]   the app's mode: requests on stdin, events on stdout
+///   --serve [--tts &lt;kokoro folder&gt;] [--stt &lt;moonshine folder&gt;] [--vad &lt;silero_vad.onnx&gt;]   the app's mode: requests on stdin, events on stdout
+///   --bargetest &lt;kokoro folder&gt; &lt;moonshine folder&gt; &lt;silero_vad.onnx&gt;   tries barge-in offline in a simulated room
 ///   --wav &lt;kokoro folder&gt; &lt;out.wav&gt; &lt;speaker&gt; &lt;gb|us&gt; &lt;text&gt;      writes speech to a wave file
 ///   --say &lt;kokoro folder&gt; &lt;speaker&gt; &lt;gb|us&gt; &lt;text&gt;                 says it on the speakers
 ///   --prep &lt;kokoro folder&gt; &lt;gb|us&gt; &lt;text&gt;                     prints the words Kokoro would be given
@@ -48,6 +49,8 @@ public static class Program
                     return Hear(args[1], args[2]);
                 case "--listen" when args.Length >= 2:
                     return Listen(args[1]);
+                case "--bargetest" when args.Length >= 4:
+                    return BargeTest.Run(args[1], args[2], args[3], Log);
                 default:
                     Console.Error.WriteLine("Unknown or incomplete mode " + args[0]);
                     return 2;
@@ -70,13 +73,15 @@ public static class Program
     {
         var tts = Option(args, "--tts");
         var stt = Option(args, "--stt");
-        Log($"Serve: tts={tts ?? "none"} ({Speaker.IsModel(tts)}), stt={stt ?? "none"} ({Hearer.IsModel(stt)})");
+        var vad = Option(args, "--vad");
+        Log($"Serve: tts={tts ?? "none"} ({Speaker.IsModel(tts)}), stt={stt ?? "none"} ({Hearer.IsModel(stt)}), vad={vad ?? "none"} ({SileroDetector.IsModel(vad)})");
         PortAudio.Initialize();
         try
         {
             using var speaker = Speaker.IsModel(tts) ? new Speaker(tts!, Log) : null;
             using var hearer = Hearer.IsModel(stt) ? new Hearer(stt!, Log) : null;
-            using var server = new VoiceServer(speaker, hearer, Console.Out, Log);
+            using var detector = SileroDetector.IsModel(vad) ? new SileroDetector(vad!, Log) : null;
+            using var server = new VoiceServer(speaker, hearer, detector, Console.Out, Log);
             server.Run(Console.In);
         }
         finally
@@ -145,7 +150,7 @@ public static class Program
             var endpointer = new Endpointer(1.2f, 30f);
             var samples = new List<float>();
             using var done = new ManualResetEventSlim();
-            input.Samples += block =>
+            input.Samples += (block, _) =>
             {
                 if (done.IsSet) return;
                 samples.AddRange(block);

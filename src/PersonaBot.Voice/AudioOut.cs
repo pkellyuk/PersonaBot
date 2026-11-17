@@ -21,6 +21,7 @@ public sealed class AudioOut : IDisposable
     private volatile bool _ending;
     private volatile bool _drained = true;
     private volatile float _level;
+    private double _latency;
 
     public AudioOut(Action<string> log)
     {
@@ -29,8 +30,18 @@ public sealed class AudioOut : IDisposable
         _callback = Play;
     }
 
+    /// <summary>
+    /// A block has been handed to the speaker, silence included, with when its first sample will be heard
+    /// (<see cref="AudioClock"/> seconds) and its sample rate: the echo canceller's copy of what's playing. Called on
+    /// PortAudio's thread: keep it quick.
+    /// </summary>
+    public event Action<float[], double, int>? Played;
+
     /// <summary>The loudness (0–1) of the samples playing now.</summary>
     public float Level => _drained ? 0 : _level;
+
+    /// <summary>Whether the output device is open.</summary>
+    public bool IsOpen => _stream != null;
 
     /// <summary>Whether everything queued has been played (after <see cref="End"/>), or nothing was.</summary>
     public bool Drained => _drained;
@@ -45,6 +56,14 @@ public sealed class AudioOut : IDisposable
         _drained = false;
         if (_stream != null && _sampleRate == sampleRate) return;
         Close();
+        lock (AudioClock.Devices)
+        {
+            Open(sampleRate);
+        }
+    }
+
+    private void Open(int sampleRate)
+    {
         var device = PortAudio.DefaultOutputDevice;
         if (device == PortAudio.NoDevice) throw new IOException("There's no speaker or headphones to play speech on.");
         var info = PortAudio.GetDeviceInfo(device);
@@ -58,9 +77,10 @@ public sealed class AudioOut : IDisposable
         };
         _stream = new PortAudioSharp.Stream(inParams: null, outParams: parameters, sampleRate: sampleRate, framesPerBuffer: 0,
             streamFlags: StreamFlags.ClipOff, callback: _callback, userData: IntPtr.Zero);
+        _latency = info.defaultHighOutputLatency;
         _stream.Start();
         _sampleRate = sampleRate;
-        _log($"AudioOut.Begin: playing on device {device} ({info.name}) at {sampleRate} Hz");
+        _log($"AudioOut.Begin: playing on device {device} ({info.name}) at {sampleRate} Hz, latency {info.defaultHighOutputLatency * 1000:0} ms");
     }
 
     /// <summary>Queues samples to play after those already queued.</summary>
@@ -107,6 +127,9 @@ public sealed class AudioOut : IDisposable
         _level = filled == 0 ? 0 : Math.Clamp((float)Math.Sqrt(sum / filled) * 5f, 0f, 1f);
         if (filled == 0 && _ending && _queue.IsEmpty) _drained = true;
         Marshal.Copy(buffer, 0, output, wanted);
+        // When this block will be heard: PortAudio's callback-to-speaker gap when it gives one, else the device's latency.
+        var ahead = AudioClock.Gap(timeInfo.outputBufferDacTime, timeInfo.currentTime) ?? _latency;
+        Played?.Invoke(buffer, AudioClock.Now + ahead, _sampleRate);
         return StreamCallbackResult.Continue;
     }
 

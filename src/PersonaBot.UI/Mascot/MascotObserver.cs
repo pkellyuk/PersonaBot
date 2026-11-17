@@ -24,6 +24,7 @@ public sealed class MascotObserver : IDisposable
     private readonly Action<string> _guide;
     private readonly CancellationTokenSource _stop = new();
     private ObserverLook? _last;
+    private readonly List<string> _saidLately = [];
     private DateTime _lastRemark = DateTime.MinValue;
     private bool _showing;
     private long _shownAt;
@@ -145,7 +146,8 @@ public sealed class MascotObserver : IDisposable
         var newWords = Observer.NewWords(_last?.Text, look.Text);
         var since = DateTime.Now - _lastRemark;
         var waitedEnough = since >= Observer.RemarkGap;
-        Note($"{tick} looked in {watch.ElapsedMilliseconds} ms at {look.Place ?? "an unknown place"}: {look.Text.Length} chars read, picture changed {difference:P0}, " +
+        Note($"{tick} looked in {watch.ElapsedMilliseconds} ms at {look.Place ?? "an unknown place"} " +
+             $"(window title {(look.Title == null ? $"unknown: {view.ObserverTitleMissing ?? "?"}" : $"\"{look.Title}\"")}): {look.Text.Length} chars read, picture changed {difference:P0}, " +
              $"{newWords:P0} new words, worth a remark={worth}, last remark {(since.TotalDays > 1 ? "never" : $"{since.TotalSeconds:0}s ago")}");
         // A remark is only for something new; the comparison carries on from what was seen, remarked on or not.
         if (worth) _last = look;
@@ -166,7 +168,9 @@ public sealed class MascotObserver : IDisposable
         }
         _lastRemark = DateTime.Now;
         var memories = look.Place == null ? [] : view.ObserverMemory.Recall(look.Place, DateTime.Now);
-        Note($"{tick} thinking: {memories.Count} memories of {look.Place ?? "this place"}, asking the AI");
+        var botsLately = view.ObserverMemory.BotsLately(DateTime.Now);
+        Note($"{tick} thinking: {memories.Count} memories of {look.Place ?? "this place"}, {botsLately.Count} lines of what the bots did lately, " +
+             $"{_saidLately.Count} recent remarks; asking the AI");
         _companion.Thinking = true;
         ObserverReply? reply;
         watch.Restart();
@@ -174,7 +178,7 @@ public sealed class MascotObserver : IDisposable
         {
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
             timeout.CancelAfter(TimeSpan.FromSeconds(40));
-            reply = await view.AskObserverAsync(look, memories, timeout.Token);
+            reply = await view.AskObserverAsync(look, memories, [.. _saidLately], botsLately, timeout.Token);
         }
         catch (OperationCanceledException) when (!_stop.IsCancellationRequested)
         {
@@ -207,6 +211,9 @@ public sealed class MascotObserver : IDisposable
             return;
         }
         Note($"{tick} remark after {watch.ElapsedMilliseconds} ms: \"{reply.Say}\" {(reply.Question == null ? "" : $"\"{reply.Question}\" ")}[{string.Join(" | ", reply.Options)}]");
+        // What it said, so the next remark doesn't open the same way ("Late one…" four times in an evening).
+        _saidLately.Add(reply.Say);
+        if (_saidLately.Count > 5) _saidLately.RemoveAt(0);
         Show(view, reply);
     }
 
@@ -216,6 +223,13 @@ public sealed class MascotObserver : IDisposable
         var words = reply.Question == null ? reply.Say : reply.Say + "\n" + reply.Question;
         var options = reply.Options.Select(option => new GuideOverlay.Choice(option, () =>
         {
+            // "No thanks" and the like only say no: the remark goes, and nothing starts.
+            if (Observer.IsDismissive(option))
+            {
+                Note($"the person picked \"{option}\"; that's a no, so the remark just goes");
+                Dismiss();
+                return;
+            }
             Note($"the person picked \"{option}\"; starting Guide Me on it");
             Dismiss();
             // Guide Me picks it up, knowing what the bot had said.
@@ -226,7 +240,25 @@ public sealed class MascotObserver : IDisposable
         _placed = false;
         _shownAt = Environment.TickCount64;
         _companion.Remarking = true;
-        if (view.VoicePreferences.SpeakGuide) view.Say(reply.Question == null ? reply.Say : reply.Say + " " + reply.Question, interrupt: true, "the helper's remark");
+        if (view.VoicePreferences.SpeakGuide) view.Say(reply.Question == null ? reply.Say : reply.Say + " " + reply.Question, interrupt: true, "the helper's remark", words => OnTalkedOver(reply, words));
+    }
+
+    /// <summary>
+    /// The person talked over the remark: a "no" takes it down; anything else starts Guide Me on what they said, as
+    /// picking a reply does.
+    /// </summary>
+    private void OnTalkedOver(ObserverReply reply, string words)
+    {
+        if (!_showing) return;
+        if (Observer.IsDismissive(words))
+        {
+            Note($"the person talked over the remark with a no (\"{words}\"); it goes");
+            Dismiss();
+            return;
+        }
+        Note($"the person talked over the remark ({words.Length} chars); starting Guide Me on it");
+        Dismiss();
+        _guide($"{words}\n\n(You had just said to me: \"{reply.Say}{(reply.Question == null ? "" : " " + reply.Question)}\")");
     }
 
     /// <summary>Takes the remark down (Not now, it timed out, or something else needs the bubble).</summary>

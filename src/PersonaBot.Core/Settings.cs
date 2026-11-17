@@ -62,6 +62,9 @@ public sealed class Settings
     /// </summary>
     public bool HelperWatches { get; set; } = true;
 
+    /// <summary>The Control switch ("Off", "On" or "Shared"): who uses the desktop, kept between app restarts.</summary>
+    public string Control { get; set; } = "Off";
+
     /// <summary>The first helper bot setting (16 Nov 2026 builds): read once (false meant Off), never written.</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public bool? MascotCompanion

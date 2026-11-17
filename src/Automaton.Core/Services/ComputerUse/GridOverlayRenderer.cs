@@ -414,7 +414,8 @@ public sealed class GridOverlayRenderer
         return
             $"The image is {view.ImageWidth}x{view.ImageHeight} pixels; one image pixel is {screenPerImage:0.##} screen pixels. " +
             $"Its left edge is screen x={view.Region.X} and right edge x={view.Region.Right}; its top is screen y={view.Region.Y} and bottom y={view.Region.Bottom}, " +
-            $"so a point a fraction f of the way across is at screen x={view.Region.X}+f*{view.Region.Width}. Use this to choose where to look next; click by label.";
+            $"so a point a fraction f of the way across is at screen x={view.Region.X}+f*{view.Region.Width}. Use this to choose where to look next; click by label, by text, or with cu_click_at at fractions of this image " +
+            $"(pixels you read off it are \"picture x,y\", not screen pixels{(Math.Abs(view.Magnification - 1) > 0.01 ? $": here they differ by {screenPerImage:0.##}x" : "")}).";
     }
 
     /// <summary>

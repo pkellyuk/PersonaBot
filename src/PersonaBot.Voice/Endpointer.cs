@@ -39,6 +39,13 @@ public sealed class Endpointer
     /// <summary>The loudness (0–1) to show for the last frame, scaled so normal speech fills most of the meter.</summary>
     public float Level { get; private set; }
 
+    /// <summary>The person is already talking (they talked over the bot): it waits for them to pause, not to start.</summary>
+    public void MarkSpeech()
+    {
+        HeardSpeech = true;
+        _speechFor = Math.Max(_speechFor, 0.15f);
+    }
+
     /// <summary>Takes one frame of mono samples (any length, at <paramref name="sampleRate"/>) and updates the state.</summary>
     public void Add(ReadOnlySpan<float> samples, int sampleRate)
     {

@@ -10,6 +10,11 @@
     <Compile Include="..\PersonaBot.Voice\Phonemizer.cs" Link="Voice\Phonemizer.cs" />
     <Compile Include="..\PersonaBot.Voice\Endpointer.cs" Link="Voice\Endpointer.cs" />
     <Compile Include="..\PersonaBot.Voice\LetterToSound.cs" Link="Voice\LetterToSound.cs" />
+    <!-- And barge-in's: the echo canceller, its delay finder, the resampler and the decision (the speech detector is faked). -->
+    <Compile Include="..\PersonaBot.Voice\Fft.cs" Link="Voice\Fft.cs" />
+    <Compile Include="..\PersonaBot.Voice\Resampler.cs" Link="Voice\Resampler.cs" />
+    <Compile Include="..\PersonaBot.Voice\EchoCanceller.cs" Link="Voice\EchoCanceller.cs" />
+    <Compile Include="..\PersonaBot.Voice\BargeIn.cs" Link="Voice\BargeIn.cs" />
     <None Include="Fixtures\guest-frame.png" CopyToOutputDirectory="PreserveNewest" />
     <None Include="Fixtures\goldens\*" CopyToOutputDirectory="PreserveNewest" LinkBase="Fixtures\goldens" />
   </ItemGroup>

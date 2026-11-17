@@ -30,10 +30,14 @@ public sealed partial class PersonaBotView
     private static readonly Dictionary<string, VoiceInstall> VoiceInstalls = [];
     private static event Action? VoiceModelsChanged;
 
-    private readonly Queue<string> _sayQueue = new();
+    private readonly Queue<(string Text, Action<string>? Answer, VoiceChoice Voice)> _sayQueue = new();
     private CancellationTokenSource _sayStop = new();
     private bool _saying;
     private IVoice? _levelHookedTo;
+    // Where words said over what's being said now go (null: talking over it isn't listened for).
+    private Action<string>? _sayingAnswer;
+    private string? _sayingWhy;
+    private readonly Queue<string> _sayWhy = new();
 
     /// <summary>This computer's voice, when it has one.</summary>
     public IVoice? Voice => _platform.Voice;
@@ -41,8 +45,18 @@ public sealed partial class PersonaBotView
     /// <summary>The voice settings (made when missing, for settings saved before voice).</summary>
     public VoiceSettings VoicePreferences => _settings.Voice ??= new VoiceSettings();
 
-    /// <summary>The chosen voice.</summary>
-    public VoiceChoice CurrentVoice => VoiceCatalog.Find(VoicePreferences.Name);
+    /// <summary>The default voice (Settings → Voice), for bots without one of their own.</summary>
+    public VoiceChoice DefaultVoice => VoiceCatalog.Find(VoicePreferences.Name);
+
+    /// <summary>The open bot's voice: its own (set in its editor), else the default.</summary>
+    public VoiceChoice CurrentVoice => VoiceFor(_persona);
+
+    /// <summary><paramref name="persona"/>'s voice: its own, else the default.</summary>
+    public VoiceChoice VoiceFor(Persona persona)
+    {
+        ArgumentNullException.ThrowIfNull(persona);
+        return string.IsNullOrWhiteSpace(persona.Voice) ? DefaultVoice : VoiceCatalog.Find(persona.Voice);
+    }
 
     /// <summary>Guide Me's bot while it's guiding: its mouth moves when the app speaks.</summary>
     public Mascot.MascotActor? GuideBot { get; set; }
@@ -53,24 +67,32 @@ public sealed partial class PersonaBotView
     /// <summary>
     /// Says <paramref name="text"/> aloud in the chosen voice, if the voice model is installed. With
     /// <paramref name="interrupt"/> it cuts off anything being said (Guide Me moving on); otherwise it waits its turn
-    /// (one reply after another).
+    /// (one reply after another). In Live voice (and with barge-in on) the person can talk over it: it stops, and
+    /// what they say is sent where Live sends it (else to <paramref name="answer"/>, as the microphone button there
+    /// would), unless it was only "stop" or "hang on". Live's listening lets go of the microphone while it speaks.
     /// </summary>
-    public void Say(string text, bool interrupt, string why)
+    public void Say(string text, bool interrupt, string why, Action<string>? answer = null)
     {
         ArgumentNullException.ThrowIfNull(text);
         ArgumentException.ThrowIfNullOrWhiteSpace(why);
         if (!Dispatcher.UIThread.CheckAccess())
         {
-            Dispatcher.UIThread.Post(() => Say(text, interrupt, why));
+            Dispatcher.UIThread.Post(() => Say(text, interrupt, why, answer));
             return;
         }
         if (string.IsNullOrWhiteSpace(text) || Voice is not { CanSpeak: true } voice) return;
         HookVoiceLevel(voice);
-        Trace.WriteLine($"PersonaBotView.Say: {text.Length} characters for {why}, interrupt={interrupt}, queued={_sayQueue.Count}, saying={_saying}");
+        Trace.WriteLine($"PersonaBotView.Say: {text.Length} characters for {why}, interrupt={interrupt}, may be talked over={answer != null}, queued={_sayQueue.Count}, saying={_saying}");
         if (interrupt) StopSaying();
-        _sayQueue.Enqueue(text);
+        PauseLiveListening();
+        // In the voice of the bot that said it, even if another bot is opened before it's spoken.
+        _sayQueue.Enqueue((text, answer, CurrentVoice));
+        _sayWhy.Enqueue(why);
         if (!_saying) _ = SayQueuedAsync(voice);
     }
+
+    /// <summary>Whether the person may talk over the bots: only in Live voice, with the setting on and the models it needs.</summary>
+    public bool CanTalkOver => _live != null && VoicePreferences.TalkOver && Voice is { CanBargeIn: true };
 
     /// <summary>Stops speaking, and forgets anything waiting to be said.</summary>
     public void StopSaying()
@@ -83,6 +105,7 @@ public sealed partial class PersonaBotView
         if (_sayQueue.Count == 0 && !_saying) return;
         Trace.WriteLine($"PersonaBotView.StopSaying: {_sayQueue.Count} waiting, saying={_saying}");
         _sayQueue.Clear();
+        _sayWhy.Clear();
         _sayStop.Cancel();
         _sayStop.Dispose();
         _sayStop = new CancellationTokenSource();
@@ -94,11 +117,13 @@ public sealed partial class PersonaBotView
         _saying = true;
         try
         {
-            while (_sayQueue.TryDequeue(out var text))
+            while (_sayQueue.TryDequeue(out var item))
             {
+                _sayingAnswer = item.Answer;
+                _sayingWhy = _sayWhy.TryDequeue(out var why) ? why : "speech";
                 try
                 {
-                    await voice.SpeakAsync(text, CurrentVoice, VoicePreferences.Speed, _sayStop.Token);
+                    await voice.SpeakAsync(item.Text, item.Voice, VoicePreferences.Speed, _sayStop.Token, listen: CanTalkOver);
                 }
                 catch (Exception ex) when (ex is IOException or InvalidOperationException or TimeoutException or OperationCanceledException)
                 {
@@ -109,14 +134,77 @@ public sealed partial class PersonaBotView
         finally
         {
             _saying = false;
+            _sayingAnswer = null;
+            _sayingWhy = null;
         }
     }
+
+    /// <summary>
+    /// The person talked over the bot: it has stopped; anything else waiting to be said is dropped, and once they
+    /// pause, their words go where the thing being said wanted answers (unless they only said "stop").
+    /// </summary>
+    private async void OnTalkedOver(TalkedOver talk)
+    {
+        // Every tab hears the voice's events: only the one whose bot was speaking answers.
+        if (!_saying)
+        {
+            Trace.WriteLine("PersonaBotView.OnTalkedOver: not this tab's speech; ignored");
+            return;
+        }
+        // In Live voice, words said over a chat reply are sent (rather than typed in); what else was being said (a
+        // guide's bubble, a remark) gets them as its own answer.
+        var answer = _live != null && (_sayingAnswer == null || _sayingAnswer == (Action<string>)InsertSpoken) ? _live.Send : _sayingAnswer;
+        var why = _sayingWhy ?? "speech";
+        Trace.WriteLine($"PersonaBotView.OnTalkedOver enter: talked over {why}; {(answer == null ? "nowhere to send the words" : "listening for an answer")}");
+        _sayQueue.Clear();
+        _sayWhy.Clear();
+        var bot = GuideBot ?? HelperBotActor?.Invoke();
+        if (bot != null) bot.VoiceLevel = 0;
+        SetStatus("Listening… (you talked over me; I'll stop and hear you out)");
+        NoteTalkingOver(true);
+        try
+        {
+            var words = (await talk.Words).Trim();
+            Trace.WriteLine($"PersonaBotView.OnTalkedOver: heard {words.Length} characters");
+            if (words.Length == 0)
+            {
+                SetStatus("I stopped. I didn't catch what you said: press the microphone to say it again.");
+                return;
+            }
+            if (SpokenWords.IsJustStop(words))
+            {
+                Trace.WriteLine("PersonaBotView.OnTalkedOver: only \"stop\": nothing sent");
+                SetStatus("Stopped.");
+                return;
+            }
+            SetStatus("");
+            if (answer == null) InsertSpoken(words);
+            else answer(words);
+        }
+        catch (OperationCanceledException)
+        {
+            Trace.WriteLine("PersonaBotView.OnTalkedOver: listening was cancelled");
+            SetStatus("");
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException)
+        {
+            Trace.TraceWarning($"PersonaBotView.OnTalkedOver: {ex.Message}");
+            SetStatus("Couldn't hear you: " + ex.Message);
+        }
+        finally
+        {
+            NoteTalkingOver(false);
+        }
+    }
+
+
 
     /// <summary>Moves the speaking bot's mouth with the voice's loudness.</summary>
     private void HookVoiceLevel(IVoice voice)
     {
         if (ReferenceEquals(_levelHookedTo, voice)) return;
         _levelHookedTo = voice;
+        voice.TalkedOver += talk => Dispatcher.UIThread.Post(() => OnTalkedOver(talk));
         voice.SpeechLevel += level => Dispatcher.UIThread.Post(() =>
         {
             var bot = GuideBot ?? HelperBotActor?.Invoke();
@@ -160,6 +248,7 @@ public sealed partial class PersonaBotView
             }
             Trace.WriteLine("PersonaBotView.MicButton: listening");
             StopSaying();
+            NoteMicButton(true);
             listening = new CancellationTokenSource();
             Look(true, 0);
             try
@@ -180,6 +269,7 @@ public sealed partial class PersonaBotView
             }
             finally
             {
+                NoteMicButton(false);
                 listening?.Dispose();
                 listening = null;
                 Look(false, 0);
@@ -202,7 +292,7 @@ public sealed partial class PersonaBotView
                 OfferVoiceDownload(VoiceModels.Speech, "To read replies aloud, PersonaBot needs its voice. It runs on this computer: nothing is sent anywhere.");
                 return;
             }
-            Say(text, interrupt: true, "read aloud");
+            Say(text, interrupt: true, "read aloud", InsertSpoken);
         };
         return button;
     }
@@ -361,6 +451,7 @@ public sealed partial class PersonaBotView
         body.Children.Add(UiKit.Hint("Your bots can talk, and listen. Both run on this computer, so nothing you say is sent anywhere. Each needs a one-off download."));
         body.Children.Add(VoiceModelRow(VoiceModels.Speech));
         body.Children.Add(VoiceModelRow(VoiceModels.Hearing));
+        body.Children.Add(VoiceModelRow(VoiceModels.Detector));
 
         var choice = UiKit.FieldLook(new ComboBox { ItemsSource = VoiceCatalog.All, SelectedItem = VoiceCatalog.Find(preferences.Name), HorizontalAlignment = HorizontalAlignment.Stretch });
         var speed = new Slider { Minimum = 70, Maximum = 140, Value = Math.Clamp(preferences.Speed, 0.7, 1.4) * 100, TickFrequency = 5, IsSnapToTickEnabled = true };
@@ -374,7 +465,7 @@ public sealed partial class PersonaBotView
                 SetStatus("Download the voice first (the Download button above).");
                 return;
             }
-            var picked = choice.SelectedItem as VoiceChoice ?? CurrentVoice;
+            var picked = choice.SelectedItem as VoiceChoice ?? DefaultVoice;
             Trace.WriteLine($"PersonaBotView.VoiceSettingsSection: trying {picked.Id} at {speed.Value:0}%");
             StopSaying();
             try
@@ -397,24 +488,32 @@ public sealed partial class PersonaBotView
         var speakGuide = new CheckBox { Content = "Guide Me says what's in its bubble", IsChecked = preferences.SpeakGuide };
         var readReplies = new CheckBox { Content = "Read the bot's chat replies aloud", IsChecked = preferences.ReadReplies };
         var sendHeard = new CheckBox { Content = "In Guide Me, send what you say straight away", IsChecked = preferences.SendWhatIsHeard };
+        var talkOver = new CheckBox { Content = "In Live voice, talk over the bot to interrupt it", IsChecked = preferences.TalkOver };
+        ToolTip.SetTip(talkOver, "In Live voice the microphone also listens while a bot speaks: start talking and it stops and hears you out. " +
+                                 "It takes its own voice out of what the microphone hears, so it works on speakers as well as headphones. " +
+                                 "Needs the speech recognition and the speech detector above.");
         body.Children.Add(speakGuide);
         body.Children.Add(readReplies);
         body.Children.Add(sendHeard);
-        body.Children.Add(UiKit.Hint("To talk instead of typing, press the microphone beside Send (or in Guide Me's bubble) and speak; it stops when you pause. Every reply has a read-aloud button too."));
+        body.Children.Add(talkOver);
+        body.Children.Add(UiKit.Hint("To talk instead of typing, press the microphone beside Send (or in Guide Me's bubble) and speak; it stops when you pause. Every reply has a read-aloud button too. " +
+                                     "For a hands-free conversation, press the Live button beside a microphone: it listens whenever the bot isn't speaking, sends what you say and speaks its answers. " +
+                                     "In Live you can talk over the bot to interrupt it; saying only \"stop\" or \"hang on\" just stops it. Pick the microphone in the toolbar, right of Control."));
 
         var summary = !voice.CanSpeak && !voice.CanHear ? "Off · not downloaded"
-            : $"{CurrentVoice.Name}{(voice.CanHear ? " · listening on" : "")}";
+            : $"{DefaultVoice.Name}{(voice.CanHear ? " · listening on" : "")}";
         return (body, summary, settings =>
         {
             settings.Voice = new VoiceSettings
             {
-                Name = (choice.SelectedItem as VoiceChoice ?? CurrentVoice).Id,
+                Name = (choice.SelectedItem as VoiceChoice ?? DefaultVoice).Id,
                 Speed = Math.Round(speed.Value) / 100,
                 SpeakGuide = speakGuide.IsChecked == true,
                 ReadReplies = readReplies.IsChecked == true,
-                SendWhatIsHeard = sendHeard.IsChecked == true
+                SendWhatIsHeard = sendHeard.IsChecked == true,
+                TalkOver = talkOver.IsChecked == true
             };
-            Trace.WriteLine($"PersonaBotView.VoiceSettingsSection: voice {settings.Voice.Name}, speed {settings.Voice.Speed:0.00}, guide speaks={settings.Voice.SpeakGuide}, replies={settings.Voice.ReadReplies}, send heard={settings.Voice.SendWhatIsHeard}");
+            Trace.WriteLine($"PersonaBotView.VoiceSettingsSection: voice {settings.Voice.Name}, speed {settings.Voice.Speed:0.00}, guide speaks={settings.Voice.SpeakGuide}, replies={settings.Voice.ReadReplies}, send heard={settings.Voice.SendWhatIsHeard}, talk over={settings.Voice.TalkOver}");
         });
     }
 }

@@ -14,7 +14,8 @@ namespace PersonaBot;
 /// <param name="Text">The words read (OCR) around the pointer and in the window's top bar.</param>
 /// <param name="Place">Where they are: a site ("halfords.com") or the window's title; null when it can't be told.</param>
 /// <param name="Thumbnail">A tiny greyscale picture of the area, to tell whether it has changed.</param>
-public sealed record ObserverLook(string Text, string? Place, byte[] Thumbnail);
+/// <param name="Title">The window's exact title, asked of the computer (not read off the picture), or null when it couldn't be had.</param>
+public sealed record ObserverLook(string Text, string? Place, byte[] Thumbnail, string? Title = null);
 
 /// <summary>The helper bot's remark: what it says, a question, and replies to click; null Say means say nothing.</summary>
 public sealed record ObserverReply(string? Say, string? Question, IReadOnlyList<string> Options, string? Remember);
@@ -98,6 +99,46 @@ public static partial class Observer
         return title == null ? null : title.Length > 60 ? title[..60] : title;
     }
 
+    /// <summary>
+    /// The site or app a window title names, without the browser's own name: "Car Tyres | Halfords UK — Mozilla Firefox"
+    /// → "Halfords UK", "Untitled 1 - LibreOffice Calc" → "LibreOffice Calc" (sites put their name last); null for no title.
+    /// </summary>
+    public static string? SiteFromTitle(string? title)
+    {
+        if (string.IsNullOrWhiteSpace(title)) return null;
+        var text = BrowserSuffix().Replace(title.Trim(), "").Trim();
+        if (text.Length == 0) return null;
+        var parts = TitleSeparator().Split(text).Select(p => p.Trim()).Where(p => p.Length > 0).ToList();
+        var site = parts.Count > 1 && parts[^1].Length >= 3 ? parts[^1] : text;
+        return site.Length > 60 ? site[..60] : site;
+    }
+
+    /// <summary>
+    /// Where the person is, checked against the window's exact title. OCR misreads small address bars
+    /// ("examplebooks.co.uk" came out as "exarnpleboaks.co.uk"), so a web address read off the picture is kept only
+    /// when the title bears it out (its name is in the title); otherwise the site's name from the title is used.
+    /// </summary>
+    public static string? ResolvePlace(string? read, string? title)
+    {
+        var fromTitle = SiteFromTitle(title);
+        if (fromTitle == null) return read;
+        if (read == null || !DomainPattern().IsMatch(read)) return fromTitle;
+        var name = Letters(Keyword(read));
+        return name.Length >= 3 && Letters(title!).Contains(name, StringComparison.Ordinal) ? read : fromTitle;
+    }
+
+    private static string Letters(string text) => new([.. text.ToLowerInvariant().Where(char.IsLetterOrDigit)]);
+
+    /// <summary>
+    /// Whether a reply only says no ("No thanks", "Not now", "Just browsing", "I'm fine"): picking it takes the remark
+    /// down rather than starting Guide Me on it.
+    /// </summary>
+    public static bool IsDismissive(string option)
+    {
+        ArgumentNullException.ThrowIfNull(option);
+        return DismissivePattern().IsMatch(option.Trim());
+    }
+
     /// <summary>The word to look a place up by in memory: the site's name ("halfords" for "halfords.co.uk").</summary>
     public static string Keyword(string place)
     {
@@ -113,12 +154,18 @@ public static partial class Observer
         return place.Split(' ', '-', '—', '|').Select(w => w.Trim()).FirstOrDefault(w => w.Length >= 4) ?? place;
     }
 
-    /// <summary>The messages for the model: who the bot is, what's on screen, what it remembers, and how to answer.</summary>
-    public static List<Message> Prompt(string botName, ObserverLook look, IReadOnlyList<string> memories, DateTime now)
+    /// <summary>
+    /// The messages for the model: who the bot is, what's on screen, what it remembers, what it said lately (so it
+    /// doesn't repeat itself), what the bots did lately (so their work isn't taken for the person's), and how to answer.
+    /// </summary>
+    public static List<Message> Prompt(string botName, ObserverLook look, IReadOnlyList<string> memories, DateTime now,
+        IReadOnlyList<string>? saidLately = null, IReadOnlyList<string>? botsLately = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(botName);
         ArgumentNullException.ThrowIfNull(look);
         ArgumentNullException.ThrowIfNull(memories);
+        saidLately ??= [];
+        botsLately ??= [];
         var system =
             $"You are {botName}, a friendly little helper bot hovering beside the person's mouse pointer on their computer. You glance at what's " +
             "around their pointer now and then and, only when you have something genuinely useful or kind to say, make a short remark. " +
@@ -126,6 +173,12 @@ public static partial class Observer
             "were comparing Michelin tyres.\") and offer to help carry on. Otherwise offer one practical, specific bit of help with what they're " +
             "looking at. Keep 'say' to one or two short spoken sentences, warm and natural, never robotic; don't describe the screen back to them. " +
             "Then a short 'question', and 2 to 3 'options': short replies they can click (like \"Yes, carry on\", \"Show me the cheapest\"). " +
+            "Every option must be something you'd help with; never a \"No thanks\", \"Not now\" or \"Just browsing\" (a Not now button is always there). " +
+            "The screen text is read by OCR and is often misspelt, web addresses especially: never comment on how an address or name is spelt, and " +
+            "never call a site fake, suspicious or a scam because of how its text reads. The window title, when given, is exact. " +
+            "The bots (you and the others) also work on this computer: anything the list of what the bots did lately says a bot made, typed or opened " +
+            "is the bots' work, not the person's; never say the person did it. You may offer to carry on with it, as the bots' work. " +
+            "Don't start the way your recent remarks did, and don't mention the time of day or how late it is unless it truly matters. " +
             "'remember' is one line for your memory of what they're doing here now (\"Comparing Michelin Pilot Sport 5 tyres, 225/45 R17, at Halfords\"). " +
             "If there's nothing worth saying (an empty desktop, a settings window, nothing new), answer with say null, but still fill 'remember' if " +
             "something is worth remembering. Never mention passwords, card numbers or other private details you see. " +
@@ -133,9 +186,18 @@ public static partial class Observer
         var user = new StringBuilder();
         user.AppendLine(string.Create(CultureInfo.InvariantCulture, $"Now: {now:dddd d MMMM yyyy, HH:mm}."));
         user.AppendLine($"Where they are: {look.Place ?? "unknown"}.");
+        if (look.Title != null) user.AppendLine($"The window's exact title: {look.Title}");
         user.AppendLine("What I remember about this place:");
         if (memories.Count == 0) user.AppendLine("- nothing yet (first time here)");
         foreach (var memory in memories.Take(6)) user.AppendLine("- " + memory);
+        if (saidLately.Count > 0)
+        {
+            user.AppendLine("Your recent remarks (newest last; don't repeat them or start the same way):");
+            foreach (var said in saidLately.TakeLast(5)) user.AppendLine("- " + said);
+        }
+        user.AppendLine("What the bots did lately (their work, not the person's):");
+        if (botsLately.Count == 0) user.AppendLine("- nothing in the last hour");
+        foreach (var line in botsLately.Take(10)) user.AppendLine("- " + line);
         user.AppendLine("Text on screen around their pointer (read by OCR, so it may be rough):");
         user.AppendLine(look.Text.Length > 2500 ? look.Text[..2500] : look.Text);
         return
@@ -172,15 +234,19 @@ public static partial class Observer
     }
 
     /// <summary>Asks the person's AI provider for a remark on <paramref name="look"/> (one short call, no tools).</summary>
-    public static async Task<ObserverReply?> AskAsync(Settings settings, string botName, ObserverLook look, IReadOnlyList<string> memories, CancellationToken token)
+    public static async Task<ObserverReply?> AskAsync(Settings settings, string botName, ObserverLook look, IReadOnlyList<string> memories,
+        IReadOnlyList<string> saidLately, IReadOnlyList<string> botsLately, CancellationToken token)
     {
         ArgumentNullException.ThrowIfNull(settings);
         ArgumentNullException.ThrowIfNull(look);
         ArgumentNullException.ThrowIfNull(memories);
+        ArgumentNullException.ThrowIfNull(saidLately);
+        ArgumentNullException.ThrowIfNull(botsLately);
         var watch = Stopwatch.StartNew();
-        Trace.WriteLine($"Observer.AskAsync enter: {botName} at {look.Place ?? "?"}, {look.Text.Length} chars of screen text, {memories.Count} memories");
+        Trace.WriteLine($"Observer.AskAsync enter: {botName} at {look.Place ?? "?"} (title {(look.Title == null ? "unknown" : "known")}), {look.Text.Length} chars of screen text, " +
+                        $"{memories.Count} memories, {saidLately.Count} recent remarks, {botsLately.Count} lines of the bots' work");
         var provider = new ProviderFactory(Logs, Http).CreateProvider("personabot-observer", settings.CreateProviderConfig());
-        var response = await provider.GenerateResponseAsync(Prompt(botName, look, memories, DateTime.Now), new Dictionary<string, JsonSchema>(),
+        var response = await provider.GenerateResponseAsync(Prompt(botName, look, memories, DateTime.Now, saidLately, botsLately), new Dictionary<string, JsonSchema>(),
             settings.Model, maxTokens: settings.EffectiveOutputTokens, cancellationToken: token);
         var reply = Parse(response.Text);
         if (reply == null) Trace.TraceWarning($"Observer.AskAsync: not the JSON asked for ({response.Text?.Length ?? 0} chars): {(response.Text is { Length: > 300 } t ? t[..300] + "…" : response.Text)}");
@@ -194,6 +260,11 @@ public static partial class Observer
     [GeneratedRegex(@"[a-z0-9']+")] private static partial Regex WordPattern();
     [GeneratedRegex(@"\b((?:www\.)?(?:[a-z0-9-]+\.)+(?:com|co\.uk|uk|org|net|io|gov|ai|app|dev|de|fr|eu|info|shop|store))\b", RegexOptions.IgnoreCase)]
     private static partial Regex DomainPattern();
+    [GeneratedRegex(@"\s+[-—–]\s+(Mozilla Firefox|Firefox|Google Chrome|Chromium|Brave|Microsoft Edge)$", RegexOptions.IgnoreCase)]
+    private static partial Regex BrowserSuffix();
+    [GeneratedRegex(@"\s+[|\-—–·]\s+")] private static partial Regex TitleSeparator();
+    [GeneratedRegex(@"^(no\b|nope|not (now|today|right now|interested|yet)|just (browsing|looking)|i'?m (fine|ok|okay|good|alright|nearly done|done)|maybe later|later\b|leave it|nah\b|all good|no need)", RegexOptions.IgnoreCase)]
+    private static partial Regex DismissivePattern();
 }
 
 /// <summary>
@@ -218,12 +289,73 @@ public sealed class ObserverMemory
         _db.Execute("CREATE INDEX IF NOT EXISTS IX_PersonaBotObservations_Keyword ON PersonaBotObservations (Keyword, At)");
     }
 
+    /// <summary>
+    /// The memory key for <paramref name="place"/>: its keyword, or a known one it's a near-miss of (OCR read
+    /// "toppstiles" as "tooostiles"), so a misread name still finds what's remembered.
+    /// </summary>
+    public string KeywordFor(string place)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(place);
+        var keyword = Observer.Keyword(place).ToLowerInvariant();
+        if (keyword.Length < 5) return keyword;
+        var known = _db.Query("SELECT DISTINCT Keyword FROM PersonaBotObservations").Select(r => (string)r["Keyword"]!).ToList();
+        if (known.Contains(keyword)) return keyword;
+        var allowed = keyword.Length >= 9 ? 2 : 1;
+        var nearest = known.Where(k => Math.Abs(k.Length - keyword.Length) <= allowed)
+            .Select(k => (k, distance: Distance(k, keyword))).Where(c => c.distance <= allowed).OrderBy(c => c.distance).FirstOrDefault();
+        if (nearest.k == null) return keyword;
+        Trace.WriteLine($"ObserverMemory.KeywordFor: \"{keyword}\" taken as the known \"{nearest.k}\" ({nearest.distance} letter(s) apart)");
+        return nearest.k;
+    }
+
+    /// <summary>How many letters must change to turn <paramref name="a"/> into <paramref name="b"/> (Levenshtein).</summary>
+    public static int Distance(string a, string b)
+    {
+        ArgumentNullException.ThrowIfNull(a);
+        ArgumentNullException.ThrowIfNull(b);
+        var previous = Enumerable.Range(0, b.Length + 1).ToArray();
+        var current = new int[b.Length + 1];
+        for (var i = 1; i <= a.Length; i++)
+        {
+            current[0] = i;
+            for (var j = 1; j <= b.Length; j++)
+            {
+                current[j] = Math.Min(Math.Min(current[j - 1] + 1, previous[j] + 1), previous[j - 1] + (a[i - 1] == b[j - 1] ? 0 : 1));
+            }
+            (previous, current) = (current, previous);
+        }
+        return previous[b.Length];
+    }
+
+    /// <summary>
+    /// What the bots did in the last hour, newest first, from every chat: what the person asked a bot and what the bot
+    /// said back, so the observer knows a budget it sees was the Calc lesson, or notes on screen were a bot's research.
+    /// </summary>
+    public IReadOnlyList<string> BotsLately(DateTime now)
+    {
+        var since = now.ToUniversalTime().AddHours(-1).ToString("o", CultureInfo.InvariantCulture);
+        var lines = new List<string>();
+        foreach (var row in _db.Query(@"SELECT Role, Text, Time FROM PersonaBotTranscript WHERE Role IN ('You', 'PersonaBot') AND Time >= @Since ORDER BY Time DESC LIMIT 10",
+                     ChatStore.P("@Since", since)))
+        {
+            var text = string.Join(' ', ((string)row["Text"]!).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+            // A pick from one of the observer's own remarks carries the remark; the pick is what matters.
+            var aside = text.IndexOf("(You had just said to me:", StringComparison.Ordinal);
+            if (aside > 0) text = text[..aside].Trim();
+            if (text.Length > 160) text = text[..160] + "…";
+            var at = row["Time"] is string time && DateTime.TryParse(time, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var t) ? t.ToLocalTime() : now;
+            lines.Add(string.Create(CultureInfo.InvariantCulture, $"{at:HH:mm} {((string)row["Role"]! == "You" ? "the person asked a bot" : "a bot said")}: {text}"));
+        }
+        Trace.WriteLine($"ObserverMemory.BotsLately: {lines.Count} line(s) since {since}");
+        return lines;
+    }
+
     /// <summary>Remembers what the person was doing at <paramref name="place"/>.</summary>
     public void Remember(string place, string summary, DateTime at)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(place);
         ArgumentException.ThrowIfNullOrWhiteSpace(summary);
-        var keyword = Observer.Keyword(place).ToLowerInvariant();
+        var keyword = KeywordFor(place);
         Trace.WriteLine($"ObserverMemory.Remember: {place} ({keyword}), {summary.Length} chars");
         _db.Execute("INSERT INTO PersonaBotObservations (At, Place, Keyword, Summary) VALUES (@At, @Place, @Keyword, @Summary)",
             ChatStore.P("@At", at.ToString("o", CultureInfo.InvariantCulture)), ChatStore.P("@Place", place),
@@ -237,7 +369,7 @@ public sealed class ObserverMemory
     public IReadOnlyList<string> Recall(string place, DateTime now)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(place);
-        var keyword = Observer.Keyword(place).ToLowerInvariant();
+        var keyword = KeywordFor(place);
         var memories = new List<string>();
         foreach (var row in _db.Query("SELECT At, Summary FROM PersonaBotObservations WHERE Keyword = @Keyword ORDER BY At DESC LIMIT 4", ChatStore.P("@Keyword", keyword)))
         {

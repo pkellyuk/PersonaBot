@@ -258,7 +258,12 @@ public sealed partial class PersonaBotView
         var sendActions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
         sendActions.Children.Add(BuildContextRing());
         // Talk instead of typing: the words go into the box, to check before sending.
-        if (Voice != null) sendActions.Children.Add(MicButton(InsertSpoken, "Talk instead of typing: press, speak, and it stops when you pause"));
+        if (Voice != null)
+        {
+            sendActions.Children.Add(MicButton(InsertSpoken, "Talk instead of typing: press, speak, and it stops when you pause"));
+            // Live voice: a hands-free conversation with the chat.
+            sendActions.Children.Add(LiveButton("chat", SendSpoken));
+        }
         sendActions.Children.Add(_attachFiles); sendActions.Children.Add(_stop); sendActions.Children.Add(_send);
         _stop.Margin = new Thickness(4, 0, 0, 0);
         DockPanel.SetDock(sendActions, Dock.Right); actions.Children.Add(sendActions);
@@ -590,7 +595,8 @@ public sealed partial class PersonaBotView
         if (time == null && role is "PersonaBot" or "Error") ShowSpeech(role, text);
         if (time == null) NoteGuideSaid(role, text);
         // New replies are read aloud when that's turned on (Guide Me speaks its own).
-        if (time == null && role == "PersonaBot" && VoicePreferences.ReadReplies && !_guiding) Say(text, interrupt: false, "a reply");
+        // In Live voice they always are: it's a spoken conversation.
+        if (time == null && role == "PersonaBot" && (VoicePreferences.ReadReplies || IsLive("chat")) && !_guiding) Say(text, interrupt: false, "a reply", InsertSpoken);
     }
     /// <summary>
     /// The composer's Send: idle, it starts an instruction; while the AI runs it queues the message

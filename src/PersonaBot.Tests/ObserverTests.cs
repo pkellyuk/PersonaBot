@@ -55,6 +55,74 @@ public sealed class ObserverTests
     [InlineData("Inbox (3) - Thunderbird", "Inbox")]
     public void APlaceIsRememberedByItsName(string place, string keyword) => Assert.Equal(keyword, Observer.Keyword(place));
 
+    [Theory]
+    [InlineData("Car Tyres | Halfords UK — Mozilla Firefox", "Halfords UK")]
+    [InlineData("Untitled 1 - LibreOffice Calc", "LibreOffice Calc")]
+    [InlineData("Five EU countries plan return hubs - BBC News - Mozilla Firefox", "BBC News")]
+    [InlineData("Terminal", "Terminal")]
+    [InlineData("  ", null)]
+    [InlineData(null, null)]
+    public void AWindowTitleNamesTheSite(string? title, string? site) => Assert.Equal(site, Observer.SiteFromTitle(title));
+
+    [Theory]
+    // The address bar was misread; the exact title shows whose site it is.
+    [InlineData("exarnpleboaks.co.uk", "New releases | Example Books — Mozilla Firefox", "Example Books")]
+    // A read the title bears out is kept.
+    [InlineData("examplebooks.co.uk", "New releases | Example Books — Mozilla Firefox", "examplebooks.co.uk")]
+    [InlineData("halfords.com", "Car Tyres | Halfords UK — Mozilla Firefox", "halfords.com")]
+    // No title: what was read stands; no address read: the title's site.
+    [InlineData("halfords.com", null, "halfords.com")]
+    [InlineData(null, "Untitled 1 - LibreOffice Calc", "LibreOffice Calc")]
+    [InlineData("Inbox (3) - Thunderbird", "Inbox (3) - Mozilla Thunderbird", "Mozilla Thunderbird")]
+    public void AMisreadAddressGivesWayToTheExactTitle(string? read, string? title, string? place) => Assert.Equal(place, Observer.ResolvePlace(read, title));
+
+    [Theory]
+    [InlineData("No thanks", true)]
+    [InlineData("No thanks, I'm nearly done", true)]
+    [InlineData("Not now, thanks", true)]
+    [InlineData("Just browsing", true)]
+    [InlineData("I'm fine", true)]
+    [InlineData("Maybe later", true)]
+    [InlineData("Yes, carry on", false)]
+    [InlineData("Show me the cheapest", false)]
+    [InlineData("Notes from last time", false)]
+    [InlineData("I'll close the tab", false)]
+    public void ANoJustTakesTheRemarkDown(string option, bool dismissive) => Assert.Equal(dismissive, Observer.IsDismissive(option));
+
+    [Theory]
+    [InlineData("toppstiles", "tooostiles", 2)]
+    [InlineData("halfords", "halfords", 0)]
+    [InlineData("bbc", "bbcc", 1)]
+    [InlineData("", "abc", 3)]
+    public void NamesAreComparedLetterByLetter(string a, string b, int distance) => Assert.Equal(distance, ObserverMemory.Distance(a, b));
+
+    [Fact]
+    public void AMisreadNameStillFindsWhatsRemembered()
+    {
+        var memory = new ObserverMemory();
+        var name = "qx" + Guid.NewGuid().ToString("N")[..8];
+        var now = new DateTime(2031, 6, 10, 15, 0, 0);
+        memory.Remember(name + ".co.uk", "Choosing floor tiles", now.AddDays(-1));
+        // OCR swapped one letter (and dropped another) next time.
+        var misread = name[..4] + "o" + name[5..^1] + ".co.uk";
+        Assert.Equal(name, memory.KeywordFor(misread));
+        Assert.Contains(memory.Recall(misread, now), m => m.Contains("Choosing floor tiles"));
+    }
+
+    [Fact]
+    public void TheAiIsToldNotToJudgeSpellingNorTakeTheBotsWorkForThePersons()
+    {
+        var look = Look("Rent 120 Food 250 Total 430", "LibreOffice Calc") with { Title = "Untitled 1 - LibreOffice Calc" };
+        var messages = Observer.Prompt("Admin Helper", look, [], new DateTime(2031, 6, 10, 23, 47, 0),
+            ["Late one — want a hand with the news?"], ["23:46 a bot said: Pie chart made."]);
+        Assert.Contains("never comment on how an address or name is spelt", messages[0].Content);
+        Assert.Contains("never say the person did it", messages[0].Content);
+        Assert.Contains("Not now button is always there", messages[0].Content);
+        Assert.Contains("The window's exact title: Untitled 1 - LibreOffice Calc", messages[1].Content);
+        Assert.Contains("- Late one — want a hand with the news?", messages[1].Content);
+        Assert.Contains("- 23:46 a bot said: Pie chart made.", messages[1].Content);
+    }
+
     [Fact]
     public void TheBotRemembersPlacesAndPastChatsAboutThem()
     {

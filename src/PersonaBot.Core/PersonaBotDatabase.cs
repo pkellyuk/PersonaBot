@@ -168,6 +168,12 @@ public static class PersonaBotDatabase
                 Trace.WriteLine("PersonaBotDatabase.CreateTables: adding PersonaBotPersonas.FullSudo");
                 db.Execute("ALTER TABLE PersonaBotPersonas ADD COLUMN FullSudo INTEGER NOT NULL DEFAULT 0");
             }
+            // A persona's own voice (null: the default voice in Settings), set in its editor.
+            if (!db.Query("PRAGMA table_info(PersonaBotPersonas)").Any(column => (string?)column["name"] == "Voice"))
+            {
+                Trace.WriteLine("PersonaBotDatabase.CreateTables: adding PersonaBotPersonas.Voice");
+                db.Execute("ALTER TABLE PersonaBotPersonas ADD COLUMN Voice TEXT");
+            }
             // Screenshots and recordings on the person's timeline (RECORDINGS.md): who made them and why.
             db.Execute(@"
                 CREATE TABLE IF NOT EXISTS PersonaBotRecordings (

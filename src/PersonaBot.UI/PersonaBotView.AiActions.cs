@@ -16,9 +16,13 @@ public sealed partial class PersonaBotView
 
     private ScreenPoint? _aiAt;
 
+    /// <summary>When (Environment.TickCount64) any bot last moved, clicked or typed on a screen on show; 0 for never.</summary>
+    public static long LastAiActionAt { get; private set; }
+
     /// <summary>Tells the bots what the AI just did; <paramref name="at"/> is null for typing (at its pointer).</summary>
     private void NoteAiAction(string kind, ScreenPoint? at)
     {
+        LastAiActionAt = Environment.TickCount64;
         if (at is { } point) _aiAt = point;
         if (_aiAt is not { } where) return;
         AiActed?.Invoke(this, new AiAction(kind, where.X, where.Y));

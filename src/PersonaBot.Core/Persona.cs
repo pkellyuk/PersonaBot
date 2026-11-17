@@ -48,6 +48,9 @@ public sealed class Persona
     /// </summary>
     public bool FullSudo { get; set; }
 
+    /// <summary>The bot's own voice (a <see cref="VoiceCatalog"/> id), or null to use the voice in Settings → Voice.</summary>
+    public string? Voice { get; set; }
+
     public int Position { get; set; }
 }
 
@@ -249,11 +252,11 @@ public sealed class PersonaStore
             throw new ArgumentException($"There is already a persona called {name}.");
         }
         var colour = HexColour.IsMatch(persona.Colour ?? "") ? persona.Colour! : current.Colour;
-        Trace.WriteLine($"PersonaStore.Update: {persona.Id} as '{name}', avatar {persona.Avatar}, colour {colour}{(colour == persona.Colour ? "" : " (kept: given colour invalid)")}, full sudo {current.FullSudo} -> {persona.FullSudo}, instructions {persona.Instructions?.Length ?? 0} chars");
+        Trace.WriteLine($"PersonaStore.Update: {persona.Id} as '{name}', avatar {persona.Avatar}, colour {colour}{(colour == persona.Colour ? "" : " (kept: given colour invalid)")}, full sudo {current.FullSudo} -> {persona.FullSudo}, voice {current.Voice ?? "default"} -> {persona.Voice ?? "default"}, instructions {persona.Instructions?.Length ?? 0} chars");
         _db.ExecuteInTransaction((_, _) =>
         {
-            _db.Execute("UPDATE PersonaBotPersonas SET Name = @Name, Avatar = @Avatar, Colour = @Colour, Tagline = @Tagline, Instructions = @Instructions, FullSudo = @Sudo WHERE Id = @Id",
-                ChatStore.P("@Sudo", persona.FullSudo ? 1 : 0), ChatStore.P("@Name", name), ChatStore.P("@Avatar", persona.Avatar), ChatStore.P("@Colour", colour),
+            _db.Execute("UPDATE PersonaBotPersonas SET Name = @Name, Avatar = @Avatar, Colour = @Colour, Tagline = @Tagline, Instructions = @Instructions, FullSudo = @Sudo, Voice = @Voice WHERE Id = @Id",
+                ChatStore.P("@Sudo", persona.FullSudo ? 1 : 0), ChatStore.P("@Voice", string.IsNullOrWhiteSpace(persona.Voice) ? null : persona.Voice), ChatStore.P("@Name", name), ChatStore.P("@Avatar", persona.Avatar), ChatStore.P("@Colour", colour),
                 ChatStore.P("@Tagline", (persona.Tagline ?? "").Trim()), ChatStore.P("@Instructions", (persona.Instructions ?? "").Trim()), ChatStore.P("@Id", persona.Id));
             _db.Execute("UPDATE Projects SET Name = @Name, UpdatedAt = @Now WHERE Id = @Project",
                 ChatStore.P("@Name", name), ChatStore.P("@Now", DateTime.UtcNow.ToString("O")), ChatStore.P("@Project", current.ProjectId));
@@ -359,9 +362,9 @@ public sealed class PersonaStore
     private void Insert(Persona persona)
     {
         Trace.WriteLine($"PersonaStore.Insert: {persona.Id} (project {persona.ProjectId}, user {persona.LinuxUser ?? "desktop"} {persona.Uid}, built in={persona.BuiltIn})");
-        _db.Execute(@"INSERT INTO PersonaBotPersonas (Id, ProjectId, Name, LinuxUser, Uid, Avatar, Colour, Tagline, Instructions, BuiltIn, Position, CreatedAt, FullSudo)
-                VALUES (@Id, @Project, @Name, @User, @Uid, @Avatar, @Colour, @Tagline, @Instructions, @BuiltIn, @Position, @Now, @Sudo)",
-            ChatStore.P("@Sudo", persona.FullSudo ? 1 : 0),
+        _db.Execute(@"INSERT INTO PersonaBotPersonas (Id, ProjectId, Name, LinuxUser, Uid, Avatar, Colour, Tagline, Instructions, BuiltIn, Position, CreatedAt, FullSudo, Voice)
+                VALUES (@Id, @Project, @Name, @User, @Uid, @Avatar, @Colour, @Tagline, @Instructions, @BuiltIn, @Position, @Now, @Sudo, @Voice)",
+            ChatStore.P("@Sudo", persona.FullSudo ? 1 : 0), ChatStore.P("@Voice", string.IsNullOrWhiteSpace(persona.Voice) ? null : persona.Voice),
             ChatStore.P("@Id", persona.Id), ChatStore.P("@Project", persona.ProjectId), ChatStore.P("@Name", persona.Name),
             ChatStore.P("@User", persona.LinuxUser), ChatStore.P("@Uid", persona.Uid), ChatStore.P("@Avatar", persona.Avatar),
             ChatStore.P("@Colour", persona.Colour), ChatStore.P("@Tagline", persona.Tagline), ChatStore.P("@Instructions", persona.Instructions),
@@ -403,6 +406,7 @@ public sealed class PersonaStore
         Id = (string)row["Id"]!, ProjectId = (string)row["ProjectId"]!, Name = (string)row["Name"]!, LinuxUser = row["LinuxUser"] as string,
         Uid = Convert.ToInt32(row["Uid"]), Avatar = (string)row["Avatar"]!, Colour = (string)row["Colour"]!, Tagline = (string)row["Tagline"]!,
         Instructions = (string)row["Instructions"]!, BuiltIn = Convert.ToInt64(row["BuiltIn"]) != 0, Position = Convert.ToInt32(row["Position"]),
-        FullSudo = row.TryGetValue("FullSudo", out var sudo) && sudo != null && Convert.ToInt64(sudo) != 0
+        FullSudo = row.TryGetValue("FullSudo", out var sudo) && sudo != null && Convert.ToInt64(sudo) != 0,
+        Voice = row.TryGetValue("Voice", out var voice) ? voice as string : null
     };
 }

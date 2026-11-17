@@ -1455,7 +1455,9 @@ public class ComputerUseClickAtTool : BaseTool<ComputerUseClickAtParameters>
         Parameters = CreateSchema(
             new Dictionary<string, JsonSchemaProperty>
             {
-                ["at"] = Property("string", "Where to click, as \"x,y\". Fractions of the image you were last shown — \"0.42,0.71\" is 42% across and 71% down it — or percentages, \"42%,71%\". Two numbers above 1 are read as absolute screen pixels instead."),
+                ["at"] = Property("string", "Where to click, as \"x,y\". Fractions of the image you were last shown — \"0.42,0.71\" is 42% across and 71% down it — or percentages, \"42%,71%\". " +
+                    "For pixels, say whose: \"picture 412,530\" (pixels of the image you were last shown, as you see them) or \"screen 515,662\" (real screen pixels, as tools report them). " +
+                    "Bare pixels are only taken when the image you were shown is the screen at 1:1; otherwise nothing is clicked and you are asked which you meant."),
                 ["region"] = Property("string", "What the fractions are of, if not the last image you were shown: \"screen\", a named area, \"monitor:N\", \"changed:N\", or two labels."),
                 ["verify"] = Property("boolean", "Look at the point instead of clicking it: returns a magnified crop with a crosshair where the click would land. Use it for small targets before committing. Default false."),
                 ["button"] = Property("string", "Which button.", new List<string> { "left", "right", "middle" }),
@@ -1468,7 +1470,7 @@ public class ComputerUseClickAtTool : BaseTool<ComputerUseClickAtParameters>
 
     public override string Description =>
         "Click a point you can see, named as a fraction of the picture you are looking at: cu_click_at at=\"0.42,0.71\". One call instead of a grid descent, for a target you can already make out. " +
-        "Fractions, not pixels, so nothing depends on how the image was scaled. Use verify=true first on a small target — it shows a magnified crop with a crosshair exactly where the click would land, and costs a tenth of a grid view. " +
+        "Fractions, not pixels, so nothing depends on how the image was scaled; if you do give pixels, say \"picture x,y\" or \"screen x,y\" — the image is usually scaled, so the two differ. Use verify=true first on a small target — it shows a magnified crop with a crosshair exactly where the click would land, and costs a tenth of a grid view. " +
         "For text, cu_click text=\"…\" is more reliable still. Fall back to cu_grid when you cannot make the target out at all.";
 
     public override JsonSchema Parameters { get; }
@@ -1530,9 +1532,17 @@ public class ComputerUseClickAtTool : BaseTool<ComputerUseClickAtParameters>
     ///
     /// Fractions by default, because they survive every scaling in the chain — the
     /// capture, the render, and whatever the model's own vision encoder did to the
-    /// image. Two numbers above 1 are taken as absolute screen pixels, for a model that
-    /// would rather work that way; (0,0) and (1,1) are read as fractions, which only
-    /// costs a pixel at the very corner.
+    /// image; (0,0) and (1,1) are read as fractions, which only costs a pixel at the
+    /// very corner.
+    ///
+    /// Pixels must say whose: "picture x,y" (the image last shown, as the model sees it)
+    /// or "screen x,y". Bare pixels were once taken as screen pixels, and a model reading
+    /// them off a 0.8x whole-desktop picture or a 2.4x crop clicked a fifth (or far more)
+    /// off target: right-clicking the folder above the one it meant in Outlook, and
+    /// opening the wrong Delete dialog. The same model passed real screen pixels at
+    /// other times, so no fixed reading is right. Bare pixels are taken only where both
+    /// readings land on the same spot (the picture was the screen at 1:1); otherwise
+    /// nothing is clicked and both readings are offered.
     /// </summary>
     private (ScreenPoint Point, string Frame) ResolvePoint(ComputerUseClickAtParameters parameters)
     {
@@ -1542,6 +1552,24 @@ public class ComputerUseClickAtTool : BaseTool<ComputerUseClickAtParameters>
         }
 
         var text = parameters.At.Trim();
+        var unit = PixelUnit.Unsaid;
+        foreach (var (word, said) in new[] { ("screen", PixelUnit.Screen), ("picture", PixelUnit.Picture), ("image", PixelUnit.Picture) })
+        {
+            if (text.StartsWith(word, StringComparison.OrdinalIgnoreCase))
+            {
+                unit = said;
+                text = text[word.Length..].TrimStart(':', ' ', '=');
+                break;
+            }
+
+            if (text.EndsWith(word, StringComparison.OrdinalIgnoreCase))
+            {
+                unit = said;
+                text = text[..^word.Length].TrimEnd(' ', ':');
+                break;
+            }
+        }
+
         var parts = text.Split(new[] { ',', ' ', ';' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 
         if (parts.Length != 2)
@@ -1566,19 +1594,11 @@ public class ComputerUseClickAtTool : BaseTool<ComputerUseClickAtParameters>
             numbers[1] /= 100;
         }
 
-        var asFraction = percent || (numbers[0] >= 0 && numbers[0] <= 1 && numbers[1] >= 0 && numbers[1] <= 1);
+        var asFraction = percent || unit == PixelUnit.Unsaid && numbers[0] >= 0 && numbers[0] <= 1 && numbers[1] >= 0 && numbers[1] <= 1;
 
         if (!asFraction)
         {
-            var point = new ScreenPoint((int)Math.Round(numbers[0]), (int)Math.Round(numbers[1]));
-            var desktop = _session.DesktopBounds;
-
-            if (point.X < desktop.X || point.Y < desktop.Y || point.X >= desktop.Right || point.Y >= desktop.Bottom)
-            {
-                throw new ArgumentException($"Screen point ({point.X},{point.Y}) is outside the desktop {desktop}. Fractions of the image you are looking at are safer: \"0.42,0.71\".");
-            }
-
-            return (point, "the screen, in pixels");
+            return ResolvePixels(numbers[0], numbers[1], unit, parameters.Region);
         }
 
         ScreenRect region;
@@ -1601,5 +1621,100 @@ public class ComputerUseClickAtTool : BaseTool<ComputerUseClickAtParameters>
         }
 
         return (ComputerUseSession.PointFromFraction(region, numbers[0], numbers[1]), $"{frame} ({GridOverlayRenderer.DescribePosition(region, _session.DesktopBounds)})");
+    }
+
+    private enum PixelUnit
+    {
+        Unsaid,
+        Screen,
+        Picture
+    }
+
+    /// <summary>How far apart (screen pixels) the two readings of bare pixels may be and still be one point.</summary>
+    private const int SamePointTolerance = 4;
+
+    /// <summary>
+    /// Pixels to a screen point: screen pixels as they are; picture pixels through the last image shown
+    /// (its region and the size it was sent at); bare pixels only when both readings agree.
+    /// </summary>
+    private (ScreenPoint Point, string Frame) ResolvePixels(double x, double y, PixelUnit unit, string? region)
+    {
+        AutomatonDebug.Log($"ComputerUseClickAtTool.ResolvePixels: Entry - ({x},{y}) as {unit}, region='{region ?? "null"}'");
+        var desktop = _session.DesktopBounds;
+        var screen = new ScreenPoint((int)Math.Round(x), (int)Math.Round(y));
+        var onDesktop = screen.X >= desktop.X && screen.Y >= desktop.Y && screen.X < desktop.Right && screen.Y < desktop.Bottom;
+        var viewed = _session.LastViewed;
+
+        // A region named alongside pixels must be the picture they were read from.
+        if (!string.IsNullOrWhiteSpace(region) && unit != PixelUnit.Screen)
+        {
+            var named = _session.ParseRegion(region);
+            if (viewed is not { } last || last.Region.ToString() != named.ToString())
+            {
+                throw new ArgumentException(
+                    $"Nothing was clicked: pixels with region=\"{region.Trim()}\" are ambiguous, as the last image you were shown was not that region. " +
+                    $"Give fractions of the region instead (at=\"0.42,0.71\" with the same region), or real screen pixels (at=\"screen {screen.X},{screen.Y}\", no region).");
+            }
+        }
+
+        ScreenPoint? picture = null;
+        string? pictureFrame = null;
+        if (viewed is { } shown && x >= 0 && y >= 0 && x <= shown.ImageWidth && y <= shown.ImageHeight)
+        {
+            var fx = shown.ImageWidth > 1 ? x / (shown.ImageWidth - 1) : 0;
+            var fy = shown.ImageHeight > 1 ? y / (shown.ImageHeight - 1) : 0;
+            picture = ComputerUseSession.PointFromFraction(shown.Region, Math.Clamp(fx, 0, 1), Math.Clamp(fy, 0, 1));
+            pictureFrame = $"{shown.Description} ({GridOverlayRenderer.DescribePosition(shown.Region, desktop)}), a {shown.ImageWidth}x{shown.ImageHeight} image";
+        }
+
+        switch (unit)
+        {
+            case PixelUnit.Screen:
+                if (!onDesktop)
+                {
+                    throw new ArgumentException($"Screen point ({screen.X},{screen.Y}) is outside the desktop {desktop}. Fractions of the image you are looking at are safer: \"0.42,0.71\".");
+                }
+
+                AutomatonDebug.Log($"ComputerUseClickAtTool.ResolvePixels: Exit - screen pixels ({screen.X},{screen.Y})");
+                return (screen, "the screen, in pixels");
+
+            case PixelUnit.Picture:
+                if (picture is not { } inPicture)
+                {
+                    throw new ArgumentException(viewed is { } seen
+                        ? $"Nothing was clicked: ({x:0},{y:0}) is outside the last image you were shown, which is {seen.ImageWidth}x{seen.ImageHeight} pixels. Use fractions of it: at=\"0.42,0.71\"."
+                        : "Nothing was clicked: you have not been shown an image yet, so there are no picture pixels. Take a screenshot first, or give screen pixels: at=\"screen x,y\".");
+                }
+
+                AutomatonDebug.Log($"ComputerUseClickAtTool.ResolvePixels: Exit - picture pixels to screen ({inPicture.X},{inPicture.Y})");
+                return (inPicture, $"{pictureFrame}, in its pixels");
+        }
+
+        // Bare pixels: fine when there's only one reading, or both readings are the same spot.
+        if (picture is not { } maybe)
+        {
+            if (!onDesktop)
+            {
+                throw new ArgumentException($"Screen point ({screen.X},{screen.Y}) is outside the desktop {desktop}. Fractions of the image you are looking at are safer: \"0.42,0.71\".");
+            }
+
+            AutomatonDebug.Log($"ComputerUseClickAtTool.ResolvePixels: Exit - bare pixels outside the last image, so screen ({screen.X},{screen.Y})");
+            return (screen, "the screen, in pixels");
+        }
+
+        if (!onDesktop || Math.Abs(maybe.X - screen.X) <= SamePointTolerance && Math.Abs(maybe.Y - screen.Y) <= SamePointTolerance)
+        {
+            AutomatonDebug.Log($"ComputerUseClickAtTool.ResolvePixels: Exit - bare pixels read in the picture, screen ({maybe.X},{maybe.Y}) (screen reading {(onDesktop ? "is the same point" : "is off the desktop")})");
+            return (maybe, $"{pictureFrame}, in its pixels");
+        }
+
+        var shownNow = viewed!.Value;
+        var fractionX = x / Math.Max(1, shownNow.ImageWidth - 1);
+        var fractionY = y / Math.Max(1, shownNow.ImageHeight - 1);
+        AutomatonDebug.Log($"ComputerUseClickAtTool.ResolvePixels: Exit - ambiguous: picture reading ({maybe.X},{maybe.Y}), screen reading ({screen.X},{screen.Y}); refused");
+        throw new ArgumentException(
+            $"Nothing was clicked: \"{x:0},{y:0}\" could mean two different places, because the last image you were shown ({pictureFrame}) is not the screen at 1:1. " +
+            $"Read as pixels of that image, it is screen ({maybe.X},{maybe.Y}); read as screen pixels, it is ({screen.X},{screen.Y}) — {Math.Abs(maybe.X - screen.X) + Math.Abs(maybe.Y - screen.Y)} pixels apart. " +
+            $"Call again with the one you meant: at=\"picture {x:0},{y:0}\" (or the same as fractions, at=\"{fractionX:0.###},{fractionY:0.###}\") if you read it off the image, or at=\"screen {screen.X},{screen.Y}\" if those are real screen pixels.");
     }
 }

@@ -9,6 +9,24 @@ namespace PersonaBot;
 /// </summary>
 public sealed partial class PersonaBotView
 {
+    public event Action<Automaton.Core.Services.ComputerUse.ScreenPoint>? HelperLookRequested;
+
+    public async Task<ObserverReply?> CommentOnAreaAsync(Automaton.Core.Services.ComputerUse.ScreenPoint point, CancellationToken token)
+    {
+        var png = _screen.FramePng();
+        if (png == null || _preview) return null;
+        var look = await Task.Run(() => ObserverEyes.Look(png, point.X, point.Y), token)
+            ?? new ObserverLook("No readable text in this area.", null, []);
+        using var frame = SkiaSharp.SKBitmap.Decode(png);
+        var width = Math.Min(1000, frame.Width); var height = Math.Min(700, frame.Height);
+        var left = Math.Clamp(point.X - width / 2, 0, frame.Width - width);
+        var top = Math.Clamp(point.Y - height / 2, 0, frame.Height - height);
+        using var crop = new SkiaSharp.SKBitmap(width, height);
+        using (var canvas = new SkiaSharp.SKCanvas(crop)) canvas.DrawBitmap(frame, new SkiaSharp.SKRect(left, top, left + width, top + height), new SkiaSharp.SKRect(0, 0, width, height));
+        using var image = SkiaSharp.SKImage.FromBitmap(crop);
+        using var encoded = image.Encode(SkiaSharp.SKEncodedImageFormat.Png, 100);
+        return await Observer.AskAsync(_settings, BotName, look, [], [], [], token, encoded.ToArray());
+    }
     private ObserverMemory? _observerMemory;
 
     /// <summary>How recently the person must have moved their pointer over the desktop for the bot to look.</summary>

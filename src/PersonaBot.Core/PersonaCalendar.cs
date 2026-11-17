@@ -11,7 +11,8 @@ public enum BookingRepeat
     None,
     Daily,
     Weekdays,
-    Weekly
+    Weekly,
+    Interval
 }
 
 /// <summary>
@@ -34,6 +35,7 @@ public sealed record Booking
     public bool NeedsDesktop { get; init; } = true;
 
     public BookingRepeat Repeat { get; init; } = BookingRepeat.None;
+    public int RepeatMinutes { get; init; } = 30;
 
     public DateTime End => Start.AddMinutes(DurationMinutes);
 
@@ -107,9 +109,19 @@ public sealed class PersonaCalendar
             {
                 TaskId = task.Id, PersonaId = (string)extra["PersonaId"]!, Title = task.Title, Instructions = task.Description ?? "",
                 Start = task.DueDate.Date + time, DurationMinutes = Convert.ToInt32(extra["DurationMinutes"]),
-                NeedsDesktop = Convert.ToInt64(extra["NeedsDesktop"]) != 0, Repeat = RepeatOf(task)
+                NeedsDesktop = Convert.ToInt64(extra["NeedsDesktop"]) != 0, Repeat = RepeatOf(task), RepeatMinutes = task.Recurrence == RecurrenceType.Minutely ? task.RecurrenceInterval : 30
             };
-            if (booking.End > from && booking.Start < to) result.Add(booking);
+            if (booking.Repeat == BookingRepeat.Interval)
+            {
+                var skip = Math.Max(0L, (long)Math.Floor(((from - booking.Start).TotalMinutes - booking.DurationMinutes) / booking.RepeatMinutes));
+                var first = booking with { Start = booking.Start.AddMinutes(skip * booking.RepeatMinutes) };
+                foreach (var occurrence in Occurrences(first, to))
+                {
+                    if (occurrence.End > from && occurrence.Start < to) result.Add(occurrence);
+                    if (result.Count > 100000) throw new ArgumentException("Choose a shorter calendar range for minute-based repeats.");
+                }
+            }
+            else if (booking.End > from && booking.Start < to) result.Add(booking);
         }
         if (badTimes > 0) Trace.TraceWarning($"PersonaCalendar.ListAsync: skipped {badTimes} task(s) with an unreadable due time");
         Trace.WriteLine($"PersonaCalendar.ListAsync exit: {result.Count} bookings of {tasks.Count} calendar tasks ({extras.Count} PersonaBot bookings)");
@@ -133,7 +145,7 @@ public sealed class PersonaCalendar
         {
             TaskId = task.Id, PersonaId = (string)extra["PersonaId"]!, Title = task.Title, Instructions = task.Description ?? "",
             Start = task.DueDate.Date + time, DurationMinutes = Convert.ToInt32(extra["DurationMinutes"]),
-            NeedsDesktop = Convert.ToInt64(extra["NeedsDesktop"]) != 0, Repeat = RepeatOf(task)
+            NeedsDesktop = Convert.ToInt64(extra["NeedsDesktop"]) != 0, Repeat = RepeatOf(task), RepeatMinutes = task.Recurrence == RecurrenceType.Minutely ? task.RecurrenceInterval : 30
         };
         Trace.WriteLine($"PersonaCalendar.GetAsync exit: {taskId} at {booking.Start:yyyy-MM-dd HH:mm}");
         return booking;
@@ -222,10 +234,12 @@ public sealed class PersonaCalendar
         }
         var window = booking.Repeat == BookingRepeat.None ? booking.DurationMinutes : RepeatCheckWindow.TotalMinutes;
         var others = (await ListAsync(booking.Start.AddDays(-1), booking.Start.AddMinutes(window).AddDays(1)))
-            .Where(b => b.NeedsDesktop && b.TaskId != ignoreTaskId).ToList();
+            .Where(b => b.NeedsDesktop && b.TaskId != ignoreTaskId).OrderBy(b => b.Start).ToList();
+        var index = 0;
         foreach (var occurrence in Occurrences(booking, booking.Start.AddMinutes(window)))
         {
-            var clash = others.FirstOrDefault(occurrence.Overlaps);
+            while (index < others.Count && others[index].End <= occurrence.Start) index++;
+            var clash = others.Skip(index).TakeWhile(b => b.Start < occurrence.End).FirstOrDefault(occurrence.Overlaps);
             if (clash == null) continue;
             var holder = _personas.All.FirstOrDefault(p => p.Id == clash.PersonaId)?.Name ?? "Another bot";
             var free = await FreeSlotsAsync(occurrence.Start, booking.DurationMinutes, 3, ignoreTaskId);
@@ -244,7 +258,8 @@ public sealed class PersonaCalendar
             yield return booking;
             yield break;
         }
-        for (var start = booking.Start; start < until; start = start.AddDays(booking.Repeat == BookingRepeat.Weekly ? 7 : 1))
+        if (booking.Repeat == BookingRepeat.Interval && booking.RepeatMinutes is < 1 or > 10080) throw new ArgumentException("Repeat every 1 to 10,080 minutes.");
+        for (var start = booking.Start; start < until; start = booking.Repeat == BookingRepeat.Interval ? start.AddMinutes(booking.RepeatMinutes) : start.AddDays(booking.Repeat == BookingRepeat.Weekly ? 7 : 1))
         {
             if (booking.Repeat == BookingRepeat.Weekdays && start.DayOfWeek is DayOfWeek.Saturday or DayOfWeek.Sunday) continue;
             yield return booking with { Start = start };
@@ -253,6 +268,13 @@ public sealed class PersonaCalendar
 
     private Persona Validate(Booking booking)
     {
+        if (!Enum.IsDefined(booking.Repeat)) throw new ArgumentException("Choose a valid recurrence.");
+        if (booking.Repeat == BookingRepeat.Interval)
+        {
+            if (booking.RepeatMinutes is < 1 or > 10080) throw new ArgumentException("Repeat every 1 to 10,080 minutes.");
+            if (booking.NeedsDesktop && booking.DurationMinutes > booking.RepeatMinutes)
+                throw new ArgumentException("The desktop booking's duration cannot exceed its repeat interval.");
+        }
         if (string.IsNullOrWhiteSpace(booking.Title))
         {
             Trace.TraceWarning($"PersonaCalendar.Validate: refused {booking.PersonaId}'s booking: no title");
@@ -287,9 +309,10 @@ public sealed class PersonaCalendar
         {
             BookingRepeat.Daily or BookingRepeat.Weekdays => RecurrenceType.Daily,
             BookingRepeat.Weekly => RecurrenceType.Weekly,
+            BookingRepeat.Interval => RecurrenceType.Minutely,
             _ => null
         };
-        task.RecurrenceInterval = 1;
+        task.RecurrenceInterval = booking.Repeat == BookingRepeat.Interval ? booking.RepeatMinutes : 1;
         task.Schedule.WeekdaysOnly = booking.Repeat == BookingRepeat.Weekdays;
         task.Schedule.TimeZoneId = TimeZoneInfo.Local.Id;
         // Automaton routes a scheduled run to its target chat: the persona's open chat.
@@ -315,6 +338,7 @@ public sealed class PersonaCalendar
 
     private static BookingRepeat RepeatOf(CalendarTask task) => task.TaskType != CalendarTaskType.Recurring ? BookingRepeat.None : task.Recurrence switch
     {
+        RecurrenceType.Minutely => BookingRepeat.Interval,
         RecurrenceType.Weekly => BookingRepeat.Weekly,
         RecurrenceType.Daily when task.Schedule.WeekdaysOnly => BookingRepeat.Weekdays,
         RecurrenceType.Daily => BookingRepeat.Daily,

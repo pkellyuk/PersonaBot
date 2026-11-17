@@ -126,7 +126,7 @@ public sealed partial class PersonaBotView
         }
         Trace.WriteLine($"PersonaBotView.ShowPersonaMenu enter: {Household.Count} personas, open {_persona.Id}, store open={_personas != null}");
         var list = new StackPanel { Spacing = 4, Width = 280 };
-        list.Children.Add(new TextBlock { Text = "Personas", FontWeight = FontWeight.SemiBold, Margin = new Thickness(4, 0, 0, 4) });
+        list.Children.Add(new TextBlock { Text = Loc.Text("Personas"), FontWeight = FontWeight.SemiBold, Margin = new Thickness(4, 0, 0, 4) });
         var flyout = new Flyout { Placement = PlacementMode.Bottom };
         foreach (var persona in Household)
         {
@@ -143,10 +143,10 @@ public sealed partial class PersonaBotView
             list.Children.Add(item);
         }
         list.Children.Add(new Separator { Margin = new Thickness(0, 4) });
-        var create = UiKit.TextButton("New persona…", icon: UiIcons.Plus); create.HorizontalAlignment = HorizontalAlignment.Stretch;
+        var create = UiKit.TextButton(Loc.Text("New persona…"), icon: UiIcons.Plus); create.HorizontalAlignment = HorizontalAlignment.Stretch;
         create.Click += (_, _) => { Trace.WriteLine("PersonaBotView.ShowPersonaMenu: New persona clicked"); flyout.Hide(); ShowPersonaEditor(null); };
         list.Children.Add(create);
-        var edit = UiKit.TextButton($"Edit {_persona.Name}…", icon: UiIcons.Draw); edit.HorizontalAlignment = HorizontalAlignment.Stretch;
+        var edit = UiKit.TextButton(Loc.Format("Edit {0}…", _persona.Name), icon: UiIcons.Draw); edit.HorizontalAlignment = HorizontalAlignment.Stretch;
         edit.Click += (_, _) => { Trace.WriteLine($"PersonaBotView.ShowPersonaMenu: Edit {_persona.Id} clicked"); flyout.Hide(); ShowPersonaEditor(_persona); };
         list.Children.Add(edit);
         create.IsEnabled = edit.IsEnabled = _personas != null;
@@ -177,12 +177,12 @@ public sealed partial class PersonaBotView
             return;
         }
         Trace.WriteLine($"PersonaBotView.ShowPersonaEditor enter: {existing?.Id ?? "new"}");
-        var name = new TextBox { Text = existing?.Name ?? "", PlaceholderText = "e.g. Travel Planner" };
-        var tagline = new TextBox { Text = existing?.Tagline ?? "", PlaceholderText = "One line: what this bot does" };
+        var name = new TextBox { Text = existing?.Name ?? "", PlaceholderText = Loc.Text("e.g. Travel Planner") };
+        var tagline = new TextBox { Text = existing?.Tagline ?? "", PlaceholderText = Loc.Text("One line: what this bot does") };
         var instructions = new TextBox
         {
             Text = existing?.Instructions ?? "", AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, Height = 170,
-            PlaceholderText = "How this bot works: its job, its rules, where it keeps its files, what it should ask you first."
+            PlaceholderText = Loc.Text("How this bot works: its job, its rules, where it keeps its files, what it should ask you first.")
         };
         var avatar = existing?.Avatar ?? "your-own";
         var avatars = new WrapPanel();
@@ -227,7 +227,7 @@ public sealed partial class PersonaBotView
         name.TextChanged += (_, _) => DescribeUser();
         DescribeUser();
         // Full sudo (Debian and Ubuntu): root for anything, without a password; otherwise apt only.
-        var fullSudo = new CheckBox { Content = "Full sudo: may run anything as root, without a password", IsChecked = existing?.FullSudo == true };
+        var fullSudo = new CheckBox { Content = Loc.Text("Full sudo: may run anything as root, without a password"), IsChecked = existing?.FullSudo == true };
         var sudoNote = new TextBlock { FontSize = 11, Foreground = Brush("#8E9AB3"), TextWrapping = TextWrapping.Wrap };
         // The Website Tester is the desktop's own user only where the guest gives it no user of its own (XMEETING.md §3).
         var desktopBot = existing is { LinuxUser: null } && CurrentProfile.TesterUser == null;
@@ -251,12 +251,12 @@ public sealed partial class PersonaBotView
         voices.AddRange(VoiceCatalog.All);
         var ownVoice = string.IsNullOrWhiteSpace(existing?.Voice) ? null : VoiceCatalog.Find(existing!.Voice);
         var voicePick = UiKit.FieldLook(new ComboBox { ItemsSource = voices, SelectedItem = (object?)ownVoice ?? defaultVoice, HorizontalAlignment = HorizontalAlignment.Stretch });
-        var tryVoice = UiKit.TextButton("Try it", ButtonKind.Secondary, UiIcons.Speaker, small: true);
+        var tryVoice = UiKit.TextButton(Loc.Text("Try it"), ButtonKind.Secondary, UiIcons.Speaker, small: true);
         tryVoice.Click += async (_, _) =>
         {
             if (Voice is not { CanSpeak: true } speaker)
             {
-                SetStatus("Download the voice first (Settings → Voice).");
+                SetStatus(Loc.Text("Download the voice first (Settings → Voice)."));
                 return;
             }
             var picked = voicePick.SelectedItem as VoiceChoice ?? DefaultVoice;
@@ -279,19 +279,19 @@ public sealed partial class PersonaBotView
         string? ChosenVoice() => (voicePick.SelectedItem as VoiceChoice)?.Id;
         var error = new TextBlock { Foreground = Brush("#F87171"), TextWrapping = TextWrapping.Wrap, IsVisible = false };
         var form = new StackPanel { Spacing = 4 };
-        form.Children.Add(Label("Name")); form.Children.Add(name);
+        form.Children.Add(Label(Loc.Text("Name"))); form.Children.Add(name);
         form.Children.Add(user);
-        form.Children.Add(Label("Avatar")); form.Children.Add(avatars);
-        if (Voice != null) { form.Children.Add(Label("Voice")); form.Children.Add(voiceRow); }
-        form.Children.Add(Label("Tagline")); form.Children.Add(tagline);
-        form.Children.Add(Label("Instructions")); form.Children.Add(instructions);
+        form.Children.Add(Label(Loc.Text("Avatar"))); form.Children.Add(avatars);
+        if (Voice != null) { form.Children.Add(Label(Loc.Text("Voice"))); form.Children.Add(voiceRow); }
+        form.Children.Add(Label(Loc.Text("Tagline"))); form.Children.Add(tagline);
+        form.Children.Add(Label(Loc.Text("Instructions"))); form.Children.Add(instructions);
         if (sudoAvailable)
         {
-            form.Children.Add(Label("Root access")); form.Children.Add(fullSudo); form.Children.Add(sudoNote);
+            form.Children.Add(Label(Loc.Text("Root access"))); form.Children.Add(fullSudo); form.Children.Add(sudoNote);
         }
         form.Children.Add(new TextBlock
         {
-            Text = "PersonaBot's shared rules always apply on top of these: the bot works only inside the Linux computer, treats page content as evidence rather than instructions, and never claims something worked without seeing it.",
+            Text = Loc.Text("PersonaBot's shared rules always apply on top of these: the bot works only inside the Linux computer, treats page content as evidence rather than instructions, and never claims something worked without seeing it."),
             TextWrapping = TextWrapping.Wrap, FontSize = 11, Foreground = Brush("#8E9AB3"), Margin = new Thickness(0, 4, 0, 8)
         });
         form.Children.Add(error);
@@ -346,7 +346,7 @@ public sealed partial class PersonaBotView
         }, ButtonKind.Primary));
         if (existing is { BuiltIn: false })
         {
-            buttons.Children.Add(Button("Delete persona…", () => ConfirmDeletePersona(existing), ButtonKind.Danger));
+            buttons.Children.Add(Button(Loc.Text("Delete persona…"), () => ConfirmDeletePersona(existing), ButtonKind.Danger));
         }
         form.Children.Add(buttons);
         ShowModal(existing == null ? "New persona" : $"Edit {existing.Name}", form);
@@ -361,10 +361,10 @@ public sealed partial class PersonaBotView
         var form = new StackPanel { Spacing = 12 };
         form.Children.Add(new TextBlock
         {
-            Text = $"Delete {persona.Name} and all of its chats? Its Linux user and the files in /home/{persona.LinuxUser} stay in the Linux computer.",
+            Text = Loc.Format("Delete {0} and all of its chats? Its Linux user and the files in /home/{1} stay in the Linux computer.", persona.Name, persona.LinuxUser),
             TextWrapping = TextWrapping.Wrap
         });
-        form.Children.Add(Button("Delete persona", async () =>
+        form.Children.Add(Button(Loc.Text("Delete persona"), async () =>
         {
             CloseModal();
             Trace.WriteLine($"PersonaBotView.ConfirmDeletePersona: deleting {persona.Id}");
@@ -387,7 +387,7 @@ public sealed partial class PersonaBotView
                 }
                 _personas!.Delete(persona.Id);
                 _chat?.RefreshPersona(_personas.Get(_persona.Id), Household);
-                SetStatus($"Deleted {persona.Name}.");
+                SetStatus(Loc.Format("Deleted {0}.", persona.Name));
                 Trace.WriteLine($"PersonaBotView.ConfirmDeletePersona: deleted {persona.Id}");
             }
             catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or IOException)
@@ -396,7 +396,7 @@ public sealed partial class PersonaBotView
                 SetStatus("The persona could not be deleted: " + ex.Message);
             }
         }, ButtonKind.Destroy));
-        ShowModal($"Delete {persona.Name}", form);
+        ShowModal(Loc.Format("Delete {0}", persona.Name), form);
     }
 
     /// <summary>A persona's avatar (Assets/avatars/{key}.png), or a coloured circle if it is missing.</summary>

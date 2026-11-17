@@ -38,7 +38,7 @@ public sealed partial class PersonaBotView
         _vmRestart.Click += (_, _) => ConfirmVmChange(restart: true);
         // One group: "VM" then the three buttons, in a faint outline.
         var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
-        row.Children.Add(new TextBlock { Text = "VM", FontSize = 11, FontWeight = FontWeight.Bold, Foreground = Brush("#A9B5CC"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(2, 0, 4, 0) });
+        row.Children.Add(new TextBlock { Text = Loc.Text("VM"), FontSize = 11, FontWeight = FontWeight.Bold, Foreground = Brush("#A9B5CC"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(2, 0, 4, 0) });
         row.Children.Add(_vmStart); row.Children.Add(_vmStop); row.Children.Add(_vmRestart);
         UpdateVmButtons();
         Trace.WriteLine("PersonaBotView.BuildVmControls exit");
@@ -86,7 +86,7 @@ public sealed partial class PersonaBotView
         });
         UiKit.Kind(confirm, restart ? ButtonKind.Primary : ButtonKind.Destroy);
         buttons.Children.Add(confirm);
-        buttons.Children.Add(Button("Cancel", () => { Trace.WriteLine($"PersonaBotView.ConfirmVmChange: cancelled, restart={restart}"); CloseModal(); }));
+        buttons.Children.Add(Button(Loc.Text("Cancel"), () => { Trace.WriteLine($"PersonaBotView.ConfirmVmChange: cancelled, restart={restart}"); CloseModal(); }));
         form.Children.Add(buttons);
         ShowModal(restart ? "Restart the Linux computer?" : "Shut down the Linux computer?", form);
     }
@@ -142,13 +142,13 @@ public sealed partial class PersonaBotView
             Trace.WriteLine($"PersonaBotView.MachineStoppedAsync: crash report in {latest}");
         }
         var form = new StackPanel { Spacing = 12 };
-        form.Children.Add(new TextBlock { Text = $"The Linux computer stopped by itself: {why}. Your chats are saved.", TextWrapping = TextWrapping.Wrap });
+        form.Children.Add(new TextBlock { Text = Loc.Format("The Linux computer stopped by itself: {0}. Your chats are saved.", why), TextWrapping = TextWrapping.Wrap });
         form.Children.Add(new TextBlock { Text = (log.EndsWith(".log", StringComparison.OrdinalIgnoreCase) ? "What it said last is in " : "What happened (its last words, the PC's view and Windows' logs) is in ") + log, TextWrapping = TextWrapping.Wrap, FontSize = 12, Foreground = Brush("#A9B5CC") });
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
-        buttons.Children.Add(Button("Start it again", () => { Trace.WriteLine("PersonaBotView.MachineStoppedAsync: Start it again clicked"); CloseModal(); _ = StartVmAsync(); }, ButtonKind.Primary));
-        buttons.Children.Add(Button("Not now", () => { Trace.WriteLine("PersonaBotView.MachineStoppedAsync: Not now clicked"); CloseModal(); }));
+        buttons.Children.Add(Button(Loc.Text("Start it again"), () => { Trace.WriteLine("PersonaBotView.MachineStoppedAsync: Start it again clicked"); CloseModal(); _ = StartVmAsync(); }, ButtonKind.Primary));
+        buttons.Children.Add(Button(Loc.Text("Not now"), () => { Trace.WriteLine("PersonaBotView.MachineStoppedAsync: Not now clicked"); CloseModal(); }));
         form.Children.Add(buttons);
-        ShowModal("The Linux computer stopped", form);
+        ShowModal(Loc.Text("The Linux computer stopped"), form);
         Trace.WriteLine("PersonaBotView.MachineStoppedAsync exit");
     }
 
@@ -167,7 +167,7 @@ public sealed partial class PersonaBotView
         _vmChanging = true; UpdateVmButtons();
         try
         {
-            ShowActivity("Stopping…");
+            ShowActivity(Loc.Text("Stopping…"));
             _pointerGesture?.Writer.TryComplete();
             _run?.Cancel();
             if (_runFinished != null)
@@ -195,6 +195,7 @@ public sealed partial class PersonaBotView
             _desktopState.Text = "STOPPING"; _desktopState.Foreground = Brush("#FBBF24");
             _send.IsEnabled = false; _pause.IsEnabled = _freeze.IsEnabled = false;
             var vm = _vm;
+            await StopClipboardAsync();
             ForgetBotScreen();
             _vm = null; _computer = null; _humanComputer = null;
             StopRecordingFor("the Linux computer was stopped.");
@@ -233,7 +234,7 @@ public sealed partial class PersonaBotView
         try
         {
             _desktopState.Text = "STARTING"; _desktopState.Foreground = Brush("#FBBF24");
-            ShowActivity("Starting the Linux computer…");
+            ShowActivity(Loc.Text("Starting the Linux computer…"));
             _bootTask = BootAsync();
             await _bootTask;
             if (_vm != null)

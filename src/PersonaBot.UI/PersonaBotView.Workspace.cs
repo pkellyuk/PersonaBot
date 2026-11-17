@@ -22,14 +22,14 @@ public sealed partial class PersonaBotView
     private readonly SemaphoreSlim _manualInput = new(1, 1);
     private ScreenPoint? _pendingHover;
     private readonly DispatcherTimer _hoverTimer = new() { Interval = TimeSpan.FromMilliseconds(50) };
-    private readonly Button _pause = new() { Content = "Ⅱ Pause AI", IsEnabled = false };
-    private readonly Button _freeze = new() { Content = "Freeze & annotate", IsEnabled = false };
-    private readonly ToggleButton _draw = new() { Content = "✎ Draw" };
-    private readonly Button _attach = new() { Content = "Attach screenshot", IsEnabled = false };
-    private readonly TextBlock _desktopState = new() { Text = "LIVE", Foreground = Brush("#34D399"), FontSize = 11, FontWeight = FontWeight.Bold };
+    private readonly Button _pause = new() { Content = Loc.Text("Ⅱ Pause AI"), IsEnabled = false };
+    private readonly Button _freeze = new() { Content = Loc.Text("Freeze & annotate"), IsEnabled = false };
+    private readonly ToggleButton _draw = new() { Content = Loc.Text("✎ Draw") };
+    private readonly Button _attach = new() { Content = Loc.Text("Attach screenshot"), IsEnabled = false };
+    private readonly TextBlock _desktopState = new() { Text = Loc.Text("LIVE"), Foreground = Brush("#34D399"), FontSize = 11, FontWeight = FontWeight.Bold };
     private readonly TextBlock _hint = new() { Text = "", FontSize = 12, Foreground = Brush("#A9B5CC"), TextWrapping = TextWrapping.Wrap };
     /// <summary>Typing into the guest on a touch screen, where the desktop view gets no keyboard.</summary>
-    private readonly TextBox _guestKeys = new() { PlaceholderText = "Type into the desktop, then Enter", FontSize = 13 };
+    private readonly TextBox _guestKeys = new() { PlaceholderText = Loc.Text("Type into the desktop, then Enter"), FontSize = 13 };
     private readonly StackPanel _attachmentPreview = new() { IsVisible = false, Spacing = 8, Margin = new Thickness(12, 10, 12, 0) };
     private readonly Grid _busy = new() { ColumnDefinitions = new ColumnDefinitions("Auto,*"), ColumnSpacing = 8, Margin = new Thickness(12, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center, IsVisible = false };
     private readonly ToggleButton _multiline = new() { VerticalAlignment = VerticalAlignment.Center };
@@ -39,7 +39,7 @@ public sealed partial class PersonaBotView
 
     private static Border Card(Control child, string background = "#121A2B") => new()
     {
-        Background = Brush(background), BorderBrush = Brush("#2A3853"), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(10), Child = child, ClipToBounds = true
+        Background = Brush(background), BorderBrush = Brush("#2A3853"), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(10), Child = UiAppearance.Decorate(child), ClipToBounds = true
     };
     private void ShowWorkspace()
     {
@@ -100,9 +100,9 @@ public sealed partial class PersonaBotView
         var vmControls = BuildVmControls();
         DockPanel.SetDock(vmControls, Dock.Right); desktopHeader.Children.Add(vmControls);
         // The bots' marks stay until cleared here, or until the person sends a message.
-        var clearMarks = UiKit.TextButton("Clear marks", icon: UiIcons.Close, small: true);
+        var clearMarks = UiKit.TextButton(Loc.Text("Clear marks"), icon: UiIcons.Close, small: true);
         clearMarks.Margin = new Thickness(10, 0, 0, 0); clearMarks.IsVisible = false; clearMarks.VerticalAlignment = VerticalAlignment.Center;
-        ToolTip.SetTip(clearMarks, "Remove what the bot drew over the desktop");
+        ToolTip.SetTip(clearMarks, Loc.Text("Remove what the bot drew over the desktop"));
         clearMarks.Click += (_, _) =>
         {
             System.Diagnostics.Trace.WriteLine("PersonaBotView.ShowWorkspace: Clear marks clicked");
@@ -190,7 +190,7 @@ public sealed partial class PersonaBotView
         chatActions.Children.Add(clearChat); chatActions.Children.Add(report);
         DockPanel.SetDock(chatActions, Dock.Right); chatHeader.Children.Add(chatActions);
         var title = new StackPanel { Spacing = 3 };
-        _chatTitle = new TextBlock { Text = "Testing chat", FontWeight = FontWeight.SemiBold };
+        _chatTitle = new TextBlock { Text = Loc.Text("Testing chat"), FontWeight = FontWeight.SemiBold };
         title.Children.Add(_chatTitle);
         _modelLabel.Text = _preview ? "Preview · AI disabled" : _settings.Model;
         title.Children.Add(_modelLabel);
@@ -226,13 +226,13 @@ public sealed partial class PersonaBotView
         var composer = new StackPanel { Spacing = 8 };
         var preferenceRow = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*"), Margin = new Thickness(12, 10, 12, 0), ColumnSpacing = 4 };
         var preferences = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
-        var verbosityLabel = new TextBlock { Text = "Verbosity", FontSize = 12, Foreground = Brush("#A9B5CC"), VerticalAlignment = VerticalAlignment.Center };
+        var verbosityLabel = new TextBlock { Text = Loc.Text("Verbosity"), FontSize = 12, Foreground = Brush("#A9B5CC"), VerticalAlignment = VerticalAlignment.Center };
         preferences.Children.Add(verbosityLabel);
         preferenceRow.SizeChanged += (_, e) => verbosityLabel.IsVisible = e.NewSize.Width >= 400;
         _verbosity.SelectedItem = ResponseVerbosity.Display(_settings.Verbosity);
         _verbosity.Margin = new Thickness(0); _thinking.Margin = new Thickness(0);
         _verbosity.MinWidth = compact ? 90 : 100; _thinking.MinWidth = compact ? 94 : 100;
-        ToolTip.SetTip(_verbosity, "Reply length: terse, normal or verbose. Applies to the next model request.");
+        ToolTip.SetTip(_verbosity, Loc.Text("Reply length: terse, normal or verbose. Applies to the next model request."));
         UpdateThinkingButton();
         _verbosity.SelectionChanged += (_, _) =>
         {
@@ -249,7 +249,7 @@ public sealed partial class PersonaBotView
         };
         preferences.Children.Add(_verbosity); preferences.Children.Add(_thinking); preferenceRow.Children.Add(preferences);
         // Match Automaton dev's labelled indeterminate progress bar above the composer.
-        _busy.Children.Add(new TextBlock { Text = "AI Busy", FontSize = 12, FontWeight = FontWeight.SemiBold, Foreground = Brush("#4F8CFF"), VerticalAlignment = VerticalAlignment.Center });
+        _busy.Children.Add(new TextBlock { Text = Loc.Text("AI Busy"), FontSize = 12, FontWeight = FontWeight.SemiBold, Foreground = Brush("#4F8CFF"), VerticalAlignment = VerticalAlignment.Center });
         var progress = new ProgressBar { IsIndeterminate = true, Height = 8, MinWidth = 20, MaxWidth = 90, Foreground = Brush("#4F8CFF"), VerticalAlignment = VerticalAlignment.Center };
         Grid.SetColumn(progress, 1); _busy.Children.Add(progress); Grid.SetColumn(_busy, 1); preferenceRow.Children.Add(_busy); composer.Children.Add(preferenceRow);
         composer.Children.Add(_attachmentPreview);
@@ -275,7 +275,7 @@ public sealed partial class PersonaBotView
         var inputOptions = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*"), ColumnSpacing = 10, VerticalAlignment = VerticalAlignment.Center };
         inputOptions.SizeChanged += (_, _) => FitComposerHint();
         _multiline.IsChecked = _settings.MultilineInput; ApplyMultilineMode();
-        UiKit.Look(_multiline, UiIcons.Multiline, "Multiline", iconOnly: true, tip: "Multiline: Enter starts a new line; Send, Ctrl+Enter or Ctrl+S sends.");
+        UiKit.Look(_multiline, UiIcons.Multiline, Loc.Text("Multiline"), iconOnly: true, tip: Loc.Text("Multiline: Enter starts a new line; Send, Ctrl+Enter or Ctrl+S sends."));
         _multiline.IsCheckedChanged += (_, _) => { _settings.MultilineInput = _multiline.IsChecked == true; System.Diagnostics.Trace.WriteLine($"PersonaBotView.ShowWorkspace: multiline set to {_settings.MultilineInput}"); ApplyMultilineMode(); SaveChatPreferences(); };
         Grid.SetColumn(_composerHint, 1); inputOptions.Children.Add(_multiline); inputOptions.Children.Add(_composerHint); actions.Children.Add(inputOptions);
         // The row's own buttons (multiline, context, attach) are quiet; Stop and Send carry their own looks.
@@ -286,7 +286,7 @@ public sealed partial class PersonaBotView
         var chatLayer = new Grid(); chatLayer.Children.Add(chat);
         var resizeChat = new Thumb { Width = 20, Height = 20, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom, Cursor = new Cursor(StandardCursorType.BottomRightCorner), Background = Brush("#415271"), IsVisible = false };
         resizeChat.Template = new FuncControlTemplate<Thumb>((_, _) => new Border { Background = Brushes.Transparent, Child = new TextBlock { Text = "◢", Foreground = Brush("#A9B5CC"), FontSize = 16, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom } });
-        ToolTip.SetTip(resizeChat, "Resize floating chat"); chatLayer.Children.Add(resizeChat);
+        ToolTip.SetTip(resizeChat, Loc.Text("Resize floating chat")); chatLayer.Children.Add(resizeChat);
         var chatCard = Card(chatLayer);
         EnableAttachmentDrop(chatCard);
         if (_platform.PreferCompactLayout)
@@ -295,13 +295,13 @@ public sealed partial class PersonaBotView
             body.Children.Clear();
             root.Margin = new Thickness(8);
             var tabs = new TabControl();
-            tabs.Items.Add(new TabItem { Header = "Chats", Content = BuildChatList() });
-            tabs.Items.Add(new TabItem { Header = "Desktop", Content = desktopCard });
+            tabs.Items.Add(new TabItem { Header = Loc.Text("Chats"), Content = BuildChatList() });
+            tabs.Items.Add(new TabItem { Header = Loc.Text("Desktop"), Content = desktopCard });
             // Pinned to the tab's width and height; without this the tab measures the chat at its
             // widest message and clips both edges. The chat scrolls inside, so nothing is lost.
             tabs.Items.Add(new TabItem
             {
-                Header = "Chat",
+                Header = Loc.Text("Chat"),
                 Content = new ScrollViewer { Content = chatCard, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled }
             });
             chat.MinWidth = 0;
@@ -322,7 +322,7 @@ public sealed partial class PersonaBotView
 
         _pause.Click += async (_, _) => { System.Diagnostics.Trace.WriteLine($"PersonaBotView.ShowWorkspace: Pause AI clicked, paused={_pauseReady}"); if (_pauseReady) ResumeDesktop(); else await PauseDesktopAsync(); };
         _freeze.Click += async (_, _) => { System.Diagnostics.Trace.WriteLine($"PersonaBotView.ShowWorkspace: Freeze clicked, frozen={_frozen}"); if (_frozen) SetScreenFrozen(false); else await PauseDesktopAsync(freeze: true); };
-        ToolTip.SetTip(_freeze, "Pause AI and freeze a frame for annotation. Unfreeze keeps AI paused and restores the live view.");
+        ToolTip.SetTip(_freeze, Loc.Text("Pause AI and freeze a frame for annotation. Unfreeze keeps AI paused and restores the live view."));
         _draw.IsCheckedChanged += (_, _) => { System.Diagnostics.Trace.WriteLine($"PersonaBotView.ShowWorkspace: Draw set to {_draw.IsChecked == true}"); _pendingHover = null; _screen.Annotating = _draw.IsChecked == true; UpdateDesktopHint(); };
         _attach.Click += (_, _) => { System.Diagnostics.Trace.WriteLine("PersonaBotView.ShowWorkspace: Attach screenshot clicked"); StageScreenshot(); };
         // Movements go to the machine as they happen (the newest one, while the last is still being sent), so its
@@ -338,10 +338,12 @@ public sealed partial class PersonaBotView
         _hoverTimer.Start();
         _screen.GuestClick += async (point, button, count) => { _pendingHover = null; await ManualAsync(c => c.Click(point, button, count)); };
         _screen.GuestScroll += async (point, notches) => await ManualAsync(c => c.Scroll(point, notches));
+        _screen.GuestModifiedScroll += async (point, notches, horizontal, modifiers) => await ManualAsync(c => c.Scroll(point, notches, horizontal, modifiers));
         _screen.TextInput += async (_, e) => { if (e.Text is { } text && !_screen.Annotating) await ManualAsync(c => c.TypeText(text)); };
         _screen.KeyDown += async (_, e) =>
         {
             if (_screen.Annotating || e.Key is Key.LeftAlt or Key.RightAlt or Key.LeftCtrl or Key.RightCtrl or Key.LeftShift or Key.RightShift or Key.LWin or Key.RWin) return;
+            if (e.Key == Key.V && e.KeyModifiers == KeyModifiers.Control && await PasteDesktopFilesAsync()) { e.Handled = true; return; }
             var special = e.Key is Key.Return or Key.Escape or Key.Back or Key.Delete or Key.Tab or Key.Left or Key.Right or Key.Up or Key.Down or Key.Home or Key.End or Key.PageDown or Key.PageUp;
             if (!special && !e.KeyModifiers.HasFlag(KeyModifiers.Control) && !e.KeyModifiers.HasFlag(KeyModifiers.Alt)) return;
             var key = e.Key switch { Key.Return => "enter", Key.Escape => "esc", Key.Back => "backspace", Key.PageDown => "pagedown", Key.PageUp => "pageup", _ => e.Key.ToString().ToLowerInvariant() };
@@ -554,7 +556,7 @@ public sealed partial class PersonaBotView
             _attachmentPreview.Children.Add(new Image { Source = new Bitmap(new MemoryStream(_attachment)), Height = _platform.PreferCompactLayout ? 48 : 100, HorizontalAlignment = HorizontalAlignment.Left });
             var line = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
             line.Children.Add(new TextBlock { Text = label, FontSize = 12, VerticalAlignment = VerticalAlignment.Center });
-            line.Children.Add(Button("Remove", () => { System.Diagnostics.Trace.WriteLine("PersonaBotView.SetAttachment: Remove clicked"); ClearAttachment(); _screen.ClearAnnotations(); }, ButtonKind.Danger)); _attachmentPreview.Children.Add(line); _attachmentPreview.IsVisible = true;
+            line.Children.Add(Button(Loc.Text("Remove"), () => { System.Diagnostics.Trace.WriteLine("PersonaBotView.SetAttachment: Remove clicked"); ClearAttachment(); _screen.ClearAnnotations(); }, ButtonKind.Danger)); _attachmentPreview.Children.Add(line); _attachmentPreview.IsVisible = true;
     }
     private void ClearAttachment()
     {
@@ -706,7 +708,7 @@ public sealed partial class PersonaBotView
             else
             {
                 if (!_immediatePending) emit("PersonaBot", "Stopped. Inspect the desktop or send another instruction when ready.");
-                ShowActivity("Stopped.");
+                ShowActivity(Loc.Text("Stopped."));
             }
         }
         catch (Exception ex)
@@ -714,7 +716,7 @@ public sealed partial class PersonaBotView
             failure = ex.Message;
             System.Diagnostics.Trace.TraceError($"PersonaBotView.StartRunAsync: run failed: {ex}");
             emit("Error", ex.Message);
-            if (!run.InBackground) ShowActivity("Something went wrong; see the chat.");
+            if (!run.InBackground) ShowActivity(Loc.Text("Something went wrong; see the chat."));
         }
         // Carried on in the background: it finishes there (saved, and news), and the view on screen is left alone.
         if (run.InBackground)
@@ -728,7 +730,7 @@ public sealed partial class PersonaBotView
         }
         // Finished on screen.
         {
-            if (run.Cancel.IsCancellationRequested == false) ShowActivity("Done. Waiting for your next message.");
+            if (run.Cancel.IsCancellationRequested == false) ShowActivity(Loc.Text("Done. Waiting for your next message."));
             run.Cancel.Dispose();
             if (ReferenceEquals(_run, run.Cancel)) _run = null;
             if (ReferenceEquals(_current, run)) _current = null;

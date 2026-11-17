@@ -39,8 +39,8 @@ public sealed partial class PersonaBotView
             });
             return content;
         }
-        var name = new TextBox { PlaceholderText = "Name, e.g. Logged in with a full basket", HorizontalAlignment = HorizontalAlignment.Stretch };
-        var take = Button("Take snapshot", async () => await TakeSnapshotAsync(name), ButtonKind.Primary);
+        var name = new TextBox { PlaceholderText = Loc.Text("Name, e.g. Logged in with a full basket"), HorizontalAlignment = HorizontalAlignment.Stretch };
+        var take = Button(Loc.Text("Take snapshot"), async () => await TakeSnapshotAsync(name), ButtonKind.Primary);
         var takeRow = new DockPanel { LastChildFill = true };
         DockPanel.SetDock(take, Dock.Right); take.Margin = new Thickness(8, 0, 0, 0);
         takeRow.Children.Add(take); takeRow.Children.Add(name);
@@ -87,14 +87,14 @@ public sealed partial class PersonaBotView
         }
         Trace.WriteLine("PersonaBotView.RefreshSnapshotListAsync enter");
         _snapshotList.Children.Clear();
-        _snapshotList.Children.Add(new TextBlock { Text = "Loading…", Foreground = Brush("#A9B5CC") });
+        _snapshotList.Children.Add(new TextBlock { Text = Loc.Text("Loading…"), Foreground = Brush("#A9B5CC") });
         try
         {
             var snapshots = SnapshotStore.Describe(await _vm.ListCheckpointsAsync(_lifetime.Token));
             _snapshotList.Children.Clear();
             if (snapshots.Count == 0)
             {
-                _snapshotList.Children.Add(new TextBlock { Text = "No snapshots yet.", Foreground = Brush("#A9B5CC") });
+                _snapshotList.Children.Add(new TextBlock { Text = Loc.Text("No snapshots yet."), Foreground = Brush("#A9B5CC") });
             }
             foreach (var snapshot in snapshots)
             {
@@ -121,7 +121,7 @@ public sealed partial class PersonaBotView
         });
         var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Margin = new Thickness(0, 6, 0, 0) };
         var restore = ConfirmingButton("Restore", "Click again to restore", async () => await RestoreSnapshotAsync(snapshot));
-        var rename = Button("Rename", () => ShowRename(snapshot, details));
+        var rename = Button(Loc.Text("Rename"), () => ShowRename(snapshot, details));
         UiKit.SetText(rename, "Rename", small: true);
         var delete = ConfirmingButton("Delete", "Click again to delete", async () => await DeleteSnapshotAsync(snapshot));
         actions.Children.Add(restore); actions.Children.Add(rename); actions.Children.Add(delete);
@@ -164,8 +164,8 @@ public sealed partial class PersonaBotView
     {
         Trace.WriteLine($"PersonaBotView.ShowRename: {snapshot.Tag}");
         var box = new TextBox { Text = snapshot.Name };
-        var note = new TextBox { Text = snapshot.Note, PlaceholderText = "Note (optional)" };
-        var save = Button("Save", async () =>
+        var note = new TextBox { Text = snapshot.Note, PlaceholderText = Loc.Text("Note (optional)") };
+        var save = Button(Loc.Text("Save"), async () =>
         {
             Trace.WriteLine($"PersonaBotView.ShowRename: Save clicked for {snapshot.Tag}");
             try { SnapshotStore.Name(snapshot.Tag, box.Text ?? "", note.Text ?? ""); await RefreshSnapshotListAsync(); }
@@ -192,7 +192,7 @@ public sealed partial class PersonaBotView
         Trace.WriteLine($"PersonaBotView.TakeSnapshotAsync enter: '{name}' {tag}");
         _snapshotBusy = true; _send.IsEnabled = false;
         SnapshotMessage("Taking the snapshot… the desktop is paused while its memory is saved. This can take a few minutes.");
-        SetStatus("Taking a desktop snapshot…");
+        SetStatus(Loc.Text("Taking a desktop snapshot…"));
         var watch = Stopwatch.StartNew();
         try
         {
@@ -233,7 +233,7 @@ public sealed partial class PersonaBotView
         Trace.WriteLine($"PersonaBotView.RestoreSnapshotAsync enter: '{snapshot.Name}' {snapshot.Tag}");
         _snapshotBusy = true; _send.IsEnabled = false;
         SnapshotMessage($"Restoring '{snapshot.Name}'… the desktop is paused while its memory is loaded.");
-        SetStatus("Restoring a desktop snapshot…");
+        SetStatus(Loc.Text("Restoring a desktop snapshot…"));
         try
         {
             await _vm!.RestoreCheckpointAsync(snapshot.Tag, _lifetime.Token);

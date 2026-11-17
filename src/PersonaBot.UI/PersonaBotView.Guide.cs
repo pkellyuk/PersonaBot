@@ -115,7 +115,7 @@ public sealed partial class PersonaBotView
         _tools.GuideActive = true;
         // The bot looks, points and asks, at the screen they have on show; Control stays as they have it.
         UpdateGuideScreen(announce: true);
-        SetStatus("Guide Me: the bot will show you what to do.");
+        SetStatus(Loc.Text("Guide Me: the bot will show you what to do."));
         Trace.WriteLine($"PersonaBotView.StartGuideAsync: chat {chatId} is a guide session, drawing {(drawn == null ? "none" : strokes.Count + " strokes")}");
         if (TakeNewDrawing() is { } drawing) _chat.QueueInstruction(drawing);
         _ = StartRunAsync(question, drawn);

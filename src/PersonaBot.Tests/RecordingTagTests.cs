@@ -5,6 +5,23 @@ using Xunit;
 /// <summary>xidentify on the timeline: recordings tagged frame by frame, resumably, and searched for what they show.</summary>
 public sealed class RecordingTagTests
 {
+    [Fact]
+    public void TitlesAndNotesCanBeSearchedWithoutVisualTags()
+    {
+        var folder = NewFolder();
+        try
+        {
+            var recording = Video(folder, false) with { Summary = "Error when signing in" };
+            var match = Assert.Single(RecordingTags.Search([recording], "ERROR"));
+            Assert.True(File.Exists(recording.FramePath(Assert.Single(match.Spans).Frame)));
+            Assert.Single(RecordingTags.Search([recording], "pets page"));
+            Assert.Single(RecordingTags.Search([recording], "tester"));
+            Assert.Empty(RecordingTags.Search([recording], "not present"));
+            Assert.False(File.Exists(RecordingTags.PathOf(recording)));
+        }
+        finally { Directory.Delete(folder, recursive: true); }
+    }
+
     /// <summary>Says a dog is in frames whose top-left pixel is bright, and always one control.</summary>
     private sealed class FakeTagger : IScreenTagger
     {

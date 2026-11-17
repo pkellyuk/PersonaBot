@@ -32,6 +32,7 @@ public sealed partial class PersonaBotView
     public void SetDisplayActive(bool active)
     {
         if (_displayActive != active) System.Diagnostics.Trace.WriteLine($"PersonaBotView.SetDisplayActive: {_persona.Id} on {_machine?.Id ?? "(no machine)"} display {(active ? "active" : "inactive")}");
+        if (_displayActive != active) _clipboardEpoch++;
         _displayActive = active;
         if (active) WakeDisplay();
     }

@@ -74,7 +74,7 @@ public sealed class WindowTitleBar : Grid
         Trace.WriteLine("WindowTitleBar exit");
     }
 
-    private static IBrush Brush(string colour) => new SolidColorBrush(Color.Parse(colour));
+    private static IBrush Brush(string colour) => UiAppearance.Brush(colour);
 
     /// <summary>The title's name in bold; anything after a " · " (none today) quieter.</summary>
     private void UpdateTitle()

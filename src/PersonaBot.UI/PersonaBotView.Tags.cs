@@ -12,7 +12,7 @@ namespace PersonaBot;
 /// </summary>
 public sealed partial class PersonaBotView
 {
-    private readonly ToggleButton _tagsButton = new() { Content = "Tags", IsEnabled = false };
+    private readonly ToggleButton _tagsButton = new() { Content = Loc.Text("Tags"), IsEnabled = false };
     private bool _tagBusy;
     private byte[] _tagPixels = [];
     private readonly Stopwatch _tagClock = Stopwatch.StartNew();
@@ -22,7 +22,7 @@ public sealed partial class PersonaBotView
     private void InitializeTags()
     {
         Trace.WriteLine($"PersonaBotView.InitializeTags enter: tagger={_platform.ScreenTagger?.Description ?? "none"}");
-        ToolTip.SetTip(_tagsButton, "Tag controls and everyday objects on the desktop live, with a local vision model on this PC's GPU");
+        ToolTip.SetTip(_tagsButton, Loc.Text("Tag controls and everyday objects on the desktop live, with a local vision model on this PC's GPU"));
         _tagsButton.IsCheckedChanged += (_, _) =>
         {
             Trace.WriteLine($"PersonaBotView.Tags: overlay {(_tagsButton.IsChecked == true ? "on" : "off")}");
@@ -38,7 +38,7 @@ public sealed partial class PersonaBotView
     {
         var available = _platform.ScreenTagger != null;
         _tagsButton.IsEnabled = available && _vm != null;
-        if (!available) ToolTip.SetTip(_tagsButton, "No local vision model is installed with this copy of PersonaBot");
+        if (!available) ToolTip.SetTip(_tagsButton, Loc.Text("No local vision model is installed with this copy of PersonaBot"));
         if (!_tagsButton.IsEnabled && _tagsButton.IsChecked == true)
             Trace.WriteLine($"PersonaBotView.UpdateTagsButton: turning the overlay off (tagger={available}, vm running={_vm != null})");
         if (!_tagsButton.IsEnabled && _tagsButton.IsChecked == true) _tagsButton.IsChecked = false;

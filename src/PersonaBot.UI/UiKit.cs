@@ -133,17 +133,17 @@ public static class UiKit
     {
         ArgumentNullException.ThrowIfNull(container);
         var transparent = Brushes.Transparent;
-        IBrush B(string colour) => new SolidColorBrush(Color.Parse(colour));
+        IBrush B(string colour) => UiAppearance.Brush(colour);
         var r = container.Resources;
         r["ButtonBackground"] = transparent; r["ButtonBackgroundPointerOver"] = B(Hover); r["ButtonBackgroundPressed"] = B(Pressed); r["ButtonBackgroundDisabled"] = transparent;
         r["ButtonBorderBrush"] = transparent; r["ButtonBorderBrushPointerOver"] = transparent; r["ButtonBorderBrushPressed"] = transparent; r["ButtonBorderBrushDisabled"] = transparent;
-        r["ButtonForeground"] = B(Text); r["ButtonForegroundPointerOver"] = Brushes.White; r["ButtonForegroundPressed"] = Brushes.White; r["ButtonForegroundDisabled"] = B(Text);
+        r["ButtonForeground"] = B(Text); r["ButtonForegroundPointerOver"] = B(Text); r["ButtonForegroundPressed"] = B(Text); r["ButtonForegroundDisabled"] = B(Text);
         r["ToggleButtonBackground"] = transparent; r["ToggleButtonBackgroundPointerOver"] = B(Hover); r["ToggleButtonBackgroundPressed"] = B(Pressed); r["ToggleButtonBackgroundDisabled"] = transparent;
         r["ToggleButtonBackgroundChecked"] = B(Checked); r["ToggleButtonBackgroundCheckedPointerOver"] = B("#33528C"); r["ToggleButtonBackgroundCheckedPressed"] = B(Pressed);
         r["ToggleButtonBorderBrush"] = transparent; r["ToggleButtonBorderBrushPointerOver"] = transparent; r["ToggleButtonBorderBrushPressed"] = transparent;
         r["ToggleButtonBorderBrushChecked"] = transparent; r["ToggleButtonBorderBrushCheckedPointerOver"] = transparent; r["ToggleButtonBorderBrushDisabled"] = transparent;
-        r["ToggleButtonForeground"] = B(Text); r["ToggleButtonForegroundPointerOver"] = Brushes.White; r["ToggleButtonForegroundChecked"] = Brushes.White;
-        r["ToggleButtonForegroundCheckedPointerOver"] = Brushes.White; r["ToggleButtonForegroundDisabled"] = B(Text);
+        r["ToggleButtonForeground"] = B(Text); r["ToggleButtonForegroundPointerOver"] = B(Text); r["ToggleButtonForegroundChecked"] = B(Text);
+        r["ToggleButtonForegroundCheckedPointerOver"] = B(Text); r["ToggleButtonForegroundDisabled"] = B(Text);
     }
 
     public const string Accent = "#3D6FE0";
@@ -161,16 +161,16 @@ public static class UiKit
     public static T Kind<T>(T button, ButtonKind kind) where T : Button
     {
         ArgumentNullException.ThrowIfNull(button);
-        IBrush B(string colour) => new SolidColorBrush(Color.Parse(colour));
+        IBrush B(string colour) => UiAppearance.Brush(colour);
         var r = button.Resources;
         var transparent = Brushes.Transparent;
         var (fill, hover, pressed, border, text, hoverText) = kind switch
         {
-            ButtonKind.Primary => (B(Accent), B(AccentHover), B(AccentPressed), (IBrush)transparent, (IBrush)Brushes.White, (IBrush)Brushes.White),
+            ButtonKind.Primary => (B(Accent), B(AccentHover), B(AccentPressed), (IBrush)transparent, B("ON_ACCENT"), B("ON_ACCENT")),
             ButtonKind.Danger => (B(Field), B(DangerFill), B("#6A1818"), B(FieldBorder), B(Danger), Brushes.White),
             ButtonKind.Destroy => (B("#B4232F"), B("#C83440"), B("#9A1E28"), transparent, Brushes.White, Brushes.White),
-            ButtonKind.Quiet => (transparent, B(Hover), B(Pressed), transparent, B(Text), Brushes.White),
-            _ => (B(Field), B(Hover), B(Pressed), B(FieldBorder), B(Text), Brushes.White)
+            ButtonKind.Quiet => (transparent, B(Hover), B(Pressed), transparent, B(Text), B(Text)),
+            _ => (B(Field), B(Hover), B(Pressed), B(FieldBorder), B(Text), B(Text))
         };
         r["ButtonBackground"] = fill; r["ButtonBackgroundPointerOver"] = hover; r["ButtonBackgroundPressed"] = pressed;
         r["ButtonBackgroundDisabled"] = kind == ButtonKind.Quiet ? transparent : B(Field);
@@ -204,7 +204,8 @@ public static class UiKit
     /// <summary>The colour an icon is drawn in on a button of this kind (matching its text).</summary>
     public static string IconColour(ButtonKind kind) => kind switch
     {
-        ButtonKind.Primary or ButtonKind.Destroy => "#FFFFFF",
+        ButtonKind.Primary => "ON_ACCENT",
+        ButtonKind.Destroy => "#FFFFFF",
         ButtonKind.Danger => Danger,
         _ => Text
     };
@@ -212,6 +213,7 @@ public static class UiKit
     /// <summary>Changes a text button's label (and icon) keeping its kind and size.</summary>
     public static void SetText(ContentControl button, string label, string? icon = null, bool filledIcon = false, bool small = false, string? iconColour = null)
     {
+        label = Loc.Text(label);
         ArgumentNullException.ThrowIfNull(button);
         ArgumentException.ThrowIfNullOrWhiteSpace(label);
         var text = new TextBlock { Text = label, FontSize = small ? 12 : 13, FontWeight = FontWeight.Medium, VerticalAlignment = VerticalAlignment.Center };
@@ -219,7 +221,7 @@ public static class UiKit
         else
         {
             var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7 };
-            row.Children.Add(UiIcons.Icon(icon, new SolidColorBrush(Color.Parse(iconColour ?? Text)), small ? 13 : 15, filledIcon));
+            row.Children.Add(UiIcons.Icon(icon, UiAppearance.Brush(iconColour ?? Text), small ? 13 : 15, filledIcon));
             row.Children.Add(text);
             button.Content = row;
         }
@@ -228,16 +230,22 @@ public static class UiKit
     }
 
     /// <summary>Gives a drop-down the field look of the Secondary buttons beside it (fill, faint edge, rounded, same height).</summary>
-    public static T FieldLook<T>(T combo) where T : ComboBox
+    public static T FieldLook<T>(T combo) where T : Avalonia.Controls.Primitives.TemplatedControl
     {
         ArgumentNullException.ThrowIfNull(combo);
-        IBrush B(string colour) => new SolidColorBrush(Color.Parse(colour));
+        IBrush B(string colour) => UiAppearance.Brush(colour);
         var r = combo.Resources;
+        combo.Background = B(Field); combo.Foreground = B(Text); combo.BorderBrush = B(FieldBorder);
+        combo.BorderThickness = new Thickness(1);
+        r["TextControlBackground"] = B(Field); r["TextControlBackgroundPointerOver"] = B(Hover); r["TextControlBackgroundFocused"] = B(Field);
+        r["TextControlForeground"] = B(Text); r["TextControlForegroundFocused"] = B(Text);
+        r["TextControlBorderBrush"] = B(FieldBorder); r["TextControlBorderBrushFocused"] = B(Accent);
+        r["TextControlPlaceholderForeground"] = B(Muted); r["TextControlPlaceholderForegroundFocused"] = B(Muted);
         r["ComboBoxBackground"] = B(Field); r["ComboBoxBackgroundPointerOver"] = B(Hover); r["ComboBoxBackgroundPressed"] = B(Pressed);
         r["ComboBoxBackgroundFocused"] = B(Field); r["ComboBoxBackgroundDisabled"] = B(Field);
         r["ComboBoxBorderBrush"] = B(FieldBorder); r["ComboBoxBorderBrushPointerOver"] = B("#3A4C70"); r["ComboBoxBorderBrushPressed"] = B("#3A4C70");
         r["ComboBoxBorderBrushFocused"] = B(FieldBorder); r["ComboBoxBorderBrushDisabled"] = B(FieldBorder);
-        r["ComboBoxForeground"] = B(Text); r["ComboBoxForegroundPointerOver"] = Brushes.White; r["ComboBoxDropDownGlyphForeground"] = B(Muted);
+        r["ComboBoxForeground"] = B(Text); r["ComboBoxForegroundPointerOver"] = B(Text); r["ComboBoxDropDownGlyphForeground"] = B(Muted);
         combo.CornerRadius = new CornerRadius(7);
         combo.MinHeight = 32;
         combo.FontSize = 12.5;
@@ -263,7 +271,7 @@ public static class UiKit
     {
         ArgumentNullException.ThrowIfNull(button);
         ArgumentException.ThrowIfNullOrWhiteSpace(icon);
-        button.Content = UiIcons.Icon(icon, new SolidColorBrush(Color.Parse(colour ?? Text)), small ? 14 : 16, filled);
+        button.Content = UiIcons.Icon(icon, UiAppearance.Brush(colour ?? Text), small ? 14 : 16, filled);
         button.Padding = small ? new Thickness(6, 5) : new Thickness(8, 7);
         button.MinHeight = small ? 26 : 32;
         button.CornerRadius = new CornerRadius(small ? 6 : 7);
@@ -279,7 +287,7 @@ public static class UiKit
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(title);
         ArgumentNullException.ThrowIfNull(body);
-        IBrush B(string colour) => new SolidColorBrush(Color.Parse(colour));
+        IBrush B(string colour) => UiAppearance.Brush(colour);
         var chevron = new Avalonia.Controls.Shapes.Path
         {
             Data = Geometry.Parse("M 0 0 L 5 5 L 0 10"), Stroke = B("#4F8CFF"), StrokeThickness = 2, Width = 8, Height = 10,
@@ -340,7 +348,7 @@ public static class UiKit
     {
         ArgumentNullException.ThrowIfNull(app);
         Trace.WriteLine("UiKit.StyleMenus enter: overriding the application's menu resources");
-        IBrush B(string colour) => new SolidColorBrush(Color.Parse(colour));
+        IBrush B(string colour) => UiAppearance.Brush(colour);
         var r = app.Resources;
         r["MenuFlyoutPresenterBackground"] = B("#111A2D");
         r["MenuFlyoutPresenterBorderBrush"] = B("#2A3A5A");
@@ -352,8 +360,8 @@ public static class UiKit
         r["MenuFlyoutItemBackgroundPressed"] = B(Pressed);
         r["MenuFlyoutItemBackgroundDisabled"] = Brushes.Transparent;
         r["MenuFlyoutItemForeground"] = B(Text);
-        r["MenuFlyoutItemForegroundPointerOver"] = Brushes.White;
-        r["MenuFlyoutItemForegroundPressed"] = Brushes.White;
+        r["MenuFlyoutItemForegroundPointerOver"] = B(Text);
+        r["MenuFlyoutItemForegroundPressed"] = B(Text);
         r["MenuFlyoutItemForegroundDisabled"] = B("#5E6B85");
         r["MenuFlyoutItemThemePadding"] = new Thickness(10, 7, 14, 7);
         r["MenuFlyoutItemThemePaddingNarrow"] = new Thickness(10, 6, 14, 6);
@@ -377,7 +385,7 @@ public static class UiKit
         ArgumentException.ThrowIfNullOrWhiteSpace(header);
         ArgumentException.ThrowIfNullOrWhiteSpace(icon);
         ArgumentNullException.ThrowIfNull(action);
-        var colour = new SolidColorBrush(Color.Parse(danger ? Danger : Muted));
+        var colour = UiAppearance.Brush(danger ? Danger : Muted);
         var item = new MenuItem { Header = header, Icon = UiIcons.Icon(icon, colour, 15), IsEnabled = enabled };
         if (danger) item.Foreground = colour;
         item.Click += (_, _) =>
@@ -392,14 +400,14 @@ public static class UiKit
     public static TextBlock Hint(string text) => new()
     {
         Text = text ?? throw new ArgumentNullException(nameof(text)), TextWrapping = TextWrapping.Wrap, FontSize = 12,
-        Foreground = new SolidColorBrush(Color.Parse(Muted)), Margin = new Thickness(0, 2, 0, 4)
+        Foreground = UiAppearance.Brush(Muted), Margin = new Thickness(0, 2, 0, 4)
     };
 
     /// <summary>The rounded bar a toolbar sits in.</summary>
     public static Border Bar(Control content) => new()
     {
         Child = content ?? throw new ArgumentNullException(nameof(content)),
-        Background = new SolidColorBrush(Color.Parse(BarBackground)), BorderBrush = new SolidColorBrush(Color.Parse(BarBorder)),
+        Background = UiAppearance.Brush(BarBackground), BorderBrush = UiAppearance.Brush(BarBorder),
         BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(10), Padding = new Thickness(4)
     };
 
@@ -407,7 +415,7 @@ public static class UiKit
     public static Control Separator() => new Border
     {
         Width = 1, Height = 22, Margin = new Thickness(6, 0), VerticalAlignment = VerticalAlignment.Center,
-        Background = new SolidColorBrush(Color.Parse("#2A3853"))
+        Background = UiAppearance.Brush("#2A3853")
     };
 
     /// <summary>
@@ -419,7 +427,7 @@ public static class UiKit
         ArgumentNullException.ThrowIfNull(button);
         ArgumentException.ThrowIfNullOrWhiteSpace(icon);
         ArgumentException.ThrowIfNullOrWhiteSpace(label);
-        var brush = new SolidColorBrush(Color.Parse(colour ?? Text));
+        var brush = UiAppearance.Brush(colour ?? Text);
         var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7 };
         row.Children.Add(UiIcons.Icon(icon, brush, 16, filled));
         if (!iconOnly) row.Children.Add(new TextBlock { Text = label, FontSize = 12.5, FontWeight = FontWeight.Medium, VerticalAlignment = VerticalAlignment.Center });

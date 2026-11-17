@@ -48,7 +48,7 @@ public sealed partial class PersonaBotView
     {
         _send.IsEnabled = ComposerReady;
         var queues = _run != null && !_pauseReady;
-        if (queues) UiKit.SetText(_send, "Queue", UiIcons.Plus, iconColour: "#FFFFFF"); else UiKit.SetText(_send, "Send", UiIcons.Send, filledIcon: true, iconColour: "#FFFFFF");
+        if (queues) UiKit.SetText(_send, "Queue", UiIcons.Plus, iconColour: "ON_ACCENT"); else UiKit.SetText(_send, "Send", UiIcons.Send, filledIcon: true, iconColour: "ON_ACCENT");
         ToolTip.SetTip(_send, queues ? "PersonaBot is busy: this message waits in the queue and runs next." : null);
         ApplyComposerHint();
     }
@@ -88,7 +88,7 @@ public sealed partial class PersonaBotView
         }
         var panel = new StackPanel { Spacing = 6 };
         var header = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
-        header.Children.Add(new TextBlock { Text = $"Queue ({items.Count})", FontSize = 12, FontWeight = FontWeight.SemiBold, Foreground = Brush("#A78BFA"), VerticalAlignment = VerticalAlignment.Center });
+        header.Children.Add(new TextBlock { Text = Loc.Format("Queue ({0})", items.Count), FontSize = 12, FontWeight = FontWeight.SemiBold, Foreground = Brush("#A78BFA"), VerticalAlignment = VerticalAlignment.Center });
         header.Children.Add(new TextBlock
         {
             Text = _queueHeld
@@ -119,13 +119,13 @@ public sealed partial class PersonaBotView
         };
         ToolTip.SetTip(preview, item.Text);
         Grid.SetColumn(preview, 1); row.Children.Add(preview);
-        var cancel = UiKit.TextButton("Cancel", small: true);
+        var cancel = UiKit.TextButton(Loc.Text("Cancel"), small: true);
         cancel.Click += (_, _) => CancelQueued(item.Id);
-        ToolTip.SetTip(cancel, "Remove this message from the queue");
+        ToolTip.SetTip(cancel, Loc.Text("Remove this message from the queue"));
         Grid.SetColumn(cancel, 2); row.Children.Add(cancel);
-        var immediate = UiKit.TextButton("Immediate", ButtonKind.Primary, small: true);
+        var immediate = UiKit.TextButton(Loc.Text("Immediate"), ButtonKind.Primary, small: true);
         immediate.Click += async (_, _) => await MakeQueuedImmediateAsync(item.Id);
-        ToolTip.SetTip(immediate, "Send this next: moves it to the front and stops the current run");
+        ToolTip.SetTip(immediate, Loc.Text("Send this next: moves it to the front and stops the current run"));
         Grid.SetColumn(immediate, 3); row.Children.Add(immediate);
         return row;
     }

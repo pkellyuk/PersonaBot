@@ -27,6 +27,30 @@ public sealed class MascotObserver : IDisposable
     private readonly List<string> _saidLately = [];
     private DateTime _lastRemark = DateTime.MinValue;
     private bool _showing;
+    private bool _requestedLook;
+
+    public async Task RequestLookAsync(PersonaBotView view, Automaton.Core.Services.ComputerUse.ScreenPoint point)
+    {
+        if (_requestedLook || HelperBotMode.Current != HelperBotMode.Helpful) return;
+        _requestedLook = true;
+        Dismiss(); _companion.Thinking = true;
+        try
+        {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
+            timeout.CancelAfter(TimeSpan.FromSeconds(45));
+            var reply = await view.CommentOnAreaAsync(point, timeout.Token);
+            if (ReferenceEquals(_view(), view) && HelperBotMode.Current == HelperBotMode.Helpful)
+                Show(view, reply?.Say != null ? reply : new ObserverReply("I couldn't get a useful answer for that area. Check that your selected model supports images, then try again.", null, [], null));
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex)
+        {
+            Trace.TraceWarning("Requested helper look failed: " + ex.GetType().Name);
+            if (ReferenceEquals(_view(), view) && HelperBotMode.Current == HelperBotMode.Helpful)
+                Show(view, new ObserverReply("I couldn't inspect that area just now. Please try again.", null, [], null));
+        }
+        finally { _companion.Thinking = false; _requestedLook = false; }
+    }
     private long _shownAt;
 
     /// <param name="blocked">Why the observer may not look now (not Helpful mode, its setting off, a guide or tour, the window behind), or null when it may.</param>
@@ -107,6 +131,7 @@ public sealed class MascotObserver : IDisposable
 
     private async Task LookAsync(TimeSpan waited)
     {
+        if (_requestedLook) return;
         // Each look says in observer.log what happened, and why it stayed quiet if it did.
         var tick = $"after {waited.TotalSeconds:0}s:";
         if (_showing)
@@ -204,7 +229,7 @@ public sealed class MascotObserver : IDisposable
             Note($"{tick} quiet: the AI had nothing worth saying ({watch.ElapsedMilliseconds} ms)");
             return;
         }
-        var late = _blocked() ?? (_companion.Bot == null ? "the helper bot had gone" : null);
+        var late = _blocked() ?? (_companion.Bot == null ? "the helper bot had gone" : _requestedLook || _showing ? "a requested look or another remark took priority" : null);
         if (late != null)
         {
             Note($"{tick} quiet: by the time the AI answered, {late}");

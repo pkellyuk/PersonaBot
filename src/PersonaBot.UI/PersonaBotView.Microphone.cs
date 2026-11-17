@@ -54,7 +54,7 @@ public sealed partial class PersonaBotView
         };
         button.Resources["ButtonBackgroundPointerOver"] = Brush(SwitchHover);
         button.Resources["ButtonBackgroundPressed"] = Brush(SwitchHover);
-        ToolTip.SetTip(button, "The microphone the bots listen with (the microphone buttons, and Live voice). Changes take effect the next time it listens.");
+        ToolTip.SetTip(button, Loc.Text("The microphone the bots listen with (the microphone buttons, and Live voice). Changes take effect the next time it listens."));
 
         _micList = new StackPanel { Spacing = 2, MinWidth = 260, MaxWidth = 360 };
         var popupBody = new Border
@@ -82,7 +82,7 @@ public sealed partial class PersonaBotView
         };
 
         var stack = new StackPanel();
-        stack.Children.Add(new TextBlock { Text = "Microphone", FontSize = 11, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 0, 0, 1), Foreground = Brush("#C9D5E8") });
+        stack.Children.Add(new TextBlock { Text = Loc.Text("Microphone"), FontSize = 11, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 0, 0, 1), Foreground = Brush("#C9D5E8") });
         stack.Children.Add(button);
         // The popup lives in the pill's tree, so it has a parent to open from.
         stack.Children.Add(_micPopup);
@@ -99,7 +99,7 @@ public sealed partial class PersonaBotView
     {
         if (_micList is not { } list) return;
         list.Children.Clear();
-        list.Children.Add(new TextBlock { Text = "LISTEN WITH", FontSize = 10, FontWeight = FontWeight.SemiBold, Foreground = Brush("#7D8BA6"), Margin = new Thickness(10, 4, 10, 4), LetterSpacing = 0.8 });
+        list.Children.Add(new TextBlock { Text = Loc.Text("LISTEN WITH"), FontSize = 10, FontWeight = FontWeight.SemiBold, Foreground = Brush("#7D8BA6"), Margin = new Thickness(10, 4, 10, 4), LetterSpacing = 0.8 });
         var chosen = VoicePreferences.Microphone;
         // The system's default, by name when known (the helper lists it first).
         var systemDefault = names is { Count: > 0 } ? names[0] : default((string Name, string Label)?);
@@ -164,7 +164,7 @@ public sealed partial class PersonaBotView
         if (_micName != null) _micName.Text = name ?? DefaultMicrophone;
         // Live voice picks it up straight away: its listening restarts on the new microphone.
         PauseLiveListening();
-        SetStatus($"Listening with {name ?? "the system's default microphone"}.");
+        SetStatus(Loc.Format("Listening with {0}.", name ?? "the system's default microphone"));
     }
 
     /// <summary>Reads the microphones connected now (Live's listening lets go briefly, so the list can be re-read).</summary>

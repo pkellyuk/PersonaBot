@@ -2,6 +2,7 @@ using System.Diagnostics;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Media;
+using Avalonia.Styling;
 
 namespace PersonaBot;
 
@@ -57,6 +58,7 @@ public sealed class MainWindow : Window
     }
     private Mascot.MascotCompanion? _companion;
     private Mascot.MascotObserver? _observer;
+    private Style? _mutedTooltips;
     private int _tours;
     private bool _companionAfterTour;
 
@@ -73,6 +75,15 @@ public sealed class MainWindow : Window
     /// </summary>
     private void ApplyHelperBot(string mode)
     {
+        if (Application.Current is { } application)
+        {
+            _mutedTooltips ??= new Style(selector => selector.OfType<ToolTip>()) { Setters = { new Setter(IsVisibleProperty, false) } };
+            if (mode == Mascot.HelperBotMode.Helpful)
+            {
+                if (!application.Styles.Contains(_mutedTooltips)) application.Styles.Add(_mutedTooltips);
+            }
+            else application.Styles.Remove(_mutedTooltips);
+        }
         Trace.WriteLine($"MainWindow.ApplyHelperBot: {mode} (running={_companion?.Running == true}, tours={_tours})");
         var quiet = mode == Mascot.HelperBotMode.Quiet;
         Companion.Quiet = quiet;
@@ -133,9 +144,10 @@ public sealed class MainWindow : Window
             ApplyHelperBot(Mascot.HelperBotMode.Current);
         }, TimeSpan.FromSeconds(2));
         Mascot.HelperBotMode.Changed += mode => Avalonia.Threading.Dispatcher.UIThread.Post(() => ApplyHelperBot(mode));
-        Background = new SolidColorBrush(Color.Parse("#0B1020"));
+        Background = UiAppearance.Brush("#0B1020");
         Icon = AppIcon.Load();
         _view = new VmWorkspace(() => new WindowsPlatform(restartVm), preview);
+        _view.HelperLookRequested += async (view, point) => { if (_observer != null && _guide == null) await _observer.RequestLookAsync(view, point); };
         // The helper bot's saved mode, before any tab builds its Bot control switch.
         Mascot.HelperBotMode.Load(_view.SharedSettings);
         _view.FullscreenChanged += fullscreen =>
@@ -207,7 +219,7 @@ public sealed class MainWindow : Window
         var guideButtonTimer = new Avalonia.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
         guideButtonTimer.Tick += (_, _) => PlaceGuideButton();
         guideButtonTimer.Start();
-        var frame = new Border { Child = stage, BorderThickness = new Thickness(1), BorderBrush = new SolidColorBrush(Color.Parse("#2A3B57")) };
+        var frame = new Border { Child = stage, BorderThickness = new Thickness(1), BorderBrush = UiAppearance.Brush("#2A3B57") };
         _frame = frame;
         Content = frame;
         // Maximised, Windows pushes the frame past the screen's edges: keep the content on screen and drop the edge.

@@ -1,0 +1,234 @@
+<?xml version='1.0' encoding='utf-8'?>
+<root>
+  <data name="Settings" xml:space="preserve">
+    <value>Paramètres</value>
+  </data>
+  <data name="Calendar" xml:space="preserve">
+    <value>Calendrier</value>
+  </data>
+  <data name="VM" xml:space="preserve">
+    <value>MV</value>
+  </data>
+  <data name="Chat" xml:space="preserve">
+    <value>Discussion</value>
+  </data>
+  <data name="CHATS" xml:space="preserve">
+    <value>DISCUSSIONS</value>
+  </data>
+  <data name="Appearance and language" xml:space="preserve">
+    <value>Apparence et langue</value>
+  </data>
+  <data name="Theme" xml:space="preserve">
+    <value>Thème</value>
+  </data>
+  <data name="Language" xml:space="preserve">
+    <value>Langue</value>
+  </data>
+  <data name="Default" xml:space="preserve">
+    <value>Par défaut</value>
+  </data>
+  <data name="Robots" xml:space="preserve">
+    <value>Robots</value>
+  </data>
+  <data name="Dinosaurs" xml:space="preserve">
+    <value>Dinosaures</value>
+  </data>
+  <data name="Aquarium" xml:space="preserve">
+    <value>Aquarium</value>
+  </data>
+  <data name="Hell" xml:space="preserve">
+    <value>Enfer</value>
+  </data>
+  <data name="Heaven" xml:space="preserve">
+    <value>Paradis</value>
+  </data>
+  <data name="Dark" xml:space="preserve">
+    <value>Sombre</value>
+  </data>
+  <data name="Light" xml:space="preserve">
+    <value>Clair</value>
+  </data>
+  <data name="Grape" xml:space="preserve">
+    <value>Raisin</value>
+  </data>
+  <data name="Your account" xml:space="preserve">
+    <value>Votre compte</value>
+  </data>
+  <data name="AI provider" xml:space="preserve">
+    <value>Fournisseur d’IA</value>
+  </data>
+  <data name="Helper bot" xml:space="preserve">
+    <value>Robot d’aide</value>
+  </data>
+  <data name="Voice" xml:space="preserve">
+    <value>Voix</value>
+  </data>
+  <data name="Linux computer" xml:space="preserve">
+    <value>Ordinateur Linux</value>
+  </data>
+  <data name="Logging" xml:space="preserve">
+    <value>Journalisation</value>
+  </data>
+  <data name="Save settings" xml:space="preserve">
+    <value>Enregistrer les paramètres</value>
+  </data>
+  <data name="Close" xml:space="preserve">
+    <value>Fermer</value>
+  </data>
+  <data name="Cancel" xml:space="preserve">
+    <value>Annuler</value>
+  </data>
+  <data name="Save" xml:space="preserve">
+    <value>Enregistrer</value>
+  </data>
+  <data name="Delete" xml:space="preserve">
+    <value>Supprimer</value>
+  </data>
+  <data name="Remove…" xml:space="preserve">
+    <value>Supprimer…</value>
+  </data>
+  <data name="Provider" xml:space="preserve">
+    <value>Fournisseur</value>
+  </data>
+  <data name="API base URL" xml:space="preserve">
+    <value>URL de base de l’API</value>
+  </data>
+  <data name="Model" xml:space="preserve">
+    <value>Modèle</value>
+  </data>
+  <data name="API key" xml:space="preserve">
+    <value>Clé API</value>
+  </data>
+  <data name="Model turns per instruction" xml:space="preserve">
+    <value>Tours du modèle par instruction</value>
+  </data>
+  <data name="Max context tokens" xml:space="preserve">
+    <value>Nombre maximal de jetons de contexte</value>
+  </data>
+  <data name="Max output tokens" xml:space="preserve">
+    <value>Nombre maximal de jetons de sortie</value>
+  </data>
+  <data name="Dock position" xml:space="preserve">
+    <value>Position du panneau</value>
+  </data>
+  <data name="Float the chat over the desktop" xml:space="preserve">
+    <value>Afficher la discussion au-dessus du bureau</value>
+  </data>
+  <data name="Floating chat opacity · 40–100%" xml:space="preserve">
+    <value>Opacité de la discussion flottante · 40–100 %</value>
+  </data>
+  <data name="Share text clipboard with the selected Linux computer" xml:space="preserve">
+    <value>Partager le presse-papiers texte avec l’ordinateur Linux sélectionné</value>
+  </data>
+  <data name="Copy files and folders between Windows and the selected Linux computer" xml:space="preserve">
+    <value>Copier des fichiers et dossiers entre Windows et l’ordinateur Linux sélectionné</value>
+  </data>
+  <data name="New chat" xml:space="preserve">
+    <value>Nouvelle discussion</value>
+  </data>
+  <data name="Personas" xml:space="preserve">
+    <value>Personas</value>
+  </data>
+  <data name="New persona…" xml:space="preserve">
+    <value>Nouvelle persona…</value>
+  </data>
+  <data name="Message PersonaBot…" xml:space="preserve">
+    <value>Message à PersonaBot…</value>
+  </data>
+  <data name="Attach files" xml:space="preserve">
+    <value>Joindre des fichiers</value>
+  </data>
+  <data name="Fullscreen" xml:space="preserve">
+    <value>Plein écran</value>
+  </data>
+  <data name="Exit fullscreen" xml:space="preserve">
+    <value>Quitter le plein écran</value>
+  </data>
+  <data name="Collapse tasks down to the header" xml:space="preserve">
+    <value>Réduire les tâches à l’en-tête</value>
+  </data>
+  <data name="Expand the task list" xml:space="preserve">
+    <value>Développer la liste des tâches</value>
+  </data>
+  <data name="Clear marks" xml:space="preserve">
+    <value>Effacer les annotations</value>
+  </data>
+  <data name="Machines" xml:space="preserve">
+    <value>Machines</value>
+  </data>
+  <data name="Snapshots" xml:space="preserve">
+    <value>Instantanés</value>
+  </data>
+  <data name="Files" xml:space="preserve">
+    <value>Fichiers</value>
+  </data>
+  <data name="Speed" xml:space="preserve">
+    <value>Vitesse</value>
+  </data>
+  <data name="Open in tab" xml:space="preserve">
+    <value>Ouvrir dans un onglet</value>
+  </data>
+  <data name="Set as default" xml:space="preserve">
+    <value>Définir par défaut</value>
+  </data>
+  <data name="Bot" xml:space="preserve">
+    <value>Robot</value>
+  </data>
+  <data name="What for" xml:space="preserve">
+    <value>Objet</value>
+  </data>
+  <data name="Instructions" xml:space="preserve">
+    <value>Instructions</value>
+  </data>
+  <data name="When" xml:space="preserve">
+    <value>Quand</value>
+  </data>
+  <data name="Book" xml:space="preserve">
+    <value>Réserver</value>
+  </data>
+  <data name="Save booking" xml:space="preserve">
+    <value>Enregistrer la réservation</value>
+  </data>
+  <data name="Doesn't repeat" xml:space="preserve">
+    <value>Ne se répète pas</value>
+  </data>
+  <data name="Every day" xml:space="preserve">
+    <value>Chaque jour</value>
+  </data>
+  <data name="Weekdays" xml:space="preserve">
+    <value>Jours ouvrés</value>
+  </data>
+  <data name="Every week" xml:space="preserve">
+    <value>Chaque semaine</value>
+  </data>
+  <data name="Every N minutes" xml:space="preserve">
+    <value>Toutes les N minutes</value>
+  </data>
+  <data name="Repeat interval in minutes" xml:space="preserve">
+    <value>Intervalle de répétition en minutes</value>
+  </data>
+  <data name="Needs the desktop (no other bot can book it at the same time)" xml:space="preserve">
+    <value>Nécessite le bureau (aucun autre robot ne peut le réserver au même moment)</value>
+  </data>
+  <data name="Changes apply to every repeat of this booking." xml:space="preserve">
+    <value>Les modifications s’appliquent à chaque répétition de cette réservation.</value>
+  </data>
+  <data name="Send" xml:space="preserve">
+    <value>Envoyer</value>
+  </data>
+  <data name="Stop" xml:space="preserve">
+    <value>Arrêter</value>
+  </data>
+  <data name="Account" xml:space="preserve">
+    <value>Compte</value>
+  </data>
+  <data name="Name" xml:space="preserve">
+    <value>Nom</value>
+  </data>
+  <data name="Title" xml:space="preserve">
+    <value>Titre</value>
+  </data>
+  <data name="Description" xml:space="preserve">
+    <value>Description</value>
+  </data>
+</root>

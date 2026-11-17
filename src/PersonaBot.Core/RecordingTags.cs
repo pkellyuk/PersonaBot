@@ -125,6 +125,8 @@ public static class RecordingTags
         var matches = new List<RecordingMatch>();
         foreach (var recording in recordings.OrderByDescending(r => r.StartedAt))
         {
+            if (new[] { recording.Reason, recording.Summary, recording.MadeBy }.Any(text => text?.Contains(query.Trim(), StringComparison.OrdinalIgnoreCase) == true))
+                matches.Add(new RecordingMatch(recording, recording.Reason, [(TimeSpan.Zero, TimeSpan.Zero, 1, 1)]));
             searched++;
             var frames = Read(recording).OrderBy(f => f.Ms).ToList();
             var byLabel = new Dictionary<string, List<(TimeSpan Time, int Frame, int Count)>>(StringComparer.OrdinalIgnoreCase);

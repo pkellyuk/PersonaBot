@@ -25,11 +25,11 @@ public sealed partial class PersonaBotView
     private ScrollViewer? _timelineScroll;
     private readonly TextBlock _timelineEmpty = new()
     {
-        Text = "Screenshots and recordings, by the bots or you, appear here with why they were taken.",
+        Text = Loc.Text("Screenshots and recordings, by the bots or you, appear here with why they were taken."),
         Foreground = new SolidColorBrush(Color.Parse("#76839D")), FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(4, 0)
     };
-    private readonly Button _snapshotButton = new() { Content = "📷 Snapshot" };
-    private readonly Button _recordButton = new() { Content = "⏺ Record" };
+    private readonly Button _snapshotButton = new() { Content = Loc.Text("📷 Snapshot") };
+    private readonly Button _recordButton = new() { Content = Loc.Text("⏺ Record") };
     private DispatcherTimer? _recordingTicker;
     private FloatingWindow? _recordingWindow;
     private DispatcherTimer? _playback;
@@ -47,8 +47,8 @@ public sealed partial class PersonaBotView
         _timeline.Children.Add(_timelineEmpty);
         _snapshotButton.Click += async (_, _) => await PersonSnapshotAsync();
         _recordButton.Click += async (_, _) => await TogglePersonRecordingAsync();
-        ToolTip.SetTip(_snapshotButton, "Save a screenshot to the timeline (with the bots' marks and your drawing)");
-        ToolTip.SetTip(_recordButton, "Record the desktop to the timeline");
+        ToolTip.SetTip(_snapshotButton, Loc.Text("Save a screenshot to the timeline (with the bots' marks and your drawing)"));
+        ToolTip.SetTip(_recordButton, Loc.Text("Record the desktop to the timeline"));
         _snapshotButton.IsEnabled = _recordButton.IsEnabled = false;
         Trace.WriteLine("PersonaBotView.BuildTimelineStrip exit");
         var strip = new DockPanel();
@@ -120,7 +120,7 @@ public sealed partial class PersonaBotView
         picture.Children.Add(image);
         picture.Children.Add(badge);
         var words = new StackPanel { Width = 112, Spacing = 0 };
-        words.Children.Add(new TextBlock { Text = $"{recording.StartedAt.ToLocalTime():HH:mm} · {recording.MadeBy}", FontSize = 10, Foreground = Brush("#A9B5CC"), TextTrimming = TextTrimming.CharacterEllipsis });
+        words.Children.Add(new TextBlock { Text = Loc.Format("{0:HH:mm} · {1}", recording.StartedAt.ToLocalTime(), recording.MadeBy), FontSize = 10, Foreground = Brush("#A9B5CC"), TextTrimming = TextTrimming.CharacterEllipsis });
         words.Children.Add(new TextBlock { Text = recording.Reason, FontSize = 10, TextTrimming = TextTrimming.CharacterEllipsis });
         var item = new StackPanel { Spacing = 2 };
         item.Children.Add(new Border { Child = picture, BorderThickness = new Thickness(1.5), BorderBrush = Brush(live ? "#DC2626" : "#2A3853"), CornerRadius = new CornerRadius(4), ClipToBounds = true });
@@ -285,7 +285,7 @@ public sealed partial class PersonaBotView
         try
         {
             await SnapshotAsync("Taken by you", "You");
-            SetStatus("Saved a screenshot to the timeline.");
+            SetStatus(Loc.Text("Saved a screenshot to the timeline."));
             Trace.WriteLine("PersonaBotView.PersonSnapshotAsync exit: saved");
         }
         catch (Exception ex) when (ex is InvalidOperationException or IOException or ArgumentException)
@@ -303,12 +303,12 @@ public sealed partial class PersonaBotView
             if (_recording is { IsStopped: false })
             {
                 var saved = await StopRecordingAsync(null);
-                if (saved != null) SetStatus($"Saved a {Clock(saved.Duration)} recording to the timeline.");
+                if (saved != null) SetStatus(Loc.Format("Saved a {0} recording to the timeline.", Clock(saved.Duration)));
                 Trace.WriteLine($"PersonaBotView.TogglePersonRecordingAsync exit: stopped, saved={saved?.Id}");
                 return;
             }
             await StartRecordingAsync("Recorded by you", "You");
-            SetStatus("Recording the desktop to the timeline: press ■ Stop when done.");
+            SetStatus(Loc.Text("Recording the desktop to the timeline: press ■ Stop when done."));
             Trace.WriteLine("PersonaBotView.TogglePersonRecordingAsync exit: started");
         }
         catch (Exception ex) when (ex is InvalidOperationException or IOException or ArgumentException)
@@ -343,7 +343,7 @@ public sealed partial class PersonaBotView
         });
         info.Children.Add(new SelectableTextBlock { Text = "Why: " + recording.Reason, TextWrapping = TextWrapping.Wrap, FontWeight = FontWeight.SemiBold });
         if (recording.Summary is { } summary) info.Children.Add(new SelectableTextBlock { Text = "What it shows: " + summary, TextWrapping = TextWrapping.Wrap });
-        if (recording.IsLive) info.Children.Add(new TextBlock { Text = "Still recording: reopen it after it stops to see all of it.", FontSize = 12, Foreground = Brush("#FCA5A5") });
+        if (recording.IsLive) info.Children.Add(new TextBlock { Text = Loc.Text("Still recording: reopen it after it stops to see all of it."), FontSize = 12, Foreground = Brush("#FCA5A5") });
         DockPanel.SetDock(info, Dock.Top);
         content.Children.Add(info);
         // Open folder, Attach to message and Delete: a quiet icon bar like the rest of the app.
@@ -371,7 +371,7 @@ public sealed partial class PersonaBotView
         {
             var slider = new Slider { Minimum = 0, Maximum = frames.Count - 1, Value = 0, SmallChange = 1, LargeChange = 10, MinWidth = 200, VerticalAlignment = VerticalAlignment.Center };
             var time = new TextBlock { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0), FontSize = 12 };
-            var play = Button("Play", () => { }, ButtonKind.Primary, UiIcons.Play);
+            var play = Button(Loc.Text("Play"), () => { }, ButtonKind.Primary, UiIcons.Play);
             var position = 0;
             void ShowFrame(int index)
             {
@@ -390,15 +390,15 @@ public sealed partial class PersonaBotView
                 var now = startOffset + started.Elapsed;
                 var next = frames.FindLastIndex(f => f.Offset <= now);
                 if (next != position && next >= 0) { ShowFrame(next); slider.Value = next; }
-                if (position >= frames.Count - 1) { _playback!.Stop(); UiKit.SetText(play, "Play", UiIcons.Play, iconColour: "#FFFFFF"); }
+                if (position >= frames.Count - 1) { _playback!.Stop(); UiKit.SetText(play, "Play", UiIcons.Play, iconColour: "ON_ACCENT"); }
             };
             play.Click += (_, _) =>
             {
                 Trace.WriteLine($"PersonaBotView.ShowRecording: {(_playback.IsEnabled ? "Pause" : "Play")} clicked at frame {position} of {frames.Count}");
-                if (_playback.IsEnabled) { _playback.Stop(); UiKit.SetText(play, "Play", UiIcons.Play, iconColour: "#FFFFFF"); return; }
+                if (_playback.IsEnabled) { _playback.Stop(); UiKit.SetText(play, "Play", UiIcons.Play, iconColour: "ON_ACCENT"); return; }
                 if (position >= frames.Count - 1) ShowFrame(0);
                 startOffset = frames[position].Offset; started.Restart();
-                _playback.Start(); UiKit.SetText(play, "Pause", UiIcons.Pause, iconColour: "#FFFFFF");
+                _playback.Start(); UiKit.SetText(play, "Pause", UiIcons.Pause, iconColour: "ON_ACCENT");
             };
             slider.PropertyChanged += (_, e) =>
             {
@@ -422,7 +422,7 @@ public sealed partial class PersonaBotView
         {
             DockPanel.SetDock(actionBar, Dock.Bottom); content.Children.Add(actionBar);
             if (frames.Count == 1) { shownPath = recording.FramePath(frames[0].Index); image.Source = new Bitmap(shownPath); ShowSeen(frames[0].Index); }
-            else info.Children.Add(new TextBlock { Text = "No frames were recorded.", Foreground = Brush("#FBBF24") });
+            else info.Children.Add(new TextBlock { Text = Loc.Text("No frames were recorded."), Foreground = Brush("#FBBF24") });
         }
         content.Children.Add(new Border { Child = image, Background = Brushes.Black, CornerRadius = new CornerRadius(6), ClipToBounds = true });
         actions.Children.Add(ToolButton(UiIcons.Folder, "Open folder", "Open this recording's folder in Explorer", async () => await OpenRecordingFolderAsync(recording)));
@@ -454,7 +454,7 @@ public sealed partial class PersonaBotView
         if (_entries.Count == 0)
         {
             Trace.WriteLine($"PersonaBotView.ExportReportAsync: chat {chatId} has no entries");
-            SetStatus("There's nothing in this chat to report yet.");
+            SetStatus(Loc.Text("There's nothing in this chat to report yet."));
             Trace.WriteLine("PersonaBotView.ExportReportAsync exit: empty chat");
             return;
         }
@@ -462,11 +462,11 @@ public sealed partial class PersonaBotView
         var recordings = chatId == null || _preview ? [] : (_recordings ?? new RecordingStore()).List(_persona.Id, limit: 1000).Where(r => r.ChatId == chatId).ToList();
         var input = new IssueReportInput(_persona.Name, chatTitle, _machine?.Name, _entries.ToList(), recordings, DateTimeOffset.Now);
         Trace.WriteLine($"PersonaBotView.ExportReportAsync: chat {chatId}, {_entries.Count} entries, {recordings.Count} recordings");
-        SetStatus($"Making the report: {recordings.Count} screenshot(s) and recording(s)…");
+        SetStatus(Loc.Format("Making the report: {0} screenshot(s) and recording(s)…", recordings.Count));
         try
         {
             var files = await Task.Run(() => IssueReport.Write(input, Path.Combine(Settings.Root, "Reports")));
-            SetStatus($"Report saved with {files.Findings} finding(s): {files.Folder}");
+            SetStatus(Loc.Format("Report saved with {0} finding(s): {1}", files.Findings, files.Folder));
             var launcher = TopLevel.GetTopLevel(this)?.Launcher;
             if (launcher == null) Trace.WriteLine("PersonaBotView.ExportReportAsync: no launcher, the report is not opened");
             if (launcher != null && !await launcher.LaunchFileInfoAsync(new FileInfo(files.Html)))
@@ -500,14 +500,14 @@ public sealed partial class PersonaBotView
         if (recording.IsLive)
         {
             Trace.WriteLine($"PersonaBotView.ConfirmDeleteRecording: {recording.Id} is still recording, not deleted");
-            SetStatus("Stop the recording before deleting it.");
+            SetStatus(Loc.Text("Stop the recording before deleting it."));
             return;
         }
         Trace.WriteLine($"PersonaBotView.ConfirmDeleteRecording: asking about {recording.Id}");
         var form = new StackPanel { Spacing = 12 };
-        form.Children.Add(new TextBlock { Text = $"Delete this {(recording.Kind == RecordingKind.Screenshot ? "screenshot" : "recording")} (\"{recording.Reason}\")? It can't be undone.", TextWrapping = TextWrapping.Wrap });
+        form.Children.Add(new TextBlock { Text = Loc.Format("Delete this {0} (\"{1}\")? It can't be undone.", (recording.Kind == RecordingKind.Screenshot ? "screenshot" : "recording"), recording.Reason), TextWrapping = TextWrapping.Wrap });
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
-        var delete = Button("Delete", () =>
+        var delete = Button(Loc.Text("Delete"), () =>
         {
             CloseModal();
             Trace.WriteLine($"PersonaBotView.ConfirmDeleteRecording: deleting {recording.Id}");
@@ -526,9 +526,9 @@ public sealed partial class PersonaBotView
         });
         UiKit.Kind(delete, ButtonKind.Destroy);
         buttons.Children.Add(delete);
-        buttons.Children.Add(Button("Cancel", CloseModal));
+        buttons.Children.Add(Button(Loc.Text("Cancel"), CloseModal));
         form.Children.Add(buttons);
-        ShowModal("Delete?", form);
+        ShowModal(Loc.Text("Delete?"), form);
     }
 
     /// <summary>find_in_recordings searches the active bot's recordings, or everyone's.</summary>

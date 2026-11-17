@@ -54,9 +54,9 @@ public sealed partial class PersonaBotView
         // the tooltip says what a click does.
         _ = iconsOnly;
         if (_botScreen != null)
-            UiKit.Look(_botScreenButton, UiIcons.Screens, "Bot's screen", iconOnly: false, "#7DD3FC", tip: $"You are looking at {_persona.Name}'s own screen. Click to switch to the machine's main display");
+            UiKit.Look(_botScreenButton, UiIcons.Screens, Loc.Text("Bot's screen"), iconOnly: false, "#7DD3FC", tip: Loc.Format("You are looking at {0}'s own screen. Click to switch to the machine's main display", _persona.Name));
         else
-            UiKit.Look(_botScreenButton, UiIcons.Screens, "Main display", iconOnly: false,
+            UiKit.Look(_botScreenButton, UiIcons.Screens, Loc.Text("Main display"), iconOnly: false,
                 tip: _frozen ? "You are looking at the main display. Unfreeze the screen to switch"
                     : can && !own ? $"You are looking at the main display, which is where {_persona.Name} works on this machine"
                     : $"You are looking at the machine's main display. Click to switch to {_persona.Name}'s own screen: a separate desktop inside this machine that belongs to this bot");
@@ -109,7 +109,7 @@ public sealed partial class PersonaBotView
         if (open.User != account.User || _frozen) return;
         Trace.WriteLine($"PersonaBotView.FollowBotScreen: {account.User} started work on display :{screen.DisplayNumber}");
         ShowScreen(screen);
-        SetStatus($"Showing {_persona.Name}'s own screen, where it is working.");
+        SetStatus(Loc.Format("Showing {0}'s own screen, where it is working.", _persona.Name));
     }
 
     private async Task ToggleBotScreenAsync()
@@ -123,7 +123,7 @@ public sealed partial class PersonaBotView
         {
             Trace.WriteLine("PersonaBotView.ToggleBotScreenAsync: back to the main display");
             ShowScreen(null);
-            SetStatus("Showing the main display.");
+            SetStatus(Loc.Text("Showing the main display."));
             return;
         }
         if (_vm is not IBotDisplayHost host)
@@ -146,13 +146,13 @@ public sealed partial class PersonaBotView
                 return;
             }
             ShowScreen(screen);
-            SetStatus($"Showing {persona.Name}'s own screen.");
+            SetStatus(Loc.Format("Showing {0}'s own screen.", persona.Name));
         }
         catch (OperationCanceledException) { Trace.WriteLine("PersonaBotView.ToggleBotScreenAsync: cancelled"); }
         catch (Exception ex)
         {
             Trace.TraceWarning("PersonaBotView.ToggleBotScreenAsync: " + ex);
-            SetStatus($"{persona.Name}'s own screen couldn't start: {ex.Message}");
+            SetStatus(Loc.Format("{0}'s own screen couldn't start: {1}", persona.Name, ex.Message));
         }
         finally
         {
@@ -273,7 +273,7 @@ public sealed partial class PersonaBotView
         catch (Exception ex) when (ex is IOException or InvalidOperationException || ex is OperationCanceledException && !_lifetime.IsCancellationRequested)
         {
             Trace.TraceWarning("PersonaBotView.ToggleBotOnMainDisplayAsync: " + ex);
-            SetStatus($"{persona.Name} couldn't be moved: {ex.Message}");
+            SetStatus(Loc.Format("{0} couldn't be moved: {1}", persona.Name, ex.Message));
         }
         finally
         {
@@ -327,7 +327,7 @@ public sealed partial class PersonaBotView
             }
             if (isOpenBot) _chat?.RefreshPersona(_persona, Household);
             UpdateToolbarLooks();
-            SetStatus($"{name} switched to {(own ? "its own screen" : "the main display")}{(reason == null ? "." : ": " + reason)}");
+            SetStatus(Loc.Format("{0} switched to {1}{2}", name, (own ? "its own screen" : "the main display"), (reason == null ? "." : ": " + reason)));
             var view = viewMoved ? " The person is shown it now."
                 : _frozen ? " The person's view is frozen, so they still see the frozen picture; they'll see it when they unfreeze."
                 : " The person is looking at another bot's chat; they'll see it if they open yours.";

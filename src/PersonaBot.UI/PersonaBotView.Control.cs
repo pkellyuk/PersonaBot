@@ -35,9 +35,9 @@ public sealed partial class PersonaBotView
         Shared
     }
 
-    private readonly ToggleButton _controlOff = new() { Content = "Off", IsChecked = true };
-    private readonly ToggleButton _controlOn = new() { Content = "On" };
-    private readonly ToggleButton _controlShared = new() { Content = "Shared" };
+    private readonly ToggleButton _controlOff = new() { Content = Loc.Text("Off"), IsChecked = true };
+    private readonly ToggleButton _controlOn = new() { Content = Loc.Text("On") };
+    private readonly ToggleButton _controlShared = new() { Content = Loc.Text("Shared") };
     private Border? _controlSwitch;
     private ControlMode _controlMode;
     private string? _refusedChat;
@@ -202,7 +202,7 @@ public sealed partial class PersonaBotView
             TellBackground(GuestTools.PersonHasControlMessage);
             _desktopState.Text = "YOU HAVE CONTROL"; _desktopState.Foreground = Brush(SwitchAccent);
             UpdateDesktopHint();
-            SetStatus("You have the desktop: the bots can look but not touch until you give it back.");
+            SetStatus(Loc.Text("You have the desktop: the bots can look but not touch until you give it back."));
             Trace.WriteLine($"PersonaBotView.SetControl exit: person has control, working bot told={_run != null && _chat != null}");
             return;
         }
@@ -272,7 +272,7 @@ public sealed partial class PersonaBotView
         if (now - _lastNudge < 4000) return;
         _lastNudge = now;
         Trace.WriteLine("PersonaBotView.NudgeTakeControl: the person used the desktop with Control off");
-        SetStatus("The bots have the desktop: switch Control to On to use it yourself, or Shared to use it alongside them.");
+        SetStatus(Loc.Text("The bots have the desktop: switch Control to On to use it yourself, or Shared to use it alongside them."));
     }
 
     /// <summary>A bot took the desktop back itself (cu_take_control): flip the switch and say who and why, without telling it to carry on.</summary>
@@ -282,7 +282,7 @@ public sealed partial class PersonaBotView
         Trace.WriteLine($"PersonaBotView.NoteControlTakenBack: chat {chatId ?? "?"}: {reason}");
         _refusedChat = null;
         SetControl(ControlMode.Off, announce: false);
-        SetStatus($"{_persona.Name} took back control: {reason}");
+        SetStatus(Loc.Format("{0} took back control: {1}", _persona.Name, reason));
         ShowSpeech("PersonaBot", "I've taken the desktop back: " + reason);
     }
 

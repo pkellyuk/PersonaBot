@@ -61,6 +61,7 @@ public static class BrandMarks
             row.Children.Add(head);
         }
         var word = Wordmark(compact ? 18 : 23);
+        word.Foreground = UiAppearance.Brush(UiKit.Text);
         word.VerticalAlignment = VerticalAlignment.Center;
         row.Children.Add(word);
         var build = BuildLabel(compact ? 10 : 12);
@@ -85,7 +86,7 @@ public static class BrandMarks
         Trace.WriteLine($"BrandMarks.BuildLabel: {id} ({Automaton.Core.BuildInfo.Detail})");
         var label = new TextBlock
         {
-            Text = id, FontSize = fontSize, FontStyle = FontStyle.Italic, Foreground = new SolidColorBrush(Color.Parse("#8C9AB3")),
+            Text = id, FontSize = fontSize, FontStyle = FontStyle.Italic, Foreground = UiAppearance.Brush("#8C9AB3"),
             VerticalAlignment = VerticalAlignment.Center
         };
         ToolTip.SetTip(label, "PersonaBot build: " + Automaton.Core.BuildInfo.Detail);

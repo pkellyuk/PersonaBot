@@ -119,12 +119,14 @@ public sealed class GuestComputer : IComputerScreen, IComputerInput
         }
     }
 
-    public void Scroll(ScreenPoint point, int notches, bool horizontal = false)
+    public void Scroll(ScreenPoint point, int notches, bool horizontal = false) => Scroll(point, notches, horizontal, GuestKeyModifiers.None);
+
+    public void Scroll(ScreenPoint point, int notches, bool horizontal, GuestKeyModifiers modifiers)
     {
         MoveTo(point);
         for (var i = 0; i < Math.Min(50, Math.Abs(notches)); i++)
         {
-            _input.Wheel(notches > 0, horizontal);
+            _input.Wheel(notches > 0, horizontal, modifiers);
             Thread.Sleep(15);
         }
     }

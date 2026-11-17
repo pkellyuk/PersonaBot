@@ -40,7 +40,8 @@ public sealed class CalendarTool(Func<PersonaCalendar?> calendar, Func<PersonaSt
             ["instructions"] = new() { Type = "string", Description = "What the bot should do when the time comes, as you'd tell it." },
             ["start"] = new() { Type = "string", Description = "\"yyyy-MM-dd HH:mm\", local time." },
             ["duration"] = new() { Type = "integer", Description = "Minutes, 5 to 1440 (default 30)." },
-            ["repeat"] = new() { Type = "string", Description = "How often it repeats (default none).", Enum = ["none", "daily", "weekdays", "weekly"] },
+            ["repeat"] = new() { Type = "string", Description = "How often it repeats (default none). Use interval for every N minutes.", Enum = ["none", "daily", "weekdays", "weekly", "interval"] },
+            ["repeat_minutes"] = new() { Type = "integer", Description = "For repeat=interval: repeat every N minutes, 1 to 10080 (default 30). Desktop duration must fit within the interval." },
             ["needs_desktop"] = new() { Type = "boolean", Description = "Whether the work uses the desktop (default true); such bookings can't overlap." },
             ["persona"] = new() { Type = "string", Description = "Which bot (name or id); default you." },
             ["from"] = new() { Type = "string", Description = "list: \"yyyy-MM-dd\" (default today)." },
@@ -114,6 +115,7 @@ public sealed class CalendarTool(Func<PersonaCalendar?> calendar, Func<PersonaSt
             Start = Time(root, "start") ?? throw new ArgumentException("Say when it starts: start \"yyyy-MM-dd HH:mm\"."),
             DurationMinutes = Int(root, "duration") ?? PersonaCalendar.DefaultDurationMinutes,
             Repeat = Repeat(root) ?? BookingRepeat.None,
+            RepeatMinutes = Int(root, "repeat_minutes") ?? 30,
             NeedsDesktop = Bool(root, "needs_desktop") ?? true
         };
         if (booking.Repeat == BookingRepeat.None && booking.Start < DateTime.Now.AddMinutes(-1))
@@ -143,6 +145,7 @@ public sealed class CalendarTool(Func<PersonaCalendar?> calendar, Func<PersonaSt
             Start = Time(root, "start") ?? existing.Start,
             DurationMinutes = Int(root, "duration") ?? existing.DurationMinutes,
             Repeat = Repeat(root) ?? existing.Repeat,
+            RepeatMinutes = Int(root, "repeat_minutes") ?? existing.RepeatMinutes,
             NeedsDesktop = Bool(root, "needs_desktop") ?? existing.NeedsDesktop
         };
         try
@@ -184,7 +187,7 @@ public sealed class CalendarTool(Func<PersonaCalendar?> calendar, Func<PersonaSt
     internal static string Describe(Booking b, PersonaStore people)
     {
         var who = people.All.FirstOrDefault(p => p.Id == b.PersonaId)?.Name ?? b.PersonaId;
-        var repeat = b.Repeat == BookingRepeat.None ? "" : $", repeats {b.Repeat.ToString().ToLowerInvariant()}";
+        var repeat = b.Repeat == BookingRepeat.Interval ? $", repeats every {b.RepeatMinutes} minutes" : b.Repeat == BookingRepeat.None ? "" : $", repeats {b.Repeat.ToString().ToLowerInvariant()}";
         return string.Create(CultureInfo.InvariantCulture,
             $"[{b.TaskId}] {b.Start:ddd d MMM HH:mm}–{b.End:HH:mm} · {who} · \"{b.Title}\"{repeat}{(b.NeedsDesktop ? "" : ", no desktop")} · does: {Short(b.Instructions)}");
     }
@@ -221,7 +224,8 @@ public sealed class CalendarTool(Func<PersonaCalendar?> calendar, Func<PersonaSt
         "daily" => BookingRepeat.Daily,
         "weekdays" => BookingRepeat.Weekdays,
         "weekly" => BookingRepeat.Weekly,
-        var other => throw new ArgumentException($"repeat \"{other}\" isn't one of none, daily, weekdays, weekly.")
+        "interval" => BookingRepeat.Interval,
+        var other => throw new ArgumentException($"repeat \"{other}\" isn't one of none, daily, weekdays, weekly, interval.")
     };
 
     /// <summary>"yyyy-MM-dd HH:mm" (or ISO "yyyy-MM-ddTHH:mm"), local time, on the minute.</summary>

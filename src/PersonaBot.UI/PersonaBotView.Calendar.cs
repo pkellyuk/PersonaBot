@@ -57,7 +57,7 @@ public sealed partial class PersonaBotView
         if (Calendar == null)
         {
             Trace.WriteLine("PersonaBotView.ShowCalendarPanel exit: no calendar yet (personas not loaded)");
-            ShowInCalendarWindow("Calendar", new TextBlock { Text = "The calendar opens once PersonaBot has started.", TextWrapping = TextWrapping.Wrap });
+            ShowInCalendarWindow("Calendar", new TextBlock { Text = Loc.Text("The calendar opens once PersonaBot has started."), TextWrapping = TextWrapping.Wrap });
             return;
         }
         IReadOnlyList<Booking> bookings;
@@ -78,7 +78,7 @@ public sealed partial class PersonaBotView
         content.Children.Add(Agenda(bookings));
         content.Children.Add(new TextBlock
         {
-            Text = "Bookings that need the desktop can't overlap, as with a meeting room. Bots don't start their bookings by themselves yet: the scheduler that runs them comes in the next step.",
+            Text = Loc.Text("Bookings that need the desktop can't overlap, as with a meeting room. Bots don't start their bookings by themselves yet: the scheduler that runs them comes in the next step."),
             TextWrapping = TextWrapping.Wrap, FontSize = 11, Foreground = Brush("#8E9AB3")
         });
         ShowInCalendarWindow("Calendar", content);
@@ -88,20 +88,20 @@ public sealed partial class PersonaBotView
     private Control CalendarToolbar()
     {
         var bar = new DockPanel();
-        var book = Button("Book time", () => ShowBookingEditor(null, NextHalfHour(DateTime.Now)), ButtonKind.Primary, UiIcons.Plus);
+        var book = Button(Loc.Text("Book time"), () => ShowBookingEditor(null, NextHalfHour(DateTime.Now)), ButtonKind.Primary, UiIcons.Plus);
                 DockPanel.SetDock(book, Dock.Right); bar.Children.Add(book);
         var nav = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-        nav.Children.Add(IconAction(UiIcons.ChevronLeft, "Previous week", () =>
+        nav.Children.Add(IconAction(UiIcons.ChevronLeft, Loc.Text("Previous week"), () =>
         {
             Trace.WriteLine("PersonaBotView.CalendarToolbar: Previous week clicked");
             _calendarWeek = _calendarWeek.AddDays(-7); ShowCalendarPanel();
         }));
-        nav.Children.Add(Button("This week", () =>
+        nav.Children.Add(Button(Loc.Text("This week"), () =>
         {
             Trace.WriteLine("PersonaBotView.CalendarToolbar: This week clicked");
             _calendarWeek = StartOfWeek(DateTime.Today); ShowCalendarPanel();
         }));
-        nav.Children.Add(IconAction(UiIcons.ChevronRight, "Next week", () =>
+        nav.Children.Add(IconAction(UiIcons.ChevronRight, Loc.Text("Next week"), () =>
         {
             Trace.WriteLine("PersonaBotView.CalendarToolbar: Next week clicked");
             _calendarWeek = _calendarWeek.AddDays(7); ShowCalendarPanel();
@@ -150,7 +150,7 @@ public sealed partial class PersonaBotView
         var labels = new Canvas { Height = hours * HourHeight };
         for (var hour = first; hour < last; hour++)
         {
-            var label = new TextBlock { Text = $"{hour:00}:00", FontSize = 10, Foreground = Brush("#76839D") };
+            var label = new TextBlock { Text = Loc.Format("{0:00}:00", hour), FontSize = 10, Foreground = Brush("#76839D") };
             Canvas.SetTop(label, (hour - first) * HourHeight - 6); labels.Children.Add(label);
         }
         Grid.SetRow(labels, 1); grid.Children.Add(labels);
@@ -162,7 +162,7 @@ public sealed partial class PersonaBotView
             {
                 var slot = new Border { Height = HourHeight, Background = Brushes.Transparent, BorderBrush = Brush("#1F2A40"), BorderThickness = new Thickness(0, 1, 0, 0), Cursor = new Cursor(StandardCursorType.Hand) };
                 var start = date.AddHours(hour);
-                ToolTip.SetTip(slot, $"Book {start:ddd HH:mm}");
+                ToolTip.SetTip(slot, Loc.Format("Book {0:ddd HH:mm}", start));
                 slot.PointerPressed += (_, _) => ShowBookingEditor(null, start);
                 Canvas.SetTop(slot, (hour - first) * HourHeight);
                 column.SizeChanged += (_, e) => slot.Width = e.NewSize.Width;
@@ -213,14 +213,14 @@ public sealed partial class PersonaBotView
         var text = new StackPanel { Spacing = 1 };
         text.Children.Add(new TextBlock { Text = booking.Title, FontSize = 11, FontWeight = FontWeight.SemiBold, Foreground = Brushes.White, TextTrimming = TextTrimming.CharacterEllipsis });
         if (height > 32)
-            text.Children.Add(new TextBlock { Text = $"{booking.Start:HH:mm}–{booking.End:HH:mm} · {persona?.Name ?? "?"}", FontSize = 10, Foreground = Brush("#E6ECF7"), TextTrimming = TextTrimming.CharacterEllipsis });
+            text.Children.Add(new TextBlock { Text = Loc.Format("{0:HH:mm}–{1:HH:mm} · {2}", booking.Start, booking.End, persona?.Name ?? "?"), FontSize = 10, Foreground = Brush("#E6ECF7"), TextTrimming = TextTrimming.CharacterEllipsis });
         var block = new Border
         {
             Height = height, CornerRadius = new CornerRadius(5), Padding = new Thickness(5, 3), Child = text, Cursor = new Cursor(StandardCursorType.Hand),
             Background = new SolidColorBrush(Color.Parse(colour), booking.NeedsDesktop ? 0.85 : 0.35),
             BorderBrush = Brush(colour), BorderThickness = new Thickness(booking.NeedsDesktop ? 0 : 1)
         };
-        ToolTip.SetTip(block, $"{persona?.Name}: {booking.Title}\n{booking.Start:ddd d MMM HH:mm}–{booking.End:HH:mm}{(booking.NeedsDesktop ? " · uses the desktop" : " · no desktop")}{RepeatText(booking.Repeat)}\n{booking.Instructions}");
+        ToolTip.SetTip(block, Loc.Format("{0}: {1}\n{2:ddd d MMM HH:mm}–{3:HH:mm}{4}{5}\n{6}", persona?.Name, booking.Title, booking.Start, booking.End, (booking.NeedsDesktop ? " · uses the desktop" : " · no desktop"), RepeatText(booking.Repeat, booking.RepeatMinutes), booking.Instructions));
         block.PointerPressed += (_, e) => { e.Handled = true; ShowBookingEditor(booking, booking.Start); };
         return block;
     }
@@ -229,10 +229,10 @@ public sealed partial class PersonaBotView
     private Control Agenda(IReadOnlyList<Booking> bookings)
     {
         var list = new StackPanel { Spacing = 4 };
-        list.Children.Add(new TextBlock { Text = "This week's bookings", FontWeight = FontWeight.SemiBold });
+        list.Children.Add(new TextBlock { Text = Loc.Text("This week's bookings"), FontWeight = FontWeight.SemiBold });
         if (bookings.Count == 0)
         {
-            list.Children.Add(new TextBlock { Text = "Nothing booked. Click an hour above, or Book time, to give a bot some work.", Foreground = Brush("#A9B5CC"), TextWrapping = TextWrapping.Wrap });
+            list.Children.Add(new TextBlock { Text = Loc.Text("Nothing booked. Click an hour above, or Book time, to give a bot some work."), Foreground = Brush("#A9B5CC"), TextWrapping = TextWrapping.Wrap });
             return list;
         }
         foreach (var booking in bookings)
@@ -242,7 +242,7 @@ public sealed partial class PersonaBotView
             var avatar = AvatarImage(persona?.Avatar ?? "your-own", 22); DockPanel.SetDock(avatar, Dock.Left); row.Children.Add(avatar);
             row.Children.Add(new TextBlock
             {
-                Text = $"{booking.Start:ddd d MMM HH:mm}–{booking.End:HH:mm}   {persona?.Name}: {booking.Title}{(booking.NeedsDesktop ? "" : "  (no desktop)")}{RepeatText(booking.Repeat)}",
+                Text = Loc.Format("{0:ddd d MMM HH:mm}–{1:HH:mm}   {2}: {3}{4}{5}", booking.Start, booking.End, persona?.Name, booking.Title, (booking.NeedsDesktop ? "" : "  (no desktop)"), RepeatText(booking.Repeat, booking.RepeatMinutes)),
                 Margin = new Thickness(8, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis
             });
             var button = new Button { Content = row, HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Left, Padding = new Thickness(6, 4), Background = Brush("#162136") };
@@ -253,8 +253,9 @@ public sealed partial class PersonaBotView
         return list;
     }
 
-    private static string RepeatText(BookingRepeat repeat) => repeat switch
+    private static string RepeatText(BookingRepeat repeat, int repeatMinutes = 30) => repeat switch
     {
+        BookingRepeat.Interval => Loc.Format(" · every {0} minutes", repeatMinutes),
         BookingRepeat.Daily => " · every day",
         BookingRepeat.Weekdays => " · weekdays",
         BookingRepeat.Weekly => " · every week",
@@ -279,37 +280,41 @@ public sealed partial class PersonaBotView
         var personas = Household.ToList();
         var persona = new ComboBox { ItemsSource = personas.Select(p => p.Name).ToList(), HorizontalAlignment = HorizontalAlignment.Stretch };
         persona.SelectedIndex = Math.Max(0, personas.FindIndex(p => p.Id == (existing?.PersonaId ?? _persona.Id)));
-        var title = new TextBox { Text = existing?.Title ?? "", PlaceholderText = "e.g. Reconcile November" };
+        var title = new TextBox { Text = existing?.Title ?? "", PlaceholderText = Loc.Text("e.g. Reconcile November") };
         var instructions = new TextBox
         {
             Text = existing?.Instructions ?? "", AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, Height = 110,
-            PlaceholderText = "What the bot should do in this time"
+            PlaceholderText = Loc.Text("What the bot should do in this time")
         };
         var date = new CalendarDatePicker { SelectedDate = start.Date, HorizontalAlignment = HorizontalAlignment.Stretch };
-        var time = new TextBox { Text = start.ToString("HH:mm", CultureInfo.InvariantCulture), PlaceholderText = "HH:mm", Width = 90 };
+        var time = new TextBox { Text = start.ToString("HH:mm", CultureInfo.InvariantCulture), PlaceholderText = Loc.Text("HH:mm"), Width = 90 };
         int[] durations = [15, 30, 45, 60, 90, 120, 180, 240, 480];
         var duration = new ComboBox { ItemsSource = durations.Select(DurationText).ToList(), Width = 140 };
         var currentMinutes = existing?.DurationMinutes ?? PersonaCalendar.DefaultDurationMinutes;
         duration.SelectedIndex = Array.IndexOf(durations, currentMinutes) is var index and >= 0 ? index : 1;
-        var desktop = new CheckBox { Content = "Needs the desktop (no other bot can book it at the same time)", IsChecked = existing?.NeedsDesktop ?? true };
-        var repeats = new[] { BookingRepeat.None, BookingRepeat.Daily, BookingRepeat.Weekdays, BookingRepeat.Weekly };
-        var repeat = new ComboBox { ItemsSource = new[] { "Doesn't repeat", "Every day", "Weekdays", "Every week" }, Width = 160 };
+        var desktop = new CheckBox { Content = Loc.Text("Needs the desktop (no other bot can book it at the same time)"), IsChecked = existing?.NeedsDesktop ?? true };
+        var repeats = new[] { BookingRepeat.None, BookingRepeat.Daily, BookingRepeat.Weekdays, BookingRepeat.Weekly, BookingRepeat.Interval };
+        var repeat = new ComboBox { ItemsSource = new[] { "Doesn't repeat", "Every day", "Weekdays", "Every week", "Every N minutes" }.Select(Loc.Text).ToArray(), MinWidth = 160 };
         repeat.SelectedIndex = Array.IndexOf(repeats, existing?.Repeat ?? BookingRepeat.None);
+        var interval = new NumericUpDown { Minimum = 1, Maximum = 10080, Value = existing?.RepeatMinutes ?? 30, Increment = 5, Width = 100, IsVisible = repeat.SelectedIndex == 4 };
+        ToolTip.SetTip(interval, Loc.Text("Repeat interval in minutes"));
+        repeat.SelectionChanged += (_, _) => interval.IsVisible = repeat.SelectedIndex == 4;
+        foreach (var field in new Avalonia.Controls.Primitives.TemplatedControl[] { persona, title, instructions, date, time, duration, repeat, interval }) UiKit.FieldLook(field);
         var error = new TextBlock { Foreground = Brush("#F87171"), TextWrapping = TextWrapping.Wrap, IsVisible = false };
         var suggestions = new WrapPanel();
 
         var form = new StackPanel { Spacing = 4 };
-        form.Children.Add(Label("Bot")); form.Children.Add(persona);
-        form.Children.Add(Label("What for")); form.Children.Add(title);
-        form.Children.Add(Label("Instructions")); form.Children.Add(instructions);
-        var when = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-        when.Children.Add(date); when.Children.Add(time); when.Children.Add(duration); when.Children.Add(repeat);
-        form.Children.Add(Label("When")); form.Children.Add(when);
+        form.Children.Add(Label(Loc.Text("Bot"))); form.Children.Add(persona);
+        form.Children.Add(Label(Loc.Text("What for"))); form.Children.Add(title);
+        form.Children.Add(Label(Loc.Text("Instructions"))); form.Children.Add(instructions);
+        var when = new WrapPanel { Orientation = Orientation.Horizontal };
+        foreach (var field in new Control[] { date, time, duration, repeat, interval }) { field.Margin = new Thickness(0, 0, 8, 6); when.Children.Add(field); }
+        form.Children.Add(Label(Loc.Text("When"))); form.Children.Add(when);
         form.Children.Add(desktop);
         form.Children.Add(error);
         form.Children.Add(suggestions);
         if (existing is { Repeat: not BookingRepeat.None })
-            form.Children.Add(new TextBlock { Text = "Changes apply to every repeat of this booking.", FontSize = 11, Foreground = Brush("#8E9AB3") });
+            form.Children.Add(new TextBlock { Text = Loc.Text("Changes apply to every repeat of this booking."), FontSize = 11, Foreground = Brush("#8E9AB3") });
 
         Booking Read()
         {
@@ -320,7 +325,7 @@ public sealed partial class PersonaBotView
             {
                 TaskId = existing?.TaskId ?? "", PersonaId = personas[Math.Max(0, persona.SelectedIndex)].Id, Title = title.Text ?? "", Instructions = instructions.Text ?? "",
                 Start = day.Date + at, DurationMinutes = durations[Math.Max(0, duration.SelectedIndex)], NeedsDesktop = desktop.IsChecked == true,
-                Repeat = repeats[Math.Max(0, repeat.SelectedIndex)]
+                Repeat = repeats[Math.Max(0, repeat.SelectedIndex)], RepeatMinutes = (int)(interval.Value ?? 30)
             };
         }
 
@@ -380,7 +385,7 @@ public sealed partial class PersonaBotView
                 }
             }, ButtonKind.Danger));
         }
-        buttons.Children.Add(Button("Back to calendar", ShowCalendarPanel));
+        buttons.Children.Add(Button(Loc.Text("Back to calendar"), ShowCalendarPanel));
         form.Children.Add(buttons);
         ShowInCalendarWindow(existing == null ? "Calendar · Book time" : "Calendar · Booking", form);
         title.Focus();

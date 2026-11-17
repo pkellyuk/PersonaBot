@@ -36,7 +36,7 @@ public sealed partial class PersonaBotView
         Background = Brush("#162136"), BorderBrush = Brush("#415271"), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(14)
     };
 
-    private bool _taskListExpanded = true;
+    private bool _taskListExpanded { get => !_settings.TaskListCollapsed; set => _settings.TaskListCollapsed = !value; }
     private IReadOnlyList<TaskListItem> _taskItems = [];
     private string? _suggestion;
     private CancellationTokenSource? _suggestionRequest;
@@ -69,7 +69,7 @@ public sealed partial class PersonaBotView
     private void InitializeAssist()
     {
         Trace.WriteLine("PersonaBotView.InitializeAssist enter");
-        ToolTip.SetTip(_suggestionChip, "Put this suggested reply in the message box. You can edit it before sending.");
+        ToolTip.SetTip(_suggestionChip, Loc.Text("Put this suggested reply in the message box. You can edit it before sending."));
         _suggestionChip.Click += (_, _) => AcceptSuggestion("chip");
         // Tunnel: the TextBox would otherwise move focus on Tab before a bubbling handler saw the key.
         _prompt.AddHandler(KeyDownEvent, (_, e) =>
@@ -140,23 +140,28 @@ public sealed partial class PersonaBotView
         var current = _taskItems.FirstOrDefault(item => item.Status == TaskListItem.InProgress);
         var panel = new StackPanel { Spacing = 6 };
         var header = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
-        var toggle = new Button { Background = Brushes.Transparent, Padding = new Thickness(0), HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Left };
+        var toggle = new Button { Background = Brushes.Transparent, Padding = new Thickness(2, 5), MinHeight = 30, HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch };
         var title = new TextBlock { FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
         title.Inlines =
         [
-            new Avalonia.Controls.Documents.Run((_taskListExpanded ? "▾ " : "▸ ") + $"Tasks {done}/{_taskItems.Count}") { FontWeight = FontWeight.SemiBold, Foreground = Brush("#34D399") },
+            new Avalonia.Controls.Documents.Run($"Tasks {done}/{_taskItems.Count}") { FontWeight = FontWeight.SemiBold, Foreground = Brush("#34D399") },
             new Avalonia.Controls.Documents.Run(current != null ? "  ·  " + current.Text : done == _taskItems.Count ? "  ·  all done" : "") { Foreground = Brush("#A9B5CC") }
         ];
-        toggle.Content = title;
-        ToolTip.SetTip(toggle, _taskListExpanded ? "Hide the steps" : "Show the steps");
+        var toggleBody = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), ColumnSpacing = 8 };
+        toggleBody.Children.Add(title);
+        var arrow = new Avalonia.Controls.Shapes.Path { Data = Geometry.Parse(_taskListExpanded ? UiIcons.ChevronDown : UiIcons.ChevronUp), Stroke = Brush("#A9B5CC"), StrokeThickness = 2, Width = 18, Height = 18, Stretch = Stretch.Uniform, VerticalAlignment = VerticalAlignment.Center };
+        Grid.SetColumn(arrow, 1); toggleBody.Children.Add(arrow);
+        toggle.Content = toggleBody;
+        ToolTip.SetTip(toggle, _taskListExpanded ? "Collapse tasks down to the header" : "Expand the task list");
         toggle.Click += (_, _) =>
         {
             _taskListExpanded = !_taskListExpanded;
+            SaveChatPreferences();
             Trace.WriteLine($"PersonaBotView.ShowTaskList: toggle clicked, expanded={_taskListExpanded}");
             ShowTaskList(_taskItems);
         };
         header.Children.Add(toggle);
-        var clear = UiKit.IconButton(UiIcons.Close, "Clear this chat's task list. The bot can write a new one.", small: true, colour: UiKit.Muted);
+        var clear = UiKit.IconButton(UiIcons.Close, Loc.Text("Clear this chat's task list. The bot can write a new one."), small: true, colour: UiKit.Muted);
         clear.Click += (_, _) => ClearTaskList();
         Grid.SetColumn(clear, 1); header.Children.Add(clear);
         panel.Children.Add(header);

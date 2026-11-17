@@ -30,12 +30,12 @@ public sealed partial class PersonaBotView
 
     private readonly List<ChatAttachment> _files = [];
     private readonly WrapPanel _fileChips = new() { IsVisible = false, Margin = new Thickness(12, 0) };
-    private readonly Button _attachFiles = UiKit.IconButton(UiIcons.Attach, "Attach files");
+    private readonly Button _attachFiles = UiKit.IconButton(UiIcons.Attach, Loc.Text("Attach files"));
 
     private void InitializeAttachments()
     {
         Trace.WriteLine("PersonaBotView.InitializeAttachments enter");
-        ToolTip.SetTip(_attachFiles, "Attach files (or paste and drop them on the chat)");
+        ToolTip.SetTip(_attachFiles, Loc.Text("Attach files (or paste and drop them on the chat)"));
         _attachFiles.Click += async (_, _) => await PickFilesAsync();
         // Tunnel: TextBox handles Ctrl+V in a class handler that runs before any bubbling handler.
         _prompt.AddHandler(KeyDownEvent, OnPromptPreviewKeyDown, RoutingStrategies.Tunnel);
@@ -74,12 +74,12 @@ public sealed partial class PersonaBotView
         if (storage == null)
         {
             Trace.TraceWarning("PersonaBotView.PickFilesAsync exit: no storage provider, files can't be picked");
-            SetStatus("Files can't be picked on this device.");
+            SetStatus(Loc.Text("Files can't be picked on this device."));
             return;
         }
         var picked = await storage.OpenFilePickerAsync(new FilePickerOpenOptions
         {
-            Title = "Attach files", AllowMultiple = true,
+            Title = Loc.Text("Attach files"), AllowMultiple = true,
             FileTypeFilter =
             [
                 new FilePickerFileType("All files") { Patterns = ["*"] },
@@ -100,7 +100,7 @@ public sealed partial class PersonaBotView
             if (Directory.Exists(path))
             {
                 Trace.WriteLine($"PersonaBotView.AddFilesFromPathsAsync: skipped folder '{Path.GetFileName(path)}'");
-                SetStatus($"'{Path.GetFileName(path)}' is a folder; attach individual files instead.");
+                SetStatus(Loc.Format("'{0}' is a folder; attach individual files instead.", Path.GetFileName(path)));
                 continue;
             }
             AddFile(await AttachmentPreparer.PrepareFromFileAsync(path));
@@ -158,7 +158,7 @@ public sealed partial class PersonaBotView
             Background = Brushes.Transparent, BorderThickness = new Thickness(0), Padding = new Thickness(2), VerticalAlignment = VerticalAlignment.Center,
             Content = new TextBlock { Text = "✕", FontSize = 11, Foreground = Brush("#A9B5CC") }
         };
-        ToolTip.SetTip(remove, "Remove this attachment");
+        ToolTip.SetTip(remove, Loc.Text("Remove this attachment"));
         remove.Click += (_, _) =>
         {
             Trace.WriteLine($"PersonaBotView.FileChip: remove clicked for '{file.FileName}'");

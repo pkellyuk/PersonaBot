@@ -10,6 +10,20 @@ using Xunit;
 public sealed class RfbInputTests
 {
     [Fact]
+    public void ModifiedWheelPressesAndReleasesControlAroundTheWheel()
+    {
+        var sent = new MemoryStream();
+        new RfbInput(sent).Wheel(true, false, GuestKeyModifiers.Control);
+        Assert.Equal(new byte[]
+        {
+            4, 1, 0, 0, 0, 0, 0xff, 0xe3, // Control down
+            5, 8, 0, 0, 0, 0,             // Wheel press
+            5, 0, 0, 0, 0, 0,             // Wheel release
+            4, 0, 0, 0, 0, 0, 0xff, 0xe3  // Control up
+        }, sent.ToArray());
+    }
+
+    [Fact]
     public void PointerMessagesCarryThePositionAndTheButtonsHeld()
     {
         var sent = new MemoryStream();

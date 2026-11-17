@@ -38,11 +38,11 @@ public sealed partial class PersonaBotView
             if (skills.Count == 0 && SkillLibrary.HasBackup(host))
             {
                 // A new or wiped machine: the bot gets back what it knew.
-                SetStatus($"Putting {persona.Name}'s skills back on this computer…");
+                SetStatus(Loc.Format("Putting {0}'s skills back on this computer…", persona.Name));
                 var restored = await SkillLibrary.RestoreAsync(shell, host, _lifetime.Token);
                 skills = await SkillLibrary.ListAsync(shell, _lifetime.Token);
                 _skillsCopied.Remove(persona.Id);
-                SetStatus($"Put back {skills.Count} of {persona.Name}'s skills ({restored} files) from this PC.");
+                SetStatus(Loc.Format("Put back {0} of {1}'s skills ({2} files) from this PC.", skills.Count, persona.Name, restored));
             }
             // Still the same bot's chat on the same machine.
             if (ReferenceEquals(_chat, chat) && ReferenceEquals(_vm, vm)) chat.SetSkills(skills);

@@ -33,7 +33,7 @@ public sealed partial class PersonaBotView
         logo.HorizontalAlignment = HorizontalAlignment.Center;
         stack.Children.Add(logo);
         stack.Children.Add(_splashText);
-        _splash = new Border { Background = Brush("#05080F"), Child = stack, IsHitTestVisible = false, IsVisible = false };
+        _splash = new Border { Background = Brush("#0B1020"), Child = stack, IsHitTestVisible = false, IsVisible = false };
         _splashPulse = new DispatcherTimer(TimeSpan.FromMilliseconds(50), DispatcherPriority.Background, (_, _) =>
         {
             // A slow breath: 0.65 - 1.0 opacity over about three seconds.

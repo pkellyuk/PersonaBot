@@ -214,6 +214,17 @@ internal sealed class RfbInput : IGuestInput, IAsyncDisposable
         }
     }
 
+    public void Wheel(bool positive, bool horizontal, GuestKeyModifiers modifiers)
+    {
+        var keys = new[] { (GuestKeyModifiers.Control, 0xffe3u), (GuestKeyModifiers.Shift, 0xffe1u), (GuestKeyModifiers.Alt, 0xffe9u) }
+            .Where(k => modifiers.HasFlag(k.Item1)).Select(k => k.Item2).ToArray();
+        lock (_gate)
+        {
+            try { foreach (var key in keys) SendKey(key, true); Wheel(positive, horizontal); }
+            finally { foreach (var key in keys.Reverse()) SendKey(key, false); }
+        }
+    }
+
     public void TypeText(string text, Func<bool>? shouldStop)
     {
         ArgumentNullException.ThrowIfNull(text);

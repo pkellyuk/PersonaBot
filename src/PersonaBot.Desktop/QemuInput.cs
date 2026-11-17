@@ -53,6 +53,22 @@ public sealed class QemuInput : IGuestInput
         Events(new { type = "btn", data = new { button, down = false } });
     }
 
+    public void Wheel(bool positive, bool horizontal, GuestKeyModifiers modifiers)
+    {
+        var keys = new[] { (GuestKeyModifiers.Control, "ctrl"), (GuestKeyModifiers.Shift, "shift"), (GuestKeyModifiers.Alt, "alt") }
+            .Where(k => modifiers.HasFlag(k.Item1)).Select(k => k.Item2).ToArray();
+        object Key(string code, bool down) => new { type = "key", data = new { down, key = new { type = "qcode", data = code } } };
+        try
+        {
+            if (keys.Length > 0) { Events(keys.Select(k => Key(k, true)).ToArray()); Thread.Sleep(20); }
+            Wheel(positive, horizontal);
+        }
+        finally
+        {
+            if (keys.Length > 0) Events(keys.Reverse().Select(k => Key(k, false)).ToArray());
+        }
+    }
+
     private static readonly Dictionary<string, string> KeyNames = new(StringComparer.OrdinalIgnoreCase)
     {
         ["ctrl"] = "ctrl", ["control"] = "ctrl", ["alt"] = "alt", ["shift"] = "shift", ["enter"] = "ret", ["return"] = "ret", ["escape"] = "esc", ["esc"] = "esc",

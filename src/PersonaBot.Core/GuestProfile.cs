@@ -115,6 +115,27 @@ public sealed class GuestProfile
         ReopenNote = "This Android VM restarted. Its app data and files persist; inspect a fresh computer-use grid before continuing."
     };
 
+    /// <summary>
+    /// An Android virtual machine of the release and architecture named, in QEMU on Windows: emulated, or run by the
+    /// Windows hypervisor when the guest has the PC's own architecture. Graphics are drawn by the guest's CPU either way.
+    /// </summary>
+    public static GuestProfile ForAndroidMachine(int release, string architectureName, bool emulated)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(architectureName);
+        return new GuestProfile
+        {
+            MachineDescription = $"This tab is a separate Android {release} {architectureName} virtual machine running in QEMU on Windows. " +
+                (emulated ? "Its CPU is emulated, so booting and apps can be slow. " : "Its CPU runs at the PC's own speed with the Windows hypervisor. ") +
+                "This image uses SwiftShader software graphics, so drawing and animations are slower than on a phone. " +
+                "Android apps and data persist on this VM's own disk. It has no access to host files or other VM tabs.",
+            AccountStyle = AndroidGuest.AccountStyle, DesktopUser = AndroidGuest.DesktopUser, DesktopHome = AndroidGuest.DesktopHome,
+            DesktopBrowserProfile = AndroidGuest.DesktopBrowserProfile,
+            PackageHint = AndroidGuest.PackageHint +
+                " Do not restart Android itself (reboot, or stop and start of the framework): this VM's network is set up when PersonaBot starts it and would not come back.",
+            ReopenNote = AndroidGuest.ReopenNote
+        };
+    }
+
     /// <summary>The system prompt for the Website Tester (the pre-persona prompt); used by checks and tests without personas.</summary>
     public string SystemPrompt => BuildSystemPrompt(DefaultPersonas.All[0], DefaultPersonas.All);
 

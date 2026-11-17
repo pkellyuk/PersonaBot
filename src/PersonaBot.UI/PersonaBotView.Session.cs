@@ -82,12 +82,12 @@ public sealed partial class PersonaBotView
             using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(4));
             if (state.SnapshotTag == null)
             {
-                SetStatus("Saving the chat and shutting down the Linux desktop…");
+                SetStatus(Loc.Text("Saving the chat and shutting down the Linux desktop…"));
                 SaveVmSession(state);
             }
             else
             {
-                SetStatus("Saving the Linux desktop and chat. This can take a moment…");
+                SetStatus(Loc.Text("Saving the Linux desktop and chat. This can take a moment…"));
                 await _vm.Shell.SynchronizeAsync(timeout.Token);
                 await _vm.SuspendAsync(state.SnapshotTag, timeout.Token);
                 System.Diagnostics.Trace.WriteLine($"PersonaBotView.SaveSessionAsync: suspending into checkpoint {state.SnapshotTag}");

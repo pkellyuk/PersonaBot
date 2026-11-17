@@ -75,8 +75,8 @@ public sealed partial class PersonaBotView
     /// <summary>The "–" in the floating chat's title bar.</summary>
     private Button BuildMinimiseButton()
     {
-        var minimise = UiKit.IconButton(UiIcons.Minus, "Minimise", small: true);
-        ToolTip.SetTip(minimise, "Minimise the chat to the bot: its replies show as speech bubbles, and clicking it lets you send a message");
+        var minimise = UiKit.IconButton(UiIcons.Minus, Loc.Text("Minimise"), small: true);
+        ToolTip.SetTip(minimise, Loc.Text("Minimise the chat to the bot: its replies show as speech bubbles, and clicking it lets you send a message"));
         minimise.Click += (_, _) =>
         {
             Trace.WriteLine("PersonaBotView.BuildMinimiseButton: Minimise clicked");
@@ -111,7 +111,7 @@ public sealed partial class PersonaBotView
             BoxShadow = BoxShadows.Parse("0 4 14 0 #99000000"), Cursor = new Cursor(StandardCursorType.Hand),
             Child = BrandMarks.Head() is { } head ? new Image { Source = head, Stretch = Stretch.UniformToFill } : new TextBlock { Text = "🤖", FontSize = 40, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center }
         };
-        ToolTip.SetTip(face, "Click to message the bot · double-click to open the chat · drag to move");
+        ToolTip.SetTip(face, Loc.Text("Click to message the bot · double-click to open the chat · drag to move"));
         face.PointerPressed += (_, e) =>
         {
             if (!e.GetCurrentPoint(face).Properties.IsLeftButtonPressed || _layoutBody == null) return;
@@ -153,10 +153,10 @@ public sealed partial class PersonaBotView
             else if (e.Key == Key.Enter) { e.Handled = true; await SendQuickAsync(); }
         };
         var send = UiKit.Kind(new Button(), ButtonKind.Primary);
-        UiKit.SetIcon(send, UiIcons.Send, small: true, filled: true, colour: "#FFFFFF");
-        ToolTip.SetTip(send, "Send (Enter)");
+        UiKit.SetIcon(send, UiIcons.Send, small: true, filled: true, colour: "ON_ACCENT");
+        ToolTip.SetTip(send, Loc.Text("Send (Enter)"));
         send.Click += async (_, _) => await SendQuickAsync();
-        var open = UiKit.IconButton(UiIcons.OpenOut, "Open the chat", small: true);
+        var open = UiKit.IconButton(UiIcons.OpenOut, Loc.Text("Open the chat"), small: true);
         open.Click += (_, _) =>
         {
             Trace.WriteLine("PersonaBotView.BuildChatBubble: Open the chat clicked");

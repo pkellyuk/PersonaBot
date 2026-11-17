@@ -29,7 +29,7 @@ public sealed partial class PersonaBotView
         Trace.WriteLine($"PersonaBotView.BuildChatTitleBar enter: dock side {_settings.ChatDockPosition}");
         var bar = new DockPanel { Margin = new Thickness(10, 0, 6, 0) };
         // Shows the side it will dock to (the last one chosen).
-        var dock = UiKit.IconButton(UiIcons.DockFor(_settings.ChatDockPosition), "Dock the chat beside the desktop", small: true);
+        var dock = UiKit.IconButton(UiIcons.DockFor(_settings.ChatDockPosition), Loc.Text("Dock the chat beside the desktop"), small: true);
         dock.Click += (_, _) =>
         {
             Trace.WriteLine($"PersonaBotView.BuildChatTitleBar: Dock clicked, docking to {_settings.ChatDockPosition}");
@@ -48,7 +48,7 @@ public sealed partial class PersonaBotView
             Height = 34, Background = Brush("#0B1222"), BorderBrush = Brush("#2A3853"), BorderThickness = new Thickness(0, 0, 0, 1),
             Child = bar, IsVisible = false
         };
-        ToolTip.SetTip(_chatTitleBar, "Drag to move the chat. Drag any edge or corner to resize it.");
+        ToolTip.SetTip(_chatTitleBar, Loc.Text("Drag to move the chat. Drag any edge or corner to resize it."));
         Trace.WriteLine("PersonaBotView.BuildChatTitleBar exit");
         return _chatTitleBar;
     }

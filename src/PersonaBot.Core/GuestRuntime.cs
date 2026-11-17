@@ -117,6 +117,11 @@ public interface IGuestShell
 /// <summary>The guest's pointer and keyboard, at the lowest level each runtime offers.</summary>
 public interface IGuestInput
 {
+    void Wheel(bool positive, bool horizontal, GuestKeyModifiers modifiers)
+    {
+        if (modifiers != GuestKeyModifiers.None) throw new NotSupportedException("Modified scrolling is unavailable on this guest.");
+        Wheel(positive, horizontal);
+    }
     /// <summary>Moves the pointer to an absolute, already clamped guest position.</summary>
     void MoveTo(ScreenPoint point);
 
@@ -130,6 +135,9 @@ public interface IGuestInput
 
     void TypeText(string text, Func<bool>? shouldStop);
 }
+
+[Flags]
+public enum GuestKeyModifiers { None = 0, Control = 1, Shift = 2, Alt = 4 }
 
 /// <summary>Shell quoting shared by the guest tools and runtimes.</summary>
 public static class GuestShellText

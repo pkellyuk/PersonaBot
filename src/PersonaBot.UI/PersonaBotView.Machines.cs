@@ -40,16 +40,16 @@ public sealed partial class PersonaBotView
     {
         Trace.WriteLine("PersonaBotView.ShowVmWindow enter");
         var content = new StackPanel { Spacing = 14 };
-        content.Children.Add(Heading("Machines"));
+        content.Children.Add(Heading(Loc.Text("Machines")));
         content.Children.Add(MachinesSection());
         if (VmFolderSection() is { } files)
         {
-            content.Children.Add(Heading("Files"));
+            content.Children.Add(Heading(Loc.Text("Files")));
             content.Children.Add(files);
         }
         if (SpeedSection() is { } speed)
         {
-            content.Children.Add(Heading("Speed"));
+            content.Children.Add(Heading(Loc.Text("Speed")));
             content.Children.Add(speed);
         }
         content.Children.Add(Heading("Snapshots" + (_machine != null ? " · " + _machine.Name : "")));
@@ -93,7 +93,7 @@ public sealed partial class PersonaBotView
         var defaultId = _machines.DefaultId;
         Trace.WriteLine($"PersonaBotView.MachinesSection: {_machines.All.Count} machines, default {defaultId}, running {_machine?.Id ?? "none"}");
         foreach (var machine in _machines.All) list.Children.Add(MachineRow(machine, machine.Id == defaultId));
-        var add = Button("Add a machine…", ShowAddMachine, ButtonKind.Primary, UiIcons.Plus);
+        var add = Button(Loc.Text("Add a machine…"), ShowAddMachine, ButtonKind.Primary, UiIcons.Plus);
         add.HorizontalAlignment = HorizontalAlignment.Left;
         list.Children.Add(add);
         return list;
@@ -113,7 +113,7 @@ public sealed partial class PersonaBotView
         var disk = MachineStore.DiskBytes(machine);
         details.Children.Add(new TextBlock
         {
-            Text = $"{machine.ArchitectureName} · {entry?.PackageManager ?? "?"} · {SpeedHint(machine.Architecture)} · disk {FormatBytes(disk)}",
+            Text = Loc.Format("{0} · {1} · {2} · disk {3}", machine.ArchitectureName, entry?.PackageManager ?? "?", SpeedHint(machine.Architecture), FormatBytes(disk)),
             FontSize = 12, Foreground = Brush("#A9B5CC")
         });
         var actions = new WrapPanel { Margin = new Thickness(0, 6, 0, 0) };
@@ -137,7 +137,7 @@ public sealed partial class PersonaBotView
         }
         if (!isDefault)
         {
-            actions.Children.Add(Spaced(Button("Set as default", () =>
+            actions.Children.Add(Spaced(Button(Loc.Text("Set as default"), () =>
             {
                 Trace.WriteLine($"PersonaBotView.MachineRow: Set as default clicked for {machine.Id}");
                 _machines!.SetDefault(machine.Id);
@@ -163,12 +163,13 @@ public sealed partial class PersonaBotView
         }
         if (_machines!.All.Count > 1)
         {
-            var remove = Button("Remove…", () => ConfirmRemoveMachine(machine), ButtonKind.Danger);
+            var remove = Button(Loc.Text("Remove…"), () => ConfirmRemoveMachine(machine), ButtonKind.Danger);
             remove.IsEnabled = !running && !tabOpen;
-            if (running || tabOpen) ToolTip.SetTip(remove, "Close this machine’s tab before removing it.");
+            if (running || tabOpen) ToolTip.SetTip(remove, Loc.Text("Close this machine’s tab before removing it."));
             actions.Children.Add(Spaced(remove));
         }
         details.Children.Add(actions);
+        if (cannot == null) details.Children.Add(ResourceControls(machine));
         if (cannot != null && !running)
             details.Children.Add(new TextBlock { Text = cannot, FontSize = 11, Foreground = Brush("#FBBF24"), TextWrapping = TextWrapping.Wrap });
         return new Border
@@ -180,6 +181,32 @@ public sealed partial class PersonaBotView
 
     /// <summary>How fast a machine of this architecture runs here, with the hypervisor setting applied.</summary>
     private string SpeedHint(string architecture) => MachineCatalog.SpeedHint(architecture, MachineCatalog.HostArchitecture, _platform.UsesHypervisor(_settings));
+
+    private Control ResourceControls(Machine machine)
+    {
+        var saved = MachineResources.Load(machine, _settings);
+        var minimumDisk = Math.Max(8, (int)Math.Ceiling(MachineResources.VirtualDiskBytes(machine) / (1024d * 1024 * 1024)));
+        var memory = new Slider { Minimum = machine.Distribution.StartsWith("android-", StringComparison.Ordinal) ? 4096 : 1024, Maximum = 65536, TickFrequency = 256, IsSnapToTickEnabled = true, Value = saved.MemoryMb, MinWidth = 200 };
+        var disk = new Slider { Minimum = minimumDisk, Maximum = Math.Max(512, minimumDisk), TickFrequency = 1, IsSnapToTickEnabled = true, Value = Math.Max(minimumDisk, saved.DiskGb), MinWidth = 200, IsEnabled = MachineResources.CanGrowDisk(machine) };
+        var ramLabel = UiKit.Hint(""); var diskLabel = UiKit.Hint("");
+        void Labels() { ramLabel.Text = Loc.Format("RAM: {0:N0} MB", memory.Value); diskLabel.Text = Loc.Format("Disk capacity: {0:N0} GB", disk.Value); }
+        memory.ValueChanged += (_, _) => Labels(); disk.ValueChanged += (_, _) => Labels(); Labels();
+        var panel = new StackPanel { Spacing = 4, Margin = new Thickness(0, 10, 0, 0) };
+        panel.Children.Add(ramLabel); panel.Children.Add(memory); panel.Children.Add(diskLabel); panel.Children.Add(disk);
+        if (!disk.IsEnabled) panel.Children.Add(UiKit.Hint(Loc.Text("This image has a fixed disk layout. RAM can be changed; disk growth is currently available for Ubuntu and Debian.")));
+        var result = UiKit.Hint(Loc.Text("Changes apply after restarting this VM. Disk size can only increase; allocated host space grows as it is used."));
+        panel.Children.Add(Button(Loc.Text("Apply VM resources"), () =>
+        {
+            try
+            {
+                new MachineResources((int)memory.Value, (int)disk.Value).Save(machine);
+                result.Text = Loc.Text("Saved. Restart this VM to apply the new RAM and disk capacity.");
+            }
+            catch (Exception ex) { result.Text = ex.Message; }
+        }));
+        panel.Children.Add(result);
+        return panel;
+    }
 
     /// <summary>
     /// The hypervisor, where the person can choose (Windows): whether it is on, a switch to stop using it,
@@ -196,7 +223,7 @@ public sealed partial class PersonaBotView
         var panel = new StackPanel { Spacing = 6 };
         if (_platform.HasHypervisor)
         {
-            var use = new CheckBox { Content = $"Use the {name} for {MachineCatalog.ArchitectureName(MachineCatalog.HostArchitecture)} machines", IsChecked = _settings.UseHypervisor };
+            var use = new CheckBox { Content = Loc.Format("Use the {0} for {1} machines", name, MachineCatalog.ArchitectureName(MachineCatalog.HostArchitecture)), IsChecked = _settings.UseHypervisor };
             use.IsCheckedChanged += (_, _) =>
             {
                 _settings.UseHypervisor = use.IsChecked == true;
@@ -210,7 +237,7 @@ public sealed partial class PersonaBotView
             panel.Children.Add(use);
             panel.Children.Add(new TextBlock
             {
-                Text = $"The {name} is on: machines of this PC's own architecture run at close to full speed. Other architectures are always emulated. A change applies when a machine next starts.",
+                Text = Loc.Format("The {0} is on: machines of this PC's own architecture run at close to full speed. Other architectures are always emulated. A change applies when a machine next starts.", name),
                 TextWrapping = TextWrapping.Wrap, FontSize = 12, Foreground = Brush("#A9B5CC")
             });
         }
@@ -273,11 +300,11 @@ public sealed partial class PersonaBotView
         var form = new StackPanel { Spacing = 12 };
         form.Children.Add(new TextBlock
         {
-            Text = $"Remove {machine.Name} and delete its disk ({FormatBytes(MachineStore.DiskBytes(machine))})? Files the bots kept on it, and its snapshots, are deleted. Chats stay.",
+            Text = Loc.Format("Remove {0} and delete its disk ({1})? Files the bots kept on it, and its snapshots, are deleted. Chats stay.", machine.Name, FormatBytes(MachineStore.DiskBytes(machine))),
             TextWrapping = TextWrapping.Wrap
         });
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
-        var remove = Button("Remove and delete", () =>
+        var remove = Button(Loc.Text("Remove and delete"), () =>
         {
             Trace.WriteLine($"PersonaBotView.ConfirmRemoveMachine: Remove and delete clicked for {machine.Id}");
             CloseModal();
@@ -285,20 +312,20 @@ public sealed partial class PersonaBotView
             {
                 _machines!.Remove(machine.Id, IsMachineTabOpen?.Invoke(machine.Id) == true ? machine.Id : _vm != null ? _machine?.Id : null);
                 Trace.WriteLine($"PersonaBotView.ConfirmRemoveMachine: {machine.Id} removed");
-                SetStatus($"Removed {machine.Name}.");
+                SetStatus(Loc.Format("Removed {0}.", machine.Name));
             }
             catch (Exception ex) when (ex is InvalidOperationException or ArgumentException or IOException or UnauthorizedAccessException)
             {
                 Trace.TraceWarning($"PersonaBotView.ConfirmRemoveMachine: {machine.Id} not removed, {ex.GetType().Name}: {ex.Message}");
-                SetStatus($"{machine.Name} could not be removed: {ex.Message}");
+                SetStatus(Loc.Format("{0} could not be removed: {1}", machine.Name, ex.Message));
             }
             ShowVmWindow();
         });
         UiKit.Kind(remove, ButtonKind.Destroy);
         buttons.Children.Add(remove);
-        buttons.Children.Add(Button("Cancel", CloseModal));
+        buttons.Children.Add(Button(Loc.Text("Cancel"), CloseModal));
         form.Children.Add(buttons);
-        ShowModal($"Remove {machine.Name}?", form);
+        ShowModal(Loc.Format("Remove {0}?", machine.Name), form);
         Trace.WriteLine("PersonaBotView.ConfirmRemoveMachine exit: confirmation shown");
     }
 
@@ -309,7 +336,7 @@ public sealed partial class PersonaBotView
         var content = new StackPanel { Spacing = 10 };
         content.Children.Add(new TextBlock
         {
-            Text = "Choose an operating system and processor. Each machine has its own disk and chats. Open machines in separate tabs to keep them running together.",
+            Text = Loc.Text("Choose an operating system and processor. Each machine has its own disk and chats. Open machines in separate tabs to keep them running together."),
             TextWrapping = TextWrapping.Wrap, Foreground = Brush("#A9B5CC")
         });
         foreach (var entry in MachineCatalog.Entries.Where(e => e.Offered && _platform.CanInstall(e)))
@@ -318,15 +345,15 @@ public sealed partial class PersonaBotView
             var chosen = entry;
             var candidate = new Machine { Id = "candidate", Name = $"{entry.Name} · {MachineCatalog.ArchitectureName(entry.Architecture)}", Distribution = entry.Distribution, Architecture = entry.Architecture, Folder = Settings.VmDirectory };
             var cannot = _platform.CannotRun(candidate);
-            var install = Button("Install", async () => await InstallMachineAsync(chosen), ButtonKind.Primary);
+            var install = Button(Loc.Text("Install"), async () => await InstallMachineAsync(chosen), ButtonKind.Primary);
             install.IsEnabled = cannot == null && _machines != null && !_installing;
             if (cannot != null) ToolTip.SetTip(install, cannot);
             DockPanel.SetDock(install, Dock.Right); row.Children.Add(install);
             var words = new StackPanel { Spacing = 2 };
-            words.Children.Add(new TextBlock { Text = $"{entry.Name} · {MachineCatalog.ArchitectureName(entry.Architecture)}", FontWeight = FontWeight.SemiBold });
+            words.Children.Add(new TextBlock { Text = Loc.Format("{0} · {1}", entry.Name, MachineCatalog.ArchitectureName(entry.Architecture)), FontWeight = FontWeight.SemiBold });
             words.Children.Add(new TextBlock
             {
-                Text = $"{entry.PackageManager} · about {entry.DownloadMb} MB to download · {SpeedHint(entry.Architecture)}",
+                Text = Loc.Format("{0} · about {1} MB to download · {2}", entry.PackageManager, entry.DownloadMb, SpeedHint(entry.Architecture)),
                 FontSize = 12, Foreground = Brush("#A9B5CC")
             });
             row.Children.Add(words);
@@ -339,7 +366,7 @@ public sealed partial class PersonaBotView
                  + (_platform.HypervisorAdvice is { } advice ? " " + advice : ""),
             TextWrapping = TextWrapping.Wrap, FontSize = 11, Foreground = Brush("#A9B5CC")
         });
-        content.Children.Add(Button("Back to machines", ShowVmWindow));
+        content.Children.Add(Button(Loc.Text("Back to machines"), ShowVmWindow));
         ShowInVmWindow("VM · Add a machine", content);
         Trace.WriteLine("PersonaBotView.ShowAddMachine exit");
     }
@@ -375,9 +402,9 @@ public sealed partial class PersonaBotView
         }
         Trace.WriteLine($"PersonaBotView.PrepareMachineAsync enter: {machine.Id} ({machine.Distribution}/{machine.Architecture})");
         _installing = true;
-        var progressText = new TextBlock { Text = "Starting…", TextWrapping = TextWrapping.Wrap };
+        var progressText = new TextBlock { Text = Loc.Text("Starting…"), TextWrapping = TextWrapping.Wrap };
         var content = new StackPanel { Spacing = 12 };
-        content.Children.Add(new TextBlock { Text = $"Installing {machine.Name}", FontSize = 16, FontWeight = FontWeight.SemiBold });
+        content.Children.Add(new TextBlock { Text = Loc.Format("Installing {0}", machine.Name), FontSize = 16, FontWeight = FontWeight.SemiBold });
         content.Children.Add(new ProgressBar { IsIndeterminate = true, Height = 8, Foreground = Brush("#4F8CFF") });
         content.Children.Add(progressText);
         ShowInVmWindow("VM · Installing", content);
@@ -387,17 +414,17 @@ public sealed partial class PersonaBotView
             await Task.Run(() => _platform.PrepareAsync(_settings, machine, Report, _lifetime.Token));
             Trace.WriteLine($"PersonaBotView.PrepareMachineAsync: {machine.Id} prepared");
             var done = new StackPanel { Spacing = 12 };
-            done.Children.Add(new TextBlock { Text = $"{machine.Name} is installed.", FontSize = 16, FontWeight = FontWeight.SemiBold });
+            done.Children.Add(new TextBlock { Text = Loc.Format("{0} is installed.", machine.Name), FontSize = 16, FontWeight = FontWeight.SemiBold });
             done.Children.Add(new TextBlock
             {
-                Text = "Its first start sets up the desktop and Firefox inside it. The status line shows the progress; your chats carry over.",
+                Text = Loc.Text("Its first start sets up the desktop and Firefox inside it. The status line shows the progress; your chats carry over."),
                 TextWrapping = TextWrapping.Wrap, Foreground = Brush("#A9B5CC")
             });
             var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
             var start = Button(_vm != null ? "Switch to it now" : "Start it now", async () => await SwitchMachineAsync(machine));
             UiKit.Kind(start, ButtonKind.Primary);
             buttons.Children.Add(start);
-            buttons.Children.Add(Button("Later", ShowVmWindow));
+            buttons.Children.Add(Button(Loc.Text("Later"), ShowVmWindow));
             done.Children.Add(buttons);
             ShowInVmWindow("VM · Installed", done);
         }
@@ -405,10 +432,10 @@ public sealed partial class PersonaBotView
         {
             Trace.WriteLine($"PersonaBotView.PrepareMachineAsync failed: {ex}");
             var failed = new StackPanel { Spacing = 12 };
-            failed.Children.Add(new TextBlock { Text = $"{machine.Name} couldn't be installed", FontSize = 16, FontWeight = FontWeight.SemiBold });
+            failed.Children.Add(new TextBlock { Text = Loc.Format("{0} couldn't be installed", machine.Name), FontSize = 16, FontWeight = FontWeight.SemiBold });
             failed.Children.Add(new TextBlock { Text = ex.Message, TextWrapping = TextWrapping.Wrap, Foreground = Brush("#F87171") });
-            failed.Children.Add(new TextBlock { Text = "It stays in the list: use Install there to try again, or Remove it.", TextWrapping = TextWrapping.Wrap, Foreground = Brush("#A9B5CC") });
-            failed.Children.Add(Button("Back to machines", ShowVmWindow));
+            failed.Children.Add(new TextBlock { Text = Loc.Text("It stays in the list: use Install there to try again, or Remove it."), TextWrapping = TextWrapping.Wrap, Foreground = Brush("#A9B5CC") });
+            failed.Children.Add(Button(Loc.Text("Back to machines"), ShowVmWindow));
             ShowInVmWindow("VM · Install failed", failed);
         }
         finally

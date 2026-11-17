@@ -30,7 +30,7 @@ public sealed partial class PersonaBotView
         if (_botTimeline != null) return _botTimeline;
         var header = new TextBlock
         {
-            Text = "BOTS AT WORK", FontSize = 10, FontWeight = FontWeight.SemiBold, LetterSpacing = 0.8, Foreground = Brush("#7D8BA6"),
+            Text = Loc.Text("BOTS AT WORK"), FontSize = 10, FontWeight = FontWeight.SemiBold, LetterSpacing = 0.8, Foreground = Brush("#7D8BA6"),
             Margin = new Thickness(6, 2, 6, 6)
         };
         var stack = new StackPanel();
@@ -42,7 +42,7 @@ public sealed partial class PersonaBotView
             Background = Brush(SwitchBar), BorderBrush = Brush(SwitchEdge), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(12),
             VerticalAlignment = VerticalAlignment.Stretch
         };
-        ToolTip.SetTip(_botTimeline, "Bots carrying on in the background, and what they've finished. Click one to open its chat.");
+        ToolTip.SetTip(_botTimeline, Loc.Text("Bots carrying on in the background, and what they've finished. Click one to open its chat."));
         _timelineClock = new Avalonia.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(30) };
         _timelineClock.Tick += (_, _) => { if (_background.Count > 0) RefreshBotTimeline(); };
         _timelineClock.Start();
@@ -114,7 +114,7 @@ public sealed partial class PersonaBotView
         };
         button.Resources["ButtonBackgroundPointerOver"] = Brush(SwitchHover);
         button.Resources["ButtonBackgroundPressed"] = Brush(SwitchHover);
-        ToolTip.SetTip(button, $"{persona.Name} · {state}\n{line}\nClick to open its chat.");
+        ToolTip.SetTip(button, Loc.Format("{0} · {1}\n{2}\nClick to open its chat.", persona.Name, state, line));
         var chatId = working?.ChatId ?? result!.ChatId;
         button.Click += (_, _) =>
         {

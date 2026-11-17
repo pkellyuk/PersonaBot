@@ -1,0 +1,1114 @@
+<?xml version='1.0' encoding='utf-8'?>
+<root>
+  <resheader name="resmimetype">
+    <value>text/microsoft-resx</value>
+  </resheader>
+  <resheader name="version">
+    <value>2.0</value>
+  </resheader>
+  <data name="'{0}' is a folder; attach individual files instead." xml:space="preserve">
+    <value>'{0}' is a folder; attach individual files instead.</value>
+  </data>
+  <data name="1 / 3 · Connect your AI provider" xml:space="preserve">
+    <value>1 / 3 · Connect your AI provider</value>
+  </data>
+  <data name="2 / 3 · You" xml:space="preserve">
+    <value>2 / 3 · You</value>
+  </data>
+  <data name="3 / 3 · Linux computer" xml:space="preserve">
+    <value>3 / 3 · Linux computer</value>
+  </data>
+  <data name="A file transfer is already running, or this computer is not ready." xml:space="preserve">
+    <value>A file transfer is already running, or this computer is not ready.</value>
+  </data>
+  <data name="AI Busy" xml:space="preserve">
+    <value>AI Busy</value>
+  </data>
+  <data name="AI provider" xml:space="preserve">
+    <value>AI provider</value>
+  </data>
+  <data name="API base URL" xml:space="preserve">
+    <value>API base URL</value>
+  </data>
+  <data name="API key" xml:space="preserve">
+    <value>API key</value>
+  </data>
+  <data name="Add a machine…" xml:space="preserve">
+    <value>Add a machine…</value>
+  </data>
+  <data name="All machines ({0}) move from {1} to the folder you choose. On the same drive this is quick; to another drive the files are copied, which can take several minutes." xml:space="preserve">
+    <value>All machines ({0}) move from {1} to the folder you choose. On the same drive this is quick; to another drive the files are copied, which can take several minutes.</value>
+  </data>
+  <data name="Appearance and language" xml:space="preserve">
+    <value>Appearance and language</value>
+  </data>
+  <data name="Aquarium" xml:space="preserve">
+    <value>Aquarium</value>
+  </data>
+  <data name="At least {0} characters" xml:space="preserve">
+    <value>At least {0} characters</value>
+  </data>
+  <data name="Attach" xml:space="preserve">
+    <value>Attach</value>
+  </data>
+  <data name="Attach files" xml:space="preserve">
+    <value>Attach files</value>
+  </data>
+  <data name="Attach files (or paste and drop them on the chat)" xml:space="preserve">
+    <value>Attach files (or paste and drop them on the chat)</value>
+  </data>
+  <data name="Attach screenshot" xml:space="preserve">
+    <value>Attach screenshot</value>
+  </data>
+  <data name="Attach the frozen, annotated screen to your message" xml:space="preserve">
+    <value>Attach the frozen, annotated screen to your message</value>
+  </data>
+  <data name="Attached the screenshot to your next message." xml:space="preserve">
+    <value>Attached the screenshot to your next message.</value>
+  </data>
+  <data name="Avatar" xml:space="preserve">
+    <value>Avatar</value>
+  </data>
+  <data name="BOTS AT WORK" xml:space="preserve">
+    <value>BOTS AT WORK</value>
+  </data>
+  <data name="Back to calendar" xml:space="preserve">
+    <value>Back to calendar</value>
+  </data>
+  <data name="Back to machines" xml:space="preserve">
+    <value>Back to machines</value>
+  </data>
+  <data name="Back to the normal layout (F11)" xml:space="preserve">
+    <value>Back to the normal layout (F11)</value>
+  </data>
+  <data name="Blank uses {0:N0}" xml:space="preserve">
+    <value>Blank uses {0:N0}</value>
+  </data>
+  <data name="Book time" xml:space="preserve">
+    <value>Book time</value>
+  </data>
+  <data name="Book {0:ddd HH:mm}" xml:space="preserve">
+    <value>Book {0:ddd HH:mm}</value>
+  </data>
+  <data name="Bookings that need the desktop can't overlap, as with a meeting room. Bots don't start their bookings by themselves yet: the scheduler that runs them comes in the next step." xml:space="preserve">
+    <value>Bookings that need the desktop can't overlap, as with a meeting room. Bots don't start their bookings by themselves yet: the scheduler that runs them comes in the next step.</value>
+  </data>
+  <data name="Bot" xml:space="preserve">
+    <value>Bot</value>
+  </data>
+  <data name="Bot control" xml:space="preserve">
+    <value>Bot control</value>
+  </data>
+  <data name="Bot's screen" xml:space="preserve">
+    <value>Bot's screen</value>
+  </data>
+  <data name="Bots carrying on in the background, and what they've finished. Click one to open its chat." xml:space="preserve">
+    <value>Bots carrying on in the background, and what they've finished. Click one to open its chat.</value>
+  </data>
+  <data name="Browse…" xml:space="preserve">
+    <value>Browse…</value>
+  </data>
+  <data name="CHATS" xml:space="preserve">
+    <value>CHATS</value>
+  </data>
+  <data name="CPU and RAM changes apply when the computer next starts; a saved RAM checkpoint keeps its original size. A bigger disk size grows each machine's disk at its next start; disks never shrink." xml:space="preserve">
+    <value>CPU and RAM changes apply when the computer next starts; a saved RAM checkpoint keeps its original size. A bigger disk size grows each machine's disk at its next start; disks never shrink.</value>
+  </data>
+  <data name="Calendar" xml:space="preserve">
+    <value>Calendar</value>
+  </data>
+  <data name="Cancel" xml:space="preserve">
+    <value>Cancel</value>
+  </data>
+  <data name="Change folder…" xml:space="preserve">
+    <value>Change folder…</value>
+  </data>
+  <data name="Changes apply to every repeat of this booking." xml:space="preserve">
+    <value>Changes apply to every repeat of this booking.</value>
+  </data>
+  <data name="Chat" xml:space="preserve">
+    <value>Chat</value>
+  </data>
+  <data name="Chat name" xml:space="preserve">
+    <value>Chat name</value>
+  </data>
+  <data name="Choose an operating system and processor. Each machine has its own disk and chats. Open machines in separate tabs to keep them running together." xml:space="preserve">
+    <value>Choose an operating system and processor. Each machine has its own disk and chats. Open machines in separate tabs to keep them running together.</value>
+  </data>
+  <data name="Clear" xml:space="preserve">
+    <value>Clear</value>
+  </data>
+  <data name="Clear chat" xml:space="preserve">
+    <value>Clear chat</value>
+  </data>
+  <data name="Clear every message in “{0}”, and what the bot remembers of it?{1} The chat stays in the list, ready to start again. The shared desktop and guest files remain." xml:space="preserve">
+    <value>Clear every message in “{0}”, and what the bot remembers of it?{1} The chat stays in the list, ready to start again. The shared desktop and guest files remain.</value>
+  </data>
+  <data name="Clear marks" xml:space="preserve">
+    <value>Clear marks</value>
+  </data>
+  <data name="Clear this chat's task list. The bot can write a new one." xml:space="preserve">
+    <value>Clear this chat's task list. The bot can write a new one.</value>
+  </data>
+  <data name="Clear your drawing" xml:space="preserve">
+    <value>Clear your drawing</value>
+  </data>
+  <data name="Click to message the bot · double-click to open the chat · drag to move" xml:space="preserve">
+    <value>Click to message the bot · double-click to open the chat · drag to move</value>
+  </data>
+  <data name="Close" xml:space="preserve">
+    <value>Close</value>
+  </data>
+  <data name="Close this machine’s tab before removing it." xml:space="preserve">
+    <value>Close this machine’s tab before removing it.</value>
+  </data>
+  <data name="Collapse tasks down to the header" xml:space="preserve">
+    <value>Collapse tasks down to the header</value>
+  </data>
+  <data name="Compact now" xml:space="preserve">
+    <value>Compact now</value>
+  </data>
+  <data name="Context" xml:space="preserve">
+    <value>Context</value>
+  </data>
+  <data name="Continue →" xml:space="preserve">
+    <value>Continue →</value>
+  </data>
+  <data name="Copy files and folders between Windows and the selected Linux computer" xml:space="preserve">
+    <value>Copy files and folders between Windows and the selected Linux computer</value>
+  </data>
+  <data name="Dark" xml:space="preserve">
+    <value>Dark</value>
+  </data>
+  <data name="Default" xml:space="preserve">
+    <value>Default</value>
+  </data>
+  <data name="Delete" xml:space="preserve">
+    <value>Delete</value>
+  </data>
+  <data name="Delete chat" xml:space="preserve">
+    <value>Delete chat</value>
+  </data>
+  <data name="Delete persona" xml:space="preserve">
+    <value>Delete persona</value>
+  </data>
+  <data name="Delete persona…" xml:space="preserve">
+    <value>Delete persona…</value>
+  </data>
+  <data name="Delete this {0} (&quot;{1}&quot;)? It can't be undone." xml:space="preserve">
+    <value>Delete this {0} ("{1}")? It can't be undone.</value>
+  </data>
+  <data name="Delete {0}" xml:space="preserve">
+    <value>Delete {0}</value>
+  </data>
+  <data name="Delete {0} and all of its chats? Its Linux user and the files in /home/{1} stay in the Linux computer." xml:space="preserve">
+    <value>Delete {0} and all of its chats? Its Linux user and the files in /home/{1} stay in the Linux computer.</value>
+  </data>
+  <data name="Delete “{0}” and its messages? The shared desktop and guest files remain." xml:space="preserve">
+    <value>Delete “{0}” and its messages? The shared desktop and guest files remain.</value>
+  </data>
+  <data name="Delete?" xml:space="preserve">
+    <value>Delete?</value>
+  </data>
+  <data name="Deleted {0}." xml:space="preserve">
+    <value>Deleted {0}.</value>
+  </data>
+  <data name="Desktop" xml:space="preserve">
+    <value>Desktop</value>
+  </data>
+  <data name="Dinosaurs" xml:space="preserve">
+    <value>Dinosaurs</value>
+  </data>
+  <data name="Dock position" xml:space="preserve">
+    <value>Dock position</value>
+  </data>
+  <data name="Dock the chat beside the desktop" xml:space="preserve">
+    <value>Dock the chat beside the desktop</value>
+  </data>
+  <data name="Dock the chat on the {0} of the desktop" xml:space="preserve">
+    <value>Dock the chat on the {0} of the desktop</value>
+  </data>
+  <data name="Done. Waiting for your next message." xml:space="preserve">
+    <value>Done. Waiting for your next message.</value>
+  </data>
+  <data name="Download" xml:space="preserve">
+    <value>Download</value>
+  </data>
+  <data name="Download the voice first (Settings → Voice)." xml:space="preserve">
+    <value>Download the voice first (Settings → Voice).</value>
+  </data>
+  <data name="Download the voice first (the Download button above)." xml:space="preserve">
+    <value>Download the voice first (the Download button above).</value>
+  </data>
+  <data name="Drag to move the chat. Drag any edge or corner to resize it." xml:space="preserve">
+    <value>Drag to move the chat. Drag any edge or corner to resize it.</value>
+  </data>
+  <data name="Drag to move. Drag any edge or corner to resize." xml:space="preserve">
+    <value>Drag to move. Drag any edge or corner to resize.</value>
+  </data>
+  <data name="Draw" xml:space="preserve">
+    <value>Draw</value>
+  </data>
+  <data name="Draw on the screen to show the bot something (circle it, point at it). It goes with your next message." xml:space="preserve">
+    <value>Draw on the screen to show the bot something (circle it, point at it). It goes with your next message.</value>
+  </data>
+  <data name="Each line carries" xml:space="preserve">
+    <value>Each line carries</value>
+  </data>
+  <data name="Edit {0}…" xml:space="preserve">
+    <value>Edit {0}…</value>
+  </data>
+  <data name="Everything PersonaBot and Automaton log, as Automaton's syslog does. Off by default." xml:space="preserve">
+    <value>Everything PersonaBot and Automaton log, as Automaton's syslog does. Off by default.</value>
+  </data>
+  <data name="Exit fullscreen" xml:space="preserve">
+    <value>Exit fullscreen</value>
+  </data>
+  <data name="Expand the task list" xml:space="preserve">
+    <value>Expand the task list</value>
+  </data>
+  <data name="Files" xml:space="preserve">
+    <value>Files</value>
+  </data>
+  <data name="Files can't be picked on this device." xml:space="preserve">
+    <value>Files can't be picked on this device.</value>
+  </data>
+  <data name="Fill the screen with this computer (F11); the chat floats over it" xml:space="preserve">
+    <value>Fill the screen with this computer (F11); the chat floats over it</value>
+  </data>
+  <data name="Float the chat over the desktop" xml:space="preserve">
+    <value>Float the chat over the desktop</value>
+  </data>
+  <data name="Floating chat opacity · 40–100%" xml:space="preserve">
+    <value>Floating chat opacity · 40–100%</value>
+  </data>
+  <data name="For a new machine; one you keep has its own size, changed in the VM window." xml:space="preserve">
+    <value>For a new machine; one you keep has its own size, changed in the VM window.</value>
+  </data>
+  <data name="Freeze &amp; annotate" xml:space="preserve">
+    <value>Freeze &amp; annotate</value>
+  </data>
+  <data name="Full sudo: may run anything as root, without a password" xml:space="preserve">
+    <value>Full sudo: may run anything as root, without a password</value>
+  </data>
+  <data name="Fullscreen" xml:space="preserve">
+    <value>Fullscreen</value>
+  </data>
+  <data name="Get an API key" xml:space="preserve">
+    <value>Get an API key</value>
+  </data>
+  <data name="Grape" xml:space="preserve">
+    <value>Grape</value>
+  </data>
+  <data name="Guide Me says what's in its bubble" xml:space="preserve">
+    <value>Guide Me says what's in its bubble</value>
+  </data>
+  <data name="Guide Me: the bot will show you what to do." xml:space="preserve">
+    <value>Guide Me: the bot will show you what to do.</value>
+  </data>
+  <data name="HH:mm" xml:space="preserve">
+    <value>HH:mm</value>
+  </data>
+  <data name="Heaven" xml:space="preserve">
+    <value>Heaven</value>
+  </data>
+  <data name="Hell" xml:space="preserve">
+    <value>Hell</value>
+  </data>
+  <data name="Helper bot" xml:space="preserve">
+    <value>Helper bot</value>
+  </data>
+  <data name="Helpful: it keeps you company by the pointer and tells you what things do as you go near them. Quiet: it stays in its corner, watching, and says nothing. Off: no bot. It dresses as the persona you have open; the Bot control switch beside Control and Shift+F1 change it too, and F1 gives the tour." xml:space="preserve">
+    <value>Helpful: it keeps you company by the pointer and tells you what things do as you go near them. Quiet: it stays in its corner, watching, and says nothing. Off: no bot. It dresses as the persona you have open; the Bot control switch beside Control and Shift+F1 change it too, and F1 gives the tour.</value>
+  </data>
+  <data name="Host name" xml:space="preserve">
+    <value>Host name</value>
+  </data>
+  <data name="How much the model can read. The chat is compacted (older messages summarised) as it nears this." xml:space="preserve">
+    <value>How much the model can read. The chat is compacted (older messages summarised) as it nears this.</value>
+  </data>
+  <data name="How this bot works: its job, its rules, where it keeps its files, what it should ask you first." xml:space="preserve">
+    <value>How this bot works: its job, its rules, where it keeps its files, what it should ask you first.</value>
+  </data>
+  <data name="I didn't catch anything. Press the microphone and try again, a little closer to it." xml:space="preserve">
+    <value>I didn't catch anything. Press the microphone and try again, a little closer to it.</value>
+  </data>
+  <data name="I stopped. I didn't catch what you said: press the microphone to say it again." xml:space="preserve">
+    <value>I stopped. I didn't catch what you said: press the microphone to say it again.</value>
+  </data>
+  <data name="Immediate" xml:space="preserve">
+    <value>Immediate</value>
+  </data>
+  <data name="In Guide Me, send what you say straight away" xml:space="preserve">
+    <value>In Guide Me, send what you say straight away</value>
+  </data>
+  <data name="In Helpful mode, it glances at what you're doing now and then and offers help (it remembers places you've been)" xml:space="preserve">
+    <value>In Helpful mode, it glances at what you're doing now and then and offers help (it remembers places you've been)</value>
+  </data>
+  <data name="In Live voice, talk over the bot to interrupt it" xml:space="preserve">
+    <value>In Live voice, talk over the bot to interrupt it</value>
+  </data>
+  <data name="Include the machines' own logs: QEMU, and each Linux computer's console (kernel, systemd, desktop)" xml:space="preserve">
+    <value>Include the machines' own logs: QEMU, and each Linux computer's console (kernel, systemd, desktop)</value>
+  </data>
+  <data name="Install" xml:space="preserve">
+    <value>Install</value>
+  </data>
+  <data name="Installing {0}" xml:space="preserve">
+    <value>Installing {0}</value>
+  </data>
+  <data name="Instructions" xml:space="preserve">
+    <value>Instructions</value>
+  </data>
+  <data name="It reads the text near your pointer on the desktop (on this PC) and, only when something has changed, sends that text to your AI provider for a remark, at most about once a minute. No pictures are sent." xml:space="preserve">
+    <value>It reads the text near your pointer on the desktop (on this PC) and, only when something has changed, sends that text to your AI provider for a remark, at most about once a minute. No pictures are sent.</value>
+  </data>
+  <data name="It stays in the list: use Install there to try again, or Remove it." xml:space="preserve">
+    <value>It stays in the list: use Install there to try again, or Remove it.</value>
+  </data>
+  <data name="Its first start sets up the desktop and Firefox inside it. The status line shows the progress; your chats carry over." xml:space="preserve">
+    <value>Its first start sets up the desktop and Firefox inside it. The status line shows the progress; your chats carry over.</value>
+  </data>
+  <data name="LISTEN WITH" xml:space="preserve">
+    <value>LISTEN WITH</value>
+  </data>
+  <data name="LIVE" xml:space="preserve">
+    <value>LIVE</value>
+  </data>
+  <data name="Language" xml:space="preserve">
+    <value>Language</value>
+  </data>
+  <data name="Later" xml:space="preserve">
+    <value>Later</value>
+  </data>
+  <data name="Leave blank to keep the saved key" xml:space="preserve">
+    <value>Leave blank to keep the saved key</value>
+  </data>
+  <data name="Let the AI carry on" xml:space="preserve">
+    <value>Let the AI carry on</value>
+  </data>
+  <data name="Let's go →" xml:space="preserve">
+    <value>Let's go →</value>
+  </data>
+  <data name="Let's set up your testing computer" xml:space="preserve">
+    <value>Let's set up your testing computer</value>
+  </data>
+  <data name="Light" xml:space="preserve">
+    <value>Light</value>
+  </data>
+  <data name="Linux computer" xml:space="preserve">
+    <value>Linux computer</value>
+  </data>
+  <data name="Linux user name, e.g. alex" xml:space="preserve">
+    <value>Linux user name, e.g. alex</value>
+  </data>
+  <data name="Listening with {0}." xml:space="preserve">
+    <value>Listening with {0}.</value>
+  </data>
+  <data name="Listening… (you talked over me; I'll stop and hear you out)" xml:space="preserve">
+    <value>Listening… (you talked over me; I'll stop and hear you out)</value>
+  </data>
+  <data name="Live voice off." xml:space="preserve">
+    <value>Live voice off.</value>
+  </data>
+  <data name="Live voice on: just talk. (To interrupt me by talking over me, download the speech detector in Settings → Voice.)" xml:space="preserve">
+    <value>Live voice on: just talk. (To interrupt me by talking over me, download the speech detector in Settings → Voice.)</value>
+  </data>
+  <data name="Loading…" xml:space="preserve">
+    <value>Loading…</value>
+  </data>
+  <data name="Logging" xml:space="preserve">
+    <value>Logging</value>
+  </data>
+  <data name="Lowest severity sent" xml:space="preserve">
+    <value>Lowest severity sent</value>
+  </data>
+  <data name="Machines" xml:space="preserve">
+    <value>Machines</value>
+  </data>
+  <data name="Machines are already kept here. To move them, use Change folder in the VM window." xml:space="preserve">
+    <value>Machines are already kept here. To move them, use Change folder in the VM window.</value>
+  </data>
+  <data name="Main display" xml:space="preserve">
+    <value>Main display</value>
+  </data>
+  <data name="Making the report: {0} screenshot(s) and recording(s)…" xml:space="preserve">
+    <value>Making the report: {0} screenshot(s) and recording(s)…</value>
+  </data>
+  <data name="Max context tokens" xml:space="preserve">
+    <value>Max context tokens</value>
+  </data>
+  <data name="Max output tokens" xml:space="preserve">
+    <value>Max output tokens</value>
+  </data>
+  <data name="Microphone" xml:space="preserve">
+    <value>Microphone</value>
+  </data>
+  <data name="Minimise" xml:space="preserve">
+    <value>Minimise</value>
+  </data>
+  <data name="Minimise the chat to the bot: its replies show as speech bubbles, and clicking it lets you send a message" xml:space="preserve">
+    <value>Minimise the chat to the bot: its replies show as speech bubbles, and clicking it lets you send a message</value>
+  </data>
+  <data name="Model" xml:space="preserve">
+    <value>Model</value>
+  </data>
+  <data name="Model turns per instruction" xml:space="preserve">
+    <value>Model turns per instruction</value>
+  </data>
+  <data name="Move the machines" xml:space="preserve">
+    <value>Move the machines</value>
+  </data>
+  <data name="Move the virtual machines" xml:space="preserve">
+    <value>Move the virtual machines</value>
+  </data>
+  <data name="Moving the virtual machines" xml:space="preserve">
+    <value>Moving the virtual machines</value>
+  </data>
+  <data name="Multiline" xml:space="preserve">
+    <value>Multiline</value>
+  </data>
+  <data name="Multiline: Enter starts a new line; Send, Ctrl+Enter or Ctrl+S sends." xml:space="preserve">
+    <value>Multiline: Enter starts a new line; Send, Ctrl+Enter or Ctrl+S sends.</value>
+  </data>
+  <data name="Name" xml:space="preserve">
+    <value>Name</value>
+  </data>
+  <data name="Name, e.g. Logged in with a full basket" xml:space="preserve">
+    <value>Name, e.g. Logged in with a full basket</value>
+  </data>
+  <data name="Needs the desktop (no other bot can book it at the same time)" xml:space="preserve">
+    <value>Needs the desktop (no other bot can book it at the same time)</value>
+  </data>
+  <data name="New chat" xml:space="preserve">
+    <value>New chat</value>
+  </data>
+  <data name="New persona…" xml:space="preserve">
+    <value>New persona…</value>
+  </data>
+  <data name="Next week" xml:space="preserve">
+    <value>Next week</value>
+  </data>
+  <data name="No frames were recorded." xml:space="preserve">
+    <value>No frames were recorded.</value>
+  </data>
+  <data name="No local vision model is installed with this copy of PersonaBot" xml:space="preserve">
+    <value>No local vision model is installed with this copy of PersonaBot</value>
+  </data>
+  <data name="No snapshots yet." xml:space="preserve">
+    <value>No snapshots yet.</value>
+  </data>
+  <data name="Not now" xml:space="preserve">
+    <value>Not now</value>
+  </data>
+  <data name="Note (optional)" xml:space="preserve">
+    <value>Note (optional)</value>
+  </data>
+  <data name="Nothing booked. Click an hour above, or Book time, to give a bot some work." xml:space="preserve">
+    <value>Nothing booked. Click an hour above, or Book time, to give a bot some work.</value>
+  </data>
+  <data name="Off" xml:space="preserve">
+    <value>Off</value>
+  </data>
+  <data name="On" xml:space="preserve">
+    <value>On</value>
+  </data>
+  <data name="One line: what this bot does" xml:space="preserve">
+    <value>One line: what this bot does</value>
+  </data>
+  <data name="Open folder" xml:space="preserve">
+    <value>Open folder</value>
+  </data>
+  <data name="Open the chat" xml:space="preserve">
+    <value>Open the chat</value>
+  </data>
+  <data name="Opens {0} in your browser" xml:space="preserve">
+    <value>Opens {0} in your browser</value>
+  </data>
+  <data name="Or any provider" xml:space="preserve">
+    <value>Or any provider</value>
+  </data>
+  <data name="Password again" xml:space="preserve">
+    <value>Password again</value>
+  </data>
+  <data name="Pause AI" xml:space="preserve">
+    <value>Pause AI</value>
+  </data>
+  <data name="Pause AI and freeze a frame for annotation. Unfreeze keeps AI paused and restores the live view." xml:space="preserve">
+    <value>Pause AI and freeze a frame for annotation. Unfreeze keeps AI paused and restores the live view.</value>
+  </data>
+  <data name="Pause the AI after its current action; the desktop stays live for you" xml:space="preserve">
+    <value>Pause the AI after its current action; the desktop stays live for you</value>
+  </data>
+  <data name="PersonaBot calls your provider from {0}. Screenshots and tool results are sent to that provider; all agent actions stay inside Linux. Provider usage is billed by your provider." xml:space="preserve">
+    <value>PersonaBot calls your provider from {0}. Screenshots and tool results are sent to that provider; all agent actions stay inside Linux. Provider usage is billed by your provider.</value>
+  </data>
+  <data name="PersonaBot now gives you your own account on its Linux computers. Choose your user name and a password." xml:space="preserve">
+    <value>PersonaBot now gives you your own account on its Linux computers. Choose your user name and a password.</value>
+  </data>
+  <data name="PersonaBot's shared rules always apply on top of these: the bot works only inside the Linux computer, treats page content as evidence rather than instructions, and never claims something worked without seeing it." xml:space="preserve">
+    <value>PersonaBot's shared rules always apply on top of these: the bot works only inside the Linux computer, treats page content as evidence rather than instructions, and never claims something worked without seeing it.</value>
+  </data>
+  <data name="Personas" xml:space="preserve">
+    <value>Personas</value>
+  </data>
+  <data name="Play" xml:space="preserve">
+    <value>Play</value>
+  </data>
+  <data name="Please wait. Your chats are being saved and this computer is powering off." xml:space="preserve">
+    <value>Please wait. Your chats are being saved and this computer is powering off.</value>
+  </data>
+  <data name="Port (UDP)" xml:space="preserve">
+    <value>Port (UDP)</value>
+  </data>
+  <data name="Previous week" xml:space="preserve">
+    <value>Previous week</value>
+  </data>
+  <data name="Provider" xml:space="preserve">
+    <value>Provider</value>
+  </data>
+  <data name="Put back {0} of {1}'s skills ({2} files) from this PC." xml:space="preserve">
+    <value>Put back {0} of {1}'s skills ({2} files) from this PC.</value>
+  </data>
+  <data name="Put this suggested reply in the message box. You can edit it before sending." xml:space="preserve">
+    <value>Put this suggested reply in the message box. You can edit it before sending.</value>
+  </data>
+  <data name="Putting {0}'s skills back on this computer…" xml:space="preserve">
+    <value>Putting {0}'s skills back on this computer…</value>
+  </data>
+  <data name="Queue ({0})" xml:space="preserve">
+    <value>Queue ({0})</value>
+  </data>
+  <data name="Read the bot's chat replies aloud" xml:space="preserve">
+    <value>Read the bot's chat replies aloud</value>
+  </data>
+  <data name="Read this aloud" xml:space="preserve">
+    <value>Read this aloud</value>
+  </data>
+  <data name="Recommended" xml:space="preserve">
+    <value>Recommended</value>
+  </data>
+  <data name="Record" xml:space="preserve">
+    <value>Record</value>
+  </data>
+  <data name="Record the desktop to the timeline" xml:space="preserve">
+    <value>Record the desktop to the timeline</value>
+  </data>
+  <data name="Recording the desktop to the timeline: press ■ Stop when done." xml:space="preserve">
+    <value>Recording the desktop to the timeline: press ■ Stop when done.</value>
+  </data>
+  <data name="Remove" xml:space="preserve">
+    <value>Remove</value>
+  </data>
+  <data name="Remove and delete" xml:space="preserve">
+    <value>Remove and delete</value>
+  </data>
+  <data name="Remove this attachment" xml:space="preserve">
+    <value>Remove this attachment</value>
+  </data>
+  <data name="Remove this message from the queue" xml:space="preserve">
+    <value>Remove this message from the queue</value>
+  </data>
+  <data name="Remove what the bot drew over the desktop" xml:space="preserve">
+    <value>Remove what the bot drew over the desktop</value>
+  </data>
+  <data name="Remove {0} and delete its disk ({1})? Files the bots kept on it, and its snapshots, are deleted. Chats stay." xml:space="preserve">
+    <value>Remove {0} and delete its disk ({1})? Files the bots kept on it, and its snapshots, are deleted. Chats stay.</value>
+  </data>
+  <data name="Remove {0}?" xml:space="preserve">
+    <value>Remove {0}?</value>
+  </data>
+  <data name="Removed {0}." xml:space="preserve">
+    <value>Removed {0}.</value>
+  </data>
+  <data name="Remove…" xml:space="preserve">
+    <value>Remove…</value>
+  </data>
+  <data name="Rename" xml:space="preserve">
+    <value>Rename</value>
+  </data>
+  <data name="Rename chat" xml:space="preserve">
+    <value>Rename chat</value>
+  </data>
+  <data name="Reply length: terse, normal or verbose. Applies to the next model request." xml:space="preserve">
+    <value>Reply length: terse, normal or verbose. Applies to the next model request.</value>
+  </data>
+  <data name="Report saved with {0} finding(s): {1}" xml:space="preserve">
+    <value>Report saved with {0} finding(s): {1}</value>
+  </data>
+  <data name="Resize floating chat" xml:space="preserve">
+    <value>Resize floating chat</value>
+  </data>
+  <data name="Restoring a desktop snapshot…" xml:space="preserve">
+    <value>Restoring a desktop snapshot…</value>
+  </data>
+  <data name="Resume AI" xml:space="preserve">
+    <value>Resume AI</value>
+  </data>
+  <data name="Robots" xml:space="preserve">
+    <value>Robots</value>
+  </data>
+  <data name="Root access" xml:space="preserve">
+    <value>Root access</value>
+  </data>
+  <data name="Save" xml:space="preserve">
+    <value>Save</value>
+  </data>
+  <data name="Save a screenshot to the timeline (with the bots' marks and your drawing)" xml:space="preserve">
+    <value>Save a screenshot to the timeline (with the bots' marks and your drawing)</value>
+  </data>
+  <data name="Save account" xml:space="preserve">
+    <value>Save account</value>
+  </data>
+  <data name="Save name" xml:space="preserve">
+    <value>Save name</value>
+  </data>
+  <data name="Save settings" xml:space="preserve">
+    <value>Save settings</value>
+  </data>
+  <data name="Save this tab's chats and shut down only this computer" xml:space="preserve">
+    <value>Save this tab's chats and shut down only this computer</value>
+  </data>
+  <data name="Saved a screenshot to the timeline." xml:space="preserve">
+    <value>Saved a screenshot to the timeline.</value>
+  </data>
+  <data name="Saved a {0} recording to the timeline." xml:space="preserve">
+    <value>Saved a {0} recording to the timeline.</value>
+  </data>
+  <data name="Saving the Linux desktop and chat. This can take a moment…" xml:space="preserve">
+    <value>Saving the Linux desktop and chat. This can take a moment…</value>
+  </data>
+  <data name="Saving the chat and shutting down the Linux desktop…" xml:space="preserve">
+    <value>Saving the chat and shutting down the Linux desktop…</value>
+  </data>
+  <data name="Screen size" xml:space="preserve">
+    <value>Screen size</value>
+  </data>
+  <data name="Screenshots and recordings, by the bots or you, appear here with why they were taken." xml:space="preserve">
+    <value>Screenshots and recordings, by the bots or you, appear here with why they were taken.</value>
+  </data>
+  <data name="Search the screenshots and recordings for what they show, e.g. person, dog, car, laptop (the local vision model's tags)" xml:space="preserve">
+    <value>Search the screenshots and recordings for what they show, e.g. person, dog, car, laptop (the local vision model's tags)</value>
+  </data>
+  <data name="Send" xml:space="preserve">
+    <value>Send</value>
+  </data>
+  <data name="Send (Enter)" xml:space="preserve">
+    <value>Send (Enter)</value>
+  </data>
+  <data name="Send in the background, so logging never slows PersonaBot" xml:space="preserve">
+    <value>Send in the background, so logging never slows PersonaBot</value>
+  </data>
+  <data name="Send the log to a syslog server" xml:space="preserve">
+    <value>Send the log to a syslog server</value>
+  </data>
+  <data name="Send this next: moves it to the front and stops the current run" xml:space="preserve">
+    <value>Send this next: moves it to the front and stops the current run</value>
+  </data>
+  <data name="Server" xml:space="preserve">
+    <value>Server</value>
+  </data>
+  <data name="Server address, e.g. 192.168.1.10" xml:space="preserve">
+    <value>Server address, e.g. 192.168.1.10</value>
+  </data>
+  <data name="Set as default" xml:space="preserve">
+    <value>Set as default</value>
+  </data>
+  <data name="Settings" xml:space="preserve">
+    <value>Settings</value>
+  </data>
+  <data name="Settings saved · Desktop is still running" xml:space="preserve">
+    <value>Settings saved · Desktop is still running</value>
+  </data>
+  <data name="Severity" xml:space="preserve">
+    <value>Severity</value>
+  </data>
+  <data name="Share text clipboard with the selected Linux computer" xml:space="preserve">
+    <value>Share text clipboard with the selected Linux computer</value>
+  </data>
+  <data name="Shared" xml:space="preserve">
+    <value>Shared</value>
+  </data>
+  <data name="Showing the main display." xml:space="preserve">
+    <value>Showing the main display.</value>
+  </data>
+  <data name="Showing {0}'s own screen, where it is working." xml:space="preserve">
+    <value>Showing {0}'s own screen, where it is working.</value>
+  </data>
+  <data name="Showing {0}'s own screen." xml:space="preserve">
+    <value>Showing {0}'s own screen.</value>
+  </data>
+  <data name="Shutting down…" xml:space="preserve">
+    <value>Shutting down…</value>
+  </data>
+  <data name="Snapshot" xml:space="preserve">
+    <value>Snapshot</value>
+  </data>
+  <data name="Something went wrong; see the chat." xml:space="preserve">
+    <value>Something went wrong; see the chat.</value>
+  </data>
+  <data name="Sound" xml:space="preserve">
+    <value>Sound</value>
+  </data>
+  <data name="Speed" xml:space="preserve">
+    <value>Speed</value>
+  </data>
+  <data name="Speed · {0:0}%" xml:space="preserve">
+    <value>Speed · {0:0}%</value>
+  </data>
+  <data name="Start it again" xml:space="preserve">
+    <value>Start it again</value>
+  </data>
+  <data name="Starting the Linux computer…" xml:space="preserve">
+    <value>Starting the Linux computer…</value>
+  </data>
+  <data name="Starting…" xml:space="preserve">
+    <value>Starting…</value>
+  </data>
+  <data name="Still recording: reopen it after it stops to see all of it." xml:space="preserve">
+    <value>Still recording: reopen it after it stops to see all of it.</value>
+  </data>
+  <data name="Stop" xml:space="preserve">
+    <value>Stop</value>
+  </data>
+  <data name="Stop recording" xml:space="preserve">
+    <value>Stop recording</value>
+  </data>
+  <data name="Stop the machine (■) first: its files are in use while it runs." xml:space="preserve">
+    <value>Stop the machine (■) first: its files are in use while it runs.</value>
+  </data>
+  <data name="Stop the recording before deleting it." xml:space="preserve">
+    <value>Stop the recording before deleting it.</value>
+  </data>
+  <data name="Stopped." xml:space="preserve">
+    <value>Stopped.</value>
+  </data>
+  <data name="Stopping…" xml:space="preserve">
+    <value>Stopping…</value>
+  </data>
+  <data name="Suggest my next reply after the bot answers (Tab takes it)" xml:space="preserve">
+    <value>Suggest my next reply after the bot answers (Tab takes it)</value>
+  </data>
+  <data name="Summarise the older messages now to free context" xml:space="preserve">
+    <value>Summarise the older messages now to free context</value>
+  </data>
+  <data name="Tag controls and everyday objects on the desktop live, with a local vision model on this PC's GPU" xml:space="preserve">
+    <value>Tag controls and everyday objects on the desktop live, with a local vision model on this PC's GPU</value>
+  </data>
+  <data name="Tagline" xml:space="preserve">
+    <value>Tagline</value>
+  </data>
+  <data name="Tags" xml:space="preserve">
+    <value>Tags</value>
+  </data>
+  <data name="Take snapshot" xml:space="preserve">
+    <value>Take snapshot</value>
+  </data>
+  <data name="Taking a desktop snapshot…" xml:space="preserve">
+    <value>Taking a desktop snapshot…</value>
+  </data>
+  <data name="Testing chat" xml:space="preserve">
+    <value>Testing chat</value>
+  </data>
+  <data name="The Linux computer stopped" xml:space="preserve">
+    <value>The Linux computer stopped</value>
+  </data>
+  <data name="The Linux computer stopped by itself: {0}. Your chats are saved." xml:space="preserve">
+    <value>The Linux computer stopped by itself: {0}. Your chats are saved.</value>
+  </data>
+  <data name="The bots have the desktop: switch Control to On to use it yourself, or Shared to use it alongside them." xml:space="preserve">
+    <value>The bots have the desktop: switch Control to On to use it yourself, or Shared to use it alongside them.</value>
+  </data>
+  <data name="The calendar opens once PersonaBot has started." xml:space="preserve">
+    <value>The calendar opens once PersonaBot has started.</value>
+  </data>
+  <data name="The longest reply the model may write in one go. Raise it for reasoning models that think before answering. Provider changes apply to the next instruction." xml:space="preserve">
+    <value>The longest reply the model may write in one go. Raise it for reasoning models that think before answering. Provider changes apply to the next instruction.</value>
+  </data>
+  <data name="The machines couldn't be moved" xml:space="preserve">
+    <value>The machines couldn't be moved</value>
+  </data>
+  <data name="The machines have moved." xml:space="preserve">
+    <value>The machines have moved.</value>
+  </data>
+  <data name="The microphone the bots listen with (the microphone buttons, and Live voice). Changes take effect the next time it listens." xml:space="preserve">
+    <value>The microphone the bots listen with (the microphone buttons, and Live voice). Changes take effect the next time it listens.</value>
+  </data>
+  <data name="The same password again" xml:space="preserve">
+    <value>The same password again</value>
+  </data>
+  <data name="The virtual machines are now in {0}. Press ▶ to start yours." xml:space="preserve">
+    <value>The virtual machines are now in {0}. Press ▶ to start yours.</value>
+  </data>
+  <data name="The {0} is on: machines of this PC's own architecture run at close to full speed. Other architectures are always emulated. A change applies when a machine next starts." xml:space="preserve">
+    <value>The {0} is on: machines of this PC's own architecture run at close to full speed. Other architectures are always emulated. A change applies when a machine next starts.</value>
+  </data>
+  <data name="Theme" xml:space="preserve">
+    <value>Theme</value>
+  </data>
+  <data name="Themes apply immediately, including the subtle theme symbols in panel backgrounds. Language changes apply after restarting PersonaBot. Navigation and Settings are translated; missing detailed messages fall back to English." xml:space="preserve">
+    <value>Themes apply immediately, including the subtle theme symbols in panel backgrounds. Language changes apply after restarting PersonaBot. Navigation and Settings are translated; missing detailed messages fall back to English.</value>
+  </data>
+  <data name="There's nothing in this chat to report yet." xml:space="preserve">
+    <value>There's nothing in this chat to report yet.</value>
+  </data>
+  <data name="They are still in {0} and work as before." xml:space="preserve">
+    <value>They are still in {0} and work as before.</value>
+  </data>
+  <data name="This week" xml:space="preserve">
+    <value>This week</value>
+  </data>
+  <data name="This week's bookings" xml:space="preserve">
+    <value>This week's bookings</value>
+  </data>
+  <data name="Thread id" xml:space="preserve">
+    <value>Thread id</value>
+  </data>
+  <data name="Timestamp (UTC)" xml:space="preserve">
+    <value>Timestamp (UTC)</value>
+  </data>
+  <data name="Try it" xml:space="preserve">
+    <value>Try it</value>
+  </data>
+  <data name="Turn on voice" xml:space="preserve">
+    <value>Turn on voice</value>
+  </data>
+  <data name="Type into the desktop, then Enter" xml:space="preserve">
+    <value>Type into the desktop, then Enter</value>
+  </data>
+  <data name="Undo" xml:space="preserve">
+    <value>Undo</value>
+  </data>
+  <data name="Undo your last stroke" xml:space="preserve">
+    <value>Undo your last stroke</value>
+  </data>
+  <data name="Use the {0} for {1} machines" xml:space="preserve">
+    <value>Use the {0} for {1} machines</value>
+  </data>
+  <data name="Use {0}" xml:space="preserve">
+    <value>Use {0}</value>
+  </data>
+  <data name="VM" xml:space="preserve">
+    <value>VM</value>
+  </data>
+  <data name="Verbosity" xml:space="preserve">
+    <value>Verbosity</value>
+  </data>
+  <data name="Virtual machine" xml:space="preserve">
+    <value>Virtual machine</value>
+  </data>
+  <data name="Vision-capable model" xml:space="preserve">
+    <value>Vision-capable model</value>
+  </data>
+  <data name="Voice" xml:space="preserve">
+    <value>Voice</value>
+  </data>
+  <data name="Voice isn't available on this computer." xml:space="preserve">
+    <value>Voice isn't available on this computer.</value>
+  </data>
+  <data name="Volume {0}: the bots' voices and the computers' sound" xml:space="preserve">
+    <value>Volume {0}: the bots' voices and the computers' sound</value>
+  </data>
+  <data name="What for" xml:space="preserve">
+    <value>What for</value>
+  </data>
+  <data name="What the bot should do in this time" xml:space="preserve">
+    <value>What the bot should do in this time</value>
+  </data>
+  <data name="When" xml:space="preserve">
+    <value>When</value>
+  </data>
+  <data name="When a Linux computer goes down, its last words (a kernel panic, a crash) arrive here with the reason, tagged [guest …] and [qemu …]." xml:space="preserve">
+    <value>When a Linux computer goes down, its last words (a kernel panic, a crash) arrive here with the reason, tagged [guest …] and [qemu …].</value>
+  </data>
+  <data name="When the conversation nears the model's limit, older messages are summarised automatically. Set the limit in Settings (Max context tokens)." xml:space="preserve">
+    <value>When the conversation nears the model's limit, older messages are summarised automatically. Set the limit in Settings (Max context tokens).</value>
+  </data>
+  <data name="Where the virtual machines are kept" xml:space="preserve">
+    <value>Where the virtual machines are kept</value>
+  </data>
+  <data name="Where to keep PersonaBot's virtual machines" xml:space="preserve">
+    <value>Where to keep PersonaBot's virtual machines</value>
+  </data>
+  <data name="Which Linux should your bots use? It runs in its own virtual machine, separate from this computer. You can add others, and switch between them, later in the VM window." xml:space="preserve">
+    <value>Which Linux should your bots use? It runs in its own virtual machine, separate from this computer. You can add others, and switch between them, later in the VM window.</value>
+  </data>
+  <data name="You are looking at {0}'s own screen. Click to switch to the machine's main display" xml:space="preserve">
+    <value>You are looking at {0}'s own screen. Click to switch to the machine's main display</value>
+  </data>
+  <data name="You have the desktop: the bots can look but not touch until you give it back." xml:space="preserve">
+    <value>You have the desktop: the bots can look but not touch until you give it back.</value>
+  </data>
+  <data name="You switched chats while I was listening, so I didn't send that. Press the microphone to say it again." xml:space="preserve">
+    <value>You switched chats while I was listening, so I didn't send that. Press the microphone to say it again.</value>
+  </data>
+  <data name="Your Linux account" xml:space="preserve">
+    <value>Your Linux account</value>
+  </data>
+  <data name="Your Linux account is saved." xml:space="preserve">
+    <value>Your Linux account is saved.</value>
+  </data>
+  <data name="Your Linux account {0} couldn't be set up on this computer: {1}" xml:space="preserve">
+    <value>Your Linux account {0} couldn't be set up on this computer: {1}</value>
+  </data>
+  <data name="Your Linux user name" xml:space="preserve">
+    <value>Your Linux user name</value>
+  </data>
+  <data name="Your account" xml:space="preserve">
+    <value>Your account</value>
+  </data>
+  <data name="Your bots can talk, and listen. Both run on this computer, so nothing you say is sent anywhere. Each needs a one-off download." xml:space="preserve">
+    <value>Your bots can talk, and listen. Both run on this computer, so nothing you say is sent anywhere. Each needs a one-off download.</value>
+  </data>
+  <data name="Your name" xml:space="preserve">
+    <value>Your name</value>
+  </data>
+  <data name="Your vision-capable model ID" xml:space="preserve">
+    <value>Your vision-capable model ID</value>
+  </data>
+  <data name="e.g. Reconcile November" xml:space="preserve">
+    <value>e.g. Reconcile November</value>
+  </data>
+  <data name="e.g. Travel Planner" xml:space="preserve">
+    <value>e.g. Travel Planner</value>
+  </data>
+  <data name="{0:00}:00" xml:space="preserve">
+    <value>{0:00}:00</value>
+  </data>
+  <data name="{0:HH:mm} · {1}" xml:space="preserve">
+    <value>{0:HH:mm} · {1}</value>
+  </data>
+  <data name="{0:HH:mm}–{1:HH:mm} · {2}" xml:space="preserve">
+    <value>{0:HH:mm}–{1:HH:mm} · {2}</value>
+  </data>
+  <data name="{0:ddd d MMM HH:mm}–{1:HH:mm}   {2}: {3}{4}{5}" xml:space="preserve">
+    <value>{0:ddd d MMM HH:mm}–{1:HH:mm}   {2}: {3}{4}{5}</value>
+  </data>
+  <data name="{0} carries on in the background: see the bot timeline on the left." xml:space="preserve">
+    <value>{0} carries on in the background: see the bot timeline on the left.</value>
+  </data>
+  <data name="{0} could not be removed: {1}" xml:space="preserve">
+    <value>{0} could not be removed: {1}</value>
+  </data>
+  <data name="{0} couldn't be downloaded: {1}" xml:space="preserve">
+    <value>{0} couldn't be downloaded: {1}</value>
+  </data>
+  <data name="{0} couldn't be installed" xml:space="preserve">
+    <value>{0} couldn't be installed</value>
+  </data>
+  <data name="{0} couldn't be moved: {1}" xml:space="preserve">
+    <value>{0} couldn't be moved: {1}</value>
+  </data>
+  <data name="{0} in {1} by {2}: {3}" xml:space="preserve">
+    <value>{0} in {1} by {2}: {3}</value>
+  </data>
+  <data name="{0} installed" xml:space="preserve">
+    <value>{0} installed</value>
+  </data>
+  <data name="{0} is installed." xml:space="preserve">
+    <value>{0} is installed.</value>
+  </data>
+  <data name="{0} switched to {1}{2}" xml:space="preserve">
+    <value>{0} switched to {1}{2}</value>
+  </data>
+  <data name="{0} took back control: {1}" xml:space="preserve">
+    <value>{0} took back control: {1}</value>
+  </data>
+  <data name="{0} · about {1} MB to download · {2}" xml:space="preserve">
+    <value>{0} · about {1} MB to download · {2}</value>
+  </data>
+  <data name="{0} · {1}" xml:space="preserve">
+    <value>{0} · {1}</value>
+  </data>
+  <data name="{0} · {1}&#10;{2}&#10;Click to open its chat." xml:space="preserve">
+    <value>{0} · {1}
+{2}
+Click to open its chat.</value>
+  </data>
+  <data name="{0} · {1} · {2} · disk {3}" xml:space="preserve">
+    <value>{0} · {1} · {2} · disk {3}</value>
+  </data>
+  <data name="{0}'s own screen couldn't start: {1}" xml:space="preserve">
+    <value>{0}'s own screen couldn't start: {1}</value>
+  </data>
+  <data name="{0}: download cancelled" xml:space="preserve">
+    <value>{0}: download cancelled</value>
+  </data>
+  <data name="{0}: switch bot" xml:space="preserve">
+    <value>{0}: switch bot</value>
+  </data>
+  <data name="{0}: {1}" xml:space="preserve">
+    <value>{0}: {1}</value>
+  </data>
+  <data name="{0}: {1}&#10;{2:ddd d MMM HH:mm}–{3:HH:mm}{4}{5}&#10;{6}" xml:space="preserve">
+    <value>{0}: {1}
+{2:ddd d MMM HH:mm}–{3:HH:mm}{4}{5}
+{6}</value>
+  </data>
+  <data name="{0}{1} · {2}" xml:space="preserve">
+    <value>{0}{1} · {2}</value>
+  </data>
+  <data name="Ⅱ Pause AI" xml:space="preserve">
+    <value>Ⅱ Pause AI</value>
+  </data>
+  <data name="← Provider" xml:space="preserve">
+    <value>← Provider</value>
+  </data>
+  <data name="← You" xml:space="preserve">
+    <value>← You</value>
+  </data>
+  <data name="⏺ Record" xml:space="preserve">
+    <value>⏺ Record</value>
+  </data>
+  <data name="✎ Draw" xml:space="preserve">
+    <value>✎ Draw</value>
+  </data>
+  <data name="✓ In use" xml:space="preserve">
+    <value>✓ In use</value>
+  </data>
+  <data name="📷 Snapshot" xml:space="preserve">
+    <value>📷 Snapshot</value>
+  </data>
+  <data name="Message PersonaBot…" xml:space="preserve">
+    <value>Message PersonaBot…</value>
+  </data>
+  <data name="Snapshots" xml:space="preserve">
+    <value>Snapshots</value>
+  </data>
+  <data name="Open in tab" xml:space="preserve">
+    <value>Open in tab</value>
+  </data>
+  <data name="Book" xml:space="preserve">
+    <value>Book</value>
+  </data>
+  <data name="Save booking" xml:space="preserve">
+    <value>Save booking</value>
+  </data>
+  <data name="Doesn't repeat" xml:space="preserve">
+    <value>Doesn't repeat</value>
+  </data>
+  <data name="Every day" xml:space="preserve">
+    <value>Every day</value>
+  </data>
+  <data name="Weekdays" xml:space="preserve">
+    <value>Weekdays</value>
+  </data>
+  <data name="Every week" xml:space="preserve">
+    <value>Every week</value>
+  </data>
+  <data name="Every N minutes" xml:space="preserve">
+    <value>Every N minutes</value>
+  </data>
+  <data name="Repeat interval in minutes" xml:space="preserve">
+    <value>Repeat interval in minutes</value>
+  </data>
+  <data name="Account" xml:space="preserve">
+    <value>Account</value>
+  </data>
+  <data name="Title" xml:space="preserve">
+    <value>Title</value>
+  </data>
+  <data name="Description" xml:space="preserve">
+    <value>Description</value>
+  </data>
+</root>

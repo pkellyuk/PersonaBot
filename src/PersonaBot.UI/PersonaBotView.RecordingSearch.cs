@@ -15,13 +15,13 @@ namespace PersonaBot;
 public sealed partial class PersonaBotView
 {
     private readonly SemaphoreSlim _recordingTagGate = new(1);
-    private readonly TextBox _recordingQuery = new() { Watermark = "Find in recordings…", Width = 150, FontSize = 12, VerticalAlignment = VerticalAlignment.Top };
+    private readonly TextBox _recordingQuery = UiKit.FieldLook(new TextBox { PlaceholderText = Loc.Text("Find in recordings…"), Width = 190, FontSize = 12, VerticalAlignment = VerticalAlignment.Top });
     private int _recordingSearchGeneration;
 
     private Control BuildRecordingSearch()
     {
         Trace.WriteLine($"PersonaBotView.BuildRecordingSearch: tagger available={_platform.ScreenTagger != null}");
-        ToolTip.SetTip(_recordingQuery, "Search the screenshots and recordings for what they show, e.g. person, dog, car, laptop (the local vision model's tags)");
+        ToolTip.SetTip(_recordingQuery, Loc.Text("Search recording titles and notes. Visual tags are also searched when the local vision model is installed."));
         _recordingQuery.Margin = new Thickness(0, 0, 8, 0);
         _recordingQuery.TextChanged += (_, _) =>
         {
@@ -71,7 +71,7 @@ public sealed partial class PersonaBotView
         try
         {
             StageImageAttachment(File.ReadAllBytes(framePath));
-            SetStatus("Attached the screenshot to your next message.");
+            SetStatus(Loc.Text("Attached the screenshot to your next message."));
             Trace.WriteLine("PersonaBotView.AttachRecordingFrame exit: frame staged");
         }
         catch (IOException ex)
@@ -173,7 +173,9 @@ public sealed partial class PersonaBotView
         {
             _timeline.Children.Add(new TextBlock
             {
-                Text = _platform.ScreenTagger == null ? "Searching needs the local vision model, which isn't installed." : $"No recordings show \"{query}\". Recordings are tagged as they are saved.",
+                Text = _platform.ScreenTagger == null
+                    ? Loc.Format("No titles or notes match \"{0}\". Visual object search is also available when the optional local vision model is installed.", query)
+                    : Loc.Format("No recordings match \"{0}\" in their titles, notes or visual tags.", query),
                 Foreground = Brush("#A9B5CC"), FontSize = 12, VerticalAlignment = VerticalAlignment.Center
             });
             return;
@@ -189,10 +191,10 @@ public sealed partial class PersonaBotView
                     : span.From == span.To ? RecordingTags.Clock(span.From) : $"{RecordingTags.Clock(span.From)}–{RecordingTags.Clock(span.To)}";
                 var item = new StackPanel { Spacing = 2 };
                 item.Children.Add(new Border { Child = image, BorderThickness = new Thickness(1.5), BorderBrush = Brush("#F59E0B"), CornerRadius = new CornerRadius(4), ClipToBounds = true });
-                item.Children.Add(new TextBlock { Text = $"{match.Label}{(span.Most > 1 ? " ×" + span.Most : "")} · {when}", FontSize = 10, Width = 112, TextTrimming = TextTrimming.CharacterEllipsis });
-                item.Children.Add(new TextBlock { Text = $"{match.Recording.StartedAt.ToLocalTime():HH:mm} · {match.Recording.Reason}", FontSize = 10, Width = 112, Foreground = Brush("#A9B5CC"), TextTrimming = TextTrimming.CharacterEllipsis });
+                item.Children.Add(new TextBlock { Text = Loc.Format("{0}{1} · {2}", match.Label, (span.Most > 1 ? " ×" + span.Most : ""), when), FontSize = 10, Width = 112, TextTrimming = TextTrimming.CharacterEllipsis });
+                item.Children.Add(new TextBlock { Text = Loc.Format("{0:HH:mm} · {1}", match.Recording.StartedAt.ToLocalTime(), match.Recording.Reason), FontSize = 10, Width = 112, Foreground = Brush("#A9B5CC"), TextTrimming = TextTrimming.CharacterEllipsis });
                 var button = new Button { Content = item, Padding = new Thickness(2), Background = Brushes.Transparent, BorderThickness = new Thickness(0) };
-                ToolTip.SetTip(button, $"{match.Label} in {(match.Recording.Kind == RecordingKind.Screenshot ? "a screenshot" : "a recording")} by {match.Recording.MadeBy}: {match.Recording.Reason}");
+                ToolTip.SetTip(button, Loc.Format("{0} in {1} by {2}: {3}", match.Label, (match.Recording.Kind == RecordingKind.Screenshot ? "a screenshot" : "a recording"), match.Recording.MadeBy, match.Recording.Reason));
                 var recordingId = match.Recording.Id;
                 var frame = span.Frame;
                 button.Click += (_, _) =>

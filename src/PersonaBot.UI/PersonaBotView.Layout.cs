@@ -44,11 +44,11 @@ public sealed partial class PersonaBotView
                 _settings.ChatDockPosition = position;
                 _settings.ChatFloating = false; ApplyChatLayout(); SaveChatPreferences();
             };
-            UiKit.Look(side, UiIcons.DockFor(position), "Dock " + position.ToLowerInvariant(), iconOnly: true, tip: $"Dock the chat on the {position.ToLowerInvariant()} of the desktop");
+            UiKit.Look(side, UiIcons.DockFor(position), "Dock " + position.ToLowerInvariant(), iconOnly: true, tip: Loc.Format("Dock the chat on the {0} of the desktop", position.ToLowerInvariant()));
             _chatDockSides[position] = side;
             bar.Children.Add(side);
         }
-        ToolTip.SetTip(dragHandle, "Drag to move the chat. Drag any edge or corner to resize it.");
+        ToolTip.SetTip(dragHandle, Loc.Text("Drag to move the chat. Drag any edge or corner to resize it."));
         dragHandle.PointerPressed += (_, e) =>
         {
             if (!ChatFloats || _layoutBody == null || _chatCard == null || !e.GetCurrentPoint(dragHandle).Properties.IsLeftButtonPressed) return;

@@ -5,4 +5,7 @@ Source: https://github.com/erictan2001/QArmDroid
 PersonaBot uses only their disk assembly stage with a pinned Android 16 ARM64 image package.
 It uses its own QEMU build, display, input and per-VM shell connections. It does not run the
 QArmDroid installer, launcher, bundled host executables, or global ADB server.
-The Android image contains AOSP and Linux components under their respective upstream licenses.
+`prepare_cuttlefish.py` is PersonaBot's own. It prepares the Android 17 x86-64 guest from the
+`aosp_cf_x86_64_only_phone-userdebug` image archive published by Android's CI (build 16644040),
+and reuses the same upstream disk assembly stage.
+The Android images contain AOSP and Linux components under their respective upstream licenses.

@@ -4,51 +4,53 @@ using System.Security.Cryptography;
 
 namespace PersonaBot;
 
+/// <summary>One Android image set PersonaBot can install: where it comes from and which helper prepares it.</summary>
+internal sealed record AndroidImage(string Distribution, string Architecture, int Release, string Url, string Sha256, string CacheName, string PackageFile, string Script)
+{
+    internal string Cache => Path.Combine(Settings.Root, "AndroidImages", CacheName);
+    internal string Label => $"Android {Release} {MachineCatalog.ArchitectureName(Architecture)}";
+}
+
 internal static class AndroidGuestInstaller
 {
-    internal const string Distribution = "android-16";
-    internal const string ImageSha256 = "e4ad2a4edd31a9a0c7ba61dd0aeae4e4dba5a7d6142170d064164eb322098508";
-    private const string ImageUrl = "https://github.com/erictan2001/QArmDroid/releases/download/v0.2.0/QArmDroid_0.2.0_arm64_en-US.msi";
+    /// <summary>
+    /// ARM64 comes from QArmDroid's release package. x86-64 is the Cuttlefish phone image from Android's own CI
+    /// (ci.android.com, branch aosp-android-latest-release, build 16644040), which may stop serving old builds.
+    /// </summary>
+    internal static IReadOnlyList<AndroidImage> Images { get; } =
+    [
+        new("android-16", "aarch64", 16, "https://github.com/erictan2001/QArmDroid/releases/download/v0.2.0/QArmDroid_0.2.0_arm64_en-US.msi",
+            "e4ad2a4edd31a9a0c7ba61dd0aeae4e4dba5a7d6142170d064164eb322098508", "16-arm64", "source.msi", "prepare_android.py"),
+        new("android-17", "x86_64", 17, "https://ci.android.com/builds/submitted/16644040/aosp_cf_x86_64_only_phone-userdebug/latest/raw/aosp_cf_x86_64_only_phone-img-16644040.zip",
+            "eccdb248e171af6cb98711a6f2fbd5e5017e9c3a6e82337580181bbd4bb2c41b", "17-x86_64", "source.zip", "prepare_cuttlefish.py")
+    ];
     private const string PythonSha256 = "90905e64a840557d8c1bc4f5b74db3d7ee85e3ffb217611cac1c7813acea4159";
-    internal static string ImageCache => Path.Combine(Settings.Root, "AndroidImages", "16-arm64");
+
+    internal static bool IsAndroid(string distribution) => Images.Any(image => image.Distribution == distribution);
+    internal static AndroidImage? For(string distribution, string architecture) => Images.FirstOrDefault(image => image.Distribution == distribution && image.Architecture == architecture);
+    internal static AndroidImage? For(Machine machine) => For(machine.Distribution, machine.Architecture);
     internal static bool IsInstalled(Machine machine) => File.Exists(Path.Combine(machine.Folder, "android-ready.json"))
         && File.Exists(Path.Combine(machine.Folder, "desktop.qcow2")) && File.Exists(Path.Combine(machine.Folder, "userdata.qcow2"));
     private static readonly SemaphoreSlim Preparation = new(1);
 
     internal static async Task PrepareAsync(Machine machine, Settings settings, Action<string> progress, CancellationToken token)
     {
-        Trace.WriteLine($"AndroidGuestInstaller.PrepareAsync enter: {machine.Id} ({machine.Architecture}) in {machine.Folder}");
-        if (machine.Architecture != "aarch64")
-        {
-            Trace.TraceWarning($"AndroidGuestInstaller.PrepareAsync: {machine.Id} is {machine.Architecture}, not aarch64");
-            throw new NotSupportedException("This Android image requires ARM64.");
-        }
-        if (IsInstalled(machine))
-        {
-            Trace.WriteLine($"AndroidGuestInstaller.PrepareAsync exit: {machine.Id} already installed");
-            return;
-        }
-        var watch = Stopwatch.StartNew();
+        var image = For(machine) ?? throw new NotSupportedException($"{machine.Name} has no Android image for {machine.ArchitectureName}.");
+        if (IsInstalled(machine)) return;
         await Preparation.WaitAsync(token);
         try
         {
-            Directory.CreateDirectory(ImageCache);
-            using var cacheLease = await AcquireCacheAsync(progress, token);
-            if (!CacheReady())
+            Directory.CreateDirectory(image.Cache);
+            using var cacheLease = await AcquireCacheAsync(image, progress, token);
+            if (!CacheReady(image))
             {
-                Trace.WriteLine($"AndroidGuestInstaller.PrepareAsync: image cache {ImageCache} isn't ready; downloading and preparing it");
-                var source = Path.Combine(ImageCache, "source.msi");
-                await DownloadVerifiedAsync(ImageUrl, source, ImageSha256, "Android image", progress, token);
+                var source = Path.Combine(image.Cache, image.PackageFile);
+                await DownloadVerifiedAsync(image.Url, source, image.Sha256, "Android image", progress, token);
                 var python = await PythonAsync(progress, token);
                 progress("Preparing Android's boot and persistent storage images…");
                 var info = new ProcessStartInfo(python);
-                foreach (var arg in new[] { "-I", Path.Combine(AppContext.BaseDirectory, "android", "prepare_android.py"), source, ImageCache }) info.ArgumentList.Add(arg);
-                await RunAsync(info, Path.Combine(ImageCache, "prepare.log"), token);
-                Trace.WriteLine($"AndroidGuestInstaller.PrepareAsync: image cache prepared after {watch.Elapsed.TotalSeconds:0}s");
-            }
-            else
-            {
-                Trace.WriteLine($"AndroidGuestInstaller.PrepareAsync: image cache {ImageCache} is ready");
+                foreach (var arg in new[] { "-I", Path.Combine(AppContext.BaseDirectory, "android", image.Script), source, image.Cache }) info.ArgumentList.Add(arg);
+                await RunAsync(info, Path.Combine(image.Cache, "prepare.log"), token);
             }
             Directory.CreateDirectory(machine.Folder);
             var qemuImg = Path.Combine(BundledQemu.DirectoryPath, "qemu-img.exe");
@@ -62,61 +64,33 @@ internal static class AndroidGuestInstaller
                 }
                 Trace.WriteLine($"AndroidGuestInstaller.PrepareAsync: creating {destination} over {source}");
                 var info = new ProcessStartInfo(qemuImg);
-                foreach (var arg in new[] { "create", "-f", "qcow2", "-F", "raw", "-b", Path.Combine(ImageCache, "image", source), target + ".partial" }) info.ArgumentList.Add(arg);
+                foreach (var arg in new[] { "create", "-f", "qcow2", "-F", "raw", "-b", Path.Combine(image.Cache, "image", source), target + ".partial" }) info.ArgumentList.Add(arg);
                 await RunAsync(info, Path.Combine(machine.Folder, "image-prepare.log"), token);
                 File.Move(target + ".partial", target);
             }
-            await File.WriteAllTextAsync(Path.Combine(machine.Folder, "android-ready.json"), "{\"android\":16,\"architecture\":\"aarch64\"}", token);
-            Trace.WriteLine($"AndroidGuestInstaller.PrepareAsync exit: {machine.Id} installed after {watch.Elapsed.TotalSeconds:0}s");
-        }
-        catch (Exception ex)
-        {
-            Trace.TraceError($"AndroidGuestInstaller.PrepareAsync: {machine.Id} failed after {watch.Elapsed.TotalSeconds:0}s: {ex.GetType().Name}: {ex.Message}");
-            throw;
+            await File.WriteAllTextAsync(Path.Combine(machine.Folder, "android-ready.json"), $"{{\"android\":{image.Release},\"architecture\":\"{image.Architecture}\"}}", token);
         }
         finally { Preparation.Release(); }
     }
 
-    private static bool CacheReady()
+    private static bool CacheReady(AndroidImage image)
     {
-        var ready = Path.Combine(ImageCache, "ready.json");
-        if (!File.Exists(ready))
-        {
-            Trace.WriteLine("AndroidGuestInstaller.CacheReady: no ready.json");
-            return false;
-        }
+        var ready = Path.Combine(image.Cache, "ready.json");
+        if (!File.Exists(ready)) return false;
         foreach (var name in new[] { "kernel", "initrd.img", "disk.raw", "userdata.raw" })
-            if (!File.Exists(Path.Combine(ImageCache, "image", name)))
-            {
-                Trace.TraceWarning($"AndroidGuestInstaller.CacheReady: ready.json exists but image/{name} is missing");
-                return false;
-            }
+            if (!File.Exists(Path.Combine(image.Cache, "image", name))) return false;
         using var metadata = System.Text.Json.JsonDocument.Parse(File.ReadAllText(ready));
-        var matches = metadata.RootElement.TryGetProperty("package_sha256", out var hash) && hash.GetString() == ImageSha256;
-        Trace.WriteLine($"AndroidGuestInstaller.CacheReady: package hash matches={matches}");
-        return matches;
+        return metadata.RootElement.TryGetProperty("package_sha256", out var hash) && hash.GetString() == image.Sha256;
     }
 
-    private static async Task<MachineLease> AcquireCacheAsync(Action<string> progress, CancellationToken token)
+    private static async Task<MachineLease> AcquireCacheAsync(AndroidImage image, Action<string> progress, CancellationToken token)
     {
-        Trace.WriteLine($"AndroidGuestInstaller.AcquireCacheAsync enter: {ImageCache}");
-        var waited = 0;
+        Trace.WriteLine($"AndroidGuestInstaller.AcquireCacheAsync enter: {image.Cache}");
         while (true)
         {
             token.ThrowIfCancellationRequested();
-            try
-            {
-                var lease = MachineLease.Acquire(ImageCache);
-                Trace.WriteLine($"AndroidGuestInstaller.AcquireCacheAsync exit: leased after {waited} waits");
-                return lease;
-            }
-            catch (IOException ex)
-            {
-                // Log the first wait only: another instance may hold the lease for many minutes.
-                if (waited++ == 0) Trace.WriteLine($"AndroidGuestInstaller.AcquireCacheAsync: another instance holds the cache, waiting: {ex.Message}");
-                progress("Waiting for Android image preparation in another PersonaBot instance…");
-                await Task.Delay(1000, token);
-            }
+            try { return MachineLease.Acquire(image.Cache); }
+            catch (IOException) { progress("Waiting for Android image preparation in another PersonaBot instance…"); await Task.Delay(1000, token); }
         }
     }
 

@@ -64,7 +64,7 @@ public sealed partial class PersonaBotView
     {
         if (Voice is not { } voice)
         {
-            SetStatus("Voice isn't available on this computer.");
+            SetStatus(Loc.Text("Voice isn't available on this computer."));
             return;
         }
         if (!voice.CanHear)
@@ -84,7 +84,7 @@ public sealed partial class PersonaBotView
         Trace.WriteLine($"PersonaBotView.StartLive: {where}, talk over={CanTalkOver} (setting {VoicePreferences.TalkOver}, detector {voice.CanBargeIn})");
         SetStatus(CanTalkOver ? "Live voice on: just talk. Talk over me to interrupt." : "Live voice on: just talk.");
         if (!voice.CanBargeIn && VoicePreferences.TalkOver)
-            SetStatus("Live voice on: just talk. (To interrupt me by talking over me, download the speech detector in Settings → Voice.)");
+            SetStatus(Loc.Text("Live voice on: just talk. (To interrupt me by talking over me, download the speech detector in Settings → Voice.)"));
         ShowLive(live, "idle", 0);
         _ = LiveLoopAsync(voice, live);
     }
@@ -99,7 +99,7 @@ public sealed partial class PersonaBotView
         live.Stop.Cancel();
         live.Listening?.Cancel();
         ShowLive(live, "off", 0);
-        SetStatus("Live voice off.");
+        SetStatus(Loc.Text("Live voice off."));
     }
 
     /// <summary>How the Live button looks: off, idle (the bot thinking), listening (with the level), or the bot speaking.</summary>

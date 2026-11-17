@@ -17,6 +17,13 @@ public interface IKeyStore
 
 public sealed class Settings
 {
+    public Settings ForMachine(Machine machine)
+    {
+        var copy = (Settings)MemberwiseClone();
+        var resources = MachineResources.Load(machine, this);
+        copy.MemoryMb = resources.MemoryMb; copy.DiskGb = resources.DiskGb;
+        return copy;
+    }
     /// <summary>Set by the host before settings are read or written. Unset means no key can be stored.</summary>
     [JsonIgnore] public static IKeyStore? KeyStore { get; set; }
 
@@ -36,6 +43,13 @@ public sealed class Settings
     public bool ShowToolCalls { get; set; } = true;
     public string ChatDockPosition { get; set; } = "Right";
     public bool ChatFloating { get; set; }
+    public bool SharedClipboard { get; set; } = true;
+    public bool SharedFiles { get; set; } = true;
+    public bool TaskListCollapsed { get; set; }
+    public string Theme { get; set; } = "default";
+    public string Language { get; set; } = "system";
+    public double FullscreenExitX { get; set; }
+    public double FullscreenExitY { get; set; }
     public double ChatOverlayOpacity { get; set; } = .86;
     public double ChatOverlayWidth { get; set; } = 460;
     public double ChatOverlayHeight { get; set; } = 600;

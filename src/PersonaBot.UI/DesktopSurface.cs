@@ -165,6 +165,10 @@ public sealed class DesktopSurface : Control, IDisposable
     }
     public event Action<ScreenPoint, Automaton.Core.Services.ComputerUse.MouseButton, int>? GuestClick;
     public event Action<ScreenPoint, int>? GuestScroll;
+    public Func<ScreenPoint, bool>? HelperMiddleClick { get; set; }
+    public event Action<ScreenPoint, int, bool, GuestKeyModifiers>? GuestModifiedScroll;
+    private double _wheelRemainder;
+    private KeyModifiers _wheelModifiers;
     public event Action<ScreenPoint>? GuestHover;
     public event Action<ScreenPoint, Automaton.Core.Services.ComputerUse.MouseButton>? GuestPointerPressed;
     public event Action? GuestPointerReleased;
@@ -302,6 +306,8 @@ public sealed class DesktopSurface : Control, IDisposable
             var properties = e.GetCurrentPoint(this).Properties;
             var button = properties.IsRightButtonPressed ? Automaton.Core.Services.ComputerUse.MouseButton.Right
                 : properties.IsMiddleButtonPressed ? Automaton.Core.Services.ComputerUse.MouseButton.Middle : Automaton.Core.Services.ComputerUse.MouseButton.Left;
+            if (button == Automaton.Core.Services.ComputerUse.MouseButton.Middle && HelperMiddleClick?.Invoke(new ScreenPoint((int)point.X, (int)point.Y)) == true)
+            { e.Handled = true; return; }
             _mouseDown = true; e.Pointer.Capture(this);
             GuestPointerPressed?.Invoke(new ScreenPoint((int)point.X, (int)point.Y), button);
         }
@@ -363,7 +369,23 @@ public sealed class DesktopSurface : Control, IDisposable
     protected override void OnPointerWheelChanged(PointerWheelEventArgs e)
     {
         base.OnPointerWheelChanged(e);
-        if (!Annotating && GuestPoint(e) is { } point) GuestScroll?.Invoke(new ScreenPoint((int)point.X, (int)point.Y), (int)Math.Round(e.Delta.Y));
+        if (!Annotating && GuestPoint(e) is { } point)
+        {
+            if (_wheelModifiers != e.KeyModifiers) { _wheelRemainder = 0; _wheelModifiers = e.KeyModifiers; }
+            var horizontal = Math.Abs(e.Delta.X) > Math.Abs(e.Delta.Y);
+            _wheelRemainder += horizontal ? e.Delta.X : e.Delta.Y;
+            var notches = (int)Math.Truncate(_wheelRemainder); _wheelRemainder -= notches;
+            var modifiers = GuestKeyModifiers.None;
+            if (e.KeyModifiers.HasFlag(KeyModifiers.Control)) modifiers |= GuestKeyModifiers.Control;
+            if (e.KeyModifiers.HasFlag(KeyModifiers.Shift)) modifiers |= GuestKeyModifiers.Shift;
+            if (e.KeyModifiers.HasFlag(KeyModifiers.Alt)) modifiers |= GuestKeyModifiers.Alt;
+            var position = new ScreenPoint((int)point.X, (int)point.Y);
+            if (notches != 0)
+            {
+                if (modifiers != GuestKeyModifiers.None || horizontal) GuestModifiedScroll?.Invoke(position, notches, horizontal, modifiers);
+                else GuestScroll?.Invoke(position, notches);
+            }
+        }
         e.Handled = true;
     }
     public override void Render(DrawingContext context)

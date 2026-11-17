@@ -31,19 +31,19 @@ public sealed partial class PersonaBotView
         var ring = new Grid { Width = 18, Height = 18 };
         ring.Children.Add(new Ellipse { Width = 11, Height = 11, Stroke = Brush("#76839D"), StrokeThickness = 1.5, Opacity = 0.38, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center });
         ring.Children.Add(_contextArc);
-        _compactNow = UiKit.TextButton("Compact now", small: true); _compactNow.Margin = new Thickness(0, 8, 0, 0);
-        ToolTip.SetTip(_compactNow, "Summarise the older messages now to free context");
+        _compactNow = UiKit.TextButton(Loc.Text("Compact now"), small: true); _compactNow.Margin = new Thickness(0, 8, 0, 0);
+        ToolTip.SetTip(_compactNow, Loc.Text("Summarise the older messages now to free context"));
         _compactNow.Click += async (_, _) =>
         {
             Trace.WriteLine("PersonaBotView.BuildContextRing: Compact now clicked");
             await CompactNowAsync();
         };
         var flyoutContent = new StackPanel { Width = 240, Spacing = 4 };
-        flyoutContent.Children.Add(new TextBlock { Text = "Context", FontWeight = FontWeight.SemiBold });
+        flyoutContent.Children.Add(new TextBlock { Text = Loc.Text("Context"), FontWeight = FontWeight.SemiBold });
         flyoutContent.Children.Add(_contextDetail);
         flyoutContent.Children.Add(new TextBlock
         {
-            Text = "When the conversation nears the model's limit, older messages are summarised automatically. Set the limit in Settings (Max context tokens).",
+            Text = Loc.Text("When the conversation nears the model's limit, older messages are summarised automatically. Set the limit in Settings (Max context tokens)."),
             TextWrapping = TextWrapping.Wrap, FontSize = 11, Foreground = Brush("#A9B5CC")
         });
         flyoutContent.Children.Add(_compactNow);

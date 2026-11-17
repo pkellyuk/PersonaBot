@@ -68,7 +68,7 @@ public sealed partial class PersonaBotView
         row.Children.Add(_muteButton);
         row.Children.Add(_volumeSlider);
         var stack = new StackPanel();
-        stack.Children.Add(new TextBlock { Text = "Sound", FontSize = 11, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 0, 0, 1), Foreground = Brush("#C9D5E8") });
+        stack.Children.Add(new TextBlock { Text = Loc.Text("Sound"), FontSize = 11, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 0, 0, 1), Foreground = Brush("#C9D5E8") });
         stack.Children.Add(row);
         void Follow(bool muted, double volume) => Dispatcher.UIThread.Post(() => ApplySound(muted, volume, fromOtherTab: true));
         var pill = new Border
@@ -129,7 +129,7 @@ public sealed partial class PersonaBotView
             ToolTip.SetTip(_muteButton, SoundMuted ? "Sound is muted. Click to turn it back on" : "Mute everything: the bots' voices and the computers' sound");
             _volumeSlider.Value = SoundVolume * 100;
             _volumeSlider.Opacity = SoundMuted ? 0.45 : 1;
-            ToolTip.SetTip(_volumeSlider, $"Volume {SoundVolume.ToString("P0", CultureInfo.CurrentCulture)}: the bots' voices and the computers' sound");
+            ToolTip.SetTip(_volumeSlider, Loc.Format("Volume {0}: the bots' voices and the computers' sound", SoundVolume.ToString("P0", CultureInfo.CurrentCulture)));
         }
         finally
         {

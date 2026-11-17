@@ -81,7 +81,7 @@ public sealed partial class PersonaBotView
         _wizardMachine = options.FirstOrDefault(o => o.Title == _wizardMachine?.Title) ?? options[0];
         panel.Children.Add(new TextBlock
         {
-            Text = "Which Linux should your bots use? It runs in its own virtual machine, separate from this computer. You can add others, and switch between them, later in the VM window.",
+            Text = Loc.Text("Which Linux should your bots use? It runs in its own virtual machine, separate from this computer. You can add others, and switch between them, later in the VM window."),
             TextWrapping = TextWrapping.Wrap, Foreground = Brushes.LightGray
         });
         foreach (var option in options)
@@ -98,7 +98,7 @@ public sealed partial class PersonaBotView
         }
         if (_platform.SupportsResolutions)
         {
-            panel.Children.Add(Label("Screen size"));
+            panel.Children.Add(Label(Loc.Text("Screen size")));
             var sizes = new ComboBox { ItemsSource = GuestResolution.Offered.Select(r => r.ToString()).ToList(), HorizontalAlignment = HorizontalAlignment.Stretch };
             sizes.SelectedIndex = GuestResolution.Offered.ToList().FindIndex(r => r == _wizardResolution);
             sizes.SelectionChanged += (_, _) =>
@@ -107,7 +107,7 @@ public sealed partial class PersonaBotView
                 Trace.WriteLine($"PersonaBotView.LinuxComputerChoice: screen size {_wizardResolution} (index {sizes.SelectedIndex})");
             };
             panel.Children.Add(sizes);
-            panel.Children.Add(new TextBlock { Text = "For a new machine; one you keep has its own size, changed in the VM window.", FontSize = 12, TextWrapping = TextWrapping.Wrap, Foreground = Brushes.Gray });
+            panel.Children.Add(new TextBlock { Text = Loc.Text("For a new machine; one you keep has its own size, changed in the VM window."), FontSize = 12, TextWrapping = TextWrapping.Wrap, Foreground = Brushes.Gray });
         }
         if (_platform.CanChooseVmFolder) panel.Children.Add(WizardVmFolderSection(folderEditable));
         Trace.WriteLine($"PersonaBotView.LinuxComputerChoice exit: {options.Count} options, chose {_wizardMachine.Title}");

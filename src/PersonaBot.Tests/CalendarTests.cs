@@ -9,6 +9,35 @@ using Xunit;
 [Collection(SessionCollection.Name)]
 public sealed class CalendarTests
 {
+    [Fact]
+    public async Task MinuteRecurrencePersistsAndUsesAutomatonsScheduler()
+    {
+        var calendar = new PersonaCalendar(new PersonaStore());
+        var start = new DateTime(2060, 2, 2, 3, 0, 0);
+        var booking = await calendar.CreateAsync(new Booking { PersonaId = "researcher", Title = "Every 30 minutes", Instructions = "Inspect a test page",
+            Start = start, DurationMinutes = 15, NeedsDesktop = false, Repeat = BookingRepeat.Interval, RepeatMinutes = 30 });
+        try
+        {
+            var restored = await calendar.GetAsync(booking.TaskId);
+            Assert.Equal(BookingRepeat.Interval, restored!.Repeat); Assert.Equal(30, restored.RepeatMinutes);
+            var listed = (await calendar.ListAsync(start, start.AddHours(1))).Where(b => b.TaskId == booking.TaskId).ToArray();
+            Assert.Equal(new[] { start, start.AddMinutes(30) }, listed.Select(b => b.Start));
+            var task = await new CalendarService().GetTaskAsync(booking.TaskId);
+            Assert.Equal(Automaton.Core.Models.RecurrenceType.Minutely, task!.Recurrence);
+            Assert.Equal(30, task.RecurrenceInterval);
+            await calendar.UpdateAsync(restored with { RepeatMinutes = 10, DurationMinutes = 5 });
+            Assert.Equal(10, (await calendar.GetAsync(booking.TaskId))!.RepeatMinutes);
+        }
+        finally { await calendar.DeleteAsync(booking.TaskId); }
+    }
+
+    [Fact]
+    public async Task MinuteDesktopBookingsCannotOverlapTheirOwnNextOccurrence()
+    {
+        var calendar = new PersonaCalendar(new PersonaStore());
+        await Assert.ThrowsAsync<ArgumentException>(() => calendar.CreateAsync(new Booking { PersonaId = "researcher", Title = "Overlap", Instructions = "Test",
+            Start = new DateTime(2060, 2, 2), DurationMinutes = 30, Repeat = BookingRepeat.Interval, RepeatMinutes = 10 }));
+    }
     private static readonly PersonaStore Personas = new();
 
     private static DateTime Week(int n) => new DateTime(2031, 1, 6, 0, 0, 0, DateTimeKind.Local).AddDays(7 * n); // Mondays

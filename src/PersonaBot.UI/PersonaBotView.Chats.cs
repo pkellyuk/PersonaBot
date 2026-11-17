@@ -47,7 +47,7 @@ public sealed partial class PersonaBotView
         if (_chatItems.Parent is ScrollViewer previous) previous.Content = null;
         var panel = new DockPanel { Margin = new Thickness(collapsed ? 6 : 10) };
         var heading = new StackPanel { Spacing = collapsed ? 6 : 10, Margin = new Thickness(0, 0, 0, 10) };
-        var newChat = IconButton(UiIcons.Plus, "New chat", async () =>
+        var newChat = IconButton(UiIcons.Plus, Loc.Text("New chat"), async () =>
         {
             Trace.WriteLine($"PersonaBotView.BuildChatSidebarContent: New chat clicked for {_persona.Id}");
             await SwitchChatAsync(null);
@@ -56,11 +56,12 @@ public sealed partial class PersonaBotView
         if (collapsed)
         {
             var face = new Button { Content = AvatarImage(_persona.Avatar, 34), Padding = new Thickness(4), CornerRadius = new CornerRadius(10) };
-            ToolTip.SetTip(face, $"{_persona.Name}: switch bot");
+            ToolTip.SetTip(face, Loc.Format("{0}: switch bot", _persona.Name));
             face.Click += (_, _) =>
             {
                 Trace.WriteLine("PersonaBotView.BuildChatSidebarContent: bot face clicked on the rail");
-                ShowPersonaMenu();
+                if (_settings.ChatListCollapsed) ToggleChatList();
+                Avalonia.Threading.Dispatcher.UIThread.Post(ShowPersonaMenu, Avalonia.Threading.DispatcherPriority.Loaded);
             };
             foreach (var control in new Control[] { face, newChat, toggle }) { control.HorizontalAlignment = HorizontalAlignment.Center; heading.Children.Add(control); }
             heading.Children.Add(new Border { Height = 1, Background = Brush("#2A3853"), Margin = new Thickness(4, 2) });
@@ -72,7 +73,7 @@ public sealed partial class PersonaBotView
             var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2 };
             actions.Children.Add(newChat); actions.Children.Add(toggle);
             DockPanel.SetDock(actions, Dock.Right); title.Children.Add(actions);
-            title.Children.Add(new TextBlock { Text = "CHATS", FontSize = 11, FontWeight = FontWeight.Bold, LetterSpacing = 1.2, Foreground = Brush(UiKit.Muted), VerticalAlignment = VerticalAlignment.Center });
+            title.Children.Add(new TextBlock { Text = Loc.Text("CHATS"), FontSize = 11, FontWeight = FontWeight.Bold, LetterSpacing = 1.2, Foreground = Brush(UiKit.Muted), VerticalAlignment = VerticalAlignment.Center });
             heading.Children.Add(title);
         }
         DockPanel.SetDock(heading, Dock.Top); panel.Children.Add(heading);
@@ -169,7 +170,7 @@ public sealed partial class PersonaBotView
                 var title = new TextBlock
                 {
                     Text = chat.Title, TextTrimming = TextTrimming.CharacterEllipsis, FontSize = 13, VerticalAlignment = VerticalAlignment.Center,
-                    FontWeight = active ? FontWeight.SemiBold : FontWeight.Normal, Foreground = Brush(active ? "#FFFFFF" : UiKit.Text)
+                    FontWeight = active ? FontWeight.SemiBold : FontWeight.Normal, Foreground = Brush(UiKit.Text)
                 };
                 Grid.SetColumn(title, 1); row.Children.Add(title);
                 var when = new TextBlock { Text = ChatWhen(chat.Updated, now), FontSize = 10.5, Foreground = Brush(UiKit.Muted), VerticalAlignment = VerticalAlignment.Center };
@@ -262,7 +263,7 @@ public sealed partial class PersonaBotView
             {
                 Trace.WriteLine($"PersonaBotView.SwitchChatAsync: {running.Persona.Id} carries on in the background");
                 DetachRun(running);
-                SetStatus($"{running.Persona.Name} carries on in the background: see the bot timeline on the left.");
+                SetStatus(Loc.Format("{0} carries on in the background: see the bot timeline on the left.", running.Persona.Name));
             }
             else
             {
@@ -356,39 +357,39 @@ public sealed partial class PersonaBotView
         var form = new StackPanel { Spacing = 12 };
         form.Children.Add(new TextBlock
         {
-            Text = $"Clear every message in “{title}”, and what the bot remembers of it?{(running ? " The bot's current task stops." : "")} The chat stays in the list, ready to start again. The shared desktop and guest files remain.",
+            Text = Loc.Format("Clear every message in “{0}”, and what the bot remembers of it?{1} The chat stays in the list, ready to start again. The shared desktop and guest files remain.", title, (running ? " The bot's current task stops." : "")),
             TextWrapping = TextWrapping.Wrap
         });
-        form.Children.Add(Button("Clear chat", async () =>
+        form.Children.Add(Button(Loc.Text("Clear chat"), async () =>
         {
             CloseModal();
             Trace.WriteLine($"PersonaBotView.ConfirmClearChat: clearing {id}");
             if (_chatStore.ActiveId == id) await SwitchChatAsync(null, clear: true);
             else ChangeChat(() => { _chatStore.Clear(id); ForgetTaskList(id); RefreshChatList(); });
         }, ButtonKind.Destroy));
-        ShowModal("Clear chat", form);
+        ShowModal(Loc.Text("Clear chat"), form);
     }
     private void RenameChat(SavedChat chat)
     {
         Trace.WriteLine($"PersonaBotView.RenameChat: asking for a new name for {chat.Id}");
         var input = new TextBox { Text = chat.Title };
-        var form = new StackPanel { Spacing = 12 }; form.Children.Add(Label("Chat name")); form.Children.Add(input);
-        form.Children.Add(Button("Save name", () => ChangeChat(() => { if (string.IsNullOrWhiteSpace(input.Text)) { Trace.WriteLine("PersonaBotView.RenameChat: empty name, not saved"); return; } _chatStore!.Rename(chat.Id, input.Text); Trace.WriteLine($"PersonaBotView.RenameChat: {chat.Id} renamed ({input.Text.Length} chars)"); RefreshChatList(); CloseModal(); }), ButtonKind.Primary));
-        ShowModal("Rename chat", form); input.Focus(); input.SelectAll();
+        var form = new StackPanel { Spacing = 12 }; form.Children.Add(Label(Loc.Text("Chat name"))); form.Children.Add(input);
+        form.Children.Add(Button(Loc.Text("Save name"), () => ChangeChat(() => { if (string.IsNullOrWhiteSpace(input.Text)) { Trace.WriteLine("PersonaBotView.RenameChat: empty name, not saved"); return; } _chatStore!.Rename(chat.Id, input.Text); Trace.WriteLine($"PersonaBotView.RenameChat: {chat.Id} renamed ({input.Text.Length} chars)"); RefreshChatList(); CloseModal(); }), ButtonKind.Primary));
+        ShowModal(Loc.Text("Rename chat"), form); input.Focus(); input.SelectAll();
     }
     private void ConfirmDeleteChat(SavedChat chat)
     {
         Trace.WriteLine($"PersonaBotView.ConfirmDeleteChat: asking about {chat.Id}");
         var form = new StackPanel { Spacing = 12 };
-        form.Children.Add(new TextBlock { Text = $"Delete “{chat.Title}” and its messages? The shared desktop and guest files remain.", TextWrapping = TextWrapping.Wrap });
-        form.Children.Add(Button("Delete chat", async () =>
+        form.Children.Add(new TextBlock { Text = Loc.Format("Delete “{0}” and its messages? The shared desktop and guest files remain.", chat.Title), TextWrapping = TextWrapping.Wrap });
+        form.Children.Add(Button(Loc.Text("Delete chat"), async () =>
         {
             CloseModal();
             Trace.WriteLine($"PersonaBotView.ConfirmDeleteChat: deleting {chat.Id}, open={_chatStore!.ActiveId == chat.Id}");
             if (_chatStore!.ActiveId == chat.Id) await SwitchChatAsync(null, chat.Id);
             else ChangeChat(() => { _chatStore.Delete(chat.Id); ForgetTaskList(chat.Id); RefreshChatList(); });
         }, ButtonKind.Destroy));
-        ShowModal("Delete chat", form);
+        ShowModal(Loc.Text("Delete chat"), form);
     }
     private void CloseModal()
     {
@@ -407,7 +408,7 @@ public sealed partial class PersonaBotView
         }
         Trace.WriteLine($"PersonaBotView.ShowModal: '{title}'");
         var form = new StackPanel { Spacing = 12, Margin = new Thickness(22), MaxWidth = maxWidth - 50 };
-        var heading = new DockPanel(); var close = IconAction(UiIcons.Close, "Close", CloseModal); DockPanel.SetDock(close, Dock.Right); heading.Children.Add(close);
+        var heading = new DockPanel(); var close = IconAction(UiIcons.Close, Loc.Text("Close"), CloseModal); DockPanel.SetDock(close, Dock.Right); heading.Children.Add(close);
         heading.Children.Add(new TextBlock { Text = title, FontSize = 23, FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center });
         form.Children.Add(heading); form.Children.Add(content);
         _modal = new Border { Background = Brush("#CC080D18"), Padding = new Thickness(20), Child = new Border { Background = Brush("#121A2B"), BorderBrush = Brush("#415271"), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(12), MaxWidth = maxWidth, VerticalAlignment = VerticalAlignment.Center, Child = new ScrollViewer { Content = form, HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled } } };

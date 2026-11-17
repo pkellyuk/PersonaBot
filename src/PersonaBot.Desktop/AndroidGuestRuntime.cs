@@ -6,8 +6,9 @@ using Automaton.Core.Services.ComputerUse;
 
 namespace PersonaBot;
 
-internal sealed class AndroidGuestRuntime(Machine machine, Action<string> progress) : IGuestRuntime, IGuestDisplayStream
+internal sealed class AndroidGuestRuntime(Machine machine, Action<string> progress, string accelerator = QemuAcceleration.Tcg) : IGuestRuntime, IGuestDisplayStream
 {
+    private readonly AndroidImage _image = AndroidGuestInstaller.For(machine) ?? throw new ArgumentException($"{machine.Name} has no Android image for {machine.ArchitectureName}.");
     private Process? _process;
     private Task? _errors;
     private readonly QmpClient _qmp = new();
@@ -16,8 +17,12 @@ internal sealed class AndroidGuestRuntime(Machine machine, Action<string> progre
     private AndroidAdbShell? _shell;
     private int _displayPort;
     private bool _disposed;
-    public string Description => "Android 16 ARM64 · QEMU/TCG";
-    public string GraphicsStatus => "Android · software graphics (SwiftShader)";
+    private string? _gpuFallback;
+    private string _soundStatus = "Sound not checked";
+    public string Description => $"{_image.Label} · QEMU/{(Emulated ? "TCG" : "WHPX")}";
+    /// <summary>True when the guest's CPU is emulated rather than run by the Windows hypervisor.</summary>
+    internal bool Emulated => accelerator != QemuAcceleration.Whpx;
+    public string GraphicsStatus => ("Software graphics (SwiftShader)" + (_gpuFallback == null ? "" : " · " + _gpuFallback)) + " · " + _soundStatus;
     public bool Restored => false;
     public ScreenRect ScreenBounds { get; private set; } = new(0, 0, machine.ScreenWidth, machine.ScreenHeight);
     public IGuestShell Shell => _shell ?? throw new InvalidOperationException("Android has not started.");
@@ -27,39 +32,52 @@ internal sealed class AndroidGuestRuntime(Machine machine, Action<string> progre
     public int MemoryMb { get; private set; }
     public event Action? DisplayReady;
 
-    internal static IReadOnlyList<string> Arguments(Machine machine, int cpus, int memory, int qmp, int adb, int display)
+    /// <summary>
+    /// QEMU's arguments. ARM64 is the "virt" board, always emulated on a PC. x86-64 is a q35 PC that can use the
+    /// Windows hypervisor; its first serial port is a loopback socket for <see cref="AndroidSerialConsole"/>.
+    /// </summary>
+    internal static IReadOnlyList<string> Arguments(Machine machine, int cpus, int memory, int qmp, int adb, int display, int console = 0, string accelerator = QemuAcceleration.Tcg, bool sound = false)
     {
-        Trace.WriteLine($"AndroidGuestRuntime.Arguments enter: {machine.Id}, {machine.Architecture}, cpus={cpus}, memoryMb={memory}, qmp={qmp}, adb={adb}, display={display}");
-        if (machine.Architecture != "aarch64")
-        {
-            Trace.TraceWarning($"AndroidGuestRuntime.Arguments: {machine.Id} is {machine.Architecture}, not aarch64");
-            throw new ArgumentException("This Android image requires ARM64.");
-        }
-        if (new[] { qmp, adb, display }.Distinct().Count() != 3 || new[] { qmp, adb, display }.Any(p => p < 5900 || p > 65535))
-        {
-            Trace.TraceWarning($"AndroidGuestRuntime.Arguments: ports qmp={qmp}, adb={adb}, display={display} aren't three different ports from 5900");
-            throw new ArgumentException("Android needs three different loopback ports.");
-        }
-        var image = Path.Combine(AndroidGuestInstaller.ImageCache, "image");
-        var arguments = new List<string>
-        {
-            "-name", "PersonaBot " + machine.Name, "-nodefaults", "-machine", "virt,gic-version=3,highmem=on,highmem-ecam=off",
-            "-accel", "tcg,thread=multi", "-cpu", "max", "-smp", cpus.ToString(), "-m", memory.ToString(),
-            "-kernel", Path.Combine(image, "kernel"), "-initrd", Path.Combine(image, "initrd.img"),
+        var image = AndroidGuestInstaller.For(machine) ?? throw new ArgumentException($"{machine.Name} has no Android image for {machine.ArchitectureName}.");
+        var arm = machine.Architecture == "aarch64";
+        int[] ports = arm ? [qmp, adb, display] : [qmp, adb, display, console];
+        if (ports.Distinct().Count() != ports.Length || ports.Any(p => p < 5900 || p > 65535))
+            throw new ArgumentException($"Android needs {ports.Length} different loopback ports.");
+        var files = Path.Combine(image.Cache, "image");
+        var arguments = new List<string> { "-name", "PersonaBot " + machine.Name, "-nodefaults" };
+        if (arm) arguments.AddRange(["-machine", "virt,gic-version=3,highmem=on,highmem-ecam=off", "-accel", "tcg,thread=multi", "-cpu", "max"]);
+        else arguments.AddRange(["-machine", "q35", .. QemuAcceleration.Arguments(accelerator, machine.Architecture)]);
+        arguments.AddRange(
+        [
+            "-smp", cpus.ToString(), "-m", memory.ToString(),
+            "-kernel", Path.Combine(files, "kernel"), "-initrd", Path.Combine(files, "initrd.img"),
             "-drive", "file=desktop.qcow2,format=qcow2,if=none,id=os", "-device", "virtio-blk-pci,drive=os,addr=01.0",
             "-drive", "file=userdata.qcow2,format=qcow2,if=none,id=data", "-device", "virtio-blk-pci,drive=data,addr=05.0",
             "-netdev", $"user,id=net0,hostfwd=tcp:127.0.0.1:{adb}-10.0.2.15:5555", "-device", "virtio-net-pci,netdev=net0,addr=02.0,romfile=",
             "-device", $"virtio-gpu-pci,addr=03.0,xres={machine.ScreenWidth},yres={machine.ScreenHeight}",
-            "-device", "virtio-serial-pci,addr=04.0,max_ports=16",
-            "-device", "qemu-xhci,addr=06.0", "-device", "usb-kbd", "-device", "usb-tablet",
-            "-audiodev", "none,id=audio0", "-device", "virtio-sound-pci,audiodev=audio0,addr=07.0",
-            "-display", "none", "-vnc", $"127.0.0.1:{display - 5900}",
-            "-qmp", $"tcp:127.0.0.1:{qmp},server=on,wait=off", "-monitor", "none",
-            "-serial", "file:guest-boot.log", "-serial", "null", "-serial", "null", "-serial", "null",
-            "-append", $"console=ttyAMA0 earlycon=pl011,0x9000000 loglevel=4 printk.devkmsg=on audit=0 panic=-1 8250.nr_uarts=4 video=virtio-fb:{machine.ScreenWidth}x{machine.ScreenHeight}@60 androidboot.lcd_density=213 androidboot.hardware.gltransport=virtio-gpu-pipe binder.impl=rust cma=0 firmware_class.path=/vendor/etc/ loop.max_part=7 init=/init bootconfig"
-        };
-        for (var n = 0; n < 16; n++) arguments.AddRange(["-chardev", $"null,id=hvc{n}", "-device", $"virtconsole,chardev=hvc{n}"]);
-        Trace.WriteLine($"AndroidGuestRuntime.Arguments exit: {arguments.Count} arguments, image {image}, screen {machine.ScreenWidth}x{machine.ScreenHeight}");
+            "-device", $"virtio-serial-pci,addr=04.0,max_ports={(arm ? 16 : 31)}",
+            "-device", "qemu-xhci,addr=06.0", "-device", "usb-kbd", "-device", "usb-tablet"
+        ]);
+        if (arm || sound) arguments.AddRange(["-audiodev", sound ? "dsound,id=audio0" : "none,id=audio0", "-device", "virtio-sound-pci,audiodev=audio0,addr=07.0,streams=1"]);
+        arguments.AddRange(["-display", "none", "-vnc", $"127.0.0.1:{display - 5900}", "-qmp", $"tcp:127.0.0.1:{qmp},server=on,wait=off", "-monitor", "none"]);
+        if (arm)
+        {
+            arguments.AddRange(
+            [
+                "-serial", "file:guest-boot.log", "-serial", "null", "-serial", "null", "-serial", "null",
+                "-append", $"console=ttyAMA0 earlycon=pl011,0x9000000 loglevel=4 printk.devkmsg=on audit=0 panic=-1 8250.nr_uarts=4 video=virtio-fb:{machine.ScreenWidth}x{machine.ScreenHeight}@60 androidboot.lcd_density=213 androidboot.hardware.gltransport=virtio-gpu-pipe binder.impl=rust cma=0 firmware_class.path=/vendor/etc/ loop.max_part=7 init=/init bootconfig"
+            ]);
+        }
+        else
+        {
+            arguments.AddRange(
+            [
+                "-chardev", $"socket,id=console,host=127.0.0.1,port={console},server=on,wait=off,logfile=guest-boot.log", "-serial", "chardev:console",
+                "-append", "console=ttyS0 loglevel=4 printk.devkmsg=on audit=0 panic=-1 8250.nr_uarts=1 binder.impl=rust cma=0 firmware_class.path=/vendor/etc/ loop.max_part=7 init=/init bootconfig"
+            ]);
+        }
+        // Android 17's vendor services open console ports up to hvc19; a missing port makes them abort.
+        for (var n = 0; n < (arm ? 16 : 30); n++) arguments.AddRange(["-chardev", $"null,id=hvc{n}", "-device", $"virtconsole,chardev=hvc{n}"]);
         return arguments;
     }
 
@@ -69,20 +87,26 @@ internal sealed class AndroidGuestRuntime(Machine machine, Action<string> progre
         var startWatch = Stopwatch.StartNew();
         CpuCount = Math.Clamp(settings.CpuCount, 1, 8);
         MemoryMb = Math.Max(4096, settings.MemoryMb);
+        var arm = machine.Architecture == "aarch64";
+        // The pinned image includes ANGLE/Pastel (SwiftShader), but no Mesa EGL driver.
+        // A VirGL device alone makes SurfaceFlinger crash, so retain software graphics.
+        if (!arm && settings.UseSharedGpu) _gpuFallback = "this Android image has no Mesa/VirGL guest driver";
         var ports = new HashSet<int>();
-        while (ports.Count < 3) { var port = Port(); if (port >= 5900) ports.Add(port); }
+        while (ports.Count < 4) { var port = Port(); if (port >= 5900) ports.Add(port); }
         var selected = ports.ToArray();
         var qmpPort = selected[0]; _displayPort = selected[2];
         _shell = new AndroidAdbShell(selected[1]);
-        Trace.WriteLine($"AndroidGuestRuntime.StartAsync: {machine.Id} using {CpuCount} CPUs, {MemoryMb} MB; ports qmp={qmpPort}, adb={selected[1]}, display={_displayPort}");
-        var info = new ProcessStartInfo(Path.Combine(BundledQemu.DirectoryPath, "qemu-system-aarch64.exe"))
+        // x86-64 has no boot-time helper in its ramdisk: its network is brought up through the serial console.
+        await using var console = arm ? null : new AndroidSerialConsole(selected[3]);
+        var info = new ProcessStartInfo(Path.Combine(BundledQemu.DirectoryPath, arm ? "qemu-system-aarch64.exe" : "qemu-system-x86_64.exe"))
         { WorkingDirectory = machine.Folder, UseShellExecute = false, CreateNoWindow = true, RedirectStandardError = true };
-        foreach (var arg in Arguments(machine, CpuCount, MemoryMb, qmpPort, selected[1], _displayPort)) info.ArgumentList.Add(arg);
+        foreach (var arg in Arguments(machine, CpuCount, MemoryMb, qmpPort, selected[1], _displayPort, selected[3], accelerator, settings.PlaySound)) info.ArgumentList.Add(arg);
+        var speed = Emulated ? " (CPU emulation)" : "";
         using var boot = CancellationTokenSource.CreateLinkedTokenSource(token);
         boot.CancelAfter(TimeSpan.FromMinutes(45));
         try
         {
-            progress("Booting Android 16 ARM64 under CPU emulation; first start can take several minutes…");
+            progress(Emulated ? $"Booting {_image.Label} under CPU emulation; first start can take several minutes…" : $"Booting {_image.Label}…");
             _process = Process.Start(info) ?? throw new IOException("Android's QEMU could not start.");
             Trace.WriteLine($"AndroidGuestRuntime.StartAsync: {machine.Id} QEMU started, pid {_process.Id}");
             _errors = SaveErrorsAsync(_process);
@@ -112,6 +136,12 @@ internal sealed class AndroidGuestRuntime(Machine machine, Action<string> progre
                         throw new IOException("Android could not mount its boot image. See " + bootLog);
                     }
                 }
+                if (console != null && !await console.TrySetupAsync(boot.Token))
+                {
+                    progress($"Starting {_image.Label}… {watch.Elapsed:m\\:ss}{speed}");
+                    await Task.Delay(1000, boot.Token);
+                    continue;
+                }
                 using var probe = CancellationTokenSource.CreateLinkedTokenSource(boot.Token);
                 probe.CancelAfter(TimeSpan.FromSeconds(5));
                 probes++;
@@ -120,12 +150,8 @@ internal sealed class AndroidGuestRuntime(Machine machine, Action<string> progre
                     var result = await _shell.ExecuteAsync("getprop sys.boot_completed", probe.Token);
                     if (result.TrimStart().StartsWith("1\n", StringComparison.Ordinal)) break;
                 }
-                catch (Exception ex) when (ex is IOException or SocketException || ex is OperationCanceledException && !boot.IsCancellationRequested)
-                {
-                    // adb is unreachable for most of the boot: count the failures rather than log each one.
-                    probeFailures++;
-                }
-                progress($"Starting Android 16 ARM64… {watch.Elapsed:m\\:ss} (CPU emulation)");
+                catch (Exception ex) when (ex is IOException or SocketException || ex is OperationCanceledException && !boot.IsCancellationRequested) { }
+                progress($"Starting {_image.Label}… {watch.Elapsed:m\\:ss}{speed}");
                 await Task.Delay(2000, boot.Token);
             }
             Trace.WriteLine($"AndroidGuestRuntime.StartAsync: {machine.Id} boot completed after {watch.Elapsed.TotalSeconds:0}s ({probes} probes, {probeFailures} unreachable)");
@@ -154,8 +180,11 @@ internal sealed class AndroidGuestRuntime(Machine machine, Action<string> progre
             var size = WindowsPlatform.PngSize(png);
             ScreenBounds = new(0, 0, size.Width, size.Height);
             Trace.WriteLine($"AndroidGuestRuntime.StartAsync: {machine.Id} screen is {size.Width}x{size.Height}; writing guest-gpu.log");
-            await File.WriteAllTextAsync(Path.Combine(machine.Folder, "guest-gpu.log"),
-                await _shell.ExecuteAsync("getprop ro.hardware.egl; getprop ro.hardware.vulkan; dumpsys SurfaceFlinger | grep -i GLES", boot.Token), boot.Token);
+            var graphics = await _shell.ExecuteAsync("getprop ro.hardware.egl; getprop ro.hardware.vulkan; dumpsys SurfaceFlinger | grep -i GLES", boot.Token);
+            await File.WriteAllTextAsync(Path.Combine(machine.Folder, "guest-gpu.log"), graphics, boot.Token);
+            var audio = await _shell.ExecuteAsync("cat /proc/asound/cards; dumpsys media.audio_flinger | grep -E 'Output thread|HAL format|Standby' | head -12", boot.Token);
+            await File.WriteAllTextAsync(Path.Combine(machine.Folder, "guest-sound.log"), audio, boot.Token);
+            _soundStatus = !settings.PlaySound ? "Sound off" : audio.Contains("virtio", StringComparison.OrdinalIgnoreCase) ? "Sound · VirtIO" : "Sound unavailable (see guest-sound.log)";
             DisplayReady?.Invoke();
             Trace.WriteLine($"AndroidGuestRuntime.StartAsync exit: {machine.Id} ready after {startWatch.Elapsed.TotalSeconds:0}s");
         }

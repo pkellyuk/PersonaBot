@@ -5,6 +5,7 @@ using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Input;
 using Avalonia.Threading;
 
 namespace PersonaBot;
@@ -34,6 +35,7 @@ public sealed class VmWorkspace : UserControl
     public bool IsClosing { get; private set; }
     public event Action? ShutdownCompleted;
     public event Action<bool>? FullscreenChanged;
+    public event Action<PersonaBotView, Automaton.Core.Services.ComputerUse.ScreenPoint>? HelperLookRequested;
 
     public VmWorkspace(Func<IPersonaBotPlatform> platformFactory, bool preview = false)
     {
@@ -42,13 +44,15 @@ public sealed class VmWorkspace : UserControl
         Trace.WriteLine($"VmWorkspace enter: preview={preview}");
         try { _settings = preview ? null : Settings.Load(); }
         catch (Exception ex) { Trace.TraceWarning("VmWorkspace: settings could not be read: " + ex.Message); }
+        Loc.Configure(_settings?.Language);
+        UiAppearance.Configure(_settings?.Theme);
         var root = new Grid { RowDefinitions = new RowDefinitions("Auto,Auto,*") };
         // The tab bar lives in the open tab's own slot, under its header; until a tab has a workspace (setup), here.
         root.Children.Add(_ownSlot);
 
         // Opening another computer in a tab, or making one, is the VM window's (the VM button above): no "+ VM" here.
         var fullscreen = new Button();
-        UiKit.Look(fullscreen, UiIcons.Fullscreen, "Fullscreen", iconOnly: false, tip: "Fill the screen with this computer (F11); the chat floats over it");
+        UiKit.Look(fullscreen, UiIcons.Fullscreen, Loc.Text("Fullscreen"), iconOnly: false, tip: Loc.Text("Fill the screen with this computer (F11); the chat floats over it"));
         fullscreen.Click += (_, _) =>
         {
             Trace.WriteLine("VmWorkspace: Fullscreen clicked");
@@ -67,22 +71,63 @@ public sealed class VmWorkspace : UserControl
         UiKit.QuietButtons(_tabBar);
         // Tabs: quiet until hovered; the open one lit like the chat list's open chat.
         var r = _tabBar.Resources;
-        r["TabItemHeaderBackgroundUnselected"] = Brushes.Transparent; r["TabItemHeaderBackgroundUnselectedPointerOver"] = new SolidColorBrush(Color.Parse(UiKit.Hover));
-        r["TabItemHeaderBackgroundSelected"] = new SolidColorBrush(Color.Parse("#1F3358")); r["TabItemHeaderBackgroundSelectedPointerOver"] = new SolidColorBrush(Color.Parse("#26406B"));
-        r["TabItemHeaderForegroundUnselected"] = new SolidColorBrush(Color.Parse(UiKit.Text)); r["TabItemHeaderForegroundSelected"] = Brushes.White;
-        r["TabItemHeaderSelectedPipeFill"] = new SolidColorBrush(Color.Parse("#2DD4BF"));
+        r["TabItemHeaderBackgroundUnselected"] = Brushes.Transparent; r["TabItemHeaderBackgroundUnselectedPointerOver"] = UiAppearance.Brush(UiKit.Hover);
+        r["TabItemHeaderBackgroundSelected"] = UiAppearance.Brush("#1F3358"); r["TabItemHeaderBackgroundSelectedPointerOver"] = UiAppearance.Brush("#26406B");
+        r["TabItemHeaderForegroundUnselected"] = UiAppearance.Brush(UiKit.Text); r["TabItemHeaderForegroundSelected"] = UiAppearance.Brush(UiKit.Text);
+        r["TabItemHeaderSelectedPipeFill"] = UiAppearance.Brush("#2DD4BF");
         Grid.SetRow(_notice, 1); root.Children.Add(_notice);
         Grid.SetRow(_selected, 2); root.Children.Add(_selected);
 
-        UiKit.Look(_exitFullscreen, UiIcons.ExitFullscreen, "Exit fullscreen", iconOnly: false, tip: "Back to the normal layout (F11)");
+        UiKit.Look(_exitFullscreen, UiIcons.ExitFullscreen, Loc.Text("Exit fullscreen"), iconOnly: false, tip: Loc.Text("Back to the normal layout (F11)"));
         var exitFrame = UiKit.Bar(_exitFullscreen);
         exitFrame.HorizontalAlignment = HorizontalAlignment.Left; exitFrame.VerticalAlignment = VerticalAlignment.Top;
         exitFrame.Margin = new Thickness(10); exitFrame.ZIndex = 100; UiKit.QuietButtons(exitFrame);
+        Point? pressed = null;
+        Point start = default;
+        var dragging = false;
+        var wasDragged = false;
+        void PlaceExit()
+        {
+            if (dragging) return;
+            var maxX = Math.Max(0, root.Bounds.Width - exitFrame.Bounds.Width - 20);
+            var maxY = Math.Max(0, root.Bounds.Height - exitFrame.Bounds.Height - 20);
+            exitFrame.Margin = new Thickness(10 + maxX * Math.Clamp(_settings?.FullscreenExitX ?? 0, 0, 1),
+                10 + maxY * Math.Clamp(_settings?.FullscreenExitY ?? 0, 0, 1), 0, 0);
+        }
+        root.SizeChanged += (_, _) => PlaceExit();
+        exitFrame.SizeChanged += (_, _) => PlaceExit();
+        exitFrame.AddHandler(PointerPressedEvent, (_, e) =>
+        {
+            if (!e.GetCurrentPoint(exitFrame).Properties.IsLeftButtonPressed) return;
+            pressed = e.GetPosition(root); start = new Point(exitFrame.Margin.Left, exitFrame.Margin.Top); wasDragged = false;
+        }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
+        exitFrame.AddHandler(PointerMovedEvent, (_, e) =>
+        {
+            if (pressed is not { } origin) return;
+            var delta = e.GetPosition(root) - origin;
+            if (!dragging && Math.Abs(delta.X) + Math.Abs(delta.Y) < 6) return;
+            dragging = wasDragged = true; e.Pointer.Capture(exitFrame); e.Handled = true;
+            exitFrame.Margin = new Thickness(Math.Clamp(start.X + delta.X, 0, Math.Max(0, root.Bounds.Width - exitFrame.Bounds.Width)),
+                Math.Clamp(start.Y + delta.Y, 0, Math.Max(0, root.Bounds.Height - exitFrame.Bounds.Height)), 0, 0);
+        }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
+        exitFrame.AddHandler(PointerReleasedEvent, (_, e) =>
+        {
+            pressed = null;
+            if (!dragging) return;
+            e.Handled = true; dragging = false; e.Pointer.Capture(null);
+            if (_settings != null)
+            {
+                _settings.FullscreenExitX = Math.Clamp((exitFrame.Margin.Left - 10) / Math.Max(1, root.Bounds.Width - exitFrame.Bounds.Width - 20), 0, 1);
+                _settings.FullscreenExitY = Math.Clamp((exitFrame.Margin.Top - 10) / Math.Max(1, root.Bounds.Height - exitFrame.Bounds.Height - 20), 0, 1);
+                try { if (!_preview) _settings.Save(); } catch (Exception ex) { Trace.TraceWarning("Fullscreen exit position could not be saved: " + ex.GetType().Name); }
+            }
+        }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
         exitFrame.Bind(IsVisibleProperty, _exitFullscreen.GetObservable(IsVisibleProperty));
         _exitFullscreen.Margin = new Thickness(0);
         Grid.SetRowSpan(exitFrame, 3); root.Children.Add(exitFrame);
         _exitFullscreen.Click += (_, _) =>
         {
+            if (wasDragged) return;
             Trace.WriteLine("VmWorkspace: Exit fullscreen clicked");
             ToggleFullscreen();
         };
@@ -121,7 +166,8 @@ public sealed class VmWorkspace : UserControl
         }
         Trace.WriteLine($"VmWorkspace.Open enter: {machineId ?? "(setup)"}, {_open.Count} tabs open");
         var view = new PersonaBotView(_platformFactory(), _preview, machineId, machineTabs: !_preview, sharedSettings: _settings);
-        var dot = new Border { Width = 8, Height = 8, CornerRadius = new CornerRadius(4), Background = new SolidColorBrush(Color.Parse("#76839D")), VerticalAlignment = VerticalAlignment.Center };
+        view.HelperLookRequested += point => { if (ReferenceEquals(ActiveView, view)) HelperLookRequested?.Invoke(view, point); };
+        var dot = new Border { Width = 8, Height = 8, CornerRadius = new CornerRadius(4), Background = UiAppearance.Brush("#76839D"), VerticalAlignment = VerticalAlignment.Center };
         var label = new TextBlock
         {
             Text = machineId == null ? (_preview ? "Preview" : "Setup") : machineId, FontSize = 13, MaxWidth = 300,
@@ -133,7 +179,7 @@ public sealed class VmWorkspace : UserControl
         var item = new TabStripItem { Content = header, Tag = machineId, Padding = new Thickness(12, 6, 6, 6), MinHeight = 34 };
         var tab = new Tab(view, item, label, dot);
         var close = new Button { Padding = new Thickness(5), MinHeight = 0, VerticalAlignment = VerticalAlignment.Center };
-        UiKit.Look(close, UiIcons.Close, "Close", iconOnly: true, UiKit.Muted, tip: "Save this tab's chats and shut down only this computer");
+        UiKit.Look(close, UiIcons.Close, Loc.Text("Close"), iconOnly: true, UiKit.Muted, tip: Loc.Text("Save this tab's chats and shut down only this computer"));
         close.Padding = new Thickness(5); close.MinHeight = 0;
         close.Click += async (_, e) => { e.Handled = true; Trace.WriteLine($"VmWorkspace: close clicked on the {tab.View.CurrentMachine?.Id ?? machineId ?? "(setup)"} tab"); await CloseTabAsync(tab); };
         header.Children.Add(close);
@@ -156,8 +202,8 @@ public sealed class VmWorkspace : UserControl
             tab.Item.Tag = machine.Id;
             var state = tab.View.MachineState;
             tab.Label.Text = machine.Name;
-            tab.Dot.Background = new SolidColorBrush(Color.Parse(state switch { "Running" => "#34D399", "Starting" or "Closing" => "#FBBF24", _ => "#76839D" }));
-            ToolTip.SetTip(tab.Item, $"{machine.Name} · {state}");
+            tab.Dot.Background = UiAppearance.Brush(state switch { "Running" => "#34D399", "Starting" or "Closing" => "#FBBF24", _ => "#76839D" });
+            ToolTip.SetTip(tab.Item, Loc.Format("{0} · {1}", machine.Name, state));
         }
     }
 

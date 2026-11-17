@@ -24,15 +24,15 @@ public sealed partial class PersonaBotView : UserControl
     private GuestComputer? _humanComputer;
     private GuestTools? _tools;
     private TestingChat? _chat;
-    private readonly TextBlock _status = new() { Text = "Let's set up your testing computer", Foreground = Brushes.LightGray, TextWrapping = TextWrapping.Wrap };
+    private readonly TextBlock _status = new() { Text = Loc.Text("Let's set up your testing computer"), Foreground = Brush("#F3F7FF"), TextWrapping = TextWrapping.Wrap, MaxLines = 2, TextTrimming = TextTrimming.CharacterEllipsis };
     private readonly TextBlock _error = new() { Foreground = Brushes.Salmon, TextWrapping = TextWrapping.Wrap };
     private readonly DesktopSurface _screen = new();
     private byte[]? _frozenDisplayPixels;
     private GuestDisplayFrame? _frozenDisplayFrame;
     private readonly StackPanel _messages = new() { Spacing = 8, Margin = new Thickness(12) };
     private readonly TextBox _prompt = new() { PlaceholderText = DefaultPromptPlaceholder, AcceptsReturn = false, MinHeight = 52, MaxHeight = 180, TextWrapping = TextWrapping.Wrap, Background = Brush("#182235"), BorderThickness = new Thickness(0), Padding = new Thickness(12), FontSize = 14 };
-    private readonly Button _send = UiKit.TextButton("Send", ButtonKind.Primary, UiIcons.Send, filledIcon: true, enabled: false);
-    private readonly Button _stop = UiKit.TextButton("Stop", ButtonKind.Danger, UiIcons.Stop, filledIcon: true, enabled: false);
+    private readonly Button _send = UiKit.TextButton(Loc.Text("Send"), ButtonKind.Primary, UiIcons.Send, filledIcon: true, enabled: false);
+    private readonly Button _stop = UiKit.TextButton(Loc.Text("Stop"), ButtonKind.Danger, UiIcons.Stop, filledIcon: true, enabled: false);
     private ScrollViewer? _scroll;
     private int _wizardPage;
     private StackPanel? _wizardForm;
@@ -42,7 +42,7 @@ public sealed partial class PersonaBotView : UserControl
     private bool _started;
     private readonly ComboBox _provider = new() { ItemsSource = new[] { "OpenAI-compatible", "OpenAI Responses" }, SelectedIndex = 0, HorizontalAlignment = HorizontalAlignment.Stretch };
     private readonly TextBox _url = new();
-    private readonly TextBox _model = new() { PlaceholderText = "Your vision-capable model ID" };
+    private readonly TextBox _model = new() { PlaceholderText = Loc.Text("Your vision-capable model ID") };
     private readonly TextBox _apiKey = new() { PasswordChar = '●' };
     private readonly NumericUpDown _turnLimit = new() { Minimum = 1, Maximum = 10000, Increment = 50 };
 
@@ -89,7 +89,13 @@ public sealed partial class PersonaBotView : UserControl
         };
         InitializeQueue();
         InitializeAttachments();
+        InitializeFileTransfer();
         InitializeAssist();
+        _screen.HelperMiddleClick = point =>
+        {
+            if (Mascot.HelperBotMode.Current != Mascot.HelperBotMode.Helpful || _preview || _vm == null || _closing) return false;
+            HelperLookRequested?.Invoke(point); return true;
+        };
         InitializeTags();
         AttachedToVisualTree += async (_, _) =>
         {
@@ -119,8 +125,8 @@ public sealed partial class PersonaBotView : UserControl
     /// <summary>True while a shutdown is under way or done; hosts use it to ignore repeated close requests.</summary>
     public bool IsClosing => _closing;
 
-    private static SolidColorBrush Brush(string color) => new(Color.Parse(color));
-    private static TextBlock Label(string text) => new() { Text = text, FontSize = 14, Margin = new Thickness(0, 8, 0, 3), Foreground = Brushes.LightGray };
+    private static SolidColorBrush Brush(string color) => UiAppearance.Brush(color);
+    private static TextBlock Label(string text) => new() { Text = Loc.Text(text), FontSize = 14, Margin = new Thickness(0, 8, 0, 3), Foreground = Brush(UiKit.Text) };
     /// <summary>A text button in one of the app's looks (Secondary unless said), running <paramref name="action"/> when clicked.</summary>
     private static Button Button(string text, Action action, ButtonKind kind = ButtonKind.Secondary, string? icon = null)
     {
@@ -162,23 +168,23 @@ public sealed partial class PersonaBotView : UserControl
         form.Children.Add(new TextBlock { Text = _wizardPage switch { 0 => Brand.Tagline + ".", 1 => "Your own account on its Linux computers.", _ => "Your own separate Linux computer." }, FontSize = 22, TextWrapping = TextWrapping.Wrap });
         if (_wizardPage == 0)
         {
-            form.Children.Add(Label("1 / 3 · Connect your AI provider"));
+            form.Children.Add(Label(Loc.Text("1 / 3 · Connect your AI provider")));
             form.Children.Add(RecommendedProvidersPanel(_provider, _url, _model, _apiKey));
-            form.Children.Add(Label("Or any provider"));
-            form.Children.Add(_provider); form.Children.Add(Label("API base URL")); form.Children.Add(_url);
-            form.Children.Add(Label("Vision-capable model")); form.Children.Add(_model);
-            form.Children.Add(Label("API key")); form.Children.Add(_apiKey);
-            form.Children.Add(Label("Model turns per instruction")); form.Children.Add(_turnLimit);
-            form.Children.Add(new TextBlock { Text = $"PersonaBot calls your provider from {_platform.HostName}. Screenshots and tool results are sent to that provider; all agent actions stay inside Linux. Provider usage is billed by your provider.", TextWrapping = TextWrapping.Wrap, Foreground = Brushes.LightGray });
-            form.Children.Add(Button("Continue →", () => { System.Diagnostics.Trace.WriteLine("PersonaBotView.ShowWizard: provider page Continue clicked"); _wizardPage = 1; _error.Text = ""; Content = null; ShowWizard(); }, ButtonKind.Primary));
+            form.Children.Add(Label(Loc.Text("Or any provider")));
+            form.Children.Add(_provider); form.Children.Add(Label(Loc.Text("API base URL"))); form.Children.Add(_url);
+            form.Children.Add(Label(Loc.Text("Vision-capable model"))); form.Children.Add(_model);
+            form.Children.Add(Label(Loc.Text("API key"))); form.Children.Add(_apiKey);
+            form.Children.Add(Label(Loc.Text("Model turns per instruction"))); form.Children.Add(_turnLimit);
+            form.Children.Add(new TextBlock { Text = Loc.Format("PersonaBot calls your provider from {0}. Screenshots and tool results are sent to that provider; all agent actions stay inside Linux. Provider usage is billed by your provider.", _platform.HostName), TextWrapping = TextWrapping.Wrap, Foreground = Brushes.LightGray });
+            form.Children.Add(Button(Loc.Text("Continue →"), () => { System.Diagnostics.Trace.WriteLine("PersonaBotView.ShowWizard: provider page Continue clicked"); _wizardPage = 1; _error.Text = ""; Content = null; ShowWizard(); }, ButtonKind.Primary));
         }
         else if (_wizardPage == 1)
         {
-            form.Children.Add(Label("2 / 3 · You"));
+            form.Children.Add(Label(Loc.Text("2 / 3 · You")));
             form.Children.Add(BuildPersonAccountForm(changing: false));
             var you = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12 };
-            you.Children.Add(Button("← Provider", () => { System.Diagnostics.Trace.WriteLine("PersonaBotView.ShowWizard: back to provider page clicked"); _wizardPage = 0; _error.Text = ""; Content = null; ShowWizard(); }));
-            you.Children.Add(Button("Continue →", () =>
+            you.Children.Add(Button(Loc.Text("← Provider"), () => { System.Diagnostics.Trace.WriteLine("PersonaBotView.ShowWizard: back to provider page clicked"); _wizardPage = 0; _error.Text = ""; Content = null; ShowWizard(); }));
+            you.Children.Add(Button(Loc.Text("Continue →"), () =>
             {
                 System.Diagnostics.Trace.WriteLine("PersonaBotView.ShowWizard: account page Continue clicked");
                 try
@@ -193,13 +199,13 @@ public sealed partial class PersonaBotView : UserControl
         }
         else
         {
-            form.Children.Add(Label("3 / 3 · Linux computer"));
+            form.Children.Add(Label(Loc.Text("3 / 3 · Linux computer")));
             form.Children.Add(LinuxComputerChoice());
-            form.Children.Add(Label("Virtual machine"));
+            form.Children.Add(Label(Loc.Text("Virtual machine")));
             form.Children.Add(_platform.CreateMachineSettings(_settings));
             var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12 };
-            buttons.Children.Add(Button("← You", () => { System.Diagnostics.Trace.WriteLine("PersonaBotView.ShowWizard: back to account page clicked"); _wizardPage = 1; _error.Text = ""; Content = null; ShowWizard(); }));
-            buttons.Children.Add(Button("Let's go →", async () =>
+            buttons.Children.Add(Button(Loc.Text("← You"), () => { System.Diagnostics.Trace.WriteLine("PersonaBotView.ShowWizard: back to account page clicked"); _wizardPage = 1; _error.Text = ""; Content = null; ShowWizard(); }));
+            buttons.Children.Add(Button(Loc.Text("Let's go →"), async () =>
             {
                 System.Diagnostics.Trace.WriteLine($"PersonaBotView.ShowWizard: Let's go clicked, provider index={_provider.SelectedIndex}, new key entered={!string.IsNullOrEmpty(_apiKey.Text)}");
                 try
@@ -285,8 +291,9 @@ public sealed partial class PersonaBotView : UserControl
                 throw new InvalidOperationException(cannot);
             }
             System.Diagnostics.Trace.WriteLine("PersonaBotView.BootAsync: preparing the platform");
-            await _platform.PrepareAsync(_settings, _machine, SetStatus, _lifetime.Token);
-            _vm = _platform.CreateRuntime(_settings, _machine);
+            var machineSettings = _preview ? _settings : _settings.ForMachine(_machine);
+            await _platform.PrepareAsync(machineSettings, _machine, SetStatus, _lifetime.Token);
+            _vm = _platform.CreateRuntime(machineSettings, _machine);
             System.Diagnostics.Trace.WriteLine($"PersonaBotView.BootAsync: runtime created, screen {_vm.ScreenBounds.Width}x{_vm.ScreenBounds.Height}, checkpoints={_vm.SupportsCheckpoints}");
             _screen.GuestSize = new Avalonia.Size(_vm.ScreenBounds.Width, _vm.ScreenBounds.Height);
             _vm.DisplayReady += () => _ = RefreshScreenAsync();
@@ -296,9 +303,9 @@ public sealed partial class PersonaBotView : UserControl
                 ? "Restoring your saved desktop… loading its memory can take a few minutes."
                 : "Booting your Linux testing computer…");
             System.Diagnostics.Trace.WriteLine($"PersonaBotView.BootAsync: starting the guest, restoring snapshot={_savedSession?.SnapshotTag != null && _vm.SupportsCheckpoints}");
-            await _vm.StartAsync(_settings, _lifetime.Token, _savedSession);
+            await _vm.StartAsync(machineSettings, _lifetime.Token, _savedSession);
             System.Diagnostics.Trace.WriteLine($"PersonaBotView.BootAsync: guest started, restored={_vm.Restored}; running after-start steps");
-            await _platform.AfterStartAsync(_vm, _settings, SetStatus, _lifetime.Token);
+            await _platform.AfterStartAsync(_vm, machineSettings, SetStatus, _lifetime.Token);
             System.Diagnostics.Trace.WriteLine("PersonaBotView.BootAsync: applying the person's account");
             await ApplyPersonAccountAsync(_lifetime.Token);
             // The desktop may have come up at another size than asked (a mode the guest's display lacks).
@@ -367,6 +374,7 @@ public sealed partial class PersonaBotView : UserControl
                     ? "Your chat is restored. Android started afresh; installed apps and files remain on this computer's disk. Send a message when you're ready to continue."
                     : "Your chat is restored. The Linux desktop started afresh, so earlier browser tabs are closed; files in the guest's home folder remain. Send a message when you're ready to continue.") : Greeting());
             System.Diagnostics.Trace.WriteLine($"PersonaBotView.BootAsync: ready on {_machine.Id}, restored={_vm.Restored}, savedSession={_savedSession != null}");
+            StartClipboard();
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
         {
@@ -532,6 +540,7 @@ public sealed partial class PersonaBotView : UserControl
             return false;
         }
         StopRecordingFor("PersonaBot closed.");
+        await StopClipboardAsync();
         _run?.Cancel(); _lifetime.Cancel(); _send.IsEnabled = false;
         if (_vm != null)
         {

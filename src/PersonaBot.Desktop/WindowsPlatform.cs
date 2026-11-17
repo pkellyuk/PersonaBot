@@ -70,7 +70,7 @@ public sealed class WindowsPlatform : IPersonaBotPlatform
         System.Diagnostics.Trace.WriteLine($"WindowsPlatform.PrepareAsync enter: {machine.Id} ({machine.Distribution}, {machine.Architecture}, original={machine.IsOriginal})");
         BundledQemu.Validate();
         _status = status;
-        if (machine.Distribution == AndroidGuestInstaller.Distribution)
+        if (AndroidGuestInstaller.IsAndroid(machine.Distribution))
         {
             System.Diagnostics.Trace.WriteLine($"WindowsPlatform.PrepareAsync exit: {machine.Id} prepared by the Android installer");
             return AndroidGuestInstaller.PrepareAsync(machine, settings, status, token);
@@ -82,11 +82,12 @@ public sealed class WindowsPlatform : IPersonaBotPlatform
     public GuestProfile ProfileFor(Machine machine)
     {
         ArgumentNullException.ThrowIfNull(machine);
-        if (machine.Distribution == AndroidGuestInstaller.Distribution) return GuestProfile.AndroidGuest;
         // What the machine is really running with when it has started (after any fallback); else what CreateRuntime would choose.
         var emulated = _accelerators.TryGetValue(machine.Id, out var running)
             ? running != QemuAcceleration.Whpx
             : !UsesHypervisor(Settings.Load()) || machine.Architecture != MachineCatalog.HostArchitecture;
+        if (AndroidGuestInstaller.For(machine) is { } android)
+            return android.Architecture == "aarch64" ? GuestProfile.AndroidGuest : GuestProfile.ForAndroidMachine(android.Release, machine.ArchitectureName, emulated);
         return machine.IsOriginal ? (emulated ? GuestProfile.QemuTinyCore : GuestProfile.QemuTinyCoreHypervisor)
             : GuestProfile.ForCloudMachine(machine.Name, machine.ArchitectureName, "Windows", emulated, machine.DesktopUser);
     }
@@ -101,12 +102,13 @@ public sealed class WindowsPlatform : IPersonaBotPlatform
             System.Diagnostics.Trace.TraceWarning($"WindowsPlatform.CreateRuntime: {machine.Id} can't run: {reason}");
             throw new InvalidOperationException(reason);
         }
-        if (machine.Distribution == AndroidGuestInstaller.Distribution)
+        var accelerator = QemuAcceleration.Choose(machine.Architecture, MachineCatalog.HostArchitecture, HasHypervisor, settings.UseHypervisor);
+        if (AndroidGuestInstaller.IsAndroid(machine.Distribution))
         {
             System.Diagnostics.Trace.WriteLine($"WindowsPlatform.CreateRuntime exit: {machine.Id} as an Android guest");
-            return new AndroidGuestRuntime(machine, text => _status?.Invoke(text));
+            _accelerators[machine.Id] = accelerator;
+            return new AndroidGuestRuntime(machine, text => _status?.Invoke(text), accelerator);
         }
-        var accelerator = QemuAcceleration.Choose(machine.Architecture, MachineCatalog.HostArchitecture, HasHypervisor, settings.UseHypervisor);
         System.Diagnostics.Trace.WriteLine($"WindowsPlatform.CreateRuntime: {machine.Id} with {accelerator}");
         _accelerators[machine.Id] = accelerator;
         if (!machine.IsOriginal)
@@ -131,13 +133,15 @@ public sealed class WindowsPlatform : IPersonaBotPlatform
             if (machine.Distribution != "tinycore-17") System.Diagnostics.Trace.WriteLine($"WindowsPlatform.CannotRun: {machine.Id} is an original install of {machine.Distribution}, not tinycore-17");
             return machine.Distribution == "tinycore-17" ? null : $"{machine.Name} isn't a Windows install.";
         }
-        if (machine.Distribution == AndroidGuestInstaller.Distribution && machine.Architecture != "aarch64")
+        if (AndroidGuestInstaller.IsAndroid(machine.Distribution) && AndroidGuestInstaller.For(machine) == null)
         {
             System.Diagnostics.Trace.WriteLine($"WindowsPlatform.CannotRun: {machine.Id} is Android on {machine.Architecture}, not aarch64");
-            return "This Android image requires ARM64.";
+            return "This Android release has no image for the selected architecture.";
         }
-        if (machine.Distribution != AndroidGuestInstaller.Distribution && CloudImages.For(machine) == null)
+        if (!AndroidGuestInstaller.IsAndroid(machine.Distribution) && CloudImages.For(machine) == null)
         {
+            if (machine.Distribution.StartsWith("android-", StringComparison.Ordinal))
+                return "This build supports Android 16 ARM64 only. This saved Android guest needs a compatible runtime; its disk has been kept.";
             System.Diagnostics.Trace.WriteLine($"WindowsPlatform.CannotRun: {machine.Id} has no cloud image for {machine.Distribution} {machine.Architecture}");
             return $"{machine.Name} can't be installed on Windows.";
         }
@@ -195,7 +199,7 @@ public sealed class WindowsPlatform : IPersonaBotPlatform
         ArgumentNullException.ThrowIfNull(entry);
         if (!entry.Offered) return false;
         var candidate = new Machine { Id = "candidate", Name = entry.Name, Distribution = entry.Distribution, Architecture = entry.Architecture, Folder = Settings.VmDirectory };
-        return CloudImages.For(candidate) != null || entry.Distribution == AndroidGuestInstaller.Distribution && entry.Architecture == "aarch64";
+        return CloudImages.For(candidate) != null || AndroidGuestInstaller.For(entry.Distribution, entry.Architecture) != null;
     }
 
     public bool SupportsResolutions => true;
@@ -203,7 +207,7 @@ public sealed class WindowsPlatform : IPersonaBotPlatform
     public bool IsInstalled(Machine machine)
     {
         ArgumentNullException.ThrowIfNull(machine);
-        if (machine.Distribution == AndroidGuestInstaller.Distribution) return AndroidGuestInstaller.IsInstalled(machine);
+        if (AndroidGuestInstaller.IsAndroid(machine.Distribution)) return AndroidGuestInstaller.IsInstalled(machine);
         return machine.IsOriginal ? File.Exists(Path.Combine(machine.Folder, "ready.txt")) : CloudInstaller.IsInstalled(machine);
     }
 

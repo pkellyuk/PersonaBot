@@ -26,7 +26,7 @@ public sealed partial class PersonaBotView
         Trace.WriteLine($"PersonaBotView.RecommendedProvidersPanel: {RecommendedProviders.All.Count} recommendation(s)");
         var panel = new StackPanel { Spacing = 8 };
         var cards = new StackPanel { Spacing = 8 };
-        panel.Children.Add(Label("Recommended"));
+        panel.Children.Add(Label(Loc.Text("Recommended")));
         panel.Children.Add(cards);
         void Draw()
         {
@@ -44,19 +44,19 @@ public sealed partial class PersonaBotView
                 title.Children.Add(new Border
                 {
                     Background = Brush("#173B2E"), BorderBrush = Brush("#22C98F"), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(999), Padding = new Thickness(8, 1),
-                    Child = new TextBlock { Text = "✓ In use", FontSize = 11, Foreground = Brush("#7EF0C2") }, VerticalAlignment = VerticalAlignment.Center
+                    Child = new TextBlock { Text = Loc.Text("✓ In use"), FontSize = 11, Foreground = Brush("#7EF0C2") }, VerticalAlignment = VerticalAlignment.Center
                 });
             words.Children.Add(title);
             words.Children.Add(new TextBlock { Text = recommended.Why, TextWrapping = TextWrapping.Wrap, Foreground = Brush("#A9B5CC"), FontSize = 13 });
             var buttons = new WrapPanel { Margin = new Thickness(0, 8, 0, 0) };
             if (!inUse)
             {
-                var use = Button($"Use {recommended.ModelName}", () => Use(recommended), ButtonKind.Primary);
+                var use = Button(Loc.Format("Use {0}", recommended.ModelName), () => Use(recommended), ButtonKind.Primary);
                 use.Margin = new Thickness(0, 0, 8, 0);
                 buttons.Children.Add(use);
             }
-            buttons.Children.Add(Button("Get an API key", () => _ = OpenLinkAsync(recommended.KeysUrl), ButtonKind.Secondary, UiIcons.OpenOut));
-            ToolTip.SetTip(buttons.Children[^1], $"Opens {recommended.KeysUrl} in your browser");
+            buttons.Children.Add(Button(Loc.Text("Get an API key"), () => _ = OpenLinkAsync(recommended.KeysUrl), ButtonKind.Secondary, UiIcons.OpenOut));
+            ToolTip.SetTip(buttons.Children[^1], Loc.Format("Opens {0} in your browser", recommended.KeysUrl));
             var body = new StackPanel { Spacing = 0 };
             body.Children.Add(words);
             body.Children.Add(buttons);

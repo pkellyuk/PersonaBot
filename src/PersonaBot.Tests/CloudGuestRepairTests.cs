@@ -112,8 +112,10 @@ public sealed class CloudGuestRepairTests
         var script = CloudGuestRepair.EnsureScript.Replace("\r\n", "\n");
         Assert.Contains("if test -f /etc/systemd/system/personabot-desktop.service.d/one-display.conf; then", script);
         Assert.Contains("systemctl mask \"$u.service\"", script);
-        // It brings older machines' launchers and switcher up to date, but restarts nothing itself.
-        Assert.StartsWith(CloudGuestRepair.DesktopScripts.Replace("\r\n", "\n"), script);
+        // First the desktop's user (made and prepared where missing), then older machines' launchers and switcher
+        // brought up to date; it restarts nothing itself.
+        Assert.StartsWith(CloudGuestRepair.DesktopUserScript(GuestNames.DesktopUser).Replace("\r\n", "\n"), script);
+        Assert.Contains(CloudGuestRepair.DesktopScripts.Replace("\r\n", "\n"), script);
         Assert.DoesNotContain("restart", Executed(script));
         // The scripts run in the root console's own shell: exit would log it out.
         Assert.DoesNotMatch(@"(^|[\s;&|])exit(\s|$)", Executed(script));

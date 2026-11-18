@@ -56,7 +56,7 @@ public static class CloudGuestRepair
     public static string EnsureScript => EnsureScriptFor(GuestNames.DesktopUser);
 
     /// <summary><see cref="EnsureScript"/> for a machine whose desktop runs as <paramref name="user"/>.</summary>
-    public static string EnsureScriptFor(string user) => DesktopScriptsFor(user) + "\n" + $$"""
+    public static string EnsureScriptFor(string user) => DesktopUserScript(user) + "\n" + DesktopScriptsFor(user) + "\n" + $$"""
         if test -f /etc/systemd/system/personabot-desktop.service.d/one-display.conf; then
         echo "PersonaBot one-display: already in place"
         else
@@ -69,6 +69,39 @@ public static class CloudGuestRepair
         echo "PersonaBot one-display: installed"
         fi
         """;
+
+    /// <summary>
+    /// The desktop's user exists before the desktop starts as it: a machine switched to the person's account
+    /// (MachineStore.SetDesktopUser) normally has it already, but if not it's made here, with an id below the bots'
+    /// (2001 up), so the desktop never fails to start for want of its user. Its password and sudo come with the
+    /// person's account script once the machine is up.
+    /// </summary>
+    public static string DesktopUserScript(string user)
+    {
+        var checkedUser = GuestNames.CheckUser(user);
+        // As cloud-provision.sh prepares the first desktop user: its Firefox profile (no welcome or default-browser
+        // nags) and IceWM's menu and preferences, each only where missing, so a switched-to user's desktop starts the same.
+        return $$"""
+            id -u {{checkedUser}} >/dev/null 2>&1 || { useradd -m -s /bin/bash -U -K UID_MIN=1000 -K UID_MAX=1999 -K GID_MIN=1000 -K GID_MAX=1999 {{checkedUser}} && echo "PersonaBot: made the desktop user {{checkedUser}}"; }
+            personabot_home=/home/{{checkedUser}}
+            if [ ! -f "$personabot_home/.mozilla/firefox/personabot/user.js" ]; then
+                mkdir -p "$personabot_home/.mozilla/firefox/personabot" "$personabot_home/evidence"
+                [ -f "$personabot_home/.mozilla/firefox/profiles.ini" ] || printf '[Profile0]\nName=PersonaBot\nIsRelative=1\nPath=personabot\nDefault=1\n[General]\nStartWithLastProfile=1\n' > "$personabot_home/.mozilla/firefox/profiles.ini"
+                printf '%s\n' 'user_pref("browser.shell.checkDefaultBrowser", false);' 'user_pref("browser.startup.homepage_override.mstone", "ignore");' 'user_pref("browser.aboutwelcome.enabled", false);' 'user_pref("datareporting.policy.dataSubmissionEnabled", false);' 'user_pref("toolkit.telemetry.reportingpolicy.firstRun", false);' 'user_pref("network.proxy.type", 0);' 'user_pref("browser.sessionstore.resume_from_crash", false);' > "$personabot_home/.mozilla/firefox/personabot/user.js"
+                chown -R {{checkedUser}}:{{checkedUser}} "$personabot_home/.mozilla" "$personabot_home/evidence"
+                echo "PersonaBot: prepared {{checkedUser}}'s Firefox profile"
+            fi
+            if [ ! -f "$personabot_home/.icewm/menu" ]; then
+                personabot_browser=$(command -v firefox-esr || command -v firefox || echo firefox)
+                mkdir -p "$personabot_home/.icewm"
+                [ -f "$personabot_home/.icewm/preferences" ] || printf 'TaskBarAutoHide=0\nTaskBarShowCPUStatus=0\nTaskBarShowNetStatus=0\nWorkspaceNames=" Desktop "\n' > "$personabot_home/.icewm/preferences"
+                printf 'prog "Firefox" firefox %s --profile %s\nprog "Terminal" utilities-terminal xterm\n' "$personabot_browser" "$personabot_home/.mozilla/firefox/personabot" > "$personabot_home/.icewm/menu"
+                cp "$personabot_home/.icewm/menu" "$personabot_home/.icewm/toolbar"
+                chown -R {{checkedUser}}:{{checkedUser}} "$personabot_home/.icewm"
+                echo "PersonaBot: prepared {{checkedUser}}'s IceWM menu"
+            fi
+            """;
+    }
 
     /// <summary>The file naming the desktop session PersonaBot starts on display :0 ("icewm" when missing).</summary>
     public const string DesktopFile = "/etc/personabot/desktop";

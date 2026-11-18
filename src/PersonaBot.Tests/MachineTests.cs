@@ -26,6 +26,52 @@ public sealed class MachineTests
     }
 
     [Fact]
+    public void AMachineMadeBeforeThePersonsAccountCanSwitchItsDesktopToIt()
+    {
+        var store = new MachineStore(Original);
+        var ubuntu = store.Add("ubuntu-24.04", "x86_64");
+        try
+        {
+            store.SetDesktopUser(ubuntu.Id, "alex");
+            Assert.Equal("alex", new MachineStore(Original).Get(ubuntu.Id).DesktopUser);
+            // Only a plain Linux user name goes into the guest's scripts.
+            Assert.ThrowsAny<ArgumentException>(() => store.SetDesktopUser(ubuntu.Id, "alex; rm -rf /"));
+            Assert.Equal("alex", store.Get(ubuntu.Id).DesktopUser);
+        }
+        finally
+        {
+            store.Remove(ubuntu.Id, runningId: Machine.OriginalId);
+        }
+    }
+
+    [Fact]
+    public void TheDesktopsUserIsMadeAndPreparedOnlyWhereMissing()
+    {
+        var script = CloudGuestRepair.DesktopUserScript("alex");
+        Assert.Contains("id -u alex >/dev/null 2>&1 || { useradd -m -s /bin/bash -U -K UID_MIN=1000 -K UID_MAX=1999", script);
+        Assert.Contains("if [ ! -f \"$personabot_home/.mozilla/firefox/personabot/user.js\" ]; then", script);
+        Assert.Contains("if [ ! -f \"$personabot_home/.icewm/menu\" ]; then", script);
+        Assert.Contains("user_pref(\"browser.aboutwelcome.enabled\", false);", script);
+        Assert.StartsWith(script.Trim(), CloudGuestRepair.EnsureScriptFor("alex").Trim()[..script.Trim().Length]);
+        // It's valid shell (checked with Git's bash where there is one).
+        var bash = new[] { @"C:\Program Files\Git\bin\bash.exe", "/bin/bash" }.FirstOrDefault(File.Exists);
+        if (bash == null) return;
+        var file = Path.Combine(Path.GetTempPath(), $"desktop-user-{Guid.NewGuid():N}.sh");
+        File.WriteAllText(file, script.Replace("\r\n", "\n"));
+        try
+        {
+            using var check = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(bash, ["-n", file]) { RedirectStandardError = true })!;
+            var errors = check.StandardError.ReadToEnd();
+            check.WaitForExit();
+            Assert.True(check.ExitCode == 0, errors);
+        }
+        finally
+        {
+            File.Delete(file);
+        }
+    }
+
+    [Fact]
     public void AddingRemovingAndTheDefault()
     {
         var store = new MachineStore(Original);

@@ -99,6 +99,45 @@ public sealed partial class PersonaBotView
         return list;
     }
 
+    /// <summary>
+    /// For a Debian or Ubuntu machine: which user its desktop runs as, and, when that isn't the person's own account,
+    /// a button to switch to it (from the machine's next start, with a fresh home: the old user's files stay where they
+    /// are). Null on machines without the person's account (Tiny Core, Android) or before they've made one.
+    /// </summary>
+    private Control? DesktopUserSwitch(Machine machine, bool running)
+    {
+        if (_platform.ProfileFor(machine).AccountStyle != GuestAccountStyle.Debian || PersonAccounts.Load() is not { } account) return null;
+        var line = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Margin = new Thickness(0, 2, 0, 0) };
+        var mine = machine.DesktopUser == account.LinuxUser;
+        line.Children.Add(new TextBlock
+        {
+            Text = mine ? $"Desktop runs as you ({account.LinuxUser})" : $"Desktop runs as {machine.DesktopUser} (installed before your account)",
+            FontSize = 12, Foreground = Brush("#A9B5CC"), VerticalAlignment = VerticalAlignment.Center
+        });
+        if (mine) return line;
+        var change = Button($"Use my account ({account.LinuxUser})", () =>
+        {
+            Trace.WriteLine($"PersonaBotView.DesktopUserSwitch: {machine.Id} {machine.DesktopUser} -> {account.LinuxUser} (running={running})");
+            try
+            {
+                _machines!.SetDesktopUser(machine.Id, account.LinuxUser);
+            }
+            catch (ArgumentException ex)
+            {
+                SetStatus("Couldn't switch the desktop's user: " + ex.Message);
+                return;
+            }
+            SetStatus(running
+                ? $"{machine.Name}'s desktop will run as {account.LinuxUser} from its next start: restart it (↻) to switch now. {machine.DesktopUser}'s files stay in /home/{machine.DesktopUser}."
+                : $"{machine.Name}'s desktop will run as {account.LinuxUser} when it starts.");
+            ShowVmWindow();
+        }, ButtonKind.Secondary);
+        ToolTip.SetTip(change, $"Log the desktop in as your own account ({account.LinuxUser}) instead of {machine.DesktopUser}, from this machine's next start. " +
+                               $"It starts with a fresh home and browser (sign in to sites again); {machine.DesktopUser}'s files stay where they are.");
+        line.Children.Add(change);
+        return line;
+    }
+
     private Control MachineRow(Machine machine, bool isDefault)
     {
         var tabOpen = IsMachineTabOpen?.Invoke(machine.Id) == true;
@@ -161,6 +200,8 @@ public sealed partial class PersonaBotView
             };
             actions.Children.Add(Spaced(sizes));
         }
+        // Its desktop's user: the person's own account, or (installed before they made one) the built-in one, with a switch.
+        if (DesktopUserSwitch(machine, running) is { } desktopUser) details.Children.Add(desktopUser);
         if (_machines!.All.Count > 1)
         {
             var remove = Button(Loc.Text("Remove…"), () => ConfirmRemoveMachine(machine), ButtonKind.Danger);

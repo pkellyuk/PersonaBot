@@ -203,6 +203,18 @@ public sealed class MachineStore
     }
 
     /// <summary>Sets a machine's screen size; it applies the next time the machine starts.</summary>
+    /// <summary>
+    /// Sets which Linux user <paramref name="id"/>'s desktop runs as, from its next start: the person's own account,
+    /// for a machine installed before they made one (it ran as <see cref="GuestNames.DesktopUser"/>).
+    /// </summary>
+    public void SetDesktopUser(string id, string user)
+    {
+        var checkedUser = GuestNames.CheckUser(user);
+        var machine = Get(id);
+        Trace.WriteLine($"MachineStore.SetDesktopUser: {id} {machine.DesktopUser} -> {checkedUser}");
+        _db.Execute("UPDATE PersonaBotMachines SET DesktopUser = @User WHERE Id = @Id", ChatStore.P("@User", checkedUser), ChatStore.P("@Id", id));
+    }
+
     public void SetResolution(string id, GuestResolution resolution)
     {
         ArgumentNullException.ThrowIfNull(resolution);

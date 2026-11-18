@@ -1,6 +1,5 @@
 using Avalonia;
 using Avalonia.Controls;
-using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Styling;
 
@@ -69,10 +68,15 @@ public static class UiAppearance
     {
         var panel = new Grid { ClipToBounds = true };
         var mark = new TextBlock { Text = Current.Symbol, FontFamily = new FontFamily("Segoe UI Emoji"), FontSize = 110,
-            Foreground = Brush("#2DD4BF"), Opacity = .07, IsHitTestVisible = false, Focusable = false,
-            HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(24) };
+            Foreground = Brush("#2DD4BF"), Opacity = .07, Focusable = false };
         Decorations.Add(new(mark));
-        panel.Children.Add(mark); panel.Children.Add(content);
+        // A Canvas contributes no desired size, so the watermark cannot widen a collapsed card.
+        var watermark = new Canvas { IsHitTestVisible = false };
+        Canvas.SetRight(mark, 24);
+        Canvas.SetBottom(mark, 24);
+        watermark.Children.Add(mark);
+        panel.Children.Add(watermark);
+        panel.Children.Add(content);
         return panel;
     }
 }

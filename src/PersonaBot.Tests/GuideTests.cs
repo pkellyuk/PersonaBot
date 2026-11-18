@@ -18,11 +18,11 @@ public sealed class GuideTests
         public QuestionRequest? Asked;
         public string? Offered;
         public GuideReply Reply = new(GuideOutcome.Clicked, null, 510, 305);
-        public bool SayYes;
+        public GuideOfferOutcome OfferReply;
 
         public Task<GuideReply> PointAsync(GuidePointRequest request, CancellationToken token) { Pointed = request; return Task.FromResult(Reply); }
         public Task<QuestionResponse> AskAsync(QuestionRequest request, CancellationToken token) { Asked = request; return Task.FromResult(new QuestionResponse { Answer = "Blue", SelectedOptions = ["Blue"] }); }
-        public Task<bool> OfferAsync(string step, CancellationToken token) { Offered = step; return Task.FromResult(SayYes); }
+        public Task<GuideOfferOutcome> OfferAsync(string step, CancellationToken token) { Offered = step; return Task.FromResult(OfferReply); }
     }
 
     private static async Task<T> WithTools<T>(Func<GuestTools, Task<T>> test)
@@ -111,7 +111,7 @@ public sealed class GuideTests
     [Fact]
     public async Task AnAcceptedOfferLeavesControlAsThePersonSetIt()
     {
-        var guide = new FakeGuide { SayYes = true };
+        var guide = new FakeGuide { OfferReply = GuideOfferOutcome.DoStep };
         var (afterOffer, afterPoint) = await WithTools(async tools =>
         {
             tools.Guide = guide;
@@ -128,6 +128,26 @@ public sealed class GuideTests
         Assert.False(afterPoint);
     }
 
+    [Theory]
+    [InlineData(GuidePointTool.ToolId, """{ "at": "100,100", "say": "Click Next" }""")]
+    [InlineData(GuideOfferTool.ToolId, """{ "step": "click Next" }""")]
+    public async Task CompleteTaskDelegatesRemainingStepsWithoutChangingControl(string tool, string args)
+    {
+        var guide = new FakeGuide { Reply = new GuideReply(GuideOutcome.CompleteTask), OfferReply = GuideOfferOutcome.CompleteTask };
+        await WithTools(async tools =>
+        {
+            tools.Guide = guide;
+            tools.GuideActive = true;
+            tools.PersonHasControl = true;
+            var result = await tools.ExecuteAsync(tool, args, CancellationToken.None);
+            Assert.Contains("remaining steps yourself", result.Output);
+            Assert.Contains("Pause for a necessary decision", result.Output);
+            Assert.Contains("only to the current task", result.Output);
+            Assert.True(tools.PersonHasControl);
+            return result;
+        });
+    }
+
     [Fact]
     public void TheGuideNeverAsksForTheSwitchInWords() =>
         Assert.Contains("never ask them to change it in words", System.Text.RegularExpressions.Regex.Replace(GuideRules.Prompt, @"\s+", " "));
@@ -135,7 +155,7 @@ public sealed class GuideTests
     [Fact]
     public async Task ADeclinedOfferKeepsTheDesktopWithThePerson()
     {
-        var guide = new FakeGuide { SayYes = false };
+        var guide = new FakeGuide { OfferReply = GuideOfferOutcome.Declined };
         var personHasIt = await WithTools(async tools =>
         {
             tools.Guide = guide;

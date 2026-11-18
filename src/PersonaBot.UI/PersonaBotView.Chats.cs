@@ -398,7 +398,7 @@ public sealed partial class PersonaBotView
         _modal = null;
     }
     /// <param name="maxWidth">The dialog's widest size; wide views such as the calendar pass more.</param>
-    private void ShowModal(string title, Control content, double maxWidth = 640)
+    private void ShowModal(string title, Control content, double maxWidth = 640, Action? requestClose = null)
     {
         CloseModal();
         if (_workspace is not Grid root)
@@ -408,10 +408,20 @@ public sealed partial class PersonaBotView
         }
         Trace.WriteLine($"PersonaBotView.ShowModal: '{title}'");
         var form = new StackPanel { Spacing = 12, Margin = new Thickness(22), MaxWidth = maxWidth - 50 };
-        var heading = new DockPanel(); var close = IconAction(UiIcons.Close, Loc.Text("Close"), CloseModal); DockPanel.SetDock(close, Dock.Right); heading.Children.Add(close);
+        var heading = new DockPanel(); var close = IconAction(UiIcons.Close, Loc.Text("Close"), requestClose ?? CloseModal); DockPanel.SetDock(close, Dock.Right); heading.Children.Add(close);
         heading.Children.Add(new TextBlock { Text = title, FontSize = 23, FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center });
         form.Children.Add(heading); form.Children.Add(content);
         _modal = new Border { Background = Brush("#CC080D18"), Padding = new Thickness(20), Child = new Border { Background = Brush("#121A2B"), BorderBrush = Brush("#415271"), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(12), MaxWidth = maxWidth, VerticalAlignment = VerticalAlignment.Center, Child = new ScrollViewer { Content = form, HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled } } };
         Grid.SetRowSpan(_modal, 2); Grid.SetColumnSpan(_modal, Math.Max(1, root.ColumnDefinitions.Count)); root.Children.Add(_modal);
+        if (requestClose != null)
+        {
+            _modal.KeyDown += (_, e) =>
+            {
+                if (e.Key != Avalonia.Input.Key.Escape) return;
+                e.Handled = true;
+                requestClose();
+            };
+            close.Focus();
+        }
     }
 }

@@ -490,7 +490,8 @@ public sealed class GuideSession : IGuide
         if (!_view.PersonMayAct)
         {
             AskForSwitch($"{request.Say}\n\nYour Control is Off, so only I can use the desktop. Switch {SwitchWhere} to On or Shared to do it yourself, or shall I do it?",
-                [new("Do it for me", () => DoItFor(request, done), ButtonKind.Primary), CloseChoice],
+                [new("Do it for me", () => DoItFor(request, done, GuideOutcome.DoIt), ButtonKind.Primary),
+                 new(Loc.Text("Complete the task"), () => DoItFor(request, done, GuideOutcome.CompleteTask)), CloseChoice],
                 () => _view.PersonMayAct, () => ShowStep(request, done));
             return;
         }
@@ -500,7 +501,8 @@ public sealed class GuideSession : IGuide
             onText: text => Finish(done, new GuideReply(GuideOutcome.Said, WithDrawing(text))),
             placeholder: "Ask me, or tell me what happened",
             actions: [new("Done", () => Finish(done, new GuideReply(GuideOutcome.Done)), ButtonKind.Primary),
-                      new("Do it for me", () => DoItFor(request, done)),
+                      new("Do it for me", () => DoItFor(request, done, GuideOutcome.DoIt)),
+                      new(Loc.Text("Complete the task"), () => DoItFor(request, done, GuideOutcome.CompleteTask)),
                       CloseChoice]);
     }
 
@@ -508,16 +510,16 @@ public sealed class GuideSession : IGuide
     /// Do it for me: the bot does the step if Control lets it (Off or Shared); if it's On, the bot points at the switch
     /// and asks for Shared, carrying on as soon as it changes, or goes back to the step if the person would rather.
     /// </summary>
-    private void DoItFor(GuidePointRequest request, TaskCompletionSource<GuideReply> done)
+    private void DoItFor(GuidePointRequest request, TaskCompletionSource<GuideReply> done, GuideOutcome outcome)
     {
         if (_view.BotMayAct)
         {
-            Finish(done, new GuideReply(GuideOutcome.DoIt));
+            Finish(done, new GuideReply(outcome));
             return;
         }
         AskForSwitch($"Happy to, but your Control is On, so I can't touch the desktop. Switch {SwitchWhere} to Shared and I'll do it.",
             [new("I'll do it myself", () => ShowStep(request, done)), CloseChoice],
-            () => _view.BotMayAct, () => Finish(done, new GuideReply(GuideOutcome.DoIt)));
+            () => _view.BotMayAct, () => Finish(done, new GuideReply(outcome)));
     }
 
     private void Finish(TaskCompletionSource<GuideReply> waiting, GuideReply reply)
@@ -531,6 +533,7 @@ public sealed class GuideSession : IGuide
         {
             GuideOutcome.Stuck => "Let me look again…",
             GuideOutcome.DoIt => "On it, watch me…",
+            GuideOutcome.CompleteTask => Loc.Text("I’ll take it from here."),
             _ => "Got it…"
         }, actions: CloseOnly);
     }
@@ -546,7 +549,7 @@ public sealed class GuideSession : IGuide
     // A question or offer in the bubble still waiting when the session ends: answered "unanswered" / "no" then, so a
     // task carrying on in the background (the person switched bots) isn't left waiting for its timeout.
     private TaskCompletionSource<QuestionResponse>? _pendingAnswer;
-    private TaskCompletionSource<bool>? _pendingOffer;
+    private TaskCompletionSource<GuideOfferOutcome>? _pendingOffer;
 
     public Task<QuestionResponse> AskAsync(QuestionRequest request, CancellationToken token)
     {
@@ -578,33 +581,44 @@ public sealed class GuideSession : IGuide
         return Wait(answered, token, QuestionRequest.AnswerTimeout, QuestionResponse.Unanswered());
     }
 
-    public Task<bool> OfferAsync(string step, CancellationToken token)
+    public Task<GuideOfferOutcome> OfferAsync(string step, CancellationToken token)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(step);
-        var said = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var said = new TaskCompletionSource<GuideOfferOutcome>(TaskCreationOptions.RunContinuationsAsynchronously);
         _pendingOffer = said;
         Dispatcher.UIThread.Post(() =>
         {
-            if (_ended) { said.TrySetResult(false); return; }
+            if (_ended) { said.TrySetResult(GuideOfferOutcome.Declined); return; }
             Trace.WriteLine("GuideSession.OfferAsync: offering a step");
             _pointAt = null;
             StopAskingForSwitch();
-            void Yes() { said.TrySetResult(true); _overlay.ShowBubble("On it, watch me…", actions: CloseOnly); }
-            void No() { StopAskingForSwitch(); said.TrySetResult(false); _overlay.ShowBubble("OK, I'll show you…", actions: CloseOnly); }
+            void Answer(GuideOfferOutcome outcome)
+            {
+                if (!said.TrySetResult(outcome)) return;
+                StopAskingForSwitch();
+                _overlay.ShowBubble(outcome switch
+                {
+                    GuideOfferOutcome.DoStep => "On it, watch me…",
+                    GuideOfferOutcome.CompleteTask => Loc.Text("I’ll take it from here."),
+                    _ => "OK, I'll show you…"
+                }, actions: CloseOnly);
+            }
+            void No() => Answer(GuideOfferOutcome.Declined);
+            void Accept(GuideOfferOutcome outcome)
+            {
+                if (_view.BotMayAct) { Answer(outcome); return; }
+                AskForSwitch($"Happy to, but your Control is On, so I can't touch the desktop. Switch {SwitchWhere} to Shared and I'll do it.",
+                    [new("I'll do it myself", No), CloseChoice], () => _view.BotMayAct, () => Answer(outcome));
+            }
             _overlay.ShowBubble($"Shall I {step} for you, or will you?", actions:
             [
-                new("You do it", () =>
-                {
-                    // Control On: the bot can't touch the desktop, so it shows the person the switch first.
-                    if (_view.BotMayAct) { Yes(); return; }
-                    AskForSwitch($"Happy to, but your Control is On, so I can't touch the desktop. Switch {SwitchWhere} to Shared and I'll do it.",
-                        [new("I'll do it myself", No), CloseChoice], () => _view.BotMayAct, Yes);
-                }, ButtonKind.Primary),
+                new("You do it", () => Accept(GuideOfferOutcome.DoStep), ButtonKind.Primary),
+                new(Loc.Text("Complete the task"), () => Accept(GuideOfferOutcome.CompleteTask)),
                 new("I'll do it", No),
                 CloseChoice
             ]);
         });
-        return Wait(said, token, TimeSpan.FromMinutes(5), false);
+        return Wait(said, token, TimeSpan.FromMinutes(5), GuideOfferOutcome.Declined);
     }
 
     /// <summary>A reply from the bot: shown in the bubble, with a box to ask more.</summary>
@@ -670,7 +684,7 @@ public sealed class GuideSession : IGuide
         _bot.VoiceLevel = 0;
         _waitingPoint?.TrySetResult(new GuideReply(GuideOutcome.TimedOut));
         _pendingAnswer?.TrySetResult(QuestionResponse.Unanswered());
-        _pendingOffer?.TrySetResult(false);
+        _pendingOffer?.TrySetResult(GuideOfferOutcome.Declined);
         _overlay.HideBubble();
         _view.EndGuide(why);
         _bot.Goal = null;

@@ -13,7 +13,7 @@ namespace PersonaBot;
 /// through QMP; a bot's own display takes input over RFB (<see cref="RfbInput"/>).
 /// Only raw, true-colour pixels and desktop-size updates are negotiated.
 /// </summary>
-internal sealed class QemuFramebuffer : IAsyncDisposable
+internal sealed class QemuFramebuffer(bool swapRedAndBlue = false) : IAsyncDisposable
 {
     private readonly TcpClient _client = new() { NoDelay = true };
     private NetworkStream? _stream;
@@ -71,8 +71,10 @@ internal sealed class QemuFramebuffer : IAsyncDisposable
             throw new IOException("QEMU's framebuffer name is too long.");
         }
         await ReadAsync((int)nameLength, token);
-        // SetPixelFormat: 32 bpp, 24-bit RGB, little endian, true colour, byte order B G R X.
-        await _stream.WriteAsync(new byte[] { 0, 0, 0, 0, 32, 24, 0, 1, 0, 255, 0, 255, 0, 255, 16, 8, 0, 0, 0, 0 }, token);
+        // Request B G R X, or ask QEMU to swap red and blue for a guest with reversed scanout channels.
+        byte redShift = swapRedAndBlue ? (byte)0 : (byte)16;
+        byte blueShift = swapRedAndBlue ? (byte)16 : (byte)0;
+        await _stream.WriteAsync(new byte[] { 0, 0, 0, 0, 32, 24, 0, 1, 0, 255, 0, 255, 0, 255, redShift, 8, blueShift, 0, 0, 0 }, token);
         var encodings = new byte[12];
         encodings[0] = 2;
         BinaryPrimitives.WriteUInt16BigEndian(encodings.AsSpan(2), 2);

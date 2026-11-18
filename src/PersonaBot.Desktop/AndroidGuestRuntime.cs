@@ -19,6 +19,8 @@ internal sealed class AndroidGuestRuntime(Machine machine, Action<string> progre
     private bool _disposed;
     private string? _gpuFallback;
     private string _soundStatus = "Sound not checked";
+    // The Android 17 Cuttlefish image's scanout swaps red and blue relative to its own screencap.
+    private QemuFramebuffer CreateFramebuffer() => new(swapRedAndBlue: _image.CacheName == "17-x86_64");
     public string Description => $"{_image.Label} · QEMU/{(Emulated ? "TCG" : "WHPX")}";
     /// <summary>True when the guest's CPU is emulated rather than run by the Windows hypervisor.</summary>
     internal bool Emulated => accelerator != QemuAcceleration.Whpx;
@@ -174,7 +176,7 @@ internal sealed class AndroidGuestRuntime(Machine machine, Action<string> progre
                 await Task.Delay(1000, boot.Token);
             await Task.Delay(1500, boot.Token);
             Trace.WriteLine($"AndroidGuestRuntime.StartAsync: {machine.Id} boot animation stopped; connecting the framebuffer on port {_displayPort}");
-            _screenshots = new QemuFramebuffer();
+            _screenshots = CreateFramebuffer();
             await _screenshots.ConnectAsync(_displayPort, boot.Token);
             var png = await CaptureAsync(boot.Token);
             var size = WindowsPlatform.PngSize(png);
@@ -219,7 +221,7 @@ internal sealed class AndroidGuestRuntime(Machine machine, Action<string> progre
     public async IAsyncEnumerable<GuestDisplayFrame> StreamDisplayAsync([EnumeratorCancellation] CancellationToken token)
     {
         Trace.WriteLine($"AndroidGuestRuntime.StreamDisplayAsync enter: {machine.Id} on port {_displayPort}");
-        await using var display = new QemuFramebuffer();
+        await using var display = CreateFramebuffer();
         await display.ConnectAsync(_displayPort, token);
         var incremental = false;
         while (!token.IsCancellationRequested) { yield return await display.ReadFrameAsync(incremental, token); incremental = true; }

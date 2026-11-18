@@ -3,6 +3,7 @@ using System.Text.Json;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
+using Avalonia.LogicalTree;
 using Avalonia.Media;
 
 namespace PersonaBot;
@@ -52,11 +53,7 @@ public sealed partial class PersonaBotView
         accountBody.Children.Add(UiKit.Hint(account == null
             ? "Your own user, with sudo that never asks for your password, on every Linux computer."
             : $"{account.Name} · Linux user {account.LinuxUser} · sudo without a password. Computers installed after you made it run their desktop as you."));
-        var accountButton = Button(account == null ? "Make your account…" : "Change your account…", () =>
-        {
-            Trace.WriteLine($"PersonaBotView.ShowSettingsPanel: account button clicked (existing={account != null})");
-            ShowPersonAccountDialog(firstTime: false);
-        });
+        var accountButton = UiKit.TextButton(account == null ? "Make your account…" : "Change your account…");
         accountButton.HorizontalAlignment = HorizontalAlignment.Left;
         accountBody.Children.Add(accountButton);
 
@@ -173,10 +170,7 @@ public sealed partial class PersonaBotView
         sections.Children.Add(Section("logging", Loc.Text("Logging"), loggingBody, openByDefault: false,
             log.SyslogEnabled ? $"Syslog to {log.SyslogServer}:{log.SyslogPort}{(log.MachineLogs ? ", with the machines' logs" : "")}" : "Syslog off"));
 
-        var form = new StackPanel { Spacing = 8 };
-        form.Children.Add(sections);
-        form.Children.Add(error);
-        form.Children.Add(Button(Loc.Text("Save settings"), () =>
+        bool Save()
         {
             Trace.WriteLine("PersonaBotView.ShowSettingsPanel: Save settings clicked");
             try
@@ -184,7 +178,7 @@ public sealed partial class PersonaBotView
                 if (_run != null)
                 {
                     Trace.WriteLine("PersonaBotView.ShowSettingsPanel: not saved, a run is active");
-                    error.Text = "Stop the current AI instruction before saving provider settings."; return;
+                    error.Text = "Stop the current AI instruction before saving provider settings."; return false;
                 }
                 candidate.ChatDockPosition = dock.SelectedItem as string ?? "Right";
                 candidate.ChatFloating = floating.IsChecked == true; candidate.ChatOverlayOpacity = opacity.Value / 100;
@@ -224,17 +218,84 @@ public sealed partial class PersonaBotView
                 if (_chat != null) UpdateContextRing(_chat.ContextUsage);
                 CloseModal(); SetStatus(Loc.Text("Settings saved · Desktop is still running"));
                 Trace.WriteLine("PersonaBotView.ShowSettingsPanel: saved");
+                return true;
             }
             catch (Exception ex)
             {
                 // As before: any problem with the values is shown here, never a crash.
                 Trace.WriteLine("PersonaBotView.ShowSettingsPanel: not saved: " + ex);
                 error.Text = ex.Message;
+                return false;
             }
+        }
+
+        var fields = sections.GetLogicalDescendants().OfType<Control>()
+            .Where(control => control is TextBox or NumericUpDown or ComboBox or CheckBox or Slider)
+            .ToArray();
+        var originalValues = fields.Select(SettingsFieldValue).ToArray();
+        var editor = new StackPanel { Spacing = 8 };
+        editor.Children.Add(sections);
+        editor.Children.Add(error);
+        var saveSettings = Button(Loc.Text("Save settings"), () => { Save(); }, ButtonKind.Primary);
+        editor.Children.Add(saveSettings);
+
+        Action? afterClose = null;
+        var confirmation = new StackPanel { Spacing = 12, IsVisible = false };
+        confirmation.Children.Add(UiKit.Hint(Loc.Text("Save your changes to Settings before leaving?")));
+        var choices = new WrapPanel { ItemSpacing = 8 };
+        var keepEditing = Button(Loc.Text("Keep editing"), ReturnToEditor);
+        choices.Children.Add(Button(Loc.Text("Save"), () =>
+        {
+            var next = afterClose;
+            ReturnToEditor();
+            if (Save()) next?.Invoke();
         }, ButtonKind.Primary));
-        ShowModal(Loc.Text("Settings"), form, maxWidth: 780);
+        choices.Children.Add(Button(Loc.Text("Discard changes"), () =>
+        {
+            CloseModal();
+            afterClose?.Invoke();
+        }));
+        choices.Children.Add(keepEditing);
+        confirmation.Children.Add(choices);
+
+        void ReturnToEditor()
+        {
+            confirmation.IsVisible = false;
+            editor.IsVisible = true;
+            saveSettings.Focus();
+            afterClose = null;
+        }
+
+        void RequestClose(Action? next = null)
+        {
+            if (confirmation.IsVisible) { ReturnToEditor(); return; }
+            if (originalValues.SequenceEqual(fields.Select(SettingsFieldValue)))
+            {
+                CloseModal();
+                next?.Invoke();
+                return;
+            }
+            afterClose = next;
+            editor.IsVisible = false;
+            confirmation.IsVisible = true;
+            keepEditing.Focus();
+        }
+
+        accountButton.Click += (_, _) => RequestClose(() => ShowPersonAccountDialog(firstTime: false));
+        var form = new StackPanel { Children = { editor, confirmation } };
+        ShowModal(Loc.Text("Settings"), form, maxWidth: 780, requestClose: () => RequestClose());
         Trace.WriteLine("PersonaBotView.ShowSettingsPanel exit");
     }
+
+    private static object? SettingsFieldValue(Control control) => control switch
+    {
+        TextBox text => text.Text ?? "",
+        NumericUpDown number => number.Value,
+        ComboBox choice => choice.SelectedIndex,
+        CheckBox option => option.IsChecked,
+        Slider slider => slider.Value,
+        _ => null
+    };
 
     /// <summary>A whole number of tokens typed in Settings (commas and spaces allowed), or null when blank.</summary>
     internal static int? ParseOptionalTokens(string? text, string label)

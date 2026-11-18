@@ -16,7 +16,7 @@ public interface IGuide
 {
     /// <summary>
     /// Points at a spot on the desktop (guest screen pixels) and says <see cref="GuidePointRequest.Say"/>; returns when
-    /// the person clicks the desktop (if asked to wait for that), presses Done or Do it for me, picks one of the
+    /// the person clicks the desktop (if asked to wait for that), presses Done, Do it for me or Complete the task, picks one of the
     /// request's options, types something, or the wait runs out.
     /// </summary>
     Task<GuideReply> PointAsync(GuidePointRequest request, CancellationToken token);
@@ -24,9 +24,11 @@ public interface IGuide
     /// <summary>Asks the person a question in the guide's bubble: options to pick and/or free text.</summary>
     Task<QuestionResponse> AskAsync(QuestionRequest request, CancellationToken token);
 
-    /// <summary>Offers to do <paramref name="step"/> for the person; true if they said yes.</summary>
-    Task<bool> OfferAsync(string step, CancellationToken token);
+    /// <summary>Offers to do <paramref name="step"/> for the person and returns their choice.</summary>
+    Task<GuideOfferOutcome> OfferAsync(string step, CancellationToken token);
 }
+
+public enum GuideOfferOutcome { Declined, DoStep, CompleteTask }
 
 /// <param name="X">Guest screen pixels.</param>
 /// <param name="WaitForClick">Return when the person clicks the desktop (else only on a button or typing).</param>
@@ -34,7 +36,7 @@ public interface IGuide
 public sealed record GuidePointRequest(double X, double Y, string Say, bool WaitForClick, IReadOnlyList<string>? Options = null);
 
 /// <summary>How a pointing step ended. DoIt: the person asked the bot to do the step for them.</summary>
-public enum GuideOutcome { Clicked, Done, Stuck, Said, TimedOut, DoIt }
+public enum GuideOutcome { Clicked, Done, Stuck, Said, TimedOut, DoIt, CompleteTask }
 
 /// <param name="Text">What the person typed, if they did.</param>
 /// <param name="ClickX">Where they clicked (guest pixels), if they did.</param>
@@ -55,6 +57,7 @@ public sealed record GuideReply(GuideOutcome Outcome, string? Text = null, doubl
             GuideOutcome.DoIt => "The person pressed Do it for me, and their Control switch lets you use the desktop: do this step now while they " +
                                  "watch (they see your pointer and your bot doing it), then take a screenshot and carry on guiding with guide_point. " +
                                  "Still never type passwords or card details, or press Buy, Pay or Submit: point at those for them instead.",
+            GuideOutcome.CompleteTask => GuideRules.CompleteTaskInstruction,
             GuideOutcome.Said => $"The person replied: \"{Text}\". Respond to it.",
             _ => "The person didn't respond in time. Ask whether they are still there before going on."
         };
@@ -73,7 +76,7 @@ public sealed class GuidePointTool(Func<IGuide?> guide, Func<ScreenRect> screen)
         "Use it for each step instead of clicking yourself. at is the thing's centre in screen pixels (from cu_find_text, cu_tags or a screenshot). " +
         "say is one short instruction (\"Click Buy, top right\"). options are short replies shown as buttons, for anything you'd like them to choose " +
         "or tell you (\"Blue\", \"Black\"): give them whenever a step has a choice. It returns when they click the desktop, press Done, pick an option, " +
-        "type to you, or press Do it for me (then you do the step yourself); look at the screen before the next step.";
+        "type to you, or delegate one step or the rest of the task; look at the screen before the next step.";
 
     public JsonSchema Parameters { get; } = new()
     {
@@ -126,7 +129,7 @@ public sealed class GuidePointTool(Func<IGuide?> guide, Func<ScreenRect> screen)
     }
 }
 
-/// <summary>guide_offer: the bot offers to do a step itself; a yes means the person's Control switch lets it.</summary>
+/// <summary>guide_offer: the bot offers to do a step, and the person can delegate the step or the whole task.</summary>
 public sealed class GuideOfferTool(Func<IGuide?> guide) : ITool
 {
     public const string ToolId = "guide_offer";
@@ -135,7 +138,8 @@ public sealed class GuideOfferTool(Func<IGuide?> guide) : ITool
 
     public string Description =>
         "Guide Me: offer to do one step for the person (when they're stuck, or it's fiddly). Only if they say yes do it (with a yes, their Control switch " +
-        "lets you use the mouse and keyboard), then carry on guiding with guide_point. If they say no, guide them through it.";
+        "lets you use the mouse and keyboard), then carry on guiding with guide_point. If they delegate the rest of the task, follow that instruction. " +
+        "If they say no, guide them through it.";
 
     public JsonSchema Parameters { get; } = new()
     {
@@ -155,11 +159,14 @@ public sealed class GuideOfferTool(Func<IGuide?> guide) : ITool
         if (string.IsNullOrWhiteSpace(step)) throw new ArgumentException("Say which step you'd do.");
         if (guide() is not { } shown) return new ToolResult { Title = "No guide", Output = "Guide Me isn't on screen; ask in your reply instead." };
         Trace.WriteLine($"GuideOfferTool.ExecuteAsync enter: chat {context.SessionId}: offering \"{step}\"");
-        var yes = await shown.OfferAsync(step, context.CancellationToken);
-        Trace.WriteLine($"GuideOfferTool.ExecuteAsync exit: {(yes ? "yes" : "no")}");
-        return yes
-            ? new ToolResult { Title = "Yes: do it", Output = $"The person said yes: do \"{step}\" now with the mouse and keyboard. Then carry on guiding with guide_point." }
-            : new ToolResult { Title = "No thanks", Output = "The person said no: guide them through it themselves with guide_point." };
+        var choice = await shown.OfferAsync(step, context.CancellationToken);
+        Trace.WriteLine($"GuideOfferTool.ExecuteAsync exit: {choice}");
+        return choice switch
+        {
+            GuideOfferOutcome.DoStep => new ToolResult { Title = "Yes: do it", Output = $"The person said yes: do \"{step}\" now with the mouse and keyboard. Then carry on guiding with guide_point." },
+            GuideOfferOutcome.CompleteTask => new ToolResult { Title = "Complete the task", Output = GuideRules.CompleteTaskInstruction },
+            _ => new ToolResult { Title = "No thanks", Output = "The person said no: guide them through it themselves with guide_point." }
+        };
     }
 }
 
@@ -208,6 +215,13 @@ public static class GuideDrawing
 /// <summary>The instructions a bot gets in Guide Me, on top of its usual rules.</summary>
 public static class GuideRules
 {
+    public const string CompleteTaskInstruction =
+        "The person pressed Complete the task. Take over the current task from this point and carry out the remaining steps yourself, " +
+        "using the desktop tools while their Control setting permits it. Do not offer to do each step or wait for routine confirmation. " +
+        "Pause for a necessary decision, a step the person must do, or if they take back control. " +
+        "Never type passwords or card details or press Buy, Pay or Submit. Verify the result and report what you completed. " +
+        "This delegation applies only to the current task.";
+
     /// <summary>Tools a guide doesn't get: it may not take the desktop back on its own.</summary>
     public static readonly IReadOnlySet<string> Withheld = new HashSet<string>(StringComparer.Ordinal) { TakeControlTool.ToolId };
 
@@ -228,7 +242,10 @@ public static class GuideRules
            offer with guide_offer; only with their yes do it. Their Control switch says who may use the desktop: never ask them to change
            it in words; the guide shows them where it is when it's wrong for a step. If an action is refused because they have control,
            point at the step with guide_point instead.
-        6. When they've reached the goal, or you've found what they asked, say so in one or two short sentences, then ask what next with
+        6. If a guide tool reports that the person pressed Complete the task, follow that delegation for this task only.
+           Do the remaining steps yourself while Control permits. Use questions or guide pointing only when the person must decide or act.
+           Once finished, verify the result and report it as your final reply. Start a new request in ordinary step-by-step guide mode.
+        7. When they've reached the goal while being guided, or you've found what they asked, say so in one or two short sentences, then ask what next with
            the question tool and clickable options (for example "Show me something else", "That's all, thanks"). If they pick "That's
            all", your short goodbye is your final reply.
         They can draw on the screen with a pen to show you something: you'll be told where (and may get a screenshot with their drawing).

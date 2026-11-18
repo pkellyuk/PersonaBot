@@ -66,9 +66,10 @@ public sealed class QemuFramebufferTests
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task ReadsRawPixelsAndRecoversAfterAResize(bool resize)
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task ReadsRawPixelsAndRecoversAfterAResize(bool resize, bool swapRedAndBlue)
     {
         using var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
@@ -79,7 +80,7 @@ public sealed class QemuFramebufferTests
         {
             using var peer = await listener.AcceptTcpClientAsync(token);
             var stream = peer.GetStream();
-            await HandshakeAsync(stream, 2, 1, token);
+            await HandshakeAsync(stream, 2, 1, token, swapRedAndBlue: swapRedAndBlue);
             await stream.ReadExactlyAsync(new byte[10], token);
             if (resize)
             {
@@ -89,7 +90,7 @@ public sealed class QemuFramebufferTests
             await RectangleAsync(stream, resize ? 1 : 2, resize ? 2 : 1, 0,
                 new byte[] { 0, 0, 255, 0, 255, 0, 0, 0 }, token);
         }, token);
-        await using var framebuffer = new QemuFramebuffer();
+        await using var framebuffer = new QemuFramebuffer(swapRedAndBlue);
         await framebuffer.ConnectAsync(port, token);
         var png = await framebuffer.CaptureAsync(token);
         using var bitmap = SKBitmap.Decode(png);
@@ -140,7 +141,7 @@ public sealed class QemuFramebufferTests
         await server;
     }
 
-    private static async Task HandshakeAsync(NetworkStream stream, int width, int height, CancellationToken token, bool readNegotiation = true)
+    private static async Task HandshakeAsync(NetworkStream stream, int width, int height, CancellationToken token, bool readNegotiation = true, bool swapRedAndBlue = false)
     {
         // Fragment the greeting to exercise stream reads rather than assuming packet boundaries.
         foreach (var value in Encoding.ASCII.GetBytes("RFB 003.008\n")) await stream.WriteAsync(new byte[] { value }, token);
@@ -159,6 +160,9 @@ public sealed class QemuFramebufferTests
             await stream.ReadExactlyAsync(negotiation, token);
             Assert.Equal((byte)32, negotiation[4]);
             Assert.Equal((byte)0, negotiation[6]); // Little endian.
+            Assert.Equal(swapRedAndBlue ? 0 : 16, negotiation[14]);
+            Assert.Equal(8, negotiation[15]);
+            Assert.Equal(swapRedAndBlue ? 16 : 0, negotiation[16]);
             Assert.Equal(0, BinaryPrimitives.ReadInt32BigEndian(negotiation.AsSpan(24)));
             Assert.Equal(-223, BinaryPrimitives.ReadInt32BigEndian(negotiation.AsSpan(28)));
         }

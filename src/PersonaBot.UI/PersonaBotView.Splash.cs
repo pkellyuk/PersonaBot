@@ -22,6 +22,7 @@ public sealed partial class PersonaBotView
     };
     private DispatcherTimer? _splashPulse;
     private readonly Stopwatch _splashClock = Stopwatch.StartNew();
+    private bool _recoveryLayoutActive;
 
     /// <summary>Built once, over the desktop's screen row.</summary>
     private Control BuildSplash()
@@ -33,7 +34,13 @@ public sealed partial class PersonaBotView
         logo.HorizontalAlignment = HorizontalAlignment.Center;
         stack.Children.Add(logo);
         stack.Children.Add(_splashText);
-        _splash = new Border { Background = Brush("#0B1020"), Child = stack, IsHitTestVisible = false, IsVisible = false };
+        stack.Children.Add(BuildStartupActions());
+        _splash = new Border { Background = Brush("#0B1020"), Child = new ScrollViewer
+        {
+            Content = stack, VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,
+            Padding = new Thickness(16)
+        }, IsVisible = false };
         _splashPulse = new DispatcherTimer(TimeSpan.FromMilliseconds(50), DispatcherPriority.Background, (_, _) =>
         {
             // A slow breath: 0.65 - 1.0 opacity over about three seconds.
@@ -48,10 +55,18 @@ public sealed partial class PersonaBotView
     private void UpdateSplash()
     {
         if (_splash == null) return;
+        var recoveryLayout = _booting || _rescueBusy || _startupError != null;
+        if (_recoveryLayoutActive != recoveryLayout)
+        {
+            _recoveryLayoutActive = recoveryLayout;
+            // Keep recovery controls reachable instead of underneath a floating chat.
+            ApplyChatLayout();
+        }
         var show = _booting || _vm == null;
         if (show != _splash.IsVisible) Trace.WriteLine($"PersonaBotView.UpdateSplash: {(show ? "shown" : "hidden")}");
         _splash.IsVisible = show;
-        _splashText.Text = _booting ? _status.Text ?? "Starting…" : _vm == null ? "The computer is off. Start it from the VM controls above." : "";
+        _splashText.Text = _booting || _rescueBusy ? _status.Text ?? "Starting…" : _startupError ?? (_vm == null ? "The computer is off. Start it from the VM controls above." : "");
+        UpdateStartupActions();
         if (show) _splashPulse?.Start(); else _splashPulse?.Stop();
     }
 }

@@ -173,6 +173,7 @@ public static class CloudInstaller
         var image = CloudImages.For(machine) ?? throw new InvalidOperationException($"{machine.Name} has no cloud image to install from.");
         Trace.WriteLine($"CloudInstaller.PrepareAsync enter: {machine.Id} from {image.FileName}");
         Directory.CreateDirectory(machine.Folder);
+        RecoveryDiskSwap.RecoverInterrupted(machine.Folder);
         var disk = Path.Combine(machine.Folder, DiskName);
         var watch = Stopwatch.StartNew();
         if (!IsInstalled(machine))
@@ -323,7 +324,7 @@ public static class CloudInstaller
         Trace.WriteLine($"CloudInstaller.WriteSeed exit: {machine.Id} wrote {seed} ({new FileInfo(seed).Length} bytes)");
     }
 
-    private static async Task DownloadAsync(HttpClient client, string url, string destination, string name, Action<string> status, CancellationToken token)
+    internal static async Task DownloadAsync(HttpClient client, string url, string destination, string name, Action<string> status, CancellationToken token)
     {
         var partial = destination + ".partial";
         Trace.WriteLine($"CloudInstaller.DownloadAsync enter: {url} -> {destination}");
@@ -356,7 +357,7 @@ public static class CloudInstaller
         Trace.WriteLine($"CloudInstaller.DownloadAsync exit: {received} bytes in {watch.Elapsed.TotalSeconds:0}s");
     }
 
-    private static async Task<bool> MatchesAsync(string path, string expected, HashAlgorithmName hash, CancellationToken token)
+    internal static async Task<bool> MatchesAsync(string path, string expected, HashAlgorithmName hash, CancellationToken token)
     {
         await using var stream = File.OpenRead(path);
         var actual = hash == HashAlgorithmName.SHA512 ? await SHA512.HashDataAsync(stream, token) : await SHA256.HashDataAsync(stream, token);
@@ -381,6 +382,8 @@ public sealed class CloudRuntime : IGuestRuntime, IGuestDisplayStream, IQmpRunti
     private Task? _errorPump;
     private bool _disposed;
     private bool _disableSharedGpu;
+    private bool _starting;
+    public string? StartupWarning { get; private set; }
     private QemuFramebuffer? _framebuffer;
     internal bool RequireSharedGpu { get; set; }
 
@@ -824,7 +827,7 @@ public sealed class CloudRuntime : IGuestRuntime, IGuestDisplayStream, IQmpRunti
     }
 
     /// <summary>How long a start waits for the last QEMU of this machine to let go of guest-boot.log.</summary>
-    public static readonly TimeSpan BootLogWait = TimeSpan.FromSeconds(90);
+    public static readonly TimeSpan BootLogWait = TimeSpan.FromSeconds(15);
 
     /// <summary>
     /// Empties guest-boot.log for a new start. Right after PersonaBot restarts, the last QEMU of this machine can
@@ -870,6 +873,8 @@ public sealed class CloudRuntime : IGuestRuntime, IGuestDisplayStream, IQmpRunti
 
     public async Task StartAsync(Settings settings, CancellationToken token, SessionState? resume = null)
     {
+        _starting = true;
+        StartupWarning = null;
         ArgumentNullException.ThrowIfNull(settings);
         ObjectDisposedException.ThrowIf(_disposed, this);
         if (_process != null)
@@ -1006,7 +1011,19 @@ public sealed class CloudRuntime : IGuestRuntime, IGuestDisplayStream, IQmpRunti
             var guestRestarts = 0;
             // First boot installs the desktop under emulation: allow hours on an emulated ARM machine.
             using var bootTimeout = CancellationTokenSource.CreateLinkedTokenSource(token);
-            bootTimeout.CancelAfter(firstBoot ? TimeSpan.FromHours(_machine.Architecture == MachineCatalog.HostArchitecture ? 2 : 4) : TimeSpan.FromMinutes(20));
+            var deadline = new StartupDeadline(firstBoot, Accelerator != QemuAcceleration.Whpx);
+            bootTimeout.CancelAfter(deadline.TotalLimit + TimeSpan.FromMinutes(3));
+            var stage = "Starting Linux";
+            async Task<T> InStage<T>(string name, int seconds, Func<CancellationToken, Task<T>> work)
+            {
+                stage = name;
+                _progress(name + "…");
+                using var limit = CancellationTokenSource.CreateLinkedTokenSource(bootTimeout.Token);
+                limit.CancelAfter(TimeSpan.FromSeconds(seconds));
+                try { return await work(limit.Token); }
+                catch (OperationCanceledException ex) when (!token.IsCancellationRequested)
+                { throw new GuestStartupException(name, name + " stopped responding. You can retry or use Rescue.", bootLog, ex); }
+            }
             var how = Accelerator == QemuAcceleration.Whpx ? "with the Windows hypervisor" : "installing under emulation is slow";
             var shellConnected = false;
             var displayRepaired = false;
@@ -1036,6 +1053,10 @@ public sealed class CloudRuntime : IGuestRuntime, IGuestDisplayStream, IQmpRunti
                 }
                 ThrowIfExited();
                 var output = ReadShared(bootLog);
+                if (deadline.Check(output.Length) is { } expired)
+                    throw new GuestStartupException(stage, expired + " You can retry or use Rescue.", bootLog);
+                if (output.Contains("Kernel panic - not syncing", StringComparison.Ordinal))
+                    throw new GuestStartupException(stage, "Linux stopped with a kernel panic. Use Rescue to check its disk.", bootLog);
                 if (GuestNames.SaysProvisionFailed(output))
                 {
                     Trace.TraceError($"CloudRuntime.StartAsync: {_machine.Id} provisioning failed after {watch.Elapsed.TotalSeconds:0}s ({GuestNames.ProvisionFailed} in guest-boot.log)");
@@ -1046,6 +1067,27 @@ public sealed class CloudRuntime : IGuestRuntime, IGuestDisplayStream, IQmpRunti
                     Trace.WriteLine($"CloudRuntime.StartAsync: {_machine.Id} boot ready after {watch.Elapsed.TotalSeconds:0}s ({guestRestarts} guest restarts)");
                     break;
                 }
+                // Older guests signal readiness only after Firefox opens. A working X desktop must
+                // remain usable when the browser is broken; inspect it over the independent console.
+                if (!firstBoot && watch.Elapsed >= TimeSpan.FromSeconds(15)
+                    && (output.Contains("personabot-desktop.service", StringComparison.Ordinal) || output.Contains(CloudGuestRepair.HealthMarker, StringComparison.Ordinal)))
+                {
+                    using var probe = CancellationTokenSource.CreateLinkedTokenSource(bootTimeout.Token);
+                    probe.CancelAfter(TimeSpan.FromSeconds(5));
+                    try
+                    {
+                        if (!shellConnected) { await Transport.ConnectAsync(shellPort, probe.Token); shellConnected = true; }
+                        var desktop = await Shell.ExecuteAsync("xdpyinfo >/dev/null 2>&1 && echo PERSONABOT_X_READY", probe.Token);
+                        if (desktop.Contains("PERSONABOT_X_READY", StringComparison.Ordinal)) break;
+                    }
+                    catch (Exception ex) when (ex is IOException or OperationCanceledException or SocketException && !token.IsCancellationRequested)
+                    {
+                        await Transport.DisposeAsync();
+                        Transport = new GuestShell(); Shell = new ConsoleShell(Transport); shellConnected = false;
+                    }
+                }
+                if (CloudGuestRepair.SaysBrowserStartupFailed(output) && firstBoot)
+                    throw new GuestStartupException("Opening the browser", "Linux started, but Firefox could not open during installation.", bootLog);
                 if (!displayRepaired && output.Contains(CloudGuestRepair.DisplayTakenMarker, StringComparison.Ordinal))
                 {
                     // Another login screen has display :0 (a package brought it in): switch it off over the root console.
@@ -1054,18 +1096,17 @@ public sealed class CloudRuntime : IGuestRuntime, IGuestDisplayStream, IQmpRunti
                     _progress($"Starting {_machine.Name}: another login screen took the display; switching it off…");
                     if (!shellConnected)
                     {
-                        await Transport.ConnectAsync(shellPort, bootTimeout.Token);
+                        await InStage("Connecting the maintenance console", 15, async ct => { await Transport.ConnectAsync(shellPort, ct); return true; });
                         shellConnected = true;
                     }
-                    var repair = await Transport.ExecuteAsync(CloudGuestRepair.DisplayManagerScript, bootTimeout.Token);
+                    var repair = await InStage("Recovering the desktop display", 30, ct => Transport.ExecuteAsync(CloudGuestRepair.DisplayManagerScript, ct));
                     Trace.WriteLine($"CloudRuntime.StartAsync: repair said: {repair.Trim()}");
-                    // Start the clock afresh: the desktop can only start from now.
-                    bootTimeout.CancelAfter(TimeSpan.FromMinutes(20));
+                    // The existing absolute deadline still applies after a repair.
                 }
                 var progress = LatestProgress(output);
                 var line = firstBoot
-                    ? $"First start of {_machine.Name}: {progress ?? "booting"} ({watch.Elapsed:h\\:mm\\:ss}; {how})…"
-                    : $"Starting {_machine.Name}… {watch.Elapsed:m\\:ss}";
+                    ? $"First start of {_machine.Name}: {progress ?? "booting"} ({watch.Elapsed:h\\:mm\\:ss}; {how}; limit {deadline.TotalLimit.TotalMinutes:0} minutes)…"
+                    : $"Starting {_machine.Name}: {progress ?? "booting Linux"} ({watch.Elapsed:m\\:ss}; up to {deadline.TotalLimit.TotalMinutes:0} minutes)…";
                 if (progress != lastStage)
                 {
                     // Only when the stage changes, not on every poll.
@@ -1078,12 +1119,12 @@ public sealed class CloudRuntime : IGuestRuntime, IGuestDisplayStream, IQmpRunti
             if (!shellConnected)
             {
                 Trace.WriteLine($"CloudRuntime.StartAsync: {_machine.Id} connecting the root console on port {shellPort}");
-                await Transport.ConnectAsync(shellPort, bootTimeout.Token);
+                await InStage("Connecting the maintenance console", 15, async ct => { await Transport.ConnectAsync(shellPort, ct); return true; });
             }
             // Keep display :0 PersonaBot's on later starts too, in machines made before the first-boot masks.
             try
             {
-                var ensured = await Transport.ExecuteAsync(CloudGuestRepair.EnsureScriptFor(_machine.DesktopUser), bootTimeout.Token);
+                var ensured = await InStage("Checking desktop configuration", 45, ct => Transport.ExecuteAsync(CloudGuestRepair.EnsureScriptFor(_machine.DesktopUser), ct));
                 Trace.WriteLine($"CloudRuntime.StartAsync: {ensured.Trim()}");
                 if (ensured.Contains(CloudGuestRepair.ShadowStackMarker, StringComparison.Ordinal))
                 {
@@ -1112,32 +1153,35 @@ public sealed class CloudRuntime : IGuestRuntime, IGuestDisplayStream, IQmpRunti
             {
                 Trace.WriteLine($"CloudRuntime.StartAsync: couldn't run the start-up repairs: {ex.Message}");
             }
-            if (SoundEnabled) await CheckSoundAsync(bootTimeout.Token);
+            if (SoundEnabled) await InStage("Checking sound", 15, async ct => { await CheckSoundAsync(ct); return true; });
             if (firstBoot)
             {
                 Trace.WriteLine($"CloudRuntime.StartAsync: {_machine.Id} first boot complete; writing provisioned.txt");
                 await File.WriteAllTextAsync(Path.Combine(_machine.Folder, CloudInstaller.ProvisionedName), DateTimeOffset.Now.ToString("O") + "\n", token);
             }
             Trace.WriteLine($"CloudRuntime.StartAsync: {_machine.Id} checking Firefox's window");
-            var browser = await Shell.ExecuteAsync(CloudGuestRepair.BrowserStartupScript, bootTimeout.Token);
+            var browser = await InStage("Opening Firefox", 50, ct => Shell.ExecuteAsync(CloudGuestRepair.BrowserStartupScript, ct));
             if (!browser.TrimEnd().EndsWith("Exit code: 0", StringComparison.Ordinal))
             {
                 Trace.TraceError($"CloudRuntime.StartAsync: {_machine.Id} Firefox didn't open its window: {browser.Trim()}");
-                throw new IOException("Firefox didn't open its browser window: " + browser.Trim());
+                StartupWarning = "The desktop is ready, but Firefox could not open. " + (browser.Contains("snap", StringComparison.OrdinalIgnoreCase)
+                    ? "Ubuntu's Snap Firefox cannot run in this desktop session; install the native Firefox package."
+                    : "Check the Firefox installation and the desktop service log.");
+                _progress(StartupWarning);
             }
-            if (SharedGpuEnabled) await VerifyGraphicsAsync(bootTimeout.Token);
+            if (SharedGpuEnabled) await InStage("Checking graphics", 20, async ct => { await VerifyGraphicsAsync(ct); return true; });
             if (SharedGpuEnabled)
             {
                 try
                 {
                     _framebuffer = new QemuFramebuffer();
-                    await _framebuffer.ConnectAsync(framebufferPort, bootTimeout.Token);
+                    await InStage("Connecting the display", 15, async ct => { await _framebuffer.ConnectAsync(framebufferPort, ct); return true; });
                     var visible = false;
                     var attempts = 0;
                     for (var attempt = 0; attempt < 6; attempt++)
                     {
                         attempts++;
-                        var image = await CaptureAsync(bootTimeout.Token);
+                        var image = await InStage("Reading the display", 10, CaptureAsync);
                         WindowsPlatform.PngSize(image);
                         if (QemuGraphics.HasDesktopContent(image)) { visible = true; break; }
                         await Task.Delay(500, bootTimeout.Token);
@@ -1167,7 +1211,8 @@ public sealed class CloudRuntime : IGuestRuntime, IGuestDisplayStream, IQmpRunti
                     return;
                 }
             }
-            await CollectPostMortemAsync(bootTimeout.Token);
+            await InStage("Collecting startup diagnostics", 15, async ct => { await CollectPostMortemAsync(ct); return true; });
+            _starting = false;
             DisplayReady?.Invoke();
             if (_process != null)
             {
@@ -1418,7 +1463,7 @@ public sealed class CloudRuntime : IGuestRuntime, IGuestDisplayStream, IQmpRunti
             if (_process is { HasExited: false })
             {
                 // A clean shutdown, so the disk is never cut off mid-write; QEMU is stopped only if it hangs.
-                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(_starting ? 10 : 60));
                 var watch = Stopwatch.StartNew();
                 try
                 {

@@ -253,6 +253,11 @@ public sealed partial class PersonaBotView : UserControl
     private async Task BootAsync()
     {
         System.Diagnostics.Trace.WriteLine($"PersonaBotView.BootAsync enter: preview={_preview}, machineTabs={_machineTabs}, requested machine={_nextMachineId ?? "(default)"}");
+        _startupCancellation?.Dispose();
+        _startupCancellation = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
+        var startupToken = _startupCancellation.Token;
+        _startupError = null;
+        _rescueResult = null;
         _booting = true;
         UpdateVmButtons(); // nothing to start or stop while it boots
         try
@@ -292,7 +297,8 @@ public sealed partial class PersonaBotView : UserControl
             }
             System.Diagnostics.Trace.WriteLine("PersonaBotView.BootAsync: preparing the platform");
             var machineSettings = _preview ? _settings : _settings.ForMachine(_machine);
-            await _platform.PrepareAsync(machineSettings, _machine, SetStatus, _lifetime.Token);
+            await StartupStageAsync("Preparing this computer", TimeSpan.FromMinutes(10),
+                ct => _platform.PrepareAsync(machineSettings, _machine, SetStatus, ct), startupToken);
             _vm = _platform.CreateRuntime(machineSettings, _machine);
             System.Diagnostics.Trace.WriteLine($"PersonaBotView.BootAsync: runtime created, screen {_vm.ScreenBounds.Width}x{_vm.ScreenBounds.Height}, checkpoints={_vm.SupportsCheckpoints}");
             _screen.GuestSize = new Avalonia.Size(_vm.ScreenBounds.Width, _vm.ScreenBounds.Height);
@@ -303,11 +309,12 @@ public sealed partial class PersonaBotView : UserControl
                 ? "Restoring your saved desktop… loading its memory can take a few minutes."
                 : "Booting your Linux testing computer…");
             System.Diagnostics.Trace.WriteLine($"PersonaBotView.BootAsync: starting the guest, restoring snapshot={_savedSession?.SnapshotTag != null && _vm.SupportsCheckpoints}");
-            await _vm.StartAsync(machineSettings, _lifetime.Token, _savedSession);
+            await _vm.StartAsync(machineSettings, startupToken, _savedSession);
             System.Diagnostics.Trace.WriteLine($"PersonaBotView.BootAsync: guest started, restored={_vm.Restored}; running after-start steps");
-            await _platform.AfterStartAsync(_vm, machineSettings, SetStatus, _lifetime.Token);
+            await StartupStageAsync("Checking the desktop", TimeSpan.FromMinutes(2),
+                ct => _platform.AfterStartAsync(_vm, machineSettings, SetStatus, ct), startupToken);
             System.Diagnostics.Trace.WriteLine("PersonaBotView.BootAsync: applying the person's account");
-            await ApplyPersonAccountAsync(_lifetime.Token);
+            await StartupStageAsync("Checking your Linux account", TimeSpan.FromSeconds(30), ApplyPersonAccountAsync, startupToken);
             // The desktop may have come up at another size than asked (a mode the guest's display lacks).
             _screen.GuestSize = new Avalonia.Size(_vm.ScreenBounds.Width, _vm.ScreenBounds.Height);
             _computer = new GuestComputer(_vm);
@@ -374,6 +381,11 @@ public sealed partial class PersonaBotView : UserControl
                     ? "Your chat is restored. Android started afresh; installed apps and files remain on this computer's disk. Send a message when you're ready to continue."
                     : "Your chat is restored. The Linux desktop started afresh, so earlier browser tabs are closed; files in the guest's home folder remain. Send a message when you're ready to continue.") : Greeting());
             System.Diagnostics.Trace.WriteLine($"PersonaBotView.BootAsync: ready on {_machine.Id}, restored={_vm.Restored}, savedSession={_savedSession != null}");
+            if (_vm.StartupWarning is { } warning)
+            {
+                AddMessage("Startup needs attention", warning);
+                SetStatus("Desktop ready: " + warning);
+            }
             StartClipboard();
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
@@ -382,15 +394,24 @@ public sealed partial class PersonaBotView : UserControl
         }
         catch (Exception ex)
         {
+            _startupError = ex is OperationCanceledException ? "Startup was cancelled. You can retry or inspect the disk with Rescue." : ex.Message;
             System.Diagnostics.Trace.TraceError($"PersonaBotView.BootAsync: boot failed on {_machine?.Id}: {ex}");
-            SetStatus("Setup needs attention: " + ex.Message);
+            SetStatus("Startup needs attention: " + _startupError);
             AddMessage("Setup", ex.Message);
-            if (_vm != null)
+            var failedVm = _vm;
+            _vm = null; _computer = null; _humanComputer = null;
+            _tools?.Dispose(); _tools = null;
+            _chat?.Dispose(); _chat = null;
+            try
             {
-                await _vm.DisposeAsync();
-                _vm = null;
+                if (failedVm != null) await failedVm.DisposeAsync();
             }
-            _machineLease?.Dispose(); _machineLease = null;
+            catch (Exception cleanupError)
+            {
+                System.Diagnostics.Trace.TraceError("Startup cleanup failed: " + cleanupError);
+                _startupError += " Cleanup could not complete: " + cleanupError.Message;
+            }
+            finally { _machineLease?.Dispose(); _machineLease = null; }
         }
         finally
         {
@@ -539,6 +560,8 @@ public sealed partial class PersonaBotView : UserControl
             _status.Text = "Session could not be saved: " + ex.Message + ". PersonaBot stayed open; close again to retry.";
             return false;
         }
+        _rescueCancellation?.Cancel();
+        if (_rescueTask != null) await _rescueTask;
         StopRecordingFor("PersonaBot closed.");
         await StopClipboardAsync();
         _run?.Cancel(); _lifetime.Cancel(); _send.IsEnabled = false;

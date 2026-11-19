@@ -10,6 +10,28 @@ using Xunit;
 /// </summary>
 public sealed class CloudGuestRepairTests
 {
+    [Fact]
+    public void BrokenSnapBrowserFailsImmediatelyWithAnActionableMessage()
+    {
+        if (Bash() is null) return;
+        var folder = Path.Combine(Path.GetTempPath(), "pb-snap-startup-" + Guid.NewGuid().ToString("N"));
+        var bin = Path.Combine(folder, "bin");
+        Directory.CreateDirectory(bin);
+        try
+        {
+            File.WriteAllText(Path.Combine(bin, "xdotool"), "#!/bin/bash\nexit 1\n");
+            File.WriteAllText(Path.Combine(bin, "dpkg-query"), "#!/bin/bash\nprintf '1:1snap1-0ubuntu5'\n");
+            // Any attempt to wait for the absent browser is a regression.
+            File.WriteAllText(Path.Combine(bin, "sleep"), "#!/bin/bash\necho UNEXPECTED_WAIT\nexit 99\n");
+            var unix = folder.Replace('\\', '/');
+            var result = RunBash("export PATH=\"" + PathForBash(unix) + "/bin:$PATH\"\n" + CloudGuestRepair.BrowserStartupScript);
+            Assert.NotEqual(0, result.Code);
+            Assert.Contains("install native Firefox", result.Output);
+            Assert.DoesNotContain("UNEXPECTED_WAIT", result.Output);
+        }
+        finally { Directory.Delete(folder, true); }
+    }
+
     private static string ProvisionScript()
     {
         using var stream = typeof(CloudRuntime).Assembly.GetManifestResourceStream("PersonaBot.Guest.cloud-provision.sh")!;
@@ -271,7 +293,7 @@ public sealed class CloudGuestRepairTests
             File.WriteAllText(Path.Combine(folder, "desktop"), "icewm\n");
             var launcher = FileWritten(CloudGuestRepair.DesktopScripts, "/usr/local/bin/personabot-desktop.new")
                 .Replace(CloudGuestRepair.DesktopFile, unix + "/desktop")
-                .Replace("#!/bin/bash\n", "#!/bin/bash\nexport PATH=\"" + PathForBash(unix) + "/bin:$PATH\"\n");
+                .Replace("#!/bin/bash\n", "#!/bin/bash\nexport PERSONABOT_BOOT_CONSOLE='" + unix + "/boot.log'\nexport PATH=\"" + PathForBash(unix) + "/bin:$PATH\"\n");
             var (_, error, code) = RunBash(launcher);
             Assert.Equal(0, code);
             var runs = File.ReadAllText(Path.Combine(folder, "ran")).Replace("\r\n", "\n").Split('\n', StringSplitOptions.RemoveEmptyEntries);
@@ -280,6 +302,9 @@ public sealed class CloudGuestRepairTests
             Assert.All(runs, run => Assert.Equal("firefox 1", run));
             Assert.Equal(givesUp ? CloudGuestRepair.FirefoxRestarts - 1 : crashes, CountOf(error, "; opening it again"));
             Assert.Equal(givesUp, error.Contains($"{CloudGuestRepair.FirefoxMarker}: Firefox crashed {CloudGuestRepair.FirefoxRestarts} times in a row (code 139); leaving it closed"));
+            var bootLog = Path.Combine(folder, "boot.log");
+            Assert.Equal(givesUp, File.Exists(bootLog));
+            if (givesUp) Assert.True(CloudGuestRepair.SaysBrowserStartupFailed(File.ReadAllText(bootLog)));
         }
         finally
         {

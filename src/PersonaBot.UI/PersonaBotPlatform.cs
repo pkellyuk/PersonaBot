@@ -76,6 +76,14 @@ public interface IPersonaBotPlatform
     /// <summary>A local vision model that tags the desktop (xidentify), when this host has one; made on first use.</summary>
     IScreenTagger? ScreenTagger => null;
 
+    bool SupportsRescue(Machine machine) => false;
+
+    Task<RescueResult> RescueAsync(Machine machine, Settings settings, bool repair, Action<string> status, CancellationToken token) =>
+        throw new NotSupportedException("Rescue is not available for this computer on this host.");
+
+    Task ApplyRescueAsync(Machine machine, Settings settings, RescueResult result, CancellationToken token) =>
+        throw new NotSupportedException("Applying a rescued disk is not available on this host.");
+
     /// <summary>The bots' voice (speaking and listening), when this host has one.</summary>
     IVoice? Voice => null;
 }

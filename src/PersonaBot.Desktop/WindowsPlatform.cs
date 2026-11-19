@@ -53,6 +53,14 @@ public sealed class WindowsPlatform : IPersonaBotPlatform
 
     public string HostName => "Windows";
 
+    public bool SupportsRescue(Machine machine) => MachineCatalog.HostArchitecture == "x86_64" && RescueVm.Supports(machine);
+
+    public Task<RescueResult> RescueAsync(Machine machine, Settings settings, bool repair, Action<string> status, CancellationToken token) =>
+        RescueVm.RunAsync(machine, settings, repair, status, token);
+
+    public Task ApplyRescueAsync(Machine machine, Settings settings, RescueResult result, CancellationToken token) =>
+        RecoveryDiskSwap.ApplyAsync(machine, settings, result, token);
+
     public GuestProfile Profile => GuestProfile.QemuTinyCore;
 
     public string ApiKeyHint => "API key (encrypted for your Windows account)";

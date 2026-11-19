@@ -12,6 +12,13 @@ public static class CloudGuestRepair
     /// <summary>Keep repeated VM starts from substituting Firefox's crash-recovery dialog for a browser.</summary>
     public const string BrowserStartupScript = """
         set -e
+        export DISPLAY=:0
+        if xdotool search --onlyvisible --classname Navigator >/dev/null 2>&1; then
+            echo "Firefox is ready"
+        elif dpkg-query -W -f='${Version}' firefox 2>/dev/null | grep -qi snap; then
+            echo "Ubuntu's snap Firefox cannot run in this desktop session; install native Firefox."
+            false
+        fi
         mkdir -p /etc/systemd/system/personabot-desktop.service.d
         if ! grep -qx 'Environment=MOZ_DISABLE_AUTO_SAFE_MODE=1' /etc/systemd/system/personabot-desktop.service.d/browser-startup.conf 2>/dev/null; then
             printf '[Service]\nEnvironment=MOZ_DISABLE_AUTO_SAFE_MODE=1\n' > /etc/systemd/system/personabot-desktop.service.d/browser-startup.conf
@@ -117,6 +124,13 @@ public static class CloudGuestRepair
 
     /// <summary>What the launcher writes when Firefox crashes and is opened again, or is left closed.</summary>
     public const string FirefoxMarker = "PERSONABOT_FIREFOX";
+
+    public const string BrowserFailedMarker = "PERSONABOT_BROWSER_START_FAILED";
+
+    /// <summary>Includes the timeout message written by older guest launchers.</summary>
+    public static bool SaysBrowserStartupFailed(string output) =>
+        output.Contains(BrowserFailedMarker, StringComparison.Ordinal)
+        || output.Contains("PersonaBot Firefox startup timed out", StringComparison.Ordinal);
 
     /// <summary>What the launcher writes when it takes Plasma's GTK modules out of the user's GTK settings for another desktop.</summary>
     public const string KdeGtkModulesMarker = "PERSONABOT_GTK_MODULES";
@@ -264,6 +278,9 @@ public static class CloudGuestRepair
                 if [ "$ran" -lt 60 ]; then quick=$((quick + 1)); else quick=1; fi
                 if [ "$quick" -ge {{FirefoxRestarts}} ]; then
                     echo "{{FirefoxMarker}}: Firefox crashed $quick times in a row (code $code); leaving it closed" >&2
+                    if [ -n "${PERSONABOT_BOOT_CONSOLE:-}" ] && [ ! -e /run/personabot-desktop-ready ]; then
+                        echo "{{BrowserFailedMarker}}: Firefox stopped $quick times (code $code)" > "$PERSONABOT_BOOT_CONSOLE"
+                    fi
                     break
                 fi
                 echo "{{FirefoxMarker}}: Firefox stopped with code $code after ${ran}s; opening it again" >&2
@@ -294,6 +311,7 @@ public static class CloudGuestRepair
         for candidate in /dev/ttyAMA0 /dev/ttyS0; do
             if [ -w "$candidate" ]; then console=$candidate; break; fi
         done
+        export PERSONABOT_BOOT_CONSOLE="$console"
         for n in $(seq 1 60); do
             xdpyinfo >/dev/null 2>&1 && break
             sleep 1
@@ -316,7 +334,7 @@ public static class CloudGuestRepair
             fi
             wait "$desktop"
         else
-            echo 'PersonaBot Firefox startup timed out' > "$console"
+            echo '{{BrowserFailedMarker}}: PersonaBot Firefox startup timed out' > "$console"
             false
         fi
         PERSONABOT_EOF

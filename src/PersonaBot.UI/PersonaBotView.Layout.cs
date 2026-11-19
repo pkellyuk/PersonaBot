@@ -120,7 +120,7 @@ public sealed partial class PersonaBotView
         Trace.WriteLine("PersonaBotView.InitializeChatLayout exit");
     }
     /// <summary>Whether the chat floats now: the person's choice, or always in fullscreen (which never changes the choice).</summary>
-    private bool ChatFloats => _settings.ChatFloating || _desktopFullscreen;
+    private bool ChatFloats => !_recoveryLayoutActive && (_settings.ChatFloating || _desktopFullscreen);
 
     private void ApplyChatLayout()
     {

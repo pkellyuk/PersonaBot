@@ -29,7 +29,32 @@ public sealed class GuestShell : IGuestShell, IAsyncDisposable
         }
         finally { _gate.Release(); }
         System.Diagnostics.Trace.WriteLine($"GuestShell.ConnectAsync: connected to port {port}; quietening the shell");
-        await _writer.WriteLineAsync("stty -echo; export PS1=''\n".AsMemory(), token);
+        // agetty can still be initialising when QEMU accepts TCP: its input flush may eat
+        // the first command. Synchronise before transferring scripts, and turn off Bash's
+        // bracketed-paste controls so they cannot be prefixed to protocol acknowledgements.
+        var marker = "PERSONABOT_CONSOLE_" + Guid.NewGuid().ToString("N");
+        var command = "\u0003\nstty -echo; export PS1='' TERM=dumb; bind 'set enable-bracketed-paste off' 2>/dev/null || true; printf '\\n" + marker + "\\n'";
+        using var handshake = CancellationTokenSource.CreateLinkedTokenSource(token);
+        handshake.CancelAfter(TimeSpan.FromSeconds(12));
+        var synced = false;
+        while (!synced)
+        {
+            handshake.Token.ThrowIfCancellationRequested();
+            await _writer.WriteLineAsync(command.AsMemory(), handshake.Token);
+            using var attempt = CancellationTokenSource.CreateLinkedTokenSource(handshake.Token);
+            attempt.CancelAfter(TimeSpan.FromSeconds(1));
+            try
+            {
+                while (true)
+                {
+                    var line = await _reader!.ReadLineAsync(attempt.Token);
+                    if (line == null) throw new IOException("The guest console disconnected during startup.");
+                    var plain = System.Text.RegularExpressions.Regex.Replace(line, @"\x1B\[[0-?]*[ -/]*[@-~]", "").Trim();
+                    if (plain == marker) { synced = true; break; }
+                }
+            }
+            catch (OperationCanceledException) when (!handshake.IsCancellationRequested) { }
+        }
         await ExecuteAsync("echo PERSONABOT_GUEST_READY", token);
         System.Diagnostics.Trace.WriteLine($"GuestShell.ConnectAsync exit: shell on port {port} answered");
     }

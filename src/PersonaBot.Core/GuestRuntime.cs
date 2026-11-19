@@ -32,6 +32,9 @@ public interface IGuestRuntime : IGuestScreen, IAsyncDisposable
     /// <summary>The current graphics mode and any fallback reason, when the host offers a choice.</summary>
     string? GraphicsStatus => null;
 
+    /// <summary>A usable desktop may have a broken browser or other nonfatal startup problem.</summary>
+    string? StartupWarning => null;
+
     /// <summary>Whether the guest's screen includes its own cursor, so the person needs no pointer of the PC's over it.</summary>
     bool DrawsOwnCursor => false;
 

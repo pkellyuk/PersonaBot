@@ -50,6 +50,11 @@ internal static class Program
         {
             System.Diagnostics.Trace.WriteLine("Program.Main: logging settings unreadable, syslog stays off: " + ex.Message);
         }
+        if (args.Length == 2 && args[0] == "--smoke-rescue")
+        {
+            Environment.ExitCode = RescueSmokeCheck.RunAsync(args[1]).GetAwaiter().GetResult();
+            return;
+        }
         if (args.Length is 2 or 3 && args[0] == "--smoke-android")
         {
             System.Diagnostics.Trace.WriteLine("Program.Main: running the Android smoke check");

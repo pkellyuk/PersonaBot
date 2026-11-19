@@ -400,7 +400,7 @@ public sealed class DesktopSurface : Control, IDisposable
         {
             var scale = Math.Max(0.0001, rect.Width / _guestSize.Width);
             foreach (var tag in _tags) DrawTag(context, tag, scale);
-            foreach (var mark in _aiMarks) DrawMark(context, mark, scale);
+            DrawMarks(context, _aiMarks, scale, _guestSize);
             var pen = new Pen(Brushes.HotPink, 4, lineCap: PenLineCap.Round, lineJoin: PenLineJoin.Round);
             foreach (var stroke in _strokes)
             {
@@ -431,8 +431,8 @@ public sealed class DesktopSurface : Control, IDisposable
     {
         var colour = Color.Parse(mark.Colour);
         var brush = new SolidColorBrush(colour);
-        var pen = new Pen(brush, 3.5 / scale, lineCap: PenLineCap.Round, lineJoin: PenLineJoin.Round);
-        var halo = new Pen(new SolidColorBrush(Colors.Black, 0.45), 6.5 / scale, lineCap: PenLineCap.Round, lineJoin: PenLineJoin.Round);
+        var pen = new Pen(brush, 2.5 / scale, lineCap: PenLineCap.Round, lineJoin: PenLineJoin.Round);
+        var halo = new Pen(new SolidColorBrush(Colors.Black, 0.35), 4.5 / scale, lineCap: PenLineCap.Round, lineJoin: PenLineJoin.Round);
         Point P(int i) => new(mark.Points[i].X, mark.Points[i].Y);
         Rect Box() => new Rect(P(0), P(1)).Normalize();
         switch (mark.Kind)
@@ -459,7 +459,7 @@ public sealed class DesktopSurface : Control, IDisposable
                 var length = Math.Max(1e-6, Math.Sqrt(direction.X * direction.X + direction.Y * direction.Y));
                 var unit = direction / length;
                 var normal = new Vector(-unit.Y, unit.X);
-                var head = 16 / scale;
+                var head = Math.Min(16 / scale, length * 0.65);
                 var geometry = new StreamGeometry();
                 using (var g = geometry.Open())
                 {
@@ -477,21 +477,67 @@ public sealed class DesktopSurface : Control, IDisposable
                 for (var i = 1; i < mark.Points.Count; i++) { context.DrawLine(pen, P(i - 1), P(i)); }
                 break;
         }
-        if (mark.Text is { Length: > 0 } caption)
+    }
+
+    private static void DrawMarks(DrawingContext context, IReadOnlyList<ScreenMark> marks, double scale, Size guestSize)
+    {
+        if (marks.Count == 0) return;
+        foreach (var mark in marks) DrawMark(context, mark, scale);
+        // Lay out in view pixels, so wrapping, spacing and type stay readable at every zoom level.
+        using (context.PushTransform(Matrix.CreateScale(1 / scale, 1 / scale)))
         {
-            // Labels sit at their point; other marks put theirs just below the shape (or the arrow's tail).
-            var anchor = mark.Kind switch
+            var viewport = new Rect(new Size(guestSize.Width * scale, guestSize.Height * scale)).Deflate(6);
+            if (viewport.Width < 24 || viewport.Height < 24) return;
+            Rect Target(ScreenMark mark)
             {
-                ScreenMarkKind.Label => P(0),
-                ScreenMarkKind.Arrow => P(0),
-                ScreenMarkKind.Pen => P(mark.Points.Count - 1),
-                _ => new Rect(P(0), P(1)).Normalize().BottomLeft + new Vector(0, 6 / scale)
-            };
-            var text = new FormattedText(caption, System.Globalization.CultureInfo.CurrentCulture, FlowDirection.LeftToRight, new Typeface("Inter", FontStyle.Normal, FontWeight.SemiBold), 13 / scale, Brushes.White);
-            var pad = 5 / scale;
-            var bubble = new Rect(anchor.X, anchor.Y, text.Width + pad * 2, text.Height + pad * 1.4);
-            context.DrawRectangle(brush, new Pen(new SolidColorBrush(Colors.Black, 0.35), 1 / scale), new RoundedRect(bubble, 5 / scale));
-            context.DrawText(text, new Point(anchor.X + pad, anchor.Y + pad * 0.7));
+                var points = mark.Points.Select(p => new Point(p.X * scale, p.Y * scale)).ToArray();
+                return new Rect(new Point(points.Min(p => p.X), points.Min(p => p.Y)),
+                    new Point(points.Max(p => p.X), points.Max(p => p.Y)));
+            }
+            var targets = marks.Where(m => m.Kind != ScreenMarkKind.Label).Select(Target).ToArray();
+            var occupied = new List<Rect>();
+            var captions = new List<(Rect Bubble, Rect Target, FormattedText Text, IBrush Colour)>();
+            foreach (var mark in marks)
+            {
+                if (mark.Text is not { Length: > 0 } caption) continue;
+                var colour = new SolidColorBrush(Color.Parse(mark.Colour));
+                var text = new FormattedText(caption, System.Globalization.CultureInfo.CurrentCulture,
+                    FlowDirection.LeftToRight, new Typeface("Inter", FontStyle.Normal, FontWeight.SemiBold), 13, Brushes.White)
+                {
+                    MaxTextWidth = Math.Max(1, Math.Min(300, viewport.Width - 24)),
+                    MaxTextHeight = Math.Max(1, Math.Min(100, viewport.Height - 16)),
+                    Trimming = TextTrimming.CharacterEllipsis
+                };
+                var target = Target(mark);
+                // An arrow's caption belongs at its tail, not the bounding box's bottom edge.
+                if (mark.Kind is ScreenMarkKind.Arrow or ScreenMarkKind.Label or ScreenMarkKind.Pen)
+                {
+                    var point = mark.Points[mark.Kind == ScreenMarkKind.Pen ? mark.Points.Count - 1 : 0];
+                    target = new Rect(point.X * scale, point.Y * scale, 0, 0);
+                }
+                var bubble = MarkCaptionLayout.Place(target, new Size(text.Width + 24, text.Height + 16), viewport, occupied, targets);
+                occupied.Add(bubble);
+                captions.Add((bubble, target, text, colour));
+            }
+            // Displaced captions retain their connection to the marked object. Draw leaders first so
+            // a later caption's line cannot cross over an earlier caption's text.
+            foreach (var (bubble, target, _, colour) in captions)
+            {
+                var end = new Point(Math.Clamp(target.Center.X, bubble.Left, bubble.Right), Math.Clamp(target.Center.Y, bubble.Top, bubble.Bottom));
+                var start = new Point(Math.Clamp(end.X, target.Left, target.Right), Math.Clamp(end.Y, target.Top, target.Bottom));
+                if (Math.Abs(end.X - start.X) + Math.Abs(end.Y - start.Y) <= 20) continue;
+                context.DrawLine(new Pen(new SolidColorBrush(Color.Parse("#101B2B"), 0.65), 3), start, end);
+                context.DrawLine(new Pen(colour, 1), start, end);
+                context.DrawEllipse(colour, null, start, 2.5, 2.5);
+            }
+            foreach (var (bubble, _, text, colour) in captions)
+            {
+                context.DrawRectangle(new SolidColorBrush(Color.Parse("#101B2B"), 0.97),
+                    new Pen(colour, 1), new RoundedRect(bubble, 6));
+                context.DrawLine(new Pen(colour, 3, lineCap: PenLineCap.Round),
+                    new Point(bubble.Left + 5, bubble.Top + 8), new Point(bubble.Left + 5, bubble.Bottom - 8));
+                context.DrawText(text, new Point(bubble.Left + 13, bubble.Top + 8));
+            }
         }
     }
 
@@ -550,7 +596,7 @@ public sealed class DesktopSurface : Control, IDisposable
         {
             var rect = new Rect(0, 0, width, height);
             context.DrawImage(source, rect);
-            foreach (var mark in _aiMarks) DrawMark(context, mark, 1);
+            DrawMarks(context, _aiMarks, 1, new Size(width, height));
             var pen = new Pen(Brushes.HotPink, 4, lineCap: PenLineCap.Round, lineJoin: PenLineJoin.Round);
             foreach (var stroke in _strokes)
             {

@@ -113,7 +113,7 @@ public sealed class TestingChat(Settings settings, GuestTools tools, IAIProvider
         // Copied before the first await, so a message sent meanwhile can't change what is asked.
         var request = ReplySuggestions.BuildRequest(BuildRequestMessages());
         var config = settings.CreateProviderConfig();
-        var thinkingOff = ReplySuggestions.CanTurnThinkingOff(config, settings.ReasoningEffort);
+        var thinkingOff = ReplySuggestions.CanTurnThinkingOff(config, settings.EffectiveThinkingEffort);
         var provider = suppliedProvider ?? new ProviderFactory(_logs, _http).CreateProvider("personabot",
             thinkingOff ? ReasoningEffortSettings.ApplyTo(config, ReasoningEffortSettings.None) : config);
         var budget = ReplySuggestions.OutputBudget(thinkingOff, settings.EffectiveOutputTokens);

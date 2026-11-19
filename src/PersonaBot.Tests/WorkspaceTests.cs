@@ -182,6 +182,22 @@ public sealed class WorkspaceTests
     }
 
     [Fact]
+    public void CustomThinkingLevelsPersistAndExcludeUnsupportedEffort()
+    {
+        var settings = new Settings { ReasoningEffort = "low" };
+        settings.SetThinkingLevels("None, HIGH, max, high");
+        Assert.Null(settings.ReasoningEffort);
+        var reloaded = JsonSerializer.Deserialize<Settings>(JsonSerializer.Serialize(settings))!;
+        Assert.Equal(new[] { "none", "high", "max" }, reloaded.ThinkingLevels);
+        reloaded.ReasoningEffort = "low"; // A preference from before the ladder changed.
+        Assert.Empty(reloaded.CreateProviderConfig().RequestParameters);
+        reloaded.ReasoningEffort = "max";
+        Assert.Equal("max", reloaded.CreateProviderConfig().RequestParameters["reasoning_effort"].GetString());
+        Assert.Throws<ArgumentException>(() => reloaded.SetThinkingLevels("none, hgh, max"));
+        Assert.Equal("max", reloaded.EffectiveThinkingEffort);
+    }
+
+    [Fact]
     public async Task VerbosityChangesApplyToNextRequestWithoutKeepingOldInstructions()
     {
         await using var runtime = new QemuRuntime(Path.GetTempPath());

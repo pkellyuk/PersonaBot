@@ -242,8 +242,7 @@ public sealed partial class PersonaBotView
         };
         _thinking.Click += (_, _) =>
         {
-            var levels = ReasoningEffortSettings.ParseLevels(string.Join(',', _settings.ReasoningEffortLevels ?? []));
-            _settings.ReasoningEffort = ReasoningEffortSettings.Next(_settings.ReasoningEffort, levels ?? ReasoningEffortSettings.CycleOrder);
+            _settings.ReasoningEffort = ReasoningEffortSettings.Next(_settings.EffectiveThinkingEffort, _settings.ThinkingLevels);
             System.Diagnostics.Trace.WriteLine($"PersonaBotView.ShowWorkspace: effort button clicked, now {_settings.ReasoningEffort ?? "auto"}");
             UpdateThinkingButton(); SaveChatPreferences();
         };
@@ -466,7 +465,7 @@ public sealed partial class PersonaBotView
 
     private void UpdateThinkingButton()
     {
-        var effort = ReasoningEffortSettings.Normalize(_settings.ReasoningEffort);
+        var effort = _settings.EffectiveThinkingEffort;
         var color = effort switch { "low" => "#34D399", "medium" => "#FBBF24", "high" => "#F87171", "xhigh" or "max" => "#4F8CFF", _ => UiKit.Muted };
         // The level's colour is a dot beside the label, so the button keeps the look of the ones around it.
         var content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7 };
@@ -474,8 +473,7 @@ public sealed partial class PersonaBotView
         content.Children.Add(new TextBlock { Text = "Effort " + (effort == "none" ? "off" : effort ?? "auto"), VerticalAlignment = VerticalAlignment.Center });
         _thinking.Content = content;
         System.Diagnostics.Trace.WriteLine($"PersonaBotView.UpdateThinkingButton: effort {effort ?? "auto"}");
-        var levels = ReasoningEffortSettings.ParseLevels(string.Join(',', _settings.ReasoningEffortLevels ?? []));
-        ToolTip.SetTip(_thinking, "Thinking effort: " + (effort ?? "provider default") + ". Click to cycle " + string.Join(", ", levels ?? ReasoningEffortSettings.CycleOrder) + ". Applies to the next model request; supported levels depend on the model. Right-click to reset to auto.");
+        ToolTip.SetTip(_thinking, "Thinking effort: " + (effort ?? "provider default") + ". Click to cycle " + string.Join(", ", _settings.ThinkingLevels) + ". Applies to the next model request. Right-click to reset to auto.");
         if (_thinking.ContextMenu == null)
         {
             var reset = UiKit.MenuEntry("Use the provider's default (auto)", UiIcons.Restart, () => { System.Diagnostics.Trace.WriteLine("PersonaBotView.UpdateThinkingButton: effort reset to auto"); _settings.ReasoningEffort = null; UpdateThinkingButton(); SaveChatPreferences(); });

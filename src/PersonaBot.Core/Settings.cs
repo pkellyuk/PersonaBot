@@ -237,6 +237,39 @@ public sealed class Settings
         System.Diagnostics.Trace.WriteLine($"Settings.Load exit: provider {settings.ProviderType} at {settings.BaseUrl}, model {settings.Model}, API key {(string.IsNullOrEmpty(settings.ProtectedApiKey) ? "none" : "stored")}, setup complete={settings.SetupComplete}, {settings.CpuCount} CPUs, {settings.MemoryMb} MB, VM folder {settings.VmFolder ?? "default"}");
         return settings;
     }
+    [JsonIgnore]
+    public IReadOnlyList<string> ThinkingLevels =>
+        ConfiguredThinkingLevels ?? (IReadOnlyList<string>)ReasoningEffortSettings.CycleOrder;
+
+    private List<string>? ConfiguredThinkingLevels =>
+        ReasoningEffortSettings.ParseLevels(string.Join(',', ReasoningEffortLevels ?? []));
+
+    [JsonIgnore]
+    public string? EffectiveThinkingEffort
+    {
+        get
+        {
+            var effort = ReasoningEffortSettings.Normalize(ReasoningEffort);
+            var levels = ConfiguredThinkingLevels;
+            return effort != null && (levels == null || levels.Contains(effort)) ? effort : null;
+        }
+    }
+
+    public void SetThinkingLevels(string? text)
+    {
+        var entries = (text ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        foreach (var entry in entries)
+        {
+            if (ReasoningEffortSettings.Normalize(entry) == null)
+                throw new ArgumentException($"Unknown thinking level '{entry}'. Use none, low, medium, high, xhigh or max.");
+        }
+        if (entries.Length == 0 && !string.IsNullOrWhiteSpace(text))
+            throw new ArgumentException("Enter comma-separated thinking levels or leave the field blank.");
+
+        ReasoningEffortLevels = ReasoningEffortSettings.ParseLevels(text);
+        ReasoningEffort = EffectiveThinkingEffort;
+    }
+
     public ProviderConfig CreateProviderConfig()
     {
         // Never the key itself: only whether there is one.
@@ -245,8 +278,8 @@ public sealed class Settings
         {
             Type = ProviderType, BaseUrl = BaseUrl, ApiKey = ApiKey, DefaultModel = Model,
             MaxContextTokens = MaxContextTokens, MaxOutputTokens = MaxOutputTokens,
-            ReasoningEffortLevels = ReasoningEffortSettings.ParseLevels(string.Join(',', ReasoningEffortLevels ?? []))
-        }, ReasoningEffort);
+            ReasoningEffortLevels = ConfiguredThinkingLevels
+        }, EffectiveThinkingEffort);
     }
     public void Save()
     {

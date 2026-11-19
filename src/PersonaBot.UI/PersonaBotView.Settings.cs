@@ -61,6 +61,7 @@ public sealed partial class PersonaBotView
         var provider = new ComboBox { ItemsSource = new[] { "OpenAI-compatible", "OpenAI Responses" }, SelectedIndex = candidate.ProviderType == "openai-responses" ? 1 : 0, HorizontalAlignment = HorizontalAlignment.Stretch };
         var url = new TextBox { Text = candidate.BaseUrl };
         var model = new TextBox { Text = candidate.Model };
+        var thinkingLevels = new TextBox { Text = string.Join(", ", candidate.ReasoningEffortLevels ?? []), PlaceholderText = Loc.Text("e.g. none,high,max") };
         var key = new TextBox { PasswordChar = '●', PlaceholderText = Loc.Text("Leave blank to keep the saved key") };
         var turns = new NumericUpDown { Minimum = 1, Maximum = 10000, Value = candidate.MaxModelTurns };
         // Automaton's per-model "Max Context Tokens" and "Max Output Tokens"; blank uses Automaton's defaults.
@@ -71,6 +72,8 @@ public sealed partial class PersonaBotView
         providerBody.Children.Add(Label(Loc.Text("Provider"))); providerBody.Children.Add(provider);
         providerBody.Children.Add(Label(Loc.Text("API base URL"))); providerBody.Children.Add(url);
         providerBody.Children.Add(Label(Loc.Text("Model"))); providerBody.Children.Add(model);
+        providerBody.Children.Add(Label(Loc.Text("Thinking levels"))); providerBody.Children.Add(thinkingLevels);
+        providerBody.Children.Add(UiKit.Hint(Loc.Text("Enter the levels your model accepts, in the order the Effort button should cycle. Leave blank for the standard levels.")));
         providerBody.Children.Add(Label(Loc.Text("API key"))); providerBody.Children.Add(key);
         providerBody.Children.Add(Label(Loc.Text("Model turns per instruction"))); providerBody.Children.Add(turns);
         providerBody.Children.Add(Label(Loc.Text("Max context tokens"))); providerBody.Children.Add(maxContext);
@@ -184,6 +187,8 @@ public sealed partial class PersonaBotView
                 candidate.ChatFloating = floating.IsChecked == true; candidate.ChatOverlayOpacity = opacity.Value / 100;
                 candidate.ProviderType = provider.SelectedIndex == 1 ? "openai-responses" : "openai-compatible";
                 candidate.BaseUrl = url.Text?.Trim() ?? ""; candidate.Model = model.Text?.Trim() ?? "";
+                candidate.ReasoningEffort = _settings.ReasoningEffort;
+                candidate.SetThinkingLevels(thinkingLevels.Text);
                 candidate.MaxModelTurns = (int)(turns.Value ?? 300);
                 candidate.SuggestReplies = suggest.IsChecked == true;
                 candidate.Theme = (theme.SelectedItem as UiAppearance.Palette)?.Id ?? "default";
@@ -214,7 +219,7 @@ public sealed partial class PersonaBotView
                 PersonaBotLogging.Apply(_settings.Logging);
                 // The helper bot follows at once (saved already with the rest).
                 Mascot.HelperBotMode.Set(_settings.HelperBot, _settings, save: false);
-                _modelLabel.Text = _settings.Model; ApplyChatLayout();
+                _modelLabel.Text = _settings.Model; ApplyChatLayout(); UpdateThinkingButton();
                 if (_chat != null) UpdateContextRing(_chat.ContextUsage);
                 CloseModal(); SetStatus(Loc.Text("Settings saved · Desktop is still running"));
                 Trace.WriteLine("PersonaBotView.ShowSettingsPanel: saved");

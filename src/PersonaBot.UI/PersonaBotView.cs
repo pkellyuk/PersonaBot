@@ -43,6 +43,7 @@ public sealed partial class PersonaBotView : UserControl
     private readonly ComboBox _provider = new() { ItemsSource = new[] { "OpenAI-compatible", "OpenAI Responses" }, SelectedIndex = 0, HorizontalAlignment = HorizontalAlignment.Stretch };
     private readonly TextBox _url = new();
     private readonly TextBox _model = new() { PlaceholderText = Loc.Text("Your vision-capable model ID") };
+    private readonly TextBox _wizardThinkingLevels = new() { PlaceholderText = Loc.Text("e.g. none,high,max") };
     private readonly TextBox _apiKey = new() { PasswordChar = '●' };
     private readonly NumericUpDown _turnLimit = new() { Minimum = 1, Maximum = 10000, Increment = 50 };
 
@@ -79,6 +80,7 @@ public sealed partial class PersonaBotView : UserControl
         }
         _url.Text = _settings.BaseUrl;
         _model.Text = _settings.Model;
+        _wizardThinkingLevels.Text = string.Join(", ", _settings.ReasoningEffortLevels ?? []);
         _turnLimit.Value = _settings.MaxModelTurns;
         _provider.SelectedIndex = _settings.ProviderType == "openai-responses" ? 1 : 0;
         _send.Click += async (_, _) => await SendAsync();
@@ -173,10 +175,16 @@ public sealed partial class PersonaBotView : UserControl
             form.Children.Add(Label(Loc.Text("Or any provider")));
             form.Children.Add(_provider); form.Children.Add(Label(Loc.Text("API base URL"))); form.Children.Add(_url);
             form.Children.Add(Label(Loc.Text("Vision-capable model"))); form.Children.Add(_model);
+            form.Children.Add(Label(Loc.Text("Thinking levels"))); form.Children.Add(_wizardThinkingLevels);
             form.Children.Add(Label(Loc.Text("API key"))); form.Children.Add(_apiKey);
             form.Children.Add(Label(Loc.Text("Model turns per instruction"))); form.Children.Add(_turnLimit);
             form.Children.Add(new TextBlock { Text = Loc.Format("PersonaBot calls your provider from {0}. Screenshots and tool results are sent to that provider; all agent actions stay inside Linux. Provider usage is billed by your provider.", _platform.HostName), TextWrapping = TextWrapping.Wrap, Foreground = Brushes.LightGray });
-            form.Children.Add(Button(Loc.Text("Continue →"), () => { System.Diagnostics.Trace.WriteLine("PersonaBotView.ShowWizard: provider page Continue clicked"); _wizardPage = 1; _error.Text = ""; Content = null; ShowWizard(); }, ButtonKind.Primary));
+            form.Children.Add(Button(Loc.Text("Continue →"), () =>
+            {
+                try { _settings.SetThinkingLevels(_wizardThinkingLevels.Text); }
+                catch (ArgumentException ex) { _error.Text = ex.Message; return; }
+                _wizardPage = 1; _error.Text = ""; Content = null; ShowWizard();
+            }, ButtonKind.Primary));
         }
         else if (_wizardPage == 1)
         {

@@ -81,4 +81,93 @@ public sealed class FileTransferTests
         await server;
         Assert.Equal(bytes, await File.ReadAllBytesAsync(archive, timeout.Token));
     }
+
+    [Fact]
+    public void WhatTheGuestSaidAboutOpeningTheFolderIsRead()
+    {
+        Assert.Equal("thunar", GuestFileTransfer.ParseOpenFolder($"{GuestFileTransfer.OpenedMarker} thunar\n\nExit code: 0"));
+        Assert.Equal("installing", GuestFileTransfer.ParseOpenFolder($"{GuestFileTransfer.InstallingMarker}\n\nExit code: 0"));
+        Assert.Null(GuestFileTransfer.ParseOpenFolder($"{GuestFileTransfer.NotShownMarker} folder=no desktop=none\n\nExit code: 0"));
+        Assert.Null(GuestFileTransfer.ParseOpenFolder("Exit code: 1"));
+    }
+
+    [Fact]
+    public void TheFolderScriptQuotesItsPathsAndNeverLeavesTheConsole()
+    {
+        var script = GuestFileTransfer.OpenFolderScript("developer", "/home/developer", "/home/developer/Downloads/PersonaBot/it's here");
+        Assert.StartsWith("(", script.Trim());
+        Assert.EndsWith(")", script.Trim());
+        Assert.DoesNotContain("exit", script);
+        Assert.Contains("f='/home/developer/Downloads/PersonaBot/it'\"'\"'s here'", script);
+        Assert.Throws<ArgumentException>(() => GuestFileTransfer.OpenFolderScript("developer", "/home/developer", " "));
+    }
+
+    /// <summary>Runs the script in Git's bash with stand-ins for pgrep, runuser, setsid and the file managers.</summary>
+    [Theory]
+    [InlineData("thunar", "OPENED thunar")]
+    [InlineData("", "INSTALLING")]
+    public void TheFolderOpensInTheFileManagerThereIsOrOneIsInstalled(string installed, string expected)
+    {
+        var bash = new[] { @"C:\Program Files\Git\bin\bash.exe", "/bin/bash" }.FirstOrDefault(File.Exists);
+        if (bash == null) return;
+        var root = Path.Combine(Path.GetTempPath(), "personabot-open-folder-" + Guid.NewGuid().ToString("N"));
+        var stubs = Path.Combine(root, "bin");
+        var folder = Path.Combine(root, "drop folder");
+        Directory.CreateDirectory(stubs);
+        Directory.CreateDirectory(folder);
+        var log = Path.Combine(root, "calls.log").Replace('\\', '/');
+        void Stub(string name, string body) => File.WriteAllText(Path.Combine(stubs, name), "#!/bin/bash\n" + body + "\n");
+        try
+        {
+            Stub("pgrep", "echo 4242");
+            Stub("runuser", $"echo \"runuser $*\" >> '{log}'");
+            Stub("setsid", $"echo \"setsid $*\" >> '{log}'");
+            if (installed.Length > 0) Stub(installed, "true");
+            var unixStubs = "/" + stubs.Replace('\\', '/').Replace(":", "", StringComparison.Ordinal);
+            var script = "export PATH=\"" + unixStubs + ":/usr/bin:/bin\"\n"
+                + GuestFileTransfer.OpenFolderScript("developer", "/home/developer", folder.Replace('\\', '/')).Replace("\r\n", "\n");
+            var file = Path.Combine(root, "open.sh");
+            File.WriteAllText(file, script);
+            using var run = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(bash, [file]) { RedirectStandardOutput = true, RedirectStandardError = true })!;
+            var output = run.StandardOutput.ReadToEnd() + run.StandardError.ReadToEnd();
+            run.WaitForExit();
+            Assert.Contains("PERSONABOT_FOLDER_" + expected, output);
+            var calls = File.Exists(log) ? File.ReadAllText(log) : "";
+            if (installed.Length > 0)
+            {
+                Assert.Contains("runuser -u developer -- env DISPLAY=:0 HOME=/home/developer", calls);
+                Assert.Contains($"setsid -f thunar {folder.Replace('\\', '/')}", calls);
+            }
+            else
+            {
+                Assert.Contains("setsid -f bash -c", calls);
+                Assert.Contains("apt-get install -y -q --no-install-recommends pcmanfm", calls);
+            }
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void NoFolderOrNoDesktopShowsNothing()
+    {
+        var bash = new[] { @"C:\Program Files\Git\bin\bash.exe", "/bin/bash" }.FirstOrDefault(File.Exists);
+        if (bash == null) return;
+        var file = Path.Combine(Path.GetTempPath(), $"open-folder-{Guid.NewGuid():N}.sh");
+        File.WriteAllText(file, GuestFileTransfer.OpenFolderScript("developer", "/home/developer", "/no/such/folder").Replace("\r\n", "\n"));
+        try
+        {
+            using var run = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(bash, [file]) { RedirectStandardOutput = true })!;
+            var output = run.StandardOutput.ReadToEnd();
+            run.WaitForExit();
+            Assert.Contains(GuestFileTransfer.NotShownMarker + " folder=no", output);
+            Assert.Null(GuestFileTransfer.ParseOpenFolder(output));
+        }
+        finally
+        {
+            File.Delete(file);
+        }
+    }
 }

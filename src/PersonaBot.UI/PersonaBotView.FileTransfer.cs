@@ -57,12 +57,52 @@ public sealed partial class PersonaBotView
         try
         {
             SetStatus(_fileTransferStatus = "Copying files into Linux…");
-            var destination = await new GuestFileTransfer(runtime.Shell, CurrentProfile).ImportAsync(paths, cancel.Token);
+            var transfer = new GuestFileTransfer(runtime.Shell, CurrentProfile);
+            var destination = await transfer.ImportAsync(paths, cancel.Token);
             SetStatus(_fileTransferStatus = "Files copied to " + destination);
+            await ShowCopiedFolderAsync(transfer, destination, cancel.Token);
         }
         catch (OperationCanceledException) { SetStatus(_fileTransferStatus = "File transfer cancelled."); }
         catch (Exception ex) { SetStatus(_fileTransferStatus = "File copy failed: " + ex.Message); }
         finally { _fileTransferCancel = null; _fileTransferGate.Release(); }
+    }
+
+    /// <summary>
+    /// Opens the folder the files were copied to in the Linux desktop's file manager, so the person sees them land.
+    /// Debian and Ubuntu machines only (their console is root, with runuser); a failure only changes the status line.
+    /// </summary>
+    private async Task ShowCopiedFolderAsync(GuestFileTransfer transfer, string destination, CancellationToken token)
+    {
+        ArgumentNullException.ThrowIfNull(transfer);
+        ArgumentException.ThrowIfNullOrWhiteSpace(destination);
+        System.Diagnostics.Trace.WriteLine($"PersonaBotView.ShowCopiedFolderAsync enter: {destination}");
+        if (CurrentProfile.AccountStyle != GuestAccountStyle.Debian)
+        {
+            System.Diagnostics.Trace.WriteLine($"PersonaBotView.ShowCopiedFolderAsync exit: not shown on a {CurrentProfile.AccountStyle} machine");
+            return;
+        }
+        string? shown;
+        try
+        {
+            using var limit = CancellationTokenSource.CreateLinkedTokenSource(token);
+            limit.CancelAfter(TimeSpan.FromSeconds(20));
+            shown = await transfer.OpenFolderAsync(destination, limit.Token);
+        }
+        catch (OperationCanceledException) when (!token.IsCancellationRequested)
+        {
+            System.Diagnostics.Trace.TraceWarning("PersonaBotView.ShowCopiedFolderAsync exit: the guest took too long to open the folder");
+            return;
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException)
+        {
+            System.Diagnostics.Trace.TraceWarning($"PersonaBotView.ShowCopiedFolderAsync exit: couldn't open the folder: {ex.Message}");
+            return;
+        }
+        if (shown == "installing")
+        {
+            SetStatus(_fileTransferStatus = "Files copied to " + destination + ". Installing a file manager (PCManFM) to show them; it opens in a moment.");
+        }
+        System.Diagnostics.Trace.WriteLine($"PersonaBotView.ShowCopiedFolderAsync exit: {shown ?? "not shown"}");
     }
 
     private async Task ExportDesktopFilesAsync(IGuestRuntime runtime, GuestFileClipboard files, Func<bool> current, CancellationToken token)

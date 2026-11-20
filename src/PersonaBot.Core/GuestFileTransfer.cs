@@ -26,6 +26,91 @@ public sealed class GuestFileTransfer(IGuestShell shell, GuestProfile profile)
         finally { if (File.Exists(archive)) File.Delete(archive); }
     }
 
+    /// <summary>Marker the guest prints when a file manager window was opened (followed by its name).</summary>
+    public const string OpenedMarker = "PERSONABOT_FOLDER_OPENED";
+
+    /// <summary>Marker the guest prints when it had no file manager and is installing PCManFM to show the folder.</summary>
+    public const string InstallingMarker = "PERSONABOT_FOLDER_INSTALLING";
+
+    /// <summary>Marker the guest prints when the folder isn't there or no desktop is running.</summary>
+    public const string NotShownMarker = "PERSONABOT_FOLDER_NOT_SHOWN";
+
+    /// <summary>
+    /// File managers tried in order, after the one belonging to the running desktop: KDE's Dolphin, GNOME's Files
+    /// (nautilus), Xfce's Thunar, then the light ones a person or bot may have installed.
+    /// </summary>
+    public static readonly IReadOnlyList<string> FileManagers = ["dolphin", "nautilus", "thunar", "pcmanfm", "pcmanfm-qt", "nemo", "caja", "xfe", "spacefm"];
+
+    /// <summary>
+    /// Opens <paramref name="folder"/> in a file manager window on the Linux desktop (display :0), as the desktop user.
+    /// Returns what happened: the file manager's name, "installing" (IceWM machines have none, so PCManFM is installed
+    /// first, in the background), or null when it couldn't be shown. Never throws for a guest that can't show it.
+    /// </summary>
+    public async Task<string?> OpenFolderAsync(string folder, CancellationToken token)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(folder);
+        System.Diagnostics.Trace.WriteLine($"GuestFileTransfer.OpenFolderAsync enter: {folder} as {profile.DesktopUser}");
+        var output = await shell.ExecuteAsync(OpenFolderScript(profile.DesktopUser, profile.DesktopHome, folder), token);
+        var result = ParseOpenFolder(output);
+        System.Diagnostics.Trace.WriteLine($"GuestFileTransfer.OpenFolderAsync exit: {result ?? "not shown"} ({output.Replace('\n', ' ').Trim()})");
+        return result;
+    }
+
+    /// <summary>What <see cref="OpenFolderScript"/> reported: the file manager, "installing", or null.</summary>
+    public static string? ParseOpenFolder(string output)
+    {
+        ArgumentNullException.ThrowIfNull(output);
+        if (output.Contains(InstallingMarker, StringComparison.Ordinal)) return "installing";
+        var at = output.IndexOf(OpenedMarker + " ", StringComparison.Ordinal);
+        if (at < 0) return null;
+        var name = output[(at + OpenedMarker.Length + 1)..].Split('\n', 2)[0].Trim();
+        return name.Length == 0 ? null : name;
+    }
+
+    /// <summary>
+    /// Run as root in the guest's shared console, so it runs in a subshell (never exiting the console) and returns at
+    /// once. The window joins the running desktop's session: its D-Bus address and desktop name are read from the
+    /// desktop's own process, so GNOME's and KDE's file managers open a window in the session rather than a stray
+    /// instance. With no file manager at all (IceWM's default), PCManFM is installed in the background, then opened.
+    /// </summary>
+    public static string OpenFolderScript(string user, string home, string folder)
+    {
+        GuestNames.CheckUser(user);
+        ArgumentException.ThrowIfNullOrWhiteSpace(home);
+        ArgumentException.ThrowIfNullOrWhiteSpace(folder);
+        var managers = string.Join(" ", FileManagers);
+        return $$"""
+        (
+            u={{GuestShellText.Quote(user)}}; h={{GuestShellText.Quote(home)}}; f={{GuestShellText.Quote(folder)}}
+            pid=$(pgrep -u "$u" -n -x 'plasmashell|gnome-shell|xfce4-session|xfdesktop|icewm|icewm-session|icewm-session-ng' 2>/dev/null)
+            if [ ! -d "$f" ] || [ -z "$pid" ]; then
+                echo "{{NotShownMarker}} folder=$([ -d "$f" ] && echo yes || echo no) desktop=${pid:-none}"
+            else
+                envs="DISPLAY=:0 HOME=$h XDG_RUNTIME_DIR=/run/user/$(id -u "$u")"
+                desktop=""
+                for name in DBUS_SESSION_BUS_ADDRESS XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP; do
+                    value=$(tr '\0' '\n' < "/proc/$pid/environ" 2>/dev/null | sed -n "s/^$name=//p" | head -1)
+                    case "$value" in ''|*[[:space:]]*) continue ;; esac
+                    envs="$envs $name=$value"
+                    [ "$name" = XDG_CURRENT_DESKTOP ] && desktop=$value
+                done
+                case "$desktop" in KDE*) first=dolphin ;; GNOME*) first=nautilus ;; XFCE*) first=thunar ;; *) first="" ;; esac
+                fm=""
+                for c in $first {{managers}}; do
+                    if command -v "$c" >/dev/null 2>&1; then fm=$c; break; fi
+                done
+                if [ -n "$fm" ]; then
+                    runuser -u "$u" -- env $envs setsid -f "$fm" "$f" >/dev/null 2>&1 </dev/null
+                    echo "{{OpenedMarker}} $fm"
+                else
+                    setsid -f bash -c 'DEBIAN_FRONTEND=noninteractive timeout 300 apt-get install -y -q --no-install-recommends pcmanfm >/dev/null 2>&1 && runuser -u "$1" -- env $2 setsid -f pcmanfm "$3" >/dev/null 2>&1 </dev/null' _ "$u" "$envs" "$f" >/dev/null 2>&1 </dev/null
+                    echo "{{InstallingMarker}}"
+                fi
+            fi
+        )
+        """;
+    }
+
     public async Task<IReadOnlyList<string>> ExportAsync(IReadOnlyList<string> paths, CancellationToken token)
     {
         if (paths.Count == 0 || paths.Count > 128 || paths.Any(p => !p.StartsWith('/') || p.Contains('\0')))

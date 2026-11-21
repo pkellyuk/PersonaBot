@@ -385,6 +385,7 @@ public sealed partial class PersonaBotView : UserControl
             TrackContextUsage(_chat);
             TrackActivity(_chat);
             RefreshTaskList();
+            RefreshGoalBar();
             System.Diagnostics.Trace.WriteLine($"PersonaBotView.BootAsync: chat {_chatStore?.ActiveId} ready; restoring the session");
             await RestoreSessionAsync();
             _transcriptRestored = true;

@@ -222,7 +222,11 @@ public sealed partial class PersonaBotView
         chat.Children.Add(chatHeading);
         _scroll = new ScrollViewer { Content = _messages, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
         var transcript = BuildTranscriptWithNavigation(_scroll);
-        Grid.SetRow(transcript, 1); chat.Children.Add(transcript);
+        // The active goal sits above the messages, in view however far the transcript scrolls.
+        var goalBar = BuildGoalBar();
+        DockPanel.SetDock(goalBar, Dock.Top);
+        var transcriptArea = new DockPanel { Children = { goalBar, transcript } };
+        Grid.SetRow(transcriptArea, 1); chat.Children.Add(transcriptArea);
         var composer = new StackPanel { Spacing = 8 };
         var preferenceRow = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*"), Margin = new Thickness(12, 10, 12, 0), ColumnSpacing = 4 };
         var preferences = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };

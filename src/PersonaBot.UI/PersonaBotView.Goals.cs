@@ -1,10 +1,13 @@
+using System.Diagnostics;
 using Automaton.Core.Models;
 using Automaton.Core.Models.Goals;
 using Automaton.Core.Services.Goals;
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Controls.Presenters;
 using Avalonia.Controls.Primitives;
+using Avalonia.Controls.Templates;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
@@ -15,7 +18,10 @@ namespace PersonaBot;
 
 public sealed partial class PersonaBotView
 {
-    private void ShowGoalsBoard()
+    private void ShowGoalsBoard() => ShowGoalsBoard(null);
+
+    /// <summary>Opens the goals board; with <paramref name="openGoalId"/>, straight onto that goal's details.</summary>
+    private void ShowGoalsBoard(string? openGoalId)
     {
         var store = _chatStore;
         var chat = store?.Chats.FirstOrDefault(item => item.Id == store.ActiveId);
@@ -34,7 +40,7 @@ public sealed partial class PersonaBotView
         form.Children.Add(error);
         form.Children.Add(content);
 
-        string? selected = null;
+        var selected = openGoalId;
         bool enteringGoal = false, confirmingDelete = false, refreshQueued = false;
         var visibleGoalIds = new HashSet<string>(StringComparer.Ordinal);
         var accent = Brush(_persona.Colour);
@@ -257,9 +263,161 @@ public sealed partial class PersonaBotView
             }, DispatcherPriority.Background);
         });
         form.AttachedToVisualTree += (_, _) => GoalTrackingService.GoalChanged += OnGoalChanged;
-        form.DetachedFromVisualTree += (_, _) => GoalTrackingService.GoalChanged -= OnGoalChanged;
+        form.DetachedFromVisualTree += (_, _) =>
+        {
+            GoalTrackingService.GoalChanged -= OnGoalChanged;
+            RefreshGoalBar();
+        };
         Run(Refresh);
         ShowModal("Goals", form, 1040, CloseModal);
+    }
+
+    private Action? _refreshGoalBar;
+
+    /// <summary>Shows or hides the active-goal bar for the open chat, after switching chats or changing goals.</summary>
+    private void RefreshGoalBar() => _refreshGoalBar?.Invoke();
+
+    /// <summary>
+    /// A glowing bar above the transcript while the open chat has an active goal: it names the goal, pulses in the
+    /// persona's colour, and opens the goal's details when pressed.
+    /// </summary>
+    private Control BuildGoalBar()
+    {
+        var glow = new Border { CornerRadius = new CornerRadius(9), BorderThickness = new Thickness(1), Padding = new Thickness(12, 8) };
+        var bar = new Button
+        {
+            Content = glow, IsVisible = false, Padding = new Thickness(0), Margin = new Thickness(14, 12, 14, 8),
+            HorizontalAlignment = HorizontalAlignment.Stretch, Cursor = new Cursor(StandardCursorType.Hand),
+            Template = new FuncControlTemplate<Button>((button, _) => new ContentPresenter
+            {
+                Name = "PART_ContentPresenter", [!ContentPresenter.ContentProperty] = button[!ContentControl.ContentProperty]
+            })
+        };
+        ToolTip.SetTip(bar, "Open this goal");
+        string? goalId = null;
+        var colour = Color.Parse("#4F8CFF");
+        var hovered = false;
+        var queued = false;
+        var clock = Stopwatch.StartNew();
+
+        void Paint()
+        {
+            // One slow beat every two seconds: the glow swells and the edge brightens, then both ease back.
+            var beat = 0.5 + 0.5 * Math.Sin(clock.Elapsed.TotalSeconds * Math.PI);
+            glow.BoxShadow = new BoxShadows(new BoxShadow
+            {
+                Blur = 6 + 12 * beat, Spread = beat,
+                Color = Color.FromArgb((byte)(60 + 120 * beat), colour.R, colour.G, colour.B)
+            });
+            glow.BorderBrush = new SolidColorBrush(colour, 0.55 + 0.45 * beat);
+        }
+
+        var pulse = new DispatcherTimer(TimeSpan.FromMilliseconds(50), DispatcherPriority.Background, (_, _) => Paint());
+        pulse.Stop();
+
+        void Fill()
+        {
+            // The persona's colour over the chat's dark surface, fading left to right.
+            Color Tint(double amount) => Color.FromRgb(
+                (byte)(0x16 + (colour.R - 0x16) * amount), (byte)(0x23 + (colour.G - 0x23) * amount), (byte)(0x3A + (colour.B - 0x3A) * amount));
+            var lift = hovered ? 0.1 : 0;
+            glow.Background = new LinearGradientBrush
+            {
+                StartPoint = new RelativePoint(0, 0, RelativeUnit.Relative), EndPoint = new RelativePoint(1, 0, RelativeUnit.Relative),
+                GradientStops = { new GradientStop(Tint(0.34 + lift), 0), new GradientStop(Tint(0.12 + lift), 1) }
+            };
+        }
+
+        void Refresh()
+        {
+            queued = false;
+            GoalHeader? row = null;
+            var store = _chatStore;
+            if (!_preview && store != null && !string.IsNullOrEmpty(store.ActiveId))
+            {
+                try
+                {
+                    var scope = ChatGoals.ScopeId(store.ProjectId, store.ActiveId);
+                    var service = ChatGoals.Open();
+                    var active = service.ListGoals(GoalCaller.ForHuman(scope, scope), GoalStatus.Active);
+                    // The goal this chat last worked toward comes first when several are active.
+                    var bound = active.Count > 1 ? service.GetBinding(scope) : null;
+                    row = active.FirstOrDefault(item => item.Goal.Id == bound) ?? active.FirstOrDefault();
+                }
+                catch (Exception ex) when (ex is GoalRuleException or GoalNotFoundException or ArgumentException
+                    or InvalidOperationException or Microsoft.Data.Sqlite.SqliteException)
+                {
+                    // An unreadable goal store must not stop the chat showing.
+                    Trace.TraceWarning($"PersonaBotView.RefreshGoalBar: {ex.Message}");
+                }
+            }
+            if (row?.Goal.Id != goalId) Trace.WriteLine($"PersonaBotView.RefreshGoalBar: active goal is now {row?.Goal.Id ?? "(none)"}");
+            goalId = row?.Goal.Id;
+            bar.IsVisible = row != null;
+            if (row == null)
+            {
+                pulse.Stop();
+                return;
+            }
+            if (bar.IsAttachedToVisualTree()) pulse.Start();
+
+            if (!Color.TryParse(_persona.Colour, out colour)) colour = Color.Parse("#4F8CFF");
+            var accent = new SolidColorBrush(colour);
+            var icon = UiIcons.Icon(UiIcons.Goals, accent, 18);
+            icon.VerticalAlignment = VerticalAlignment.Center;
+            var label = GoalText("Active goal", 12, bold: true);
+            label.Foreground = accent;
+            label.VerticalAlignment = VerticalAlignment.Center;
+            var progress = GoalText(row.Progress.Total == 0 ? "No plan yet" : $"{row.Progress.Done}/{row.Progress.Total} tasks", 12, muted: true);
+            progress.TextWrapping = TextWrapping.NoWrap;
+            progress.VerticalAlignment = VerticalAlignment.Center;
+            var arrow = UiIcons.Icon(UiIcons.ChevronRight, Brush("#A9B5CC"), 14);
+            arrow.VerticalAlignment = VerticalAlignment.Center;
+            var title = GoalText(row.Goal.Title, 14, bold: true);
+            title.TextWrapping = TextWrapping.NoWrap;
+            title.TextTrimming = TextTrimming.CharacterEllipsis;
+            title.VerticalAlignment = VerticalAlignment.Center;
+            var line = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,Auto,*,Auto,Auto"), ColumnSpacing = 8 };
+            Control[] cells = [icon, label, title, progress, arrow];
+            for (var column = 0; column < cells.Length; column++)
+            {
+                Grid.SetColumn(cells[column], column);
+                line.Children.Add(cells[column]);
+            }
+            glow.Child = line;
+            AutomationProperties.SetName(bar, $"Active goal: {row.Goal.Title}, {row.Progress.Describe()}. Open goal.");
+            Fill();
+            Paint();
+        }
+
+        void OnGoalChanged(string _) => Dispatcher.UIThread.Post(() =>
+        {
+            // A working run changes its goal often: one repaint covers a burst of changes.
+            if (queued || !bar.IsAttachedToVisualTree()) return;
+            queued = true;
+            Dispatcher.UIThread.Post(Refresh, DispatcherPriority.Background);
+        });
+
+        bar.Click += (_, _) =>
+        {
+            Trace.WriteLine($"PersonaBotView.GoalBar: clicked, opening goal {goalId ?? "(none)"}");
+            ShowGoalsBoard(goalId);
+        };
+        bar.PointerEntered += (_, _) => { hovered = true; Fill(); };
+        bar.PointerExited += (_, _) => { hovered = false; Fill(); };
+        bar.AttachedToVisualTree += (_, _) =>
+        {
+            GoalTrackingService.GoalChanged += OnGoalChanged;
+            _refreshGoalBar = Refresh;
+            Refresh();
+        };
+        bar.DetachedFromVisualTree += (_, _) =>
+        {
+            GoalTrackingService.GoalChanged -= OnGoalChanged;
+            if (_refreshGoalBar == Refresh) _refreshGoalBar = null;
+            pulse.Stop();
+        };
+        return bar;
     }
 
     private sealed class GoalCardGrid : UniformGrid

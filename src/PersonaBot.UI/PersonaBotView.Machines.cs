@@ -160,6 +160,11 @@ public sealed partial class PersonaBotView
             details.Children.Add(new TextBlock { Text = graphics, FontSize = 12, Foreground = Brush("#A9B5CC"), TextWrapping = TextWrapping.Wrap });
         var cannot = _platform.CannotRun(machine);
         var installed = _platform.IsInstalled(machine);
+        if (_platform.SupportsHealthCheck)
+        {
+            actions.Children.Add(Spaced(HealthCheckButton(machine)));
+            if (HealthReportButton(machine) is { } report) actions.Children.Add(Spaced(report));
+        }
         Trace.WriteLine($"PersonaBotView.MachineRow: {machine.Id} default={isDefault} running={running} tabOpen={tabOpen} installed={installed} booting={_booting} changing={_vmChanging} cannot={cannot ?? "none"}");
         if (!installed && cannot == null)
         {

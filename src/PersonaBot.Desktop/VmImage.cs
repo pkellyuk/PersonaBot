@@ -8,8 +8,8 @@ namespace PersonaBot;
 
 public static class VmImage
 {
-    private const string ImageUrl = "https://distro.ibiblio.org/tinycorelinux/17.x/x86_64/release/TinyCorePure64-17.1.iso";
-    private const string ImageSha256 = "5efd0a01e7014e4986738ea4e73348e3f5a71848079dbdad1c9b95c1ac3a3114";
+    internal const string ImageUrl = "https://distro.ibiblio.org/tinycorelinux/17.x/x86_64/release/TinyCorePure64-17.1.iso";
+    internal const string ImageSha256 = "5efd0a01e7014e4986738ea4e73348e3f5a71848079dbdad1c9b95c1ac3a3114";
     public static async Task PrepareAsync(Settings settings, Action<string> progress, CancellationToken token)
     {
         var root = Settings.VmDirectory;
@@ -159,7 +159,7 @@ public static class VmImage
         archive.CopyTo(compressed);
         Trace.WriteLine($"VmImage.BuildInitrd exit: {destination}, {archive.Length} bytes uncompressed (original archive {offset} of {bytes.Length})");
     }
-    private const string Inittab = """
+    internal const string Inittab = """
         ::sysinit:/etc/init.d/rcS
         tty1::respawn:/sbin/getty -nl /sbin/autologin 38400 tty1
         ttyS1::respawn:/sbin/getty -n -l /bin/sh 115200 ttyS1

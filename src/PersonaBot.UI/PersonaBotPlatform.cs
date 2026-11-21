@@ -58,6 +58,10 @@ public interface IPersonaBotPlatform
     /// <summary>Whether <paramref name="machine"/>'s disk is ready to boot (the first start may still set up its desktop).</summary>
     bool IsInstalled(Machine machine);
 
+    bool SupportsHealthCheck => false;
+    Task<HealthCheckResult> CheckHealthAsync(Settings settings, Machine machine, Action<string> status, CancellationToken token) =>
+        throw new NotSupportedException();
+
     /// <summary>Brings up the desktop and browser inside a started guest.</summary>
     Task AfterStartAsync(IGuestRuntime runtime, Settings settings, Action<string> status, CancellationToken token);
 

@@ -112,8 +112,16 @@ public sealed partial class PersonaBotView : UserControl
             {
                 ShowWorkspace();
                 AskForPersonAccountOnce();
-                _bootTask = BootAsync();
-                await _bootTask;
+                if (InitialHealthCheck is { } healthCheck)
+                {
+                    InitialHealthCheck = null;
+                    ScheduleHealthCheck(healthCheck);
+                }
+                else
+                {
+                    _bootTask = BootAsync();
+                    await _bootTask;
+                }
             }
             else
             {
@@ -294,6 +302,12 @@ public sealed partial class PersonaBotView : UserControl
                 UpdatePersonaButton();
                 System.Diagnostics.Trace.WriteLine($"PersonaBotView.BootAsync: {_persona.Id} on {_machine.Id} before booting");
                 _savedSession = LoadVmSession();
+                if (_forceColdHealthBoot && _savedSession?.SnapshotTag != null)
+                {
+                    _savedSession.SnapshotTag = null;
+                    SaveVmSession(_savedSession);
+                }
+                _forceColdHealthBoot = false;
                 System.Diagnostics.Trace.WriteLine($"PersonaBotView.BootAsync: saved session={_savedSession != null}, snapshot={_savedSession?.SnapshotTag ?? "(none)"}; acquiring the machine lease");
                 _machineLease = MachineLease.Acquire(_machine.Folder);
             }
@@ -541,6 +555,12 @@ public sealed partial class PersonaBotView : UserControl
         ShowShutdownDialog();
         try
         {
+            if (_healthTask is { IsCompleted: false })
+            {
+                _healthCancellation?.Cancel();
+                if (_booting) _lifetime.Cancel();
+                await _healthTask;
+            }
             if (_booting)
             {
                 System.Diagnostics.Trace.WriteLine("PersonaBotView.ShutdownAsync: cancelling the boot under way");

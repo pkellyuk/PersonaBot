@@ -151,7 +151,7 @@ public sealed class VmWorkspace : UserControl
         _notice.IsVisible = !string.IsNullOrEmpty(text) && !_fullscreen;
     }
 
-    private void Open(string? machineId)
+    private void Open(string? machineId, Machine? healthCheck = null)
     {
         if (IsClosing)
         {
@@ -162,10 +162,12 @@ public sealed class VmWorkspace : UserControl
         {
             Trace.WriteLine($"VmWorkspace.Open: {machineId} already has a tab, selecting it");
             _strip.SelectedItem = existing.Item;
+            if (healthCheck != null) existing.View.ScheduleHealthCheck(healthCheck);
             return;
         }
         Trace.WriteLine($"VmWorkspace.Open enter: {machineId ?? "(setup)"}, {_open.Count} tabs open");
         var view = new PersonaBotView(_platformFactory(), _preview, machineId, machineTabs: !_preview, sharedSettings: _settings);
+        if (healthCheck != null) view.InitialHealthCheck = healthCheck;
         view.HelperLookRequested += point => { if (ReferenceEquals(ActiveView, view)) HelperLookRequested?.Invoke(view, point); };
         var dot = new Border { Width = 8, Height = 8, CornerRadius = new CornerRadius(4), Background = UiAppearance.Brush("#76839D"), VerticalAlignment = VerticalAlignment.Center };
         var label = new TextBlock
@@ -184,6 +186,7 @@ public sealed class VmWorkspace : UserControl
         close.Click += async (_, e) => { e.Handled = true; Trace.WriteLine($"VmWorkspace: close clicked on the {tab.View.CurrentMachine?.Id ?? machineId ?? "(setup)"} tab"); await CloseTabAsync(tab); };
         header.Children.Add(close);
         view.OpenMachineInTab = machine => Open(machine.Id);
+        view.OpenMachineForHealthCheck = machine => Open(machine.Id, machine);
         view.IsMachineTabOpen = id => _open.Any(t => t.View.CurrentMachine?.Id == id || t.Item.Tag as string == id);
         view.IsMachineRunning = id => _open.Any(t => t.View.CurrentMachine?.Id == id && t.View.HasRunningMachine);
         view.HasOtherRunningMachines = () => _open.Any(t => t != tab && t.View.HasRunningMachine);
@@ -202,7 +205,7 @@ public sealed class VmWorkspace : UserControl
             tab.Item.Tag = machine.Id;
             var state = tab.View.MachineState;
             tab.Label.Text = machine.Name;
-            tab.Dot.Background = UiAppearance.Brush(state switch { "Running" => "#34D399", "Starting" or "Closing" => "#FBBF24", _ => "#76839D" });
+            tab.Dot.Background = UiAppearance.Brush(state switch { "Running" => "#34D399", "Starting" or "Closing" or "Checking health" => "#FBBF24", _ => "#76839D" });
             ToolTip.SetTip(tab.Item, Loc.Format("{0} · {1}", machine.Name, state));
         }
     }

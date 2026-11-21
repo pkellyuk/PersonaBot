@@ -39,6 +39,10 @@ public sealed class DpapiKeyStore : IKeyStore
 /// </summary>
 public sealed class WindowsPlatform : IPersonaBotPlatform
 {
+    public bool SupportsHealthCheck => MachineCatalog.HostArchitecture == "x86_64";
+
+    public Task<HealthCheckResult> CheckHealthAsync(Settings settings, Machine machine, Action<string> status, CancellationToken token) =>
+        VmHealthCheck.RunAsync(settings, machine, status, token);
     private bool _restartVm;
     public WindowsPlatform(bool restartVm = false) => _restartVm = restartVm;
     private NumericUpDown _cpus = new() { Minimum = 1, Maximum = 256 };

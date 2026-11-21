@@ -287,6 +287,20 @@ public sealed partial class PersonaBotView
         }
 
         accountButton.Click += (_, _) => RequestClose(() => ShowPersonAccountDialog(firstTime: false));
+        if (_platform.SupportsHealthCheck && _machines != null)
+        {
+            var health = Fields();
+            health.Children.Add(UiKit.Hint(Loc.Text("Health check stops the selected VM, checks its disk in Tiny Core rescue Linux, then restarts it. Your AI provider receives boot indicators and filesystem check results. Verified repairs keep a backup of the original disk.")));
+            foreach (var machine in _machines.All)
+            {
+                var row = new WrapPanel { ItemSpacing = 8 };
+                row.Children.Add(Label(machine.Name));
+                row.Children.Add(HealthCheckButton(machine, next => RequestClose(next)));
+                if (HealthReportButton(machine, next => RequestClose(next)) is { } report) row.Children.Add(report);
+                health.Children.Add(row);
+            }
+            sections.Children.Add(Section("health", Loc.Text("VM health checks"), health, openByDefault: false));
+        }
         var form = new StackPanel { Children = { editor, confirmation } };
         ShowModal(Loc.Text("Settings"), form, maxWidth: 780, requestClose: () => RequestClose());
         Trace.WriteLine("PersonaBotView.ShowSettingsPanel exit");

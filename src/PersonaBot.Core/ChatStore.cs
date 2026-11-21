@@ -311,6 +311,7 @@ public sealed class ChatStore
         ArgumentException.ThrowIfNullOrWhiteSpace(id);
         Trace.WriteLine($"ChatStore.DeleteContent: {id}");
         new ConversationPersistenceService(StateId(id), _projectId).DeleteStateAndArchives();
+        ChatGoals.Delete(_db, _projectId, id);
         _db.Execute("DELETE FROM PersonaBotTranscript WHERE ThreadId = @Id", P("@Id", id));
         _db.Execute("DELETE FROM PersonaBotQueue WHERE ThreadId = @Id", P("@Id", id));
         _db.Execute("DELETE FROM PersonaBotChats WHERE ThreadId = @Id", P("@Id", id));

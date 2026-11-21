@@ -27,6 +27,7 @@ public static class UiIcons
     /// <summary>Filled.</summary>
     public const string Stop = "M7,7 H17 V17 H7 Z";
     public const string Tags = "M4,9 V4 H9 M15,4 H20 V9 M20,15 V20 H15 M9,20 H4 V15 M8.5,8.5 H15.5 V15.5 H8.5 Z";
+    public const string Goals = "M21,12 A9,9 0 1 0 3,12 A9,9 0 1 0 21,12 M17,12 A5,5 0 1 0 7,12 A5,5 0 1 0 17,12 M12,11 V13";
     public const string ChevronLeft = "M15,5 L8,12 L15,19";
     public const string ChevronRight = "M9,5 L16,12 L9,19";
     public const string ChevronDown = "M5,9 L12,16 L19,9";

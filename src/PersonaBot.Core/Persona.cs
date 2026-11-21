@@ -5,8 +5,8 @@ namespace PersonaBot;
 
 /// <summary>
 /// A persona: one of the bots living in the Linux computer (PERSONAS.md §3). Each persona is its own
-/// Automaton project (its chats are that project's threads, so Automaton's per-project goals stay
-/// separate later) and its own Linux user with a home folder. The model plays one persona at a time.
+/// Automaton project for its chat threads and its own Linux user with a home folder.
+/// Goals have a separate scope for each chat. The model plays one persona at a time.
 /// </summary>
 public sealed class Persona
 {

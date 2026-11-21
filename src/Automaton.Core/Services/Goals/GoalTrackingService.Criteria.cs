@@ -109,6 +109,10 @@ public sealed partial class GoalTrackingService
             throw new ArgumentNullException(nameof(result));
         }
 
+        var modelManaged = IsModelManaged(context.Caller.ProjectId);
+        if (modelManaged && requiredProof == GoalProofKind.Human)
+            requiredProof = ModelProof(checkCommand.Requested ? checkCommand.Value : criterion.CheckCommand);
+
         var rewording = description != null && !string.Equals(description.Trim(), criterion.Description, StringComparison.Ordinal);
         var recommanding = checkCommand.Requested && !string.Equals(checkCommand.Value, criterion.CheckCommand, StringComparison.Ordinal);
         var lowering = requiredProof.HasValue && requiredProof.Value < criterion.RequiredProof;
@@ -119,7 +123,7 @@ public sealed partial class GoalTrackingService
             throw new GoalRuleException("A criterion needs a description.");
         }
 
-        var needsApproval = context.Caller.Author == GoalAuthor.Model &&
+        var needsApproval = !modelManaged && context.Caller.Author == GoalAuthor.Model &&
                             criterion.Author == GoalAuthor.Human &&
                             (rewording || recommanding || lowering);
 
@@ -172,7 +176,8 @@ public sealed partial class GoalTrackingService
         Mutate(caller, goalId, null, context =>
         {
             var criterion = ResolveCriterion(context.Goal, criterionRef);
-            if (context.Caller.Author == GoalAuthor.Model && criterion.Author == GoalAuthor.Human)
+            if (context.Caller.Author == GoalAuthor.Model && criterion.Author == GoalAuthor.Human &&
+                !IsModelManaged(context.Caller.ProjectId))
             {
                 var pending = new PendingScopeChange
                 {
@@ -331,7 +336,8 @@ public sealed partial class GoalTrackingService
                     continue;
                 }
 
-                if (context.Caller.Author == GoalAuthor.Model && existing.Author == GoalAuthor.Human)
+                if (context.Caller.Author == GoalAuthor.Model && existing.Author == GoalAuthor.Human &&
+                    !IsModelManaged(context.Caller.ProjectId))
                 {
                     var pending = new PendingScopeChange
                     {
@@ -594,6 +600,9 @@ public sealed partial class GoalTrackingService
         return criterion;
     }
 
+    private static GoalProofKind ModelProof(string? command) =>
+        string.IsNullOrWhiteSpace(command) ? GoalProofKind.Any : GoalProofKind.Check;
+
     private GoalCriterion InsertCriterion(MutationContext context, GoalCriterionDraft draft, int ordinal, GoalProofKind defaultProof, GoalAuthor author)
     {
         var number = ToLong(context.Query("SELECT NextCriterionNumber FROM Goals WHERE Id = @Id", P("@Id", context.Goal.Id))[0]["NextCriterionNumber"]);
@@ -606,9 +615,11 @@ public sealed partial class GoalTrackingService
 
         var command = string.IsNullOrWhiteSpace(draft.CheckCommand) ? null : draft.CheckCommand!.Trim();
         var proof = draft.RequiredProof ?? (command != null ? GoalProofKind.Check : defaultProof);
+        if (proof == GoalProofKind.Human && IsModelManaged(context.Caller.ProjectId))
+            proof = ModelProof(command);
         if (proof == GoalProofKind.Check && command == null)
         {
-            throw new GoalRuleException("A criterion cannot require a check without a check command. Give it a command, or ask for human proof.");
+            throw new GoalRuleException("A criterion cannot require a check without a check command. Give it a command, or choose another proof type.");
         }
 
         var criterion = new GoalCriterion

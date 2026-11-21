@@ -380,14 +380,22 @@ public sealed partial class PersonaBotView
     private void ConfirmDeleteChat(SavedChat chat)
     {
         Trace.WriteLine($"PersonaBotView.ConfirmDeleteChat: asking about {chat.Id}");
+        var store = _chatStore;
+        if (store == null) return;
         var form = new StackPanel { Spacing = 12 };
-        form.Children.Add(new TextBlock { Text = Loc.Format("Delete “{0}” and its messages? The shared desktop and guest files remain.", chat.Title), TextWrapping = TextWrapping.Wrap });
+        form.Children.Add(new TextBlock { Text = Loc.Format("Delete “{0}” and its messages and goals? The shared desktop and guest files remain.", chat.Title), TextWrapping = TextWrapping.Wrap });
         form.Children.Add(Button(Loc.Text("Delete chat"), async () =>
         {
             CloseModal();
-            Trace.WriteLine($"PersonaBotView.ConfirmDeleteChat: deleting {chat.Id}, open={_chatStore!.ActiveId == chat.Id}");
-            if (_chatStore!.ActiveId == chat.Id) await SwitchChatAsync(null, chat.Id);
-            else ChangeChat(() => { _chatStore.Delete(chat.Id); ForgetTaskList(chat.Id); RefreshChatList(); });
+            if (!ReferenceEquals(store, _chatStore)) return;
+            if (BackgroundRunFor(store, chat.Id) != null)
+            {
+                SetStatus("Stop this chat's background run before deleting it.");
+                return;
+            }
+            Trace.WriteLine($"PersonaBotView.ConfirmDeleteChat: deleting {chat.Id}, open={store.ActiveId == chat.Id}");
+            if (store.ActiveId == chat.Id) await SwitchChatAsync(null, chat.Id);
+            else ChangeChat(() => { store.Delete(chat.Id); ForgetTaskList(chat.Id); RefreshChatList(); });
         }, ButtonKind.Destroy));
         ShowModal(Loc.Text("Delete chat"), form);
     }

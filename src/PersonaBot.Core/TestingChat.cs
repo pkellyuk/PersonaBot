@@ -8,6 +8,7 @@ using Automaton.Core.Models;
 using Automaton.Core.Services;
 using Automaton.Core.Services.RequestContext;
 using Automaton.Core.Services.TaskLists;
+using Automaton.Core.Services.Goals;
 using Microsoft.Extensions.Logging;
 
 namespace PersonaBot;
@@ -48,6 +49,7 @@ public sealed class TestingChat(Settings settings, GuestTools tools, IAIProvider
 
     /// <summary>The chat this conversation is: the key its task list is kept under. Null where there is no chat (smoke checks).</summary>
     public string? ChatId { get; set; }
+    public string? ChatProjectId { get; init; }
 
     /// <summary>
     /// Guide Me: the bot guides the person through their goal on their own desktop instead of doing it (GuideRules):
@@ -56,23 +58,49 @@ public sealed class TestingChat(Settings settings, GuestTools tools, IAIProvider
     public bool Guide { get; set; }
 
     /// <summary>The tools this chat's requests offer (the guide's in Guide Me).</summary>
-    private Dictionary<string, Automaton.Core.Interfaces.JsonSchema> Schemas => tools.SchemasFor(Guide);
+    private Dictionary<string, Automaton.Core.Interfaces.JsonSchema> Schemas => tools.SchemasFor(Guide, ChatProjectId != null && ChatId != null);
 
     /// <summary>
     /// What one request sends, from the history: the persona's chosen verbosity on the system prompt and the
     /// chat's task list on the last user message (Automaton's RequestContextProviders.Attach, so the cached
     /// prefix of the conversation stays valid while the list changes).
     /// </summary>
-    private List<Message> BuildRequestMessages()
+    private List<Message> BuildRequestMessages(string? goalId = null)
     {
         var messages = _history.ToList();
         var verbosityInstruction = ResponseVerbosity.InstructionFor(settings.Verbosity);
         if (verbosityInstruction != null)
             messages[0] = new Message { Role = "system", Content = _history[0].Content + "\n\n" + verbosityInstruction };
         if (Guide) messages[0] = new Message { Role = "system", Content = messages[0].Content + "\n\n" + GuideRules.Prompt };
+        if (ChatProjectId != null && ChatId != null && tools.Ids.Contains(GoalDigestBuilder.TrackingToolId))
+            messages[0] = new Message { Role = "system", Content = messages[0].Content +
+                "\n\nManage chat goals directly with the goal tools. Use evidence for visual or manual criteria, and goal_check for command-backed criteria. Use task_list for a short plan." };
+        if (goalId != null)
+            messages[0] = new Message { Role = "system", Content = messages[0].Content +
+                $"\n\nThis run is working toward saved goal {goalId}. Use goal_status with that ID to see its objective and progress. " +
+                "Preserve the requested outcome. Define how to verify it, then keep taking concrete steps toward it. Update the saved tasks, criteria and journal as you work. " +
+                "Call goal_complete with a summary when you have recorded the evidence that it is achieved. If progress genuinely needs input or a prerequisite you cannot obtain, " +
+                "record what is needed using goal_note, then set the goal's status to blocked using update_goals. A progress message alone does not finish this run." };
         var taskList = TaskListContext();
         Trace.WriteLine($"TestingChat.BuildRequestMessages: chat {ChatId}, {messages.Count} messages, verbosity {(verbosityInstruction == null ? "default" : settings.Verbosity ?? "default")}, task list {(taskList == null ? "none" : taskList.Length + " chars")}");
-        return taskList == null ? messages : RequestContextProviders.Attach(messages, taskList);
+        var goalDigest = GoalContext();
+        var context = string.Join("\n\n", new[] { taskList, goalDigest }.OfType<string>());
+        return context.Length == 0 ? messages : RequestContextProviders.Attach(messages, context);
+    }
+
+    private string? GoalContext()
+    {
+        if (ChatProjectId == null || ChatId == null || !tools.Ids.Contains(GoalDigestBuilder.TrackingToolId)) return null;
+        try
+        {
+            var scope = ChatGoals.RequireScope(ChatProjectId, ChatId);
+            return GoalDigestBuilder.Build(ChatGoals.Open(), scope, scope, tools.Ids);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or Microsoft.Data.Sqlite.SqliteException)
+        {
+            Trace.TraceWarning($"Could not load the goal digest for chat {ChatId}: {ex.Message}");
+            return null;
+        }
     }
 
     /// <summary>The chat's task list as the bot is reminded of it each request, or null when it has none.</summary>
@@ -301,24 +329,48 @@ public sealed class TestingChat(Settings settings, GuestTools tools, IAIProvider
         Skills = skills;
         _history[0] = new Message { Role = "system", Content = _profile.BuildSystemPrompt(Persona, _household, tools.UsesOwnScreen(Account), Skills) };
     }
-    public async Task RunAsync(string prompt, Action<string, string> emit, CancellationToken token, byte[]? image = null, IReadOnlyList<ChatAttachment>? images = null)
+    public async Task RunAsync(string prompt, Action<string, string> emit, CancellationToken token, byte[]? image = null, IReadOnlyList<ChatAttachment>? images = null,
+        string? goalId = null)
     {
         Trace.WriteLine($"TestingChat.RunAsync enter: chat {ChatId}, persona {Persona.Id}, {prompt?.Length ?? 0} chars, screenshot {(image == null ? "none" : image.Length + " bytes")}, {images?.Count ?? 0} images, {_history.Count} messages, model {settings.Model}");
         var runWatch = Stopwatch.StartNew();
         while (_operatorMessages.TryDequeue(out var earlierInstruction)) _history.Add(earlierInstruction);
         _history.Add(CreateInstruction(prompt!, image, images));
+        var goalService = goalId == null ? null : ChatGoals.Open();
+        var goalScope = goalId == null ? null : ChatGoals.RequireScope(ChatProjectId, ChatId);
+        var goalCaller = goalScope == null ? null : GoalCaller.ForHuman(goalScope, goalScope);
+        string? GoalRunEnd()
+        {
+            if (goalService == null) return null;
+            try
+            {
+                var goal = goalService.GetGoal(goalCaller!, goalId!);
+                return goal.Status switch
+                {
+                    GoalStatus.Active => null,
+                    GoalStatus.Completed => $"Goal achieved: {goal.Title}",
+                    GoalStatus.Blocked => $"Goal blocked: {goal.Title}. See Goals for the latest progress and notes.",
+                    _ => $"Goal run stopped: {goal.Title} ({goal.Status})."
+                };
+            }
+            catch (GoalNotFoundException) { return "Goal run stopped because the goal was deleted."; }
+        }
         ReportActivity("Thinking…");
         var maxTurns = Math.Clamp(settings.MaxModelTurns, 1, 10000);
+        var repliesWithoutTools = 0;
+        string? goalRunEnd = null;
         for (var turn = 0; turn < maxTurns; turn++)
         {
             Trace.WriteLine($"TestingChat.RunAsync: chat {ChatId} turn {turn + 1} of {maxTurns}");
             await Control.WaitAsync(token);
+            goalRunEnd = GoalRunEnd();
+            if (goalRunEnd != null) { emit("PersonaBot", goalRunEnd); return; }
             if (Interlocked.Exchange(ref _operatorInteractionPending, 0) != 0) _history.Add(CreateInstruction(OperatorInteractionNote));
             while (_operatorMessages.TryDequeue(out var instruction)) _history.Add(instruction);
             // Re-read preferences each request, including during a multi-tool run.
             var provider = suppliedProvider ?? new ProviderFactory(_logs, _http).CreateProvider("personabot", settings.CreateProviderConfig());
             await CompactAsync(provider, emit, force: false, token);
-            var messages = BuildRequestMessages();
+            var messages = BuildRequestMessages(goalId);
             var requestWatch = Stopwatch.StartNew();
             var response = await provider.GenerateResponseAsync(messages, Schemas, settings.Model, maxTokens: settings.EffectiveOutputTokens, cancellationToken: token);
             Trace.WriteLine($"TestingChat.RunAsync: chat {ChatId} turn {turn + 1} reply in {requestWatch.ElapsedMilliseconds} ms: {response.Text?.Length ?? 0} chars, {response.ToolCalls.Count} tool call(s){(response.ToolCalls.Count > 0 ? " (" + string.Join(", ", response.ToolCalls.Select(c => c.Tool)) + ")" : "")}");
@@ -341,19 +393,36 @@ public sealed class TestingChat(Settings settings, GuestTools tools, IAIProvider
                     Trace.WriteLine($"TestingChat.RunAsync: chat {ChatId} answered, but {_operatorMessages.Count} instruction(s) arrived: carrying on");
                     continue;
                 }
+                if (goalId != null)
+                {
+                    if (++repliesWithoutTools >= 2)
+                    {
+                        emit("PersonaBot", "Goal paused because the AI stopped taking actions. Progress is saved in Goals.");
+                        return;
+                    }
+                    _history.Add(CreateInstruction("The saved goal is still active. Take the next action, complete it if verified, or record and set its blocker."));
+                    continue;
+                }
                 Trace.WriteLine($"TestingChat.RunAsync exit: chat {ChatId} answered after {turn + 1} turn(s), {runWatch.ElapsedMilliseconds} ms, {_history.Count} messages");
                 return;
             }
+            repliesWithoutTools = 0;
             for (var index = 0; index < response.ToolCalls.Count; index++)
             {
                 var call = response.ToolCalls[index];
+                goalRunEnd ??= GoalRunEnd();
+                if (goalRunEnd != null)
+                {
+                    RecordResult(call, new ToolResult { Title = "Goal run ended", Output = goalRunEnd });
+                    continue;
+                }
                 emit("Tool", call.Tool);
                 if (narration == null) ReportActivity(ActivityText.ForTool(call.Tool, call.Arguments));
                 ToolResult result;
                 try
                 {
                     result = await Control.ActAsync(() => _operatorMessages.IsEmpty
-                        ? tools.ExecuteAsync(call.Tool, call.Arguments, token, Account, ChatId)
+                        ? tools.ExecuteAsync(call.Tool, call.Arguments, token, Account, ChatId, ChatProjectId)
                         : Task.FromResult(new ToolResult { Title = "Superseded", Output = "Operator guidance arrived while paused. This pending action was skipped; review the new instruction before acting." }), token,
                         usesInput: GuestTools.UsesInput(call.Tool));
                     await Control.WaitAsync(token);
@@ -380,8 +449,15 @@ public sealed class TestingChat(Settings settings, GuestTools tools, IAIProvider
             ToolImageMessages.KeepToolResultsTogether(_history);
             ToolImageMessages.Prune(_history);
             ReportContextUsage();
+            goalRunEnd ??= GoalRunEnd();
+            if (goalRunEnd != null) { emit("PersonaBot", goalRunEnd); return; }
         }
         Trace.WriteLine($"TestingChat.RunAsync: chat {ChatId} reached the limit of {maxTurns} turns");
+        if (goalId != null)
+        {
+            emit("PersonaBot", $"Goal paused after {maxTurns} model turns. Progress is saved in Goals.");
+            return;
+        }
         await ReportAtLimitAsync(suppliedProvider, maxTurns, emit, token);
         emit("PersonaBot", $"Paused after {maxTurns} model turns. Review progress and send another message to continue. You can increase this limit in Setup.");
         Trace.WriteLine($"TestingChat.RunAsync exit: chat {ChatId} paused at the turn limit, {runWatch.ElapsedMilliseconds} ms");

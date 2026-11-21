@@ -5,6 +5,10 @@
     <Compile Include="../Automaton.Tools/Tools/ComputerUseTools.cs" Link="ComputerUseTools.cs" />
     <Compile Include="../Automaton.Tools/Models/ComputerUseToolParameters.cs" Link="ComputerUseToolParameters.cs" />
     <Compile Include="../Automaton.Tools/Tools/TaskListTool.cs" Link="TaskListTool.cs" />
+    <Compile Include="../Automaton.Tools/Tools/GoalTool.cs" Link="GoalTool.cs" />
+    <Compile Include="../Automaton.Tools/Tools/GoalTrackingTools.cs" Link="GoalTrackingTools.cs" />
+    <Compile Include="../Automaton.Tools/Models/GoalToolParameters.cs" Link="GoalToolParameters.cs" />
+    <Compile Include="../Automaton.Tools/Models/GoalTrackingToolParameters.cs" Link="GoalTrackingToolParameters.cs" />
     <!-- Guide Me asks the person questions in the guide's bubble (PersonaBot.Core/Guide.cs). -->
     <Compile Include="../Automaton.Tools/Tools/QuestionTool.cs" Link="QuestionTool.cs" />
     <Compile Include="../Automaton.Tools/Models/QuestionToolParameters.cs" Link="QuestionToolParameters.cs" />

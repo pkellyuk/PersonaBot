@@ -10,6 +10,7 @@ namespace PersonaBot;
 public sealed class GuestTools : IDisposable
 {
     private readonly Dictionary<string, ITool> _tools;
+    private readonly HashSet<string> _goalToolIds = new(StringComparer.Ordinal);
     private readonly IGuestShell _shell;
     private readonly ITextRecognizer? _recognizer;
     private readonly Dictionary<IBotScreen, ScreenTools> _botTools = [];
@@ -37,7 +38,8 @@ public sealed class GuestTools : IDisposable
     /// Where each chat's task list is kept (Automaton's <see cref="ChatTaskListStore"/>); with one, bots get the
     /// task_list tool and the chat shows the list. Smoke checks pass none.
     /// </param>
-    public GuestTools(GuestComputer computer, IGuestShell shell, ITextRecognizer? recognizer = null, ChatTaskListStore? taskLists = null)
+    public GuestTools(GuestComputer computer, IGuestShell shell, ITextRecognizer? recognizer = null,
+        ChatTaskListStore? taskLists = null, bool enableGoals = false)
     {
         ArgumentNullException.ThrowIfNull(computer);
         ArgumentNullException.ThrowIfNull(shell);
@@ -51,6 +53,21 @@ public sealed class GuestTools : IDisposable
             new SnapshotTool(() => Recorder), new RecordTool(() => Recorder)];
         _tools = tools.ToDictionary(t => t.Id, StringComparer.Ordinal);
         if (taskLists != null) _tools[TaskListToolInfo.ToolId] = new TaskListTool(() => taskLists);
+        if (enableGoals)
+        {
+            // Director workers have a different lifecycle and are not part of a PersonaBot chat.
+            ITool[] goalTools = [new SetGoalsTool(), new GetGoalsTool(), new UpdateGoalsTool(), new DeleteGoalsTool(),
+                new GoalStatusTool(), new GoalFocusTool(), new GoalTaskTool(), new GoalTaskEditTool(),
+                new GoalCriterionTool(), new GoalCriterionEditTool(), new GoalNoteTool(), new GoalJournalTool(),
+                new GoalCompleteTool(), new GoalCheckTool()];
+            foreach (var goalTool in goalTools)
+            {
+                goalTool.Parameters.Properties.Remove("projectId");
+                goalTool.Parameters.Required.Remove("projectId");
+                _tools.Add(goalTool.Id, goalTool);
+                _goalToolIds.Add(goalTool.Id);
+            }
+        }
         // Take control / give back: a bot may take the desktop back itself, saying why (TakeControlTool).
         var take = new TakeControlTool(() => PersonHasControl, (reason, chat) =>
         {
@@ -277,9 +294,16 @@ public sealed class GuestTools : IDisposable
     /// The tools a run gets: in Guide Me the guide's (pointing, offering, questions) and never cu_take_control; otherwise
     /// everything but the guide's.
     /// </summary>
-    public Dictionary<string, JsonSchema> SchemasFor(bool guide) => _tools
-        .Where(p => guide ? !GuideRules.Withheld.Contains(p.Key) : !GuideRules.GuideOnly.Contains(p.Key))
-        .ToDictionary(p => p.Key, p => { p.Value.Parameters.Description = p.Value.Description; return p.Value.Parameters; });
+    public Dictionary<string, JsonSchema> SchemasFor(bool guide, bool includeGoals = false) => _tools
+        .Where(p => (!_goalToolIds.Contains(p.Key) || includeGoals) &&
+            (guide ? !GuideRules.Withheld.Contains(p.Key) : !GuideRules.GuideOnly.Contains(p.Key)))
+        .ToDictionary(p => p.Key, p =>
+        {
+            p.Value.Parameters.Description = _goalToolIds.Contains(p.Key)
+                ? p.Value.Description + " In PersonaBot this applies only to the current chat. Omit projectId. Working folders are Linux guest paths."
+                : p.Value.Description;
+            return p.Value.Parameters;
+        });
 
     /// <summary>Whatever shows Guide Me (the 3D bot); null when no guide is on screen.</summary>
     public IGuide? Guide { get; set; }
@@ -302,7 +326,8 @@ public sealed class GuestTools : IDisposable
     /// Linux user in its home folder; without one they run as root (the platform smoke checks).
     /// <paramref name="chatId"/> is the chat the call comes from, which task_list keeps its list under.
     /// </summary>
-    public async Task<ToolResult> ExecuteAsync(string id, string arguments, CancellationToken token, GuestAccount? account = null, string? chatId = null)
+    public async Task<ToolResult> ExecuteAsync(string id, string arguments, CancellationToken token,
+        GuestAccount? account = null, string? chatId = null, string? chatProjectId = null)
     {
         token.ThrowIfCancellationRequested();
         ArgumentNullException.ThrowIfNull(arguments);
@@ -325,6 +350,21 @@ public sealed class GuestTools : IDisposable
         }
         if (UsesInput(id)) InputUsed?.Invoke(id);
         ToolStarted?.Invoke(id, chatId);
+        if (_goalToolIds.Contains(id))
+        {
+            var scope = ChatGoals.RequireScope(chatProjectId, chatId);
+            if (tool is GoalCheckTool)
+            {
+                if (account == null) throw new InvalidOperationException("Goal checks need a persona's guest account.");
+                tool = new GoalCheckTool(new GuestGoalCheckRunner(new AccountShell(_shell, account)));
+            }
+            var context = new ToolContext
+            {
+                ProjectId = scope, SessionId = scope, Directory = account?.Home, Worktree = account?.Home,
+                AvailableToolIds = Ids, CancellationToken = token
+            };
+            return await Task.Run(() => tool.ExecuteAsync(arguments, context), token);
+        }
         if (id == SwitchScreenTool.ToolId) return await SwitchScreenAsync(account, arguments, chatId, token);
         // A guide sees what the person sees: on the main display, a bot's own screen is set aside.
         if (account != null && UsesOwnScreen(account) && !(GuideActive && GuideOnMainDisplay))

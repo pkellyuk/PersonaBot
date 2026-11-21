@@ -28,6 +28,7 @@ public sealed partial class GoalTrackingService
     public const string RequireEvidenceSetting = "goals.requireEvidence";
     public const string DefaultProofSetting = "goals.defaultProof";
     public const string ReviewModeSetting = "goals.reviewMode";
+    public const string ModelManagedReviewMode = "model-managed";
     public const string ClaimStaleMinutesSetting = "goals.claimStaleMinutes";
 
     private const int MaxJournalContent = 2000;
@@ -813,7 +814,8 @@ public sealed partial class GoalTrackingService
     private GoalProofKind DefaultProofFor(string? projectId)
     {
         var reviewMode = Setting(ReviewModeSetting, projectId);
-        if (string.Equals(reviewMode, "none", StringComparison.OrdinalIgnoreCase))
+        if (string.Equals(reviewMode, "none", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(reviewMode, ModelManagedReviewMode, StringComparison.OrdinalIgnoreCase))
         {
             return GoalProofKind.Any;
         }
@@ -826,6 +828,9 @@ public sealed partial class GoalTrackingService
 
         return GoalProofKind.Human;
     }
+
+    private bool IsModelManaged(string? projectId) =>
+        string.Equals(Setting(ReviewModeSetting, projectId), ModelManagedReviewMode, StringComparison.OrdinalIgnoreCase);
 
     private TimeSpan ClaimStaleAfter(string? projectId)
     {

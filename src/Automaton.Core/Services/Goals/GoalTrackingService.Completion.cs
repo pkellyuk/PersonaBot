@@ -124,7 +124,9 @@ public sealed partial class GoalTrackingService
 
         AutomatonDebug.Log($"GoalTrackingService.RequestCompletion: Entry - goalId={goalId}, overrideGate={overrideGate}, caller={caller}");
 
-        var reviewOff = string.Equals(Setting(ReviewModeSetting, caller.ProjectId), "none", StringComparison.OrdinalIgnoreCase);
+        var reviewMode = Setting(ReviewModeSetting, caller.ProjectId);
+        var reviewOff = string.Equals(reviewMode, "none", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(reviewMode, ModelManagedReviewMode, StringComparison.OrdinalIgnoreCase);
         var result = new GoalCompletionResult();
         Mutate(caller, goalId, null, context =>
         {

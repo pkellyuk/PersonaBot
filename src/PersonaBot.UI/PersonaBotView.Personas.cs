@@ -41,7 +41,11 @@ public sealed partial class PersonaBotView
         }
         Trace.WriteLine($"PersonaBotView.NewTestingChat: persona {_persona.Id}, chat {_chatStore?.ActiveId}");
         // The chat id keys the chat's task list.
-        return new TestingChat(_settings, _tools, null, CurrentProfile, _persona, Household) { ChatId = _chatStore?.ActiveId };
+        return new TestingChat(_settings, _tools, null, CurrentProfile, _persona, Household)
+        {
+            ChatId = _chatStore?.ActiveId,
+            ChatProjectId = _chatStore?.ProjectId
+        };
     }
 
     /// <summary>The persona's chats; the Website Tester's project also takes any pre-multichat session.</summary>

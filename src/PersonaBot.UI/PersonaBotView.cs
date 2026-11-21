@@ -341,7 +341,7 @@ public sealed partial class PersonaBotView : UserControl
             _screen.GuestSize = new Avalonia.Size(_vm.ScreenBounds.Width, _vm.ScreenBounds.Height);
             _computer = new GuestComputer(_vm);
             _humanComputer = new GuestComputer(_vm);
-            _tools = new GuestTools(_computer, _vm.Shell, _vm.TextRecognizer, CreateTaskListStore());
+            _tools = new GuestTools(_computer, _vm.Shell, _vm.TextRecognizer, CreateTaskListStore(), enableGoals: !_preview);
             // A bot's cu_mark shapes are drawn over the person's view, never in the guest.
             _tools.Tagger = _platform.ScreenTagger;
             // The calendar tool: the bots' bookings are the Calendar window's, which refreshes when a bot changes one.

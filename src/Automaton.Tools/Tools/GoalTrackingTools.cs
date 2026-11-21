@@ -422,6 +422,12 @@ public class GoalCriterionEditTool : BaseTool<GoalCriterionEditToolParameters>
 
 public class GoalCheckTool : BaseTool<GoalCheckToolParameters>
 {
+    private readonly IGoalCheckRunner? _runner;
+
+    public GoalCheckTool() { }
+
+    public GoalCheckTool(IGoalCheckRunner runner) => _runner = runner ?? throw new ArgumentNullException(nameof(runner));
+
     public override string Id => "goal_check";
 
     public override string Description =>
@@ -464,7 +470,7 @@ public class GoalCheckTool : BaseTool<GoalCheckToolParameters>
                 caller,
                 goalId,
                 parameters.Criterion,
-                GoalToolServices.CreateCheckRunner(),
+                _runner ?? GoalToolServices.CreateCheckRunner(),
                 (command, folder) => AskShellPermissionAsync(context, command, folder),
                 context.CancellationToken);
 
@@ -650,6 +656,7 @@ public class GoalCompleteTool : BaseTool<GoalCompleteToolParameters>
             return new ToolResult
             {
                 Title = "Handed over for review",
+                Metadata = new Dictionary<string, object> { ["awaitingReview"] = true },
                 Output = GoalText.Bound(
                     "Handed to the human for review. Nothing more to do on this goal.\n" +
                     "For them to confirm: " + string.Join("; ", completion.ForReview) + ".\n" +

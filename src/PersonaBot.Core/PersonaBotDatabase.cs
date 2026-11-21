@@ -5,8 +5,7 @@ namespace PersonaBot;
 
 /// <summary>
 /// PersonaBot keeps its data in Automaton's SQLite database (<see cref="ConfigDatabase"/>, config.db)
-/// so Automaton's infrastructure (conversations, threads, search, and later calendar, goals and the
-/// master/slave link) works over PersonaBot's data as it is.
+/// so Automaton's infrastructure for conversations, threads, search and goals works over PersonaBot's data.
 ///
 /// The database lives in PersonaBot's own data folder (<see cref="Settings.Root"/>), never in the
 /// user's real Automaton home (%USERPROFILE%\.automaton): <see cref="ConfigureAutomatonHome"/> points
@@ -60,6 +59,7 @@ public static class PersonaBotDatabase
                 throw new InvalidOperationException($"PersonaBot's database resolved to '{db.DatabasePath}', not its own data folder. Refusing to use another Automaton installation's data.");
             }
             CreateTables(db);
+            ChatGoals.EnableModelManagement(db);
             _ready = true;
             Trace.WriteLine($"PersonaBotDatabase.EnsureReady exit: {db.DatabasePath}");
             return db;

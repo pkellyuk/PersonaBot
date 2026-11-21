@@ -56,12 +56,12 @@ public sealed partial class PersonaBotView
         var header = new DockPanel { Margin = new Thickness(0, 0, 0, 16) };
         _workspaceHeader = header;
         var compact = _platform.PreferCompactLayout;
-        // Calendar, the VM window (machines and snapshots, DISTROS.md §5) and Settings: one quiet bar of icon
-        // buttons, like the desktop toolbar.
+        // Keep the board, calendar, VM and settings together in the workspace header.
         var appBar = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2 };
         foreach (var (icon, label, tip, action) in new (string, string, string, Action)[]
         {
             (UiIcons.Calendar, "Calendar", "The bots' calendar: what is planned and when", ShowCalendarPanel),
+            (UiIcons.Goals, "Goals", "View AI goals for this chat", ShowGoalsBoard),
             (UiIcons.Machine, "VM", "Machines and snapshots: start, switch, add or restore a Linux computer", ShowVmWindow),
             (UiIcons.Settings, "Settings", "Provider, model, machine and app settings", ShowSettingsPanel)
         })
@@ -660,7 +660,8 @@ public sealed partial class PersonaBotView
     }
 
     /// <summary>Runs one instruction (typed or from the queue), then lets the queue continue.</summary>
-    private async Task StartRunAsync(string text, byte[]? image, IReadOnlyList<Automaton.Core.Models.ChatAttachment>? files = null)
+    private async Task StartRunAsync(string text, byte[]? image, IReadOnlyList<Automaton.Core.Models.ChatAttachment>? files = null,
+        string? goalId = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(text);
         if (_chat == null)
@@ -695,7 +696,7 @@ public sealed partial class PersonaBotView
             var (aiText, images) = files is not { Count: > 0 } || _vm == null ? (text, new List<Automaton.Core.Models.ChatAttachment>())
                 : await GuestAttachments.MaterializeAsync(_vm.Shell, files, text, SetStatus, run.Cancel.Token, chat.Account);
             System.Diagnostics.Trace.WriteLine($"PersonaBotView.StartRunAsync: running chat {chatId} as {run.Persona.Id}, {images.Count} attachment(s) on the guest");
-            await Task.Run(() => chat.RunAsync(aiText, emit, run.Cancel.Token, image, images));
+            await Task.Run(() => chat.RunAsync(aiText, emit, run.Cancel.Token, image, images, goalId));
             replied = true;
         }
         catch (OperationCanceledException)

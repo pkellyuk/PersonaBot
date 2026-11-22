@@ -78,7 +78,8 @@ public sealed class TestingChat(Settings settings, GuestTools tools, IAIProvider
         if (goalId != null)
             messages[0] = new Message { Role = "system", Content = messages[0].Content +
                 $"\n\nThis run is working toward saved goal {goalId}. Use goal_status with that ID to see its objective and progress. " +
-                "Preserve the requested outcome. Define how to verify it, then keep taking concrete steps toward it. Update the saved tasks, criteria and journal as you work. " +
+                "Preserve the requested outcome. Success criteria the person set are fixed: prove each as written, and add your own where they leave the outcome unverified. " +
+                "The goal needs at least one criterion before it can be completed. Keep taking concrete steps toward it. Update the saved tasks, criteria and journal as you work. " +
                 "Call goal_complete with a summary when you have recorded the evidence that it is achieved. If progress genuinely needs input or a prerequisite you cannot obtain, " +
                 "record what is needed using goal_note, then set the goal's status to blocked using update_goals. A progress message alone does not finish this run." };
         var taskList = TaskListContext();
@@ -332,6 +333,79 @@ public sealed class TestingChat(Settings settings, GuestTools tools, IAIProvider
     public async Task RunAsync(string prompt, Action<string, string> emit, CancellationToken token, byte[]? image = null, IReadOnlyList<ChatAttachment>? images = null,
         string? goalId = null)
     {
+        // A goal stays active between runs, so the run records for itself which goals it is working on and how it ended.
+        lock (_runGoals) _runGoals.Clear();
+        _goalPauseReason = null;
+        if (goalId != null) WorkOn(goalId);
+        try
+        {
+            await RunCoreAsync(prompt, emit, token, image, images, goalId);
+            EndGoalWork(GoalRunState.Paused, _goalPauseReason ?? (goalId == null ? "The AI finished its reply with the goal still open." : null));
+        }
+        catch (OperationCanceledException)
+        {
+            // Whoever cancelled knows why: the chat's view marks a run the person stopped.
+            EndGoalWork(GoalRunState.Paused, "The run was interrupted.");
+            throw;
+        }
+        catch (Exception ex)
+        {
+            EndGoalWork(GoalRunState.Stopped, "The run failed: " + ex.Message);
+            throw;
+        }
+    }
+
+    private string? _goalPauseReason;
+    private readonly HashSet<string> _runGoals = new(StringComparer.Ordinal);
+    private static readonly HashSet<string> GoalReadingTools = new(StringComparer.Ordinal) { "get_goals", "goal_status", "goal_journal", "delete_goals" };
+
+    /// <summary>The goals the current run is working toward, or the latest run did: the one it was started for and any the AI took up itself.</summary>
+    public IReadOnlyCollection<string> RunGoalIds { get { lock (_runGoals) return _runGoals.ToArray(); } }
+
+    private void WorkOn(string goalId)
+    {
+        bool added;
+        lock (_runGoals) added = _runGoals.Add(goalId);
+        if (added) ChatGoals.BeginRun(goalId);
+    }
+
+    private void EndGoalWork(GoalRunState state, string? reason)
+    {
+        foreach (var id in RunGoalIds) ChatGoals.EndRun(id, state, reason);
+    }
+
+    /// <summary>
+    /// An ordinary message can set a goal and work on it too. The first goal tool that writes to one of this chat's
+    /// goals marks it as being worked on until the run ends.
+    /// </summary>
+    private void NoteGoalWork(ToolCallRequest call, ToolResult result)
+    {
+        if (!tools.IsGoalTool(call.Tool) || GoalReadingTools.Contains(call.Tool)) return;
+        try
+        {
+            var scope = ChatGoals.RequireScope(ChatProjectId, ChatId);
+            var service = ChatGoals.Open();
+            var id = result.Metadata != null && result.Metadata.TryGetValue("goalId", out var made) ? made as string : null;
+            if (id == null && !string.IsNullOrWhiteSpace(call.Arguments))
+            {
+                using var arguments = System.Text.Json.JsonDocument.Parse(call.Arguments);
+                if (arguments.RootElement.ValueKind == System.Text.Json.JsonValueKind.Object &&
+                    arguments.RootElement.TryGetProperty("goalId", out var named) && named.ValueKind == System.Text.Json.JsonValueKind.String)
+                    id = named.GetString();
+            }
+            id ??= service.GetBinding(scope);
+            // Only this chat's own goals: an ID from elsewhere is not this run's work.
+            if (!string.IsNullOrWhiteSpace(id) && service.FindProjectOfGoal(id) == scope) WorkOn(id);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or Microsoft.Data.Sqlite.SqliteException or System.Text.Json.JsonException)
+        {
+            Trace.TraceWarning($"TestingChat.NoteGoalWork: chat {ChatId} {call.Tool}: {ex.Message}");
+        }
+    }
+
+    private async Task RunCoreAsync(string prompt, Action<string, string> emit, CancellationToken token, byte[]? image, IReadOnlyList<ChatAttachment>? images,
+        string? goalId)
+    {
         Trace.WriteLine($"TestingChat.RunAsync enter: chat {ChatId}, persona {Persona.Id}, {prompt?.Length ?? 0} chars, screenshot {(image == null ? "none" : image.Length + " bytes")}, {images?.Count ?? 0} images, {_history.Count} messages, model {settings.Model}");
         var runWatch = Stopwatch.StartNew();
         while (_operatorMessages.TryDequeue(out var earlierInstruction)) _history.Add(earlierInstruction);
@@ -397,6 +471,7 @@ public sealed class TestingChat(Settings settings, GuestTools tools, IAIProvider
                 {
                     if (++repliesWithoutTools >= 2)
                     {
+                        _goalPauseReason = "The AI stopped taking actions.";
                         emit("PersonaBot", "Goal paused because the AI stopped taking actions. Progress is saved in Goals.");
                         return;
                     }
@@ -425,6 +500,7 @@ public sealed class TestingChat(Settings settings, GuestTools tools, IAIProvider
                         ? tools.ExecuteAsync(call.Tool, call.Arguments, token, Account, ChatId, ChatProjectId)
                         : Task.FromResult(new ToolResult { Title = "Superseded", Output = "Operator guidance arrived while paused. This pending action was skipped; review the new instruction before acting." }), token,
                         usesInput: GuestTools.UsesInput(call.Tool));
+                    NoteGoalWork(call, result);
                     await Control.WaitAsync(token);
                 }
                 catch (OperationCanceledException)
@@ -455,6 +531,7 @@ public sealed class TestingChat(Settings settings, GuestTools tools, IAIProvider
         Trace.WriteLine($"TestingChat.RunAsync: chat {ChatId} reached the limit of {maxTurns} turns");
         if (goalId != null)
         {
+            _goalPauseReason = $"It reached the limit of {maxTurns} model turns.";
             emit("PersonaBot", $"Goal paused after {maxTurns} model turns. Progress is saved in Goals.");
             return;
         }

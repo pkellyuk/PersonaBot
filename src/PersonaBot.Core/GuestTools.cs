@@ -294,6 +294,9 @@ public sealed class GuestTools : IDisposable
     /// The tools a run gets: in Guide Me the guide's (pointing, offering, questions) and never cu_take_control; otherwise
     /// everything but the guide's.
     /// </summary>
+    /// <summary>Whether <paramref name="id"/> is one of the chat goal tools.</summary>
+    public bool IsGoalTool(string id) => _goalToolIds.Contains(id);
+
     public Dictionary<string, JsonSchema> SchemasFor(bool guide, bool includeGoals = false) => _tools
         .Where(p => (!_goalToolIds.Contains(p.Key) || includeGoals) &&
             (guide ? !GuideRules.Withheld.Contains(p.Key) : !GuideRules.GuideOnly.Contains(p.Key)))

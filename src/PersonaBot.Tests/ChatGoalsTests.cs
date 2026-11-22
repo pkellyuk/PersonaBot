@@ -37,7 +37,11 @@ public sealed class ChatGoalsTests
         var store = new ChatStore("pause-goal-" + Guid.NewGuid().ToString("N"));
         var caller = GoalCaller.ForHuman(ChatGoals.ScopeId(store.ProjectId, store.ActiveId));
         var goals = ChatGoals.Open();
-        var goal = goals.CreateGoal(caller, new GoalDraft { Description = "Verify checkout", WorkingFolder = "/home/tc" });
+        var goal = goals.CreateGoal(caller, new GoalDraft
+        {
+            Description = "Verify checkout", WorkingFolder = "/home/tc", Criteria = [new GoalCriterionDraft { Description = "An order number is shown" }]
+        });
+        goals.SetCriterionStatus(caller, goal.Id, "C1", GoalCriterionStatus.Met, "Order 1042 shown");
         var provider = new GoalProvider(new Queue<AIResponse>([new() { ToolCalls = [new ToolCallRequest
         {
             Id = "finish", Tool = "goal_complete",
@@ -78,7 +82,8 @@ public sealed class ChatGoalsTests
         Assert.DoesNotContain("projectId", schemas["goal_status"].Properties.Keys);
         Assert.DoesNotContain("goal_status", tools.Schemas.Keys);
 
-        var created = await tools.ExecuteAsync("set_goals", """{"description":"Verify checkout","workingFolder":"/home/tc"}""",
+        var created = await tools.ExecuteAsync("set_goals",
+            """{"description":"Verify checkout","workingFolder":"/home/tc","successCriteria":[{"description":"An order number is shown"}]}""",
             CancellationToken.None, chatId: first, chatProjectId: store.ProjectId);
         var goalId = Assert.IsType<string>(created.Metadata!["goalId"]);
         var scope = ChatGoals.ScopeId(store.ProjectId, first);
@@ -98,6 +103,8 @@ public sealed class ChatGoalsTests
         await Assert.ThrowsAsync<InvalidOperationException>(() => tools.ExecuteAsync("goal_status", spoofed,
             CancellationToken.None, chatId: first, chatProjectId: other.ProjectId));
 
+        await tools.ExecuteAsync("goal_criterion", JsonSerializer.Serialize(new { goalId, criterion = "C1", status = "met", evidence = "Order 1042 shown" }),
+            CancellationToken.None, chatId: first, chatProjectId: store.ProjectId);
         await tools.ExecuteAsync("goal_complete", JsonSerializer.Serialize(new { goalId, summary = "Checkout verified" }),
             CancellationToken.None, chatId: first, chatProjectId: store.ProjectId);
         Assert.Equal(GoalStatus.Completed, ChatGoals.Open().GetGoal(human, goalId).Status);
@@ -115,7 +122,11 @@ public sealed class ChatGoalsTests
         var scope = ChatGoals.ScopeId(store.ProjectId, chatId);
         var caller = GoalCaller.ForHuman(scope, scope);
         var goals = ChatGoals.Open();
-        var goal = goals.CreateGoal(caller, new GoalDraft { Description = "Verify checkout", WorkingFolder = "/home/tc" });
+        var goal = goals.CreateGoal(caller, new GoalDraft
+        {
+            Description = "Verify checkout", WorkingFolder = "/home/tc", Criteria = [new GoalCriterionDraft { Description = "An order number is shown" }]
+        });
+        goals.SetCriterionStatus(caller, goal.Id, "C1", GoalCriterionStatus.Met, "Order 1042 shown");
         var end = new ToolCallRequest
         {
             Id = "finish", Tool = finalTool,
@@ -143,6 +154,127 @@ public sealed class ChatGoalsTests
     }
 
     [Fact]
+    public async Task TheModelCannotWeakenThePersonsCriteriaOrCompleteAGoalWithoutAny()
+    {
+        var store = new ChatStore("goal-criteria-" + Guid.NewGuid().ToString("N"));
+        var chat = store.ActiveId;
+        var scope = ChatGoals.ScopeId(store.ProjectId, chat);
+        var person = GoalCaller.ForHuman(scope, scope);
+        var goals = ChatGoals.Open();
+        var goal = goals.CreateGoal(person, new GoalDraft
+        {
+            Description = "Verify checkout", WorkingFolder = "/home/tc", Criteria = [new GoalCriterionDraft { Description = "An order number is shown" }]
+        });
+        await using var runtime = new QemuRuntime(Path.GetTempPath());
+        using var tools = new GuestTools(new GuestComputer(runtime), new RecordingShell(), enableGoals: true);
+        Task<ToolResult> Call(string tool, object arguments) => tools.ExecuteAsync(tool, JsonSerializer.Serialize(arguments),
+            CancellationToken.None, chatId: chat, chatProjectId: store.ProjectId);
+
+        var reworded = await Call("goal_criterion_edit", new { goalId = goal.Id, op = "update", criterion = "C1", description = "The page loads" });
+        Assert.Contains("set by the person", reworded.Output);
+        var removed = await Call("goal_criterion_edit", new { goalId = goal.Id, op = "remove", criterion = "C1" });
+        Assert.Contains("set by the person", removed.Output);
+        var own = await Call("goal_criterion_edit", new { goalId = goal.Id, op = "add", description = "The basket is empty afterwards" });
+        Assert.DoesNotContain("set by the person", own.Output);
+        var criteria = goals.GetGoal(person, goal.Id).Criteria;
+        Assert.Equal(["An order number is shown", "The basket is empty afterwards"], criteria.Select(criterion => criterion.Description));
+        Assert.Equal([GoalAuthor.Human, GoalAuthor.Model], criteria.Select(criterion => criterion.Author));
+
+        // The person can still change their own.
+        goals.RemoveCriterion(person, goal.Id, "C1");
+        Assert.Single(goals.GetGoal(person, goal.Id).Criteria);
+
+        var bare = goals.CreateGoal(person, new GoalDraft { Description = "Tidy the desktop", WorkingFolder = "/home/tc" });
+        var refused = await Call("goal_complete", new { goalId = bare.Id, summary = "Tidied" });
+        Assert.Contains("no success criteria", refused.Output);
+        Assert.Equal(GoalStatus.Active, goals.GetGoal(person, bare.Id).Status);
+    }
+
+    [Fact]
+    public async Task AGoalRunIsWorkingOnlyWhileItRunsAndRecordsHowItEnded()
+    {
+        var store = new ChatStore("goal-run-state-" + Guid.NewGuid().ToString("N"));
+        var scope = ChatGoals.ScopeId(store.ProjectId, store.ActiveId);
+        var caller = GoalCaller.ForHuman(scope, scope);
+        var goals = ChatGoals.Open();
+        var goal = goals.CreateGoal(caller, new GoalDraft { Description = "Verify checkout", WorkingFolder = "/home/tc" });
+        var changes = 0;
+        void OnChange(string id) { if (id == goal.Id) Interlocked.Increment(ref changes); }
+        ChatGoals.RunStateChanged += OnChange;
+        try
+        {
+            var never = ChatGoals.RunOf(goal.Id);
+            Assert.Equal(GoalRunState.Paused, never.State);
+            Assert.Contains("No run has started", never.Reason);
+
+            await using var runtime = new QemuRuntime(Path.GetTempPath());
+            using var tools = new GuestTools(new GuestComputer(runtime), new RecordingShell(), enableGoals: true);
+            var settings = new Settings { Model = "fixture", MaxModelTurns = 10 };
+            var during = new List<GoalRunState>();
+            var idle = new GoalProvider(new Queue<AIResponse>([new() { Text = "Looking." }, new() { Text = "Still looking." }]),
+                () => during.Add(ChatGoals.RunOf(goal.Id).State));
+            using (var chat = new TestingChat(settings, tools, idle) { ChatId = store.ActiveId, ChatProjectId = store.ProjectId })
+                await chat.RunAsync(goal.Description, (_, _) => { }, CancellationToken.None, goalId: goal.Id);
+            Assert.Equal([GoalRunState.Working, GoalRunState.Working], during);
+            var paused = ChatGoals.RunOf(goal.Id);
+            Assert.Equal(GoalRunState.Paused, paused.State);
+            Assert.Contains("stopped taking actions", paused.Reason);
+            Assert.Equal(GoalStatus.Active, goals.GetGoal(caller, goal.Id).Status);
+
+            using var cancel = new CancellationTokenSource();
+            var interrupted = new GoalProvider(new Queue<AIResponse>(), () => { cancel.Cancel(); cancel.Token.ThrowIfCancellationRequested(); });
+            using (var chat = new TestingChat(settings, tools, interrupted) { ChatId = store.ActiveId, ChatProjectId = store.ProjectId })
+                await Assert.ThrowsAnyAsync<OperationCanceledException>(() => chat.RunAsync("Continue", (_, _) => { }, cancel.Token, goalId: goal.Id));
+            Assert.Equal(new GoalRun(GoalRunState.Paused, "The run was interrupted."), ChatGoals.RunOf(goal.Id));
+
+            ChatGoals.EndRun(goal.Id, GoalRunState.Stopped, "You stopped this run.");
+            Assert.Equal(new GoalRun(GoalRunState.Stopped, "You stopped this run."), ChatGoals.RunOf(goal.Id));
+            Assert.Equal(5, changes);
+
+            // The record goes with its goal.
+            goals.DeleteGoal(caller, goal.Id);
+            Assert.Contains("No run has started", ChatGoals.RunOf(goal.Id).Reason);
+        }
+        finally { ChatGoals.RunStateChanged -= OnChange; }
+    }
+
+    [Fact]
+    public async Task AGoalTheAiSetsInAnOrdinaryMessageIsWorkingUntilThatReplyEnds()
+    {
+        var store = new ChatStore("goal-own-" + Guid.NewGuid().ToString("N"));
+        var scope = ChatGoals.ScopeId(store.ProjectId, store.ActiveId);
+        var caller = GoalCaller.ForHuman(scope, scope);
+        var goals = ChatGoals.Open();
+        var set = new ToolCallRequest
+        {
+            Id = "set", Tool = "set_goals",
+            Arguments = """{"description":"Open a news page","workingFolder":"/home/tc","successCriteria":[{"description":"A news page is shown"}]}"""
+        };
+        var during = new List<GoalRunState>();
+        var provider = new GoalProvider(new Queue<AIResponse>([new() { ToolCalls = [set] }, new() { Text = "Working on it." }]),
+            () => during.AddRange(goals.ListGoals(caller).Select(row => ChatGoals.RunOf(row.Goal.Id).State)));
+        await using var runtime = new QemuRuntime(Path.GetTempPath());
+        using var tools = new GuestTools(new GuestComputer(runtime), new RecordingShell(), enableGoals: true);
+        using var chat = new TestingChat(new Settings { Model = "fixture", MaxModelTurns = 10 }, tools, provider)
+        {
+            ChatId = store.ActiveId, ChatProjectId = store.ProjectId
+        };
+        await chat.RunAsync("Set a goal to open a news page", (_, _) => { }, CancellationToken.None);
+
+        var goal = Assert.Single(goals.ListGoals(caller)).Goal;
+        Assert.Equal([GoalRunState.Working], during);
+        Assert.Equal([goal.Id], chat.RunGoalIds);
+        var after = ChatGoals.RunOf(goal.Id);
+        Assert.Equal(GoalRunState.Paused, after.State);
+        Assert.Contains("finished its reply", after.Reason);
+    }
+
+    [Fact]
+    public void CriteriaAreOnePerLineWithoutBulletsOrNumbers() =>
+        Assert.Equal(["An order number is shown", "The basket is empty", "3 items are listed"],
+            ChatGoals.ParseCriteria("- An order number is shown\n\n2. The basket is empty\r\n* 3 items are listed\n1) The basket is empty"));
+
+    [Fact]
     public async Task GoalCheckRunsInThePersonaGuestAccount()
     {
         var store = new ChatStore("goals-check-" + Guid.NewGuid().ToString("N"));
@@ -164,7 +296,7 @@ public sealed class ChatGoalsTests
         Assert.Contains(account.User, shell.Script);
     }
 
-    private sealed class GoalProvider(Queue<AIResponse> responses) : IAIProvider
+    private sealed class GoalProvider(Queue<AIResponse> responses, Action? onRequest = null) : IAIProvider
     {
         public string Id => "goal-fixture";
         public int Requests { get; private set; }
@@ -173,6 +305,7 @@ public sealed class ChatGoalsTests
             Action<string>? textDeltaCallback = null, RawStreamRecorder? rawStreamRecorder = null)
         {
             Requests++;
+            onRequest?.Invoke();
             return Task.FromResult(responses.Dequeue());
         }
     }

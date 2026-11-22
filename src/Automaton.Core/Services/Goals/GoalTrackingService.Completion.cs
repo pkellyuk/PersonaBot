@@ -145,6 +145,12 @@ public sealed partial class GoalTrackingService
             var report = EvaluateGate(goal);
             var isHuman = context.Caller.IsHuman;
 
+            // A model that manages its own goals still has to say what success is before claiming it.
+            if (!isHuman && report.NoCriteria && string.Equals(reviewMode, ModelManagedReviewMode, StringComparison.OrdinalIgnoreCase))
+            {
+                report.Outstanding.Add("the goal has no success criteria: add at least one that says how the outcome is verified, then record its evidence");
+            }
+
             if (report.Outstanding.Count > 0 && !(isHuman && overrideGate))
             {
                 context.Journal(GoalJournalKinds.Gate, $"completion refused for {context.Caller.Author}: {string.Join("; ", report.Outstanding)}");

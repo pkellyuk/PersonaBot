@@ -195,6 +195,14 @@ public static class PersonaBotDatabase
                     Key TEXT PRIMARY KEY,
                     Value TEXT
                 )");
+            // How the last run toward a goal ended; "active" in Automaton's Goals says nothing about whether one is running.
+            db.Execute(@"
+                CREATE TABLE IF NOT EXISTS PersonaBotGoalRuns (
+                    GoalId TEXT PRIMARY KEY REFERENCES Goals(Id) ON DELETE CASCADE,
+                    State TEXT NOT NULL,
+                    Reason TEXT,
+                    UpdatedAt TEXT NOT NULL
+                )");
             db.Execute(@"
                 CREATE TABLE IF NOT EXISTS PersonaBotSession (
                     ProjectId TEXT PRIMARY KEY,

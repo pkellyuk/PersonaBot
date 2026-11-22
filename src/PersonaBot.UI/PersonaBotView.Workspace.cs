@@ -403,6 +403,7 @@ public sealed partial class PersonaBotView
             await _chat.Control.PauseAsync(_lifetime.Token);
             _pauseReady = true; _attach.IsEnabled = _frozen;
             UpdateBusyIndicator();
+            RefreshGoalBar();
             _desktopState.Text = _frozen ? "FROZEN" : "AI PAUSED · LIVE"; UpdateToolbarLooks();
             UpdateDesktopHint();
             UpdateSendEnabled();
@@ -454,6 +455,7 @@ public sealed partial class PersonaBotView
             _screen.ClearAnnotations();
         }
         _frozen = false; _pauseReady = false;
+        RefreshGoalBar();
         RestoreLiveDisplayFrame();
         _attach.IsEnabled = false; UpdateToolbarLooks();
         _desktopState.Text = "LIVE"; _desktopState.Foreground = Brush("#34D399");
@@ -707,6 +709,9 @@ public sealed partial class PersonaBotView
         catch (OperationCanceledException)
         {
             cancelled = true;
+            // Stop is the person's decision; a run cut short by closing or by a new message is only interrupted.
+            if (!_lifetime.IsCancellationRequested && !_immediatePending && !_closing)
+                foreach (var stopped in chat.RunGoalIds) ChatGoals.EndRun(stopped, GoalRunState.Stopped, "You stopped this run.");
             System.Diagnostics.Trace.WriteLine($"PersonaBotView.StartRunAsync: stopped (immediate message pending={_immediatePending}, in the background={run.InBackground})");
             if (run.InBackground) emit("PersonaBot", "Stopped.");
             else

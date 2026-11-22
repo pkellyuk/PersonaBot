@@ -123,6 +123,14 @@ public sealed partial class GoalTrackingService
             throw new GoalRuleException("A criterion needs a description.");
         }
 
+        // Model-managed goals have nobody reviewing parked changes, so what the person wrote stays as written.
+        if (modelManaged && context.Caller.Author == GoalAuthor.Model && criterion.Author == GoalAuthor.Human &&
+            (rewording || recommanding || lowering))
+        {
+            throw new GoalRuleException($"{criterion.ShortId} was set by the person, so only they can reword it, change its command or lower its proof. " +
+                "Prove it as written, or add a criterion of your own.");
+        }
+
         var needsApproval = !modelManaged && context.Caller.Author == GoalAuthor.Model &&
                             criterion.Author == GoalAuthor.Human &&
                             (rewording || recommanding || lowering);
@@ -176,8 +184,13 @@ public sealed partial class GoalTrackingService
         Mutate(caller, goalId, null, context =>
         {
             var criterion = ResolveCriterion(context.Goal, criterionRef);
-            if (context.Caller.Author == GoalAuthor.Model && criterion.Author == GoalAuthor.Human &&
-                !IsModelManaged(context.Caller.ProjectId))
+            var removesHumanCriterion = context.Caller.Author == GoalAuthor.Model && criterion.Author == GoalAuthor.Human;
+            if (removesHumanCriterion && IsModelManaged(context.Caller.ProjectId))
+            {
+                throw new GoalRuleException($"{criterion.ShortId} was set by the person, so only they can remove it. Prove it as written, or mark it NotMet with what you found.");
+            }
+
+            if (removesHumanCriterion)
             {
                 var pending = new PendingScopeChange
                 {

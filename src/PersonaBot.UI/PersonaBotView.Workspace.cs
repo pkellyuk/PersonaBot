@@ -667,12 +667,13 @@ public sealed partial class PersonaBotView
 
     /// <summary>Runs one instruction (typed or from the queue), then lets the queue continue.</summary>
     private async Task StartRunAsync(string text, byte[]? image, IReadOnlyList<Automaton.Core.Models.ChatAttachment>? files = null,
-        string? goalId = null)
+        string? goalId = null, Action<BookingOutcome, string?>? ended = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(text);
         if (_chat == null)
         {
             System.Diagnostics.Trace.WriteLine("PersonaBotView.StartRunAsync: no chat open, nothing run");
+            ended?.Invoke(BookingOutcome.Failed, "No chat was open.");
             return;
         }
         System.Diagnostics.Trace.WriteLine($"PersonaBotView.StartRunAsync enter: {text.Length} chars, image={image != null}, files={files?.Count ?? 0}, queued={_queue.Count}");
@@ -734,12 +735,14 @@ public sealed partial class PersonaBotView
             NotifyGoalRunChanged(run);
             // Its last messages are posted to the UI thread: let them land in its record first.
             await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+            ended?.Invoke(failure != null ? BookingOutcome.Failed : cancelled ? BookingOutcome.Stopped : BookingOutcome.Succeeded, failure ?? run.LastReply);
             FinishBackground(run, replied, cancelled, failure);
             System.Diagnostics.Trace.WriteLine($"PersonaBotView.StartRunAsync exit: {run.Persona.Id} finished in the background");
             return;
         }
         // Finished on screen.
         {
+            ended?.Invoke(failure != null ? BookingOutcome.Failed : cancelled ? BookingOutcome.Stopped : BookingOutcome.Succeeded, failure ?? run.LastReply);
             if (run.Cancel.IsCancellationRequested == false) ShowActivity(Loc.Text("Done. Waiting for your next message."));
             run.Cancel.Dispose();
             if (ReferenceEquals(_run, run.Cancel)) _run = null;

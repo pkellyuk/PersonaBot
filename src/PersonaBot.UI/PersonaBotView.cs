@@ -411,6 +411,7 @@ public sealed partial class PersonaBotView : UserControl
                 SetStatus("Desktop ready: " + warning);
             }
             StartClipboard();
+            InitializeBookings();
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
         {

@@ -78,7 +78,7 @@ public sealed partial class PersonaBotView
         content.Children.Add(Agenda(bookings));
         content.Children.Add(new TextBlock
         {
-            Text = Loc.Text("Bookings that need the desktop can't overlap, as with a meeting room. Bots don't start their bookings by themselves yet: the scheduler that runs them comes in the next step."),
+            Text = Loc.Text("Bookings that need the desktop can't overlap, as with a meeting room. A booking starts in its bot's chat when its time comes, while PersonaBot is open; if a bot is still working, it waits and starts when the bots have finished."),
             TextWrapping = TextWrapping.Wrap, FontSize = 11, Foreground = Brush("#8E9AB3")
         });
         ShowInCalendarWindow("Calendar", content);

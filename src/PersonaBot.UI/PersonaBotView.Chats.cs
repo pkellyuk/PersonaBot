@@ -257,13 +257,13 @@ public sealed partial class PersonaBotView
         ClearSuggestion("switching chats");
         try
         {
-            // A bot at work carries on in the background (shown in the bot timeline), unless it can't (a guide, paused,
-            // or this chat is being cleared or deleted): then it stops first, as before.
+            // Running work and suspended goals can remain in the background when switching chats.
             if (_run != null && _current is { } running && CanRunInBackground(running, deleting, clear))
             {
                 Trace.WriteLine($"PersonaBotView.SwitchChatAsync: {running.Persona.Id} carries on in the background");
                 DetachRun(running);
-                SetStatus(Loc.Format("{0} carries on in the background: see the bot timeline on the left.", running.Persona.Name));
+                SetStatus(running.Chat.Control.IsPaused ? Loc.Format("{0}'s goal stays paused until you resume it.", running.Persona.Name)
+                    : Loc.Format("{0} carries on in the background: see the bot timeline on the left.", running.Persona.Name));
             }
             else
             {
@@ -336,7 +336,8 @@ public sealed partial class PersonaBotView
             }
             _ = RefreshSkillsAsync("a chat opened", backup: false);
             RefreshChatList(); _prompt.Focus();
-            SetStatus(resumed != null ? $"{_persona.Name} is still working on this." : "Ready · " + _persona.Name + " · " + _platform.MachineSummary(_vm!) + " · Bots share this desktop");
+            SetStatus(resumed == null ? "Ready · " + _persona.Name + " · " + _platform.MachineSummary(_vm!) + " · Bots share this desktop"
+                : _pauseReady ? $"{_persona.Name}'s goal is paused." : $"{_persona.Name} is still working on this.");
             if ((persona != null || clear) && state.Transcript.Count == 0) AddMessage("PersonaBot", Greeting());
             if (clear) SetStatus("Chat cleared · " + _persona.Name + " · " + _platform.MachineSummary(_vm!));
             Trace.WriteLine($"PersonaBotView.SwitchChatAsync exit: {next}");

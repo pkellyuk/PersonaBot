@@ -7,9 +7,7 @@ using Avalonia.Layout;
 namespace PersonaBot;
 
 /// <summary>
-/// The desktop toolbar: one rounded bar of quiet icon buttons in four groups (the AI; annotating the screen;
-/// capturing it; tagging it with the local vision model), each button's icon and label following its state. A chevron at the end collapses it to
-/// icons only (remembered), with each label as its tooltip.
+/// The desktop toolbar: equal-height groups in a horizontally scrollable row, with the layout controls pinned.
 /// </summary>
 public sealed partial class PersonaBotView
 {
@@ -27,7 +25,7 @@ public sealed partial class PersonaBotView
     private readonly Button _bottomPanelToggle = new() { VerticalAlignment = VerticalAlignment.Center };
 
     /// <summary>The chevron that folds the bottom panel (recordings strip and toolbar) down, like the chat list folds left.</summary>
-    private Control BuildBottomPanelToggle()
+    private void WireBottomPanelToggle()
     {
         Trace.WriteLine($"PersonaBotView.BuildBottomPanelToggle: collapsed={_settings.BottomPanelCollapsed}");
         _bottomPanelToggle.Click += (_, _) =>
@@ -37,11 +35,6 @@ public sealed partial class PersonaBotView
             ApplyBottomPanel();
             SaveChatPreferences();
         };
-        var frame = UiKit.Bar(_bottomPanelToggle);
-        frame.VerticalAlignment = VerticalAlignment.Center;
-        frame.Margin = new Thickness(10, 0, 0, 0);
-        UiKit.QuietButtons(frame);
-        return frame;
     }
 
     /// <summary>
@@ -52,7 +45,7 @@ public sealed partial class PersonaBotView
     {
         var collapsed = _settings.BottomPanelCollapsed && !_compactToolbar;
         Trace.WriteLine($"PersonaBotView.ApplyBottomPanel: {(collapsed ? "collapsed" : "expanded")} (setting={_settings.BottomPanelCollapsed}, compact={_compactToolbar})");
-        if (_timelinePanel != null) _timelinePanel.IsVisible = !collapsed;
+        if (_timelinePanel != null) _timelinePanel.IsVisible = !collapsed && !_desktopFullscreen;
         if (_bottomControls != null) _bottomControls.Margin = new Thickness(12, collapsed ? 6 : 12, 12, collapsed ? 6 : 12);
         UiKit.Look(_bottomPanelToggle, collapsed ? UiIcons.ChevronUp : UiIcons.ChevronDown, collapsed ? "Show the recordings and toolbar" : "Collapse the recordings and toolbar",
             iconOnly: true, UiKit.Muted);
@@ -74,42 +67,55 @@ public sealed partial class PersonaBotView
             UpdateToolbarLooks();
             SaveChatPreferences();
         };
-        Control[][] groups =
-        [
-            [_botScreenButton, _mainDisplayButton],
-            [_pause],
-            [_freeze, _draw, _undoDrawing, _clearDrawing, _attach],
-            [_snapshotButton, _recordButton],
-            [_tagsButton]
-        ];
-        var row = new WrapPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-        for (var i = 0; i < groups.Length; i++)
-        {
-            if (i > 0) row.Children.Add(UiKit.Separator());
-            var group = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2 };
-            foreach (var button in groups[i]) { button.Margin = new Thickness(0); group.Children.Add(button); }
-            row.Children.Add(group);
-        }
-        var bar = new DockPanel();
-        DockPanel.SetDock(_toolbarToggle, Dock.Right); bar.Children.Add(_toolbarToggle);
-        bar.Children.Add(row);
-        var frame = UiKit.Bar(bar);
-        UiKit.QuietButtons(frame);
-        // Control Off | On first, on its own like VRX's Controllers switch: who has the desktop matters most.
-        var line = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, HorizontalAlignment = HorizontalAlignment.Left };
-        line.Children.Add(BuildControlSwitch());
-        // The microphone, right of Control: always in view, one click to change.
-        if (BuildMicPicker() is { } microphone) line.Children.Add(microphone);
-        // Sound beside it: mute and volume for everything PersonaBot plays.
-        line.Children.Add(BuildSoundPill());
-        // Bot control beside it, in the same style: how the helper bot behaves.
-        line.Children.Add(BuildBotSwitch());
-        line.Children.Add(frame);
         _compactToolbar = compact;
+        var line = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        line.Children.Add(BuildControlSwitch());
+        line.Children.Add(ToolbarActions(_botScreenButton, _mainDisplayButton, _pause));
+        line.Children.Add(ToolbarActions(_freeze, _draw, _undoDrawing, _clearDrawing, _attach));
+        line.Children.Add(ToolbarActions(_snapshotButton, _recordButton, _tagsButton));
+        if (BuildMicPicker() is { } microphone) line.Children.Add(microphone);
+        line.Children.Add(BuildSoundPill());
+        line.Children.Add(BuildBotSwitch());
+        var toolbar = new DockPanel();
+        if (!compact)
+        {
+            WireBottomPanelToggle();
+            var layout = ToolbarActions(_bottomPanelToggle, _toolbarToggle);
+            layout.Margin = new Thickness(0, 0, 8, 0);
+            DockPanel.SetDock(layout, Dock.Left);
+            toolbar.Children.Add(layout);
+        }
+        toolbar.Children.Add(new ScrollViewer
+        {
+            Content = line,
+            AllowAutoHide = false,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Disabled
+        });
         _toolbarToggle.IsVisible = !compact;
         UpdateToolbarLooks();
         Trace.WriteLine("PersonaBotView.BuildDesktopToolbar exit");
-        return line;
+        return toolbar;
+    }
+
+    private static Border ToolbarPill(Control content) => new()
+    {
+        Child = content, Height = 56, Background = Brush(SwitchBar), BorderBrush = Brush(SwitchEdge),
+        BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(18), Padding = new Thickness(3),
+        VerticalAlignment = VerticalAlignment.Top
+    };
+
+    private static Border ToolbarActions(params Button[] buttons)
+    {
+        var group = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
+        foreach (var button in buttons)
+        {
+            button.Margin = new Thickness(0);
+            group.Children.Add(button);
+        }
+        var pill = ToolbarPill(group);
+        UiKit.QuietButtons(pill);
+        return pill;
     }
 
     /// <summary>Every toolbar button's icon and label for the current state: paused or not, frozen or not, recording or not.</summary>

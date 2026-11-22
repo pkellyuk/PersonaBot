@@ -318,8 +318,8 @@
   <data name="Helper bot" xml:space="preserve">
     <value>Helper bot</value>
   </data>
-  <data name="Helpful: it keeps you company by the pointer and tells you what things do as you go near them. Quiet: it stays in its corner, watching, and says nothing. Off: no bot. It dresses as the persona you have open; the Bot control switch beside Control and Shift+F1 change it too, and F1 gives the tour." xml:space="preserve">
-    <value>Helpful: it keeps you company by the pointer and tells you what things do as you go near them. Quiet: it stays in its corner, watching, and says nothing. Off: no bot. It dresses as the persona you have open; the Bot control switch beside Control and Shift+F1 change it too, and F1 gives the tour.</value>
+  <data name="Helpful: it keeps you company by the pointer and tells you what things do as you go near them. Quiet: it stays in its corner, watching, and says nothing. Off: no bot. It dresses as the persona you have open; the Bot control switch in the desktop toolbar and Shift+F1 change it too, and F1 gives the tour." xml:space="preserve">
+    <value>Helpful: it keeps you company by the pointer and tells you what things do as you go near them. Quiet: it stays in its corner, watching, and says nothing. Off: no bot. It dresses as the persona you have open; the Bot control switch in the desktop toolbar and Shift+F1 change it too, and F1 gives the tour.</value>
   </data>
   <data name="Host name" xml:space="preserve">
     <value>Host name</value>

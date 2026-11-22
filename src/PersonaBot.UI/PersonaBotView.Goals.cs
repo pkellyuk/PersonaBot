@@ -41,7 +41,7 @@ public sealed partial class PersonaBotView
         form.Children.Add(content);
 
         var selected = openGoalId;
-        bool enteringGoal = false, confirmingDelete = false, refreshQueued = false;
+        bool enteringGoal = false, confirmingRemoval = false, refreshQueued = false;
         var visibleGoalIds = new HashSet<string>(StringComparer.Ordinal);
         var accent = Brush(_persona.Colour);
         var subtitle = $"{_persona.Name}  ·  {chat.Title}";
@@ -63,9 +63,17 @@ public sealed partial class PersonaBotView
             }
         }
 
+        bool IsCurrentChat() => ReferenceEquals(_chatStore, store) && store.ActiveId == chat.Id;
+
+        ChatRun? FindRun(string goalId)
+        {
+            var run = IsCurrentChat() ? _current : BackgroundRunFor(store, chat.Id);
+            return run is { } && run.GoalId == goalId && !run.Finished.Task.IsCompleted ? run : null;
+        }
+
         bool CanStart()
         {
-            if (!ComposerReady || _chat is not { Guide: false } || !ReferenceEquals(_chatStore, store) || store.ActiveId != chat.Id)
+            if (!ComposerReady || _chat is not { Guide: false } || !IsCurrentChat())
             {
                 ReportError("Open this chat outside Guide Me to start its goal.");
                 return false;
@@ -91,8 +99,8 @@ public sealed partial class PersonaBotView
                     });
                 else
                     goal = service.GetGoal(caller, goal.Id);
-                if (goal.Status is GoalStatus.Completed or GoalStatus.Cancelled)
-                    throw new GoalRuleException("This goal has already ended.");
+                if (goal.Status is not (GoalStatus.Active or GoalStatus.Blocked or GoalStatus.Backlog))
+                    throw new GoalRuleException("This goal cannot be started in its current state.");
                 if (goal.Status != GoalStatus.Active)
                     goal = service.SetGoalStatus(caller, goal.Id, GoalStatus.Active);
                 service.Bind(caller, scope, goal.Id);
@@ -104,7 +112,7 @@ public sealed partial class PersonaBotView
         void Navigate(string? id = null)
         {
             selected = id;
-            enteringGoal = confirmingDelete = false;
+            enteringGoal = confirmingRemoval = false;
             Run(Refresh);
             if (form.FindAncestorOfType<ScrollViewer>() is { } scroll) scroll.Offset = default;
         }
@@ -149,14 +157,13 @@ public sealed partial class PersonaBotView
             }
             var rows = service.ListGoals(caller).OrderBy(row => GoalBoardOrder(row.Goal.Status)).ToList();
             visibleGoalIds = rows.Select(row => row.Goal.Id).ToHashSet(StringComparer.Ordinal);
-            var start = Button("Achieve goal", ShowStart, ButtonKind.Primary, UiIcons.Goals);
-            var header = new DockPanel();
-            DockPanel.SetDock(start, Dock.Right);
-            header.Children.Add(start);
+            var header = new WrapPanel { ItemSpacing = 8, LineSpacing = 8 };
             var chatName = GoalText(subtitle, 14, muted: true);
             chatName.VerticalAlignment = VerticalAlignment.Center;
-            chatName.Margin = new Thickness(0, 0, 12, 0);
             header.Children.Add(chatName);
+            header.Children.Add(Button("Achieve goal", ShowStart, ButtonKind.Primary, UiIcons.Goals));
+            if (rows.Any(row => row.Goal.Status == GoalStatus.Completed))
+                header.Children.Add(Button("Clear achieved…", ConfirmClearAchieved));
             var board = new StackPanel { Spacing = 15 };
             board.Children.Add(header);
             if (rows.Count == 0)
@@ -172,7 +179,7 @@ public sealed partial class PersonaBotView
             {
                 var grid = new GoalCardGrid { ColumnSpacing = 12, RowSpacing = 12 };
                 foreach (var row in rows)
-                    grid.Children.Add(GoalCard(row, accent, () => Navigate(row.Goal.Id)));
+                    grid.Children.Add(GoalCard(row, accent, GoalRunLabel(FindRun(row.Goal.Id)), () => Navigate(row.Goal.Id)));
                 board.Children.Add(grid);
             }
             content.Content = board;
@@ -184,12 +191,49 @@ public sealed partial class PersonaBotView
             var body = new StackPanel { Spacing = 14 };
             body.Children.Add(Button("All goals", () => Navigate(), ButtonKind.Secondary, UiIcons.ChevronLeft));
             var overview = new StackPanel { Spacing = 8 };
-            overview.Children.Add(GoalStatusBadge(goal.Status, accent));
+            var run = FindRun(goal.Id);
+            overview.Children.Add(GoalStatusBadge(goal.Status, accent, GoalRunLabel(run)));
             overview.Children.Add(GoalText(goal.Title, 25, bold: true));
             if (goal.Description != goal.Title) overview.Children.Add(GoalText(goal.Description, 14));
             overview.Children.Add(GoalProgressView(progress, GoalStatusBrush(goal.Status, accent)));
             if (!string.IsNullOrWhiteSpace(goal.ReviewSummary))
                 overview.Children.Add(GoalText(goal.ReviewSummary, 13, muted: true));
+            var actions = new WrapPanel { ItemSpacing = 8, LineSpacing = 8 };
+            if (goal.Status is GoalStatus.Active or GoalStatus.Blocked or GoalStatus.Backlog)
+            {
+                if (run == null)
+                {
+                    var start = UiKit.TextButton("Start goal", ButtonKind.Primary);
+                    start.Click += async (_, _) => await StartGoalAsync($"Work toward goal: {goal.Title}", goal);
+                    actions.Children.Add(start);
+                }
+                else if (!run.Cancel.IsCancellationRequested)
+                {
+                    if (ReferenceEquals(run, _current) && !_pausePending)
+                    {
+                        if (_pauseReady)
+                            actions.Children.Add(Button("Resume goal", () =>
+                            {
+                                if (FindRun(goal.Id) is { } live && ReferenceEquals(live, _current) &&
+                                    !live.Cancel.IsCancellationRequested && _pauseReady)
+                                    ResumeDesktop();
+                            }, ButtonKind.Primary));
+                        else
+                        {
+                            var pause = UiKit.TextButton("Pause goal");
+                            pause.Click += async (_, _) =>
+                            {
+                                if (FindRun(goal.Id) is { } live && ReferenceEquals(live, _current) && !live.Cancel.IsCancellationRequested)
+                                    await PauseDesktopAsync();
+                            };
+                            actions.Children.Add(pause);
+                        }
+                    }
+                    actions.Children.Add(Button("Stop goal", () => StopGoalRun(goal.Id)));
+                }
+            }
+            actions.Children.Add(Button("Delete goal…", () => ConfirmDelete(goal)));
+            overview.Children.Add(actions);
             body.Children.Add(GoalSurface(overview, new Thickness(16)));
 
             var tasks = new StackPanel { Spacing = 8 };
@@ -216,39 +260,61 @@ public sealed partial class PersonaBotView
                 journal.Children.Add(GoalDetailRow($"{entry.CreatedAt.ToLocalTime():g}  ·  {entry.Kind}", entry.Content));
             body.Children.Add(GoalSection("Activity", journal, "No activity recorded."));
 
-            var actions = new WrapPanel { ItemSpacing = 8, LineSpacing = 8 };
-            if (goal.Status is GoalStatus.Active or GoalStatus.Blocked or GoalStatus.Backlog)
-            {
-                var resume = UiKit.TextButton("Continue goal", ButtonKind.Primary);
-                resume.Click += async (_, _) => await StartGoalAsync($"Continue goal: {goal.Title}", goal);
-                actions.Children.Add(resume);
-            }
-            actions.Children.Add(Button("Delete goal…", () => ConfirmDelete(goal)));
-            body.Children.Add(actions);
             return body;
+        }
+
+        ChatRun? StopGoalRun(string id)
+        {
+            var run = FindRun(id);
+            if (run == null) return null;
+            run.Cancel.Cancel();
+            NotifyGoalRunChanged(run);
+            return run;
         }
 
         void ConfirmDelete(TrackedGoal goal)
         {
-            confirmingDelete = true;
-            var actions = new WrapPanel { ItemSpacing = 8, LineSpacing = 8 };
-            actions.Children.Add(Button("Keep goal", () => Navigate(goal.Id)));
-            actions.Children.Add(Button("Delete goal", () =>
+            ShowRemoval($"Delete “{goal.Title}”?",
+                "This removes the goal, its tasks, criteria and activity. Any running work on this goal will stop.",
+                "Delete goal", () => Navigate(goal.Id), async () =>
+                {
+                    if (StopGoalRun(goal.Id) is { } run) await run.Finished.Task;
+                    if (Run(() => service.DeleteGoal(caller, goal.Id))) Navigate();
+                });
+        }
+
+        void ConfirmClearAchieved() => ShowRemoval("Clear achieved goals?",
+            "This removes achieved goals, their tasks, criteria and activity from this chat.",
+            "Clear achieved goals", () => Navigate(), () =>
             {
-                if (Run(() => service.DeleteGoal(caller, goal.Id))) Navigate();
-            }, ButtonKind.Destroy));
+                if (Run(() => service.ClearCompletedGoals(caller))) Navigate();
+                return Task.CompletedTask;
+            });
+
+        void ShowRemoval(string title, string description, string verb, Action cancel, Func<Task> remove)
+        {
+            confirmingRemoval = true;
+            var actions = new WrapPanel { ItemSpacing = 8, LineSpacing = 8 };
+            actions.Children.Add(Button("Cancel", cancel));
+            var confirm = UiKit.TextButton(verb, ButtonKind.Destroy);
+            confirm.Click += async (_, _) =>
+            {
+                actions.IsEnabled = false;
+                try { await remove(); }
+                finally { actions.IsEnabled = true; }
+            };
+            actions.Children.Add(confirm);
             content.Content = new StackPanel
             {
                 Spacing = 12,
-                Children = { GoalText($"Delete “{goal.Title}”?", 21, bold: true),
-                    UiKit.Hint("This also removes its tasks, criteria and activity from the chat."), actions }
+                Children = { GoalText(title, 21, bold: true), UiKit.Hint(description), actions }
             };
             if (form.FindAncestorOfType<ScrollViewer>() is { } scroll) scroll.Offset = default;
         }
 
         void OnGoalChanged(string id) => Dispatcher.UIThread.Post(() =>
         {
-            if (enteringGoal || confirmingDelete || refreshQueued || !form.IsAttachedToVisualTree()) return;
+            if (enteringGoal || confirmingRemoval || refreshQueued || !form.IsAttachedToVisualTree()) return;
             if (selected != null && selected != id) return;
             if (selected == null && !visibleGoalIds.Contains(id))
             {
@@ -259,13 +325,18 @@ public sealed partial class PersonaBotView
             Dispatcher.UIThread.Post(() =>
             {
                 refreshQueued = false;
-                if (!enteringGoal && !confirmingDelete && form.IsAttachedToVisualTree()) Run(Refresh);
+                if (!enteringGoal && !confirmingRemoval && form.IsAttachedToVisualTree()) Run(Refresh);
             }, DispatcherPriority.Background);
         });
-        form.AttachedToVisualTree += (_, _) => GoalTrackingService.GoalChanged += OnGoalChanged;
+        form.AttachedToVisualTree += (_, _) =>
+        {
+            GoalTrackingService.GoalChanged += OnGoalChanged;
+            GoalRunChanged += OnGoalChanged;
+        };
         form.DetachedFromVisualTree += (_, _) =>
         {
             GoalTrackingService.GoalChanged -= OnGoalChanged;
+            GoalRunChanged -= OnGoalChanged;
             RefreshGoalBar();
         };
         Run(Refresh);
@@ -273,13 +344,26 @@ public sealed partial class PersonaBotView
     }
 
     private Action? _refreshGoalBar;
+    private event Action<string>? GoalRunChanged;
+
+    private void NotifyGoalRunChanged(ChatRun? run)
+    {
+        if (run?.GoalId is { } id) GoalRunChanged?.Invoke(id);
+    }
+
+    private string? GoalRunLabel(ChatRun? run)
+    {
+        if (run?.GoalId == null || run.Finished.Task.IsCompleted) return null;
+        if (run.Cancel.IsCancellationRequested) return "Stopping";
+        if (ReferenceEquals(run, _current) && _pausePending) return "Pausing";
+        return run.Chat.Control.IsPaused ? "Paused" : "Working";
+    }
 
     /// <summary>Shows or hides the active-goal bar for the open chat, after switching chats or changing goals.</summary>
     private void RefreshGoalBar() => _refreshGoalBar?.Invoke();
 
     /// <summary>
-    /// A glowing bar above the transcript while the open chat has an active goal: it names the goal, pulses in the
-    /// persona's colour, and opens the goal's details when pressed.
+    /// Opens the active goal's details. Pulses while the goal is running.
     /// </summary>
     private Control BuildGoalBar()
     {
@@ -298,12 +382,13 @@ public sealed partial class PersonaBotView
         var colour = Color.Parse("#4F8CFF");
         var hovered = false;
         var queued = false;
+        var working = false;
         var clock = Stopwatch.StartNew();
 
         void Paint()
         {
             // One slow beat every two seconds: the glow swells and the edge brightens, then both ease back.
-            var beat = 0.5 + 0.5 * Math.Sin(clock.Elapsed.TotalSeconds * Math.PI);
+            var beat = working ? 0.5 + 0.5 * Math.Sin(clock.Elapsed.TotalSeconds * Math.PI) : 0;
             glow.BoxShadow = new BoxShadows(new BoxShadow
             {
                 Blur = 6 + 12 * beat, Spread = beat,
@@ -359,13 +444,17 @@ public sealed partial class PersonaBotView
                 pulse.Stop();
                 return;
             }
-            if (bar.IsAttachedToVisualTree()) pulse.Start();
+            var state = _current?.GoalId == goalId ? GoalRunLabel(_current) : null;
+            working = state == "Working";
+            if (working && bar.IsAttachedToVisualTree()) pulse.Start();
+            else pulse.Stop();
 
             if (!Color.TryParse(_persona.Colour, out colour)) colour = Color.Parse("#4F8CFF");
             var accent = new SolidColorBrush(colour);
             var icon = UiIcons.Icon(UiIcons.Goals, accent, 18);
             icon.VerticalAlignment = VerticalAlignment.Center;
-            var label = GoalText("Active goal", 12, bold: true);
+            var caption = state == null ? "Active goal" : $"Goal {state.ToLowerInvariant()}";
+            var label = GoalText(caption, 12, bold: true);
             label.Foreground = accent;
             label.VerticalAlignment = VerticalAlignment.Center;
             var progress = GoalText(row.Progress.Total == 0 ? "No plan yet" : $"{row.Progress.Done}/{row.Progress.Total} tasks", 12, muted: true);
@@ -385,7 +474,7 @@ public sealed partial class PersonaBotView
                 line.Children.Add(cells[column]);
             }
             glow.Child = line;
-            AutomationProperties.SetName(bar, $"Active goal: {row.Goal.Title}, {row.Progress.Describe()}. Open goal.");
+            AutomationProperties.SetName(bar, $"{caption}: {row.Goal.Title}, {row.Progress.Describe()}. Open goal.");
             Fill();
             Paint();
         }
@@ -408,12 +497,14 @@ public sealed partial class PersonaBotView
         bar.AttachedToVisualTree += (_, _) =>
         {
             GoalTrackingService.GoalChanged += OnGoalChanged;
+            GoalRunChanged += OnGoalChanged;
             _refreshGoalBar = Refresh;
             Refresh();
         };
         bar.DetachedFromVisualTree += (_, _) =>
         {
             GoalTrackingService.GoalChanged -= OnGoalChanged;
+            GoalRunChanged -= OnGoalChanged;
             if (_refreshGoalBar == Refresh) _refreshGoalBar = null;
             pulse.Stop();
         };
@@ -429,7 +520,7 @@ public sealed partial class PersonaBotView
         }
     }
 
-    private static Button GoalCard(GoalHeader row, IBrush accent, Action open)
+    private static Button GoalCard(GoalHeader row, IBrush accent, string? runLabel, Action open)
     {
         var goal = row.Goal;
         var title = GoalText(goal.Title, 17, bold: true);
@@ -440,7 +531,7 @@ public sealed partial class PersonaBotView
         description.MaxLines = 2;
         description.TextTrimming = TextTrimming.CharacterEllipsis;
         var heading = new DockPanel();
-        var status = GoalStatusBadge(goal.Status, accent);
+        var status = GoalStatusBadge(goal.Status, accent, runLabel);
         DockPanel.SetDock(status, Dock.Left);
         heading.Children.Add(status);
         var arrow = UiIcons.Icon(UiIcons.ChevronRight, Brush("#8E9AB3"), 14);
@@ -456,7 +547,7 @@ public sealed partial class PersonaBotView
             BorderBrush = Brush("#2A3853"), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(9),
             Cursor = new Cursor(StandardCursorType.Hand)
         };
-        AutomationProperties.SetName(card, $"{goal.Title}, {GoalStatusLabel(goal.Status)}, {row.Progress.Describe()}");
+        AutomationProperties.SetName(card, $"{goal.Title}, {GoalStatusLabel(goal.Status, runLabel)}, {row.Progress.Describe()}");
         card.Click += (_, _) => open();
         return card;
     }
@@ -479,9 +570,9 @@ public sealed partial class PersonaBotView
         return panel;
     }
 
-    private static Control GoalStatusBadge(GoalStatus status, IBrush accent)
+    private static Control GoalStatusBadge(GoalStatus status, IBrush accent, string? runLabel)
     {
-        var label = GoalText(GoalStatusLabel(status), 12, bold: true);
+        var label = GoalText(GoalStatusLabel(status, runLabel), 12, bold: true);
         label.Foreground = GoalStatusBrush(status, accent);
         return new Border { Child = label, Padding = new Thickness(8, 4), CornerRadius = new CornerRadius(5),
             Background = Brush("#0B1222"), HorizontalAlignment = HorizontalAlignment.Left };
@@ -495,9 +586,10 @@ public sealed partial class PersonaBotView
         _ => Brush("#A9B5CC")
     };
 
-    private static string GoalStatusLabel(GoalStatus status) => status switch
+    private static string GoalStatusLabel(GoalStatus status, string? runLabel) => status switch
     {
-        GoalStatus.AwaitingReview => "Awaiting review", GoalStatus.Completed => "Achieved", _ => status.ToString()
+        GoalStatus.Active => runLabel ?? "Ready to start", GoalStatus.AwaitingReview => "Awaiting review",
+        GoalStatus.Completed => "Achieved", _ => status.ToString()
     };
 
     private static int GoalBoardOrder(GoalStatus status) => status switch

@@ -58,7 +58,7 @@ public sealed partial class PersonaBotView
     private Control? _workspaceSidebar;
     private Grid? _desktopGrid;
 
-    /// <summary>The desktop picture with the bot timeline beside it (kept in fullscreen).</summary>
+    /// <summary>The desktop picture and timelines. Only the recordings strip is hidden in fullscreen.</summary>
     private Grid? _desktopStage;
 
     public void SetDesktopFullscreen(bool fullscreen)
@@ -83,8 +83,8 @@ public sealed partial class PersonaBotView
         _workspaceRoot.ColumnSpacing = _desktopFullscreen ? 0 : 10;
         if (_desktopGrid != null)
             foreach (var child in _desktopGrid.Children)
-                if (!ReferenceEquals(child, _screen) && !ReferenceEquals(child, _desktopStage)) child.IsVisible = !_desktopFullscreen;
-        if (!_desktopFullscreen && _timelinePanel != null) ApplyBottomPanel();
+                if (!ReferenceEquals(child, _desktopStage)) child.IsVisible = !_desktopFullscreen;
+        if (_timelinePanel != null) ApplyBottomPanel();
         // The splash belongs to start-up only, not to leaving fullscreen.
         UpdateSplash();
         ApplyChatLayout();

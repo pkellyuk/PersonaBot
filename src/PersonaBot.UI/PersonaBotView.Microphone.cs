@@ -10,8 +10,7 @@ using Avalonia.Threading;
 namespace PersonaBot;
 
 /// <summary>
-/// The microphone picker: a small pill right of the Control switch, in the same style, so the microphone the bots
-/// listen with is always in view and one click to change. Pressed, it opens a list in the app's own look (a tick on
+/// The microphone picker next to Sound. Pressed, it opens a list in the app's own look (a tick on
 /// the one in use, the system's default marked), read afresh from the voice helper each time, so a microphone
 /// plugged in since shows up. The choice is kept in the voice settings and used from the next time it listens.
 /// </summary>
@@ -81,17 +80,13 @@ public sealed partial class PersonaBotView
             _ = LoadMicrophonesAsync(voice);
         };
 
-        var stack = new StackPanel();
+        var stack = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
         stack.Children.Add(new TextBlock { Text = Loc.Text("Microphone"), FontSize = 11, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 0, 0, 1), Foreground = Brush("#C9D5E8") });
         stack.Children.Add(button);
         // The popup lives in the pill's tree, so it has a parent to open from.
         stack.Children.Add(_micPopup);
         Trace.WriteLine("PersonaBotView.BuildMicPicker exit");
-        return new Border
-        {
-            Child = stack, Background = Brush(SwitchBar), BorderBrush = Brush(SwitchEdge), BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(18), Padding = new Thickness(3), VerticalAlignment = VerticalAlignment.Center
-        };
+        return ToolbarPill(stack);
     }
 
     /// <summary>Fills the list: "System default" first, then each microphone, a tick on the one in use.</summary>

@@ -128,8 +128,9 @@ public sealed partial class PersonaBotView
         {
             if (_resizeStart is not { } start || _layoutBody == null) return;
             var delta = e.GetPosition(_layoutBody) - start;
-            var rect = ChatLayout.Resize(_resizeBounds, delta, left, top, right, bottom, _layoutBody.Bounds.Size);
-            (_settings.ChatOverlayWidth, _settings.ChatOverlayHeight, _settings.ChatOverlayX, _settings.ChatOverlayY) = ChatLayout.FromRect(_layoutBody.Bounds.Size, rect);
+            var size = ChatOverlaySize;
+            var rect = ChatLayout.Resize(_resizeBounds, delta, left, top, right, bottom, size);
+            (_settings.ChatOverlayWidth, _settings.ChatOverlayHeight, _settings.ChatOverlayX, _settings.ChatOverlayY) = ChatLayout.FromRect(size, rect);
             PlaceChatOverlay(); e.Handled = true;
         };
         handle.PointerReleased += (_, e) =>

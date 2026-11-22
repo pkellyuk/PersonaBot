@@ -93,8 +93,8 @@ public sealed partial class PersonaBotView
             _status.FontSize = 11;
         }
         var body = new Grid { ColumnDefinitions = new ColumnDefinitions("3*,Auto,2*"), ColumnSpacing = 10 }; Grid.SetRow(body, 1);
-        // Header, the desktop, the timeline of screenshots and recordings, then the controls.
-        var desktop = new Grid { RowDefinitions = new RowDefinitions("Auto,*,Auto,Auto") };
+        // Give the controls their own row so the desktop and recordings yield space in a short pane.
+        var desktop = new Grid { RowDefinitions = new RowDefinitions("Auto,*,Auto") };
         _desktopGrid = desktop;
         var desktopHeader = new DockPanel { Margin = new Thickness(14, 12) };
         var vmControls = BuildVmControls();
@@ -118,11 +118,15 @@ public sealed partial class PersonaBotView
         desktopHeader.Children.Add(_activity); desktop.Children.Add(desktopHeader);
         // The bot timeline down the left of the desktop picture (it hides while empty).
         var stage = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*") };
-        _desktopStage = stage;
         stage.Children.Add(BuildBotTimeline());
         Grid.SetColumn(_screen, 1); stage.Children.Add(_screen);
         var splash = BuildSplash(); Grid.SetColumn(splash, 1); stage.Children.Add(splash);
-        Grid.SetRow(stage, 1); desktop.Children.Add(stage);
+        var recordings = BuildTimelineStrip();
+        var stageAndRecordings = new Grid { RowDefinitions = new RowDefinitions("*,Auto"), ClipToBounds = true };
+        stageAndRecordings.Children.Add(stage);
+        Grid.SetRow(recordings, 1); stageAndRecordings.Children.Add(recordings);
+        Grid.SetRow(stageAndRecordings, 1); desktop.Children.Add(stageAndRecordings);
+        _desktopStage = stageAndRecordings;
         var controls = new StackPanel { Spacing = 10, Margin = new Thickness(12) };
         var toolbar = BuildDesktopToolbar(compact);
         if (compact)
@@ -131,37 +135,25 @@ public sealed partial class PersonaBotView
             controls.Margin = new Thickness(8);
             controls.Spacing = 6;
             controls.Children.Add(_guestKeys);
-            controls.Children.Add(toolbar);
             _hint.Text = "Tap to click · hold to right-click · drag to scroll";
             // The composer must leave the Send button on screen above the keyboard.
             _prompt.MinHeight = 48;
             _prompt.MaxHeight = 110;
-            controls.Children.Add(_hint);
         }
-        else
-        {
-            // The toolbar, with the bottom panel's collapse chevron at the far right.
-            var toolbarRow = new DockPanel();
-            var collapse = BuildBottomPanelToggle();
-            DockPanel.SetDock(collapse, Dock.Right); toolbarRow.Children.Add(collapse);
-            toolbarRow.Children.Add(toolbar);
-            controls.Children.Add(toolbarRow);
-            controls.Children.Add(_hint);
-        }
+        controls.Children.Add(toolbar);
+        controls.Children.Add(_hint);
         // The hint only speaks when there's something to say (paused, frozen, drawing, waiting).
         _hint.IsVisible = !string.IsNullOrEmpty(_hint.Text);
         _hint.PropertyChanged += (_, e) => { if (e.Property == TextBlock.TextProperty) _hint.IsVisible = !string.IsNullOrEmpty(e.NewValue as string); };
-        var timeline = BuildTimelineStrip();
-        Grid.SetRow(timeline, 2); desktop.Children.Add(timeline);
-        Grid.SetRow(controls, 3); desktop.Children.Add(controls);
-        _timelinePanel = timeline; _bottomControls = controls;
+        Grid.SetRow(controls, 2); desktop.Children.Add(controls);
+        _timelinePanel = recordings; _bottomControls = controls;
         ApplyBottomPanel();
         Control desktopCard = Card(desktop);
         if (compact)
         {
             // The guest screen keeps its 1280 × 800 shape at full width; the card scrolls if the
             // controls need more room than is left.
-            desktop.RowDefinitions = new RowDefinitions("Auto,Auto,Auto,Auto");
+            desktop.RowDefinitions = new RowDefinitions("Auto,Auto,Auto");
             desktop.SizeChanged += (_, e) => _screen.Height = Math.Max(120, e.NewSize.Width * _screen.GuestSize.Height / _screen.GuestSize.Width);
             desktopHeader.Margin = new Thickness(10, 6);
             desktopCard = new ScrollViewer { Content = desktopCard, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
@@ -400,6 +392,8 @@ public sealed partial class PersonaBotView
             return;
         }
         _pausePending = true; _pause.IsEnabled = false; _freeze.IsEnabled = false;
+        var goalRun = _current;
+        NotifyGoalRunChanged(goalRun);
         _pendingHover = null;
         _pauseCompletion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         _desktopState.Text = "PAUSING AI"; _desktopState.Foreground = Brush("#FBBF24");
@@ -415,7 +409,12 @@ public sealed partial class PersonaBotView
             System.Diagnostics.Trace.WriteLine($"PersonaBotView.PauseDesktopAsync: AI paused, frozen={_frozen}");
         }
         catch (OperationCanceledException) { System.Diagnostics.Trace.WriteLine("PersonaBotView.PauseDesktopAsync: cancelled"); }
-        finally { _pausePending = false; _pause.IsEnabled = _freeze.IsEnabled = !_lifetime.IsCancellationRequested; _pauseCompletion.TrySetResult(); System.Diagnostics.Trace.WriteLine($"PersonaBotView.PauseDesktopAsync exit: paused={_pauseReady}"); }
+        finally
+        {
+            _pausePending = false; _pause.IsEnabled = _freeze.IsEnabled = !_lifetime.IsCancellationRequested; _pauseCompletion.TrySetResult();
+            NotifyGoalRunChanged(goalRun);
+            System.Diagnostics.Trace.WriteLine($"PersonaBotView.PauseDesktopAsync exit: paused={_pauseReady}");
+        }
     }
 
     private void SetScreenFrozen(bool frozen)
@@ -462,6 +461,7 @@ public sealed partial class PersonaBotView
         if (_computer != null) _screen.SetAiPointer(_computer.GetCursorPosition());
         _chat?.Control.Resume(); UpdateSendEnabled();
         UpdateBusyIndicator();
+        NotifyGoalRunChanged(_current);
         System.Diagnostics.Trace.WriteLine("PersonaBotView.ResumeDesktop exit: live, AI resumed");
     }
 
@@ -681,12 +681,13 @@ public sealed partial class PersonaBotView
         var chat = _chat;
         var chatId = _chatStore?.ActiveId ?? chat.ChatId ?? "";
         var run = new ChatRun(_persona, _chatStore!, chatId, _chatStore?.Chats.FirstOrDefault(c => c.Id == chatId)?.Title ?? text,
-            chat, CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token));
+            chat, CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token)) { GoalId = goalId };
         FollowActivity(run);
         var emit = RunEmitter(run);
         _current = run;
         _run = run.Cancel;
         _runFinished = run.Finished;
+        NotifyGoalRunChanged(run);
         _pendingHover = null;
         UpdateBusyIndicator();
         _stop.IsEnabled = true; UpdateSendEnabled();
@@ -725,6 +726,7 @@ public sealed partial class PersonaBotView
         if (run.InBackground)
         {
             run.Finished.TrySetResult();
+            NotifyGoalRunChanged(run);
             // Its last messages are posted to the UI thread: let them land in its record first.
             await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
             FinishBackground(run, replied, cancelled, failure);
@@ -742,6 +744,7 @@ public sealed partial class PersonaBotView
             _ = RefreshSkillsAsync("a task ended", backup: true);
             UpdateBusyIndicator();
             run.Finished.TrySetResult();
+            NotifyGoalRunChanged(run);
             NoteGuideRunFinished();
             try { SaveCurrentChat(); RefreshChatList(); } catch (Exception ex) { System.Diagnostics.Trace.TraceWarning($"PersonaBotView.StartRunAsync: chat could not be saved: {ex.Message}"); SetStatus("Chat could not be saved: " + ex.Message); }
             System.Diagnostics.Trace.WriteLine($"PersonaBotView.StartRunAsync exit: replied={replied}, queued={_queue.Count}");

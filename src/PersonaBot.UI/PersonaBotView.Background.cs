@@ -9,7 +9,7 @@ namespace PersonaBot;
 /// its chat is saved as usual. The bot timeline (PersonaBotView.BotTimeline.cs) shows each one with a one-line
 /// status; finishing, needing the person, or getting stuck is news (<see cref="BackgroundNews"/>), and the bot flies
 /// in to say so. Opening its chat again picks the live run back up, still working. A Guide Me run carries on too (the
-/// session ends, the task doesn't); one that's paused still stops on a switch, as before.
+/// session ends, the task doesn't). A paused goal stays suspended when switching chats.
 /// </summary>
 public sealed partial class PersonaBotView
 {
@@ -32,6 +32,7 @@ public sealed partial class PersonaBotView
         public string Title { get; }
         public TestingChat Chat { get; }
         public CancellationTokenSource Cancel { get; }
+        public string? GoalId { get; init; }
         public TaskCompletionSource Finished { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public DateTime Started { get; } = DateTime.Now;
 
@@ -107,11 +108,13 @@ public sealed partial class PersonaBotView
 
     /// <summary>
     /// Whether the run on screen may carry on in the background when the person switches: not one already stopping,
-    /// not one paused waiting for the person, and not the chat being cleared or deleted. A Guide Me run may: the
-    /// session ends (EndGuide with keepWorking) and the task carries on without the bubble.
+    /// not an ordinary paused instruction, and not the chat being cleared or deleted. A Guide Me run may: the
+    /// session ends (EndGuide with keepWorking) and the task carries on without the bubble. A paused goal
+    /// stays suspended until its chat is opened and the operator resumes it.
     /// </summary>
     private bool CanRunInBackground(ChatRun run, string? deleting, bool clear) =>
-        !run.Cancel.IsCancellationRequested && !_pauseReady && !_pausePending && !clear && deleting != run.ChatId && !_closing;
+        !run.Cancel.IsCancellationRequested && (!_pauseReady || run.GoalId != null) && !_pausePending &&
+        !clear && deleting != run.ChatId && !_closing;
 
     /// <summary>The run on screen carries on in the background: the view lets go of it (and doesn't stop it).</summary>
     private void DetachRun(ChatRun run)
@@ -153,6 +156,14 @@ public sealed partial class PersonaBotView
         _chat = run.Chat;
         _run = run.Cancel;
         _runFinished = run.Finished;
+        if (run.GoalId != null && run.Chat.Control.IsPaused)
+        {
+            _pauseReady = true;
+            _desktopState.Text = "AI PAUSED · LIVE";
+            _desktopState.Foreground = Brush("#FBBF24");
+            UpdateToolbarLooks();
+            UpdateDesktopHint();
+        }
         foreach (var entry in run.Entries) AppendMessage(entry.Role, entry.Text, entry.Image, entry.Time);
         _prompt.Text = run.Draft;
         RestoreQueue(new SessionState { Queue = run.Queue ?? [] });
@@ -262,6 +273,7 @@ public sealed partial class PersonaBotView
     {
         Trace.WriteLine($"PersonaBotView.StopBackground: {run.Persona.Id}'s chat {run.ChatId}");
         run.Cancel.Cancel();
+        NotifyGoalRunChanged(run);
     }
 
     /// <summary>

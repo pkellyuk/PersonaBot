@@ -350,6 +350,22 @@ public sealed partial class GoalTrackingService
         AutomatonDebug.Log($"GoalTrackingService.DeleteGoal: Exit - goalId={goalId} deleted");
     }
 
+    /// <summary>Clears achieved goals and their dependent records from one project.</summary>
+    public int ClearCompletedGoals(GoalCaller caller)
+    {
+        ArgumentNullException.ThrowIfNull(caller);
+        if (!caller.IsHuman)
+            throw new GoalRuleException("Only the human can clear completed goals.");
+        if (string.IsNullOrWhiteSpace(caller.ProjectId))
+            throw new ArgumentException("A project is required to clear completed goals.", nameof(caller));
+
+        var deleted = _db.Query("DELETE FROM Goals WHERE ProjectId = @ProjectId AND Status = @Status RETURNING Id",
+            P("@ProjectId", caller.ProjectId), P("@Status", (int)GoalStatus.Completed));
+        foreach (var row in deleted)
+            RaiseChanged((string)row["Id"]!);
+        return deleted.Count;
+    }
+
     // ── The mutation frame ────────────────────────────────────────────────
 
     /// <summary>

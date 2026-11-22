@@ -55,7 +55,8 @@ public sealed partial class PersonaBotView
     {
         if (_botTimeline == null) return;
         _timelineRows.Children.Clear();
-        foreach (var run in _background) _timelineRows.Children.Add(TimelineRow(run.Persona, run.Activity, null, run.Started, run, null));
+        foreach (var run in _background)
+            _timelineRows.Children.Add(TimelineRow(run.Persona, run.Chat.Control.IsPaused ? "Goal paused" : run.Activity, null, run.Started, run, null));
         foreach (var result in Enumerable.Reverse(_timelineResults)) _timelineRows.Children.Add(TimelineRow(result.Persona, result.Line, result.Kind, result.At, null, result));
         _botTimeline.IsVisible = _timelineRows.Children.Count > 0;
         Trace.WriteLine($"PersonaBotView.RefreshBotTimeline: {_background.Count} working, {_timelineResults.Count} result(s)");

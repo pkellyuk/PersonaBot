@@ -11,6 +11,60 @@ using Xunit;
 public sealed class ChatGoalsTests
 {
     [Fact]
+    public void ClearAchievedKeepsUnfinishedGoalsAndOtherChatsGoals()
+    {
+        var store = new ChatStore("clear-achieved-" + Guid.NewGuid().ToString("N"));
+        var first = store.ActiveId;
+        var second = store.Create().Id;
+        var caller = GoalCaller.ForHuman(ChatGoals.ScopeId(store.ProjectId, first));
+        var other = GoalCaller.ForHuman(ChatGoals.ScopeId(store.ProjectId, second));
+        var service = ChatGoals.Open();
+        var achieved = service.CreateGoal(caller, new GoalDraft { Description = "Finished here", WorkingFolder = "/home/tc" });
+        var unfinished = service.CreateGoal(caller, new GoalDraft { Description = "Still working", WorkingFolder = "/home/tc" });
+        var elsewhere = service.CreateGoal(other, new GoalDraft { Description = "Finished elsewhere", WorkingFolder = "/home/tc" });
+        service.SetGoalStatus(caller, achieved.Id, GoalStatus.Completed);
+        service.SetGoalStatus(other, elsewhere.Id, GoalStatus.Completed);
+
+        Assert.Equal(1, service.ClearCompletedGoals(caller));
+        Assert.Equal(unfinished.Id, Assert.Single(service.ListGoals(caller)).Goal.Id);
+        Assert.Equal(GoalStatus.Completed, service.GetGoal(other, elsewhere.Id).Status);
+        Assert.Equal(0, service.ClearCompletedGoals(caller));
+    }
+
+    [Fact]
+    public async Task StoppingAPausedGoalKeepsItAvailableToStartAgain()
+    {
+        var store = new ChatStore("pause-goal-" + Guid.NewGuid().ToString("N"));
+        var caller = GoalCaller.ForHuman(ChatGoals.ScopeId(store.ProjectId, store.ActiveId));
+        var goals = ChatGoals.Open();
+        var goal = goals.CreateGoal(caller, new GoalDraft { Description = "Verify checkout", WorkingFolder = "/home/tc" });
+        var provider = new GoalProvider(new Queue<AIResponse>([new() { ToolCalls = [new ToolCallRequest
+        {
+            Id = "finish", Tool = "goal_complete",
+            Arguments = JsonSerializer.Serialize(new { goalId = goal.Id, summary = "Verified" })
+        }] }]));
+        await using var runtime = new QemuRuntime(Path.GetTempPath());
+        using var tools = new GuestTools(new GuestComputer(runtime), new RecordingShell(), enableGoals: true);
+        using var chat = new TestingChat(new Settings { Model = "fixture" }, tools, provider)
+        {
+            ChatId = store.ActiveId, ChatProjectId = store.ProjectId
+        };
+        using var stop = new CancellationTokenSource();
+        await chat.Control.PauseAsync(stop.Token);
+        var pausedRun = chat.RunAsync(goal.Description, (_, _) => { }, stop.Token, goalId: goal.Id);
+        Assert.False(pausedRun.IsCompleted);
+        Assert.Equal(0, provider.Requests);
+        stop.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pausedRun);
+        Assert.Equal(GoalStatus.Active, goals.GetGoal(caller, goal.Id).Status);
+
+        chat.Control.Resume();
+        await chat.RunAsync(goal.Description, (_, _) => { }, CancellationToken.None, goalId: goal.Id);
+        Assert.Equal(GoalStatus.Completed, goals.GetGoal(caller, goal.Id).Status);
+        Assert.Equal(1, provider.Requests);
+    }
+
+    [Fact]
     public async Task ToolsAndBoardShareGoalsButCannotReadOrChangeAnotherChatsGoals()
     {
         var store = new ChatStore("goals-test-" + Guid.NewGuid().ToString("N"));

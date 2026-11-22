@@ -120,7 +120,7 @@ public sealed partial class PersonaBotView
                 Trace.WriteLine("PersonaBotView.BuildChatBubble: bot double-clicked, opening the chat");
                 e.Handled = true; SetChatMinimised(false); return;
             }
-            _botPress = e.GetPosition(_layoutBody); _botPressBounds = ChatBubbleLayout.Place(_layoutBody.Bounds.Size, _settings.ChatBubbleX, _settings.ChatBubbleY).Bot;
+            _botPress = e.GetPosition(_layoutBody); _botPressBounds = ChatBubbleLayout.Place(ChatOverlaySize, _settings.ChatBubbleX, _settings.ChatBubbleY).Bot;
             _botDragged = false; e.Pointer.Capture(face); e.Handled = true;
         };
         face.PointerMoved += (_, e) =>
@@ -129,7 +129,7 @@ public sealed partial class PersonaBotView
             var delta = e.GetPosition(_layoutBody) - start;
             if (!_botDragged && Math.Abs(delta.X) + Math.Abs(delta.Y) < 5) return;
             _botDragged = true;
-            (_settings.ChatBubbleX, _settings.ChatBubbleY) = ChatBubbleLayout.FromTopLeft(_layoutBody.Bounds.Size, _botPressBounds.TopLeft + delta);
+            (_settings.ChatBubbleX, _settings.ChatBubbleY) = ChatBubbleLayout.FromTopLeft(ChatOverlaySize, _botPressBounds.TopLeft + delta);
             PlaceChatBubble(); e.Handled = true;
         };
         face.PointerReleased += (_, e) =>
@@ -169,7 +169,7 @@ public sealed partial class PersonaBotView
 
         _workingSpeech.Child = new TextBlock { FontSize = 12, FontStyle = FontStyle.Italic, Foreground = Brush("#A9B5CC"), TextWrapping = TextWrapping.Wrap, MaxWidth = 280 };
         var column = new StackPanel { Spacing = 8 };
-        _chatBubble = new Border { Child = column, ZIndex = 2 };
+        _chatBubble = new Border { Child = column, ClipToBounds = true, ZIndex = 2 };
         Trace.WriteLine("PersonaBotView.BuildChatBubble exit");
         return _chatBubble;
     }
@@ -192,7 +192,7 @@ public sealed partial class PersonaBotView
     private void PlaceChatBubble()
     {
         if (_chatBubble == null || _layoutBody == null || _botFace == null || _quickInput == null) return;
-        var size = _layoutBody.Bounds.Size;
+        var size = ChatOverlaySize;
         if (size.Width <= 0 || size.Height <= 0) return;
         var (bot, right, below) = ChatBubbleLayout.Place(size, _settings.ChatBubbleX, _settings.ChatBubbleY);
         var dragging = _botPress != null;
@@ -212,7 +212,8 @@ public sealed partial class PersonaBotView
             (_bubblesRight, _bubblesBelow) = (right, below);
         }
         foreach (var bubble in _speech.Children.OfType<Control>()) bubble.HorizontalAlignment = right ? HorizontalAlignment.Right : HorizontalAlignment.Left;
-        _chatBubble.Margin = new Thickness(right ? 0 : bot.X, below ? bot.Y : 0, right ? size.Width - bot.Right : 0, below ? 0 : size.Height - bot.Bottom);
+        _chatBubble.Margin = new Thickness(right ? 0 : bot.X, below ? bot.Y : 0, right ? size.Width - bot.Right : 0,
+            below ? _layoutBody.Bounds.Height - size.Height : _layoutBody.Bounds.Height - bot.Bottom);
     }
 
     private void OpenQuickInput()

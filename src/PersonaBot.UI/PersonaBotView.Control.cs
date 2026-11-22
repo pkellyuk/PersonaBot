@@ -88,14 +88,10 @@ public sealed partial class PersonaBotView
             segment.Click += (_, _) => chosen();
             row.Children.Add(segment);
         }
-        var stack = new StackPanel();
+        var stack = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
         stack.Children.Add(new TextBlock { Text = caption, FontSize = 11, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 0, 0, 1), Foreground = Brush("#C9D5E8") });
         stack.Children.Add(row);
-        var pill = new Border
-        {
-            Child = stack, Background = Brush(SwitchBar), BorderBrush = Brush(SwitchEdge), BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(18), Padding = new Thickness(3), VerticalAlignment = VerticalAlignment.Center
-        };
+        var pill = ToolbarPill(stack);
         var r = pill.Resources;
         IBrush B(string c) => Brush(c);
         r["ToggleButtonBackground"] = Brushes.Transparent; r["ToggleButtonBackgroundPointerOver"] = B(SwitchHover); r["ToggleButtonBackgroundPressed"] = B(SwitchHover);
@@ -111,7 +107,7 @@ public sealed partial class PersonaBotView
     private Border? _botSwitch;
 
     /// <summary>
-    /// The "Bot control Helpful | Quiet | Off" pill, beside Control: how the helper bot behaves. One setting for the
+    /// The "Bot control Helpful | Quiet | Off" pill: how the helper bot behaves. One setting for the
     /// whole app (Mascot.HelperBotMode), so every tab's switch shows the same and follows a change made anywhere.
     /// </summary>
     private Control BuildBotSwitch()

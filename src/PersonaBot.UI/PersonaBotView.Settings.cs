@@ -111,7 +111,7 @@ public sealed partial class PersonaBotView
         helperBody.Children.Add(helperWatches);
         helperBody.Children.Add(UiKit.Hint(Loc.Text("In Helpful mode, middle-click the VM screen to ask about that area. This sends a cropped guest screenshot to your AI provider.")));
         helperBody.Children.Add(UiKit.Hint(Loc.Text("It reads the text near your pointer on the desktop (on this PC) and, only when something has changed, sends that text to your AI provider for a remark, at most about once a minute. No pictures are sent.")));
-        helperBody.Children.Add(UiKit.Hint(Loc.Text("Helpful: it keeps you company by the pointer and tells you what things do as you go near them. Quiet: it stays in its corner, watching, and says nothing. Off: no bot. It dresses as the persona you have open; the Bot control switch beside Control and Shift+F1 change it too, and F1 gives the tour.")));
+        helperBody.Children.Add(UiKit.Hint(Loc.Text("Helpful: it keeps you company by the pointer and tells you what things do as you go near them. Quiet: it stays in its corner, watching, and says nothing. Off: no bot. It dresses as the persona you have open; the Bot control switch in the desktop toolbar and Shift+F1 change it too, and F1 gives the tour.")));
 
         // 3c Voice: the bots speak and listen (on this computer).
         var (voiceBody, voiceSummary, applyVoice) = VoiceSettingsSection(candidate);

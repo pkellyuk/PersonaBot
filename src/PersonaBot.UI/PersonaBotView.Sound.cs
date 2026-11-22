@@ -67,15 +67,11 @@ public sealed partial class PersonaBotView
         var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2 };
         row.Children.Add(_muteButton);
         row.Children.Add(_volumeSlider);
-        var stack = new StackPanel();
+        var stack = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
         stack.Children.Add(new TextBlock { Text = Loc.Text("Sound"), FontSize = 11, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 0, 0, 1), Foreground = Brush("#C9D5E8") });
         stack.Children.Add(row);
         void Follow(bool muted, double volume) => Dispatcher.UIThread.Post(() => ApplySound(muted, volume, fromOtherTab: true));
-        var pill = new Border
-        {
-            Child = stack, Background = Brush(SwitchBar), BorderBrush = Brush(SwitchEdge), BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(18), Padding = new Thickness(3), VerticalAlignment = VerticalAlignment.Center
-        };
+        var pill = ToolbarPill(stack);
         pill.AttachedToVisualTree += (_, _) => SoundChanged += Follow;
         pill.DetachedFromVisualTree += (_, _) => SoundChanged -= Follow;
         ShowSound();

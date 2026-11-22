@@ -103,7 +103,9 @@ public sealed partial class PersonaBotView
     {
         Trace.WriteLine($"PersonaBotView.InitializeChatLayout enter: floating={_settings.ChatFloating}, dock={_settings.ChatDockPosition}, minimized={_settings.ChatMinimized}");
         _layoutBody = body; _desktopCard = desktop; _chatCard = chat; _chatSplitter = splitter; _chatResize = resize;
-        body.SizeChanged += (_, _) => { if (ChatFloats) { PlaceChatOverlay(); PlaceChatBubble(); } };
+        body.SizeChanged += (_, _) => RepositionFloatingChat();
+        if (_bottomControls != null)
+            _bottomControls.PropertyChanged += (_, e) => { if (e.Property == BoundsProperty) RepositionFloatingChat(); };
         resize.DragDelta += (_, e) =>
         {
             if (!ChatFloats) return;
@@ -186,17 +188,37 @@ public sealed partial class PersonaBotView
             body.Children.Add(desktop); body.Children.Add(splitter); body.Children.Add(chat);
         }
     }
+    private void RepositionFloatingChat()
+    {
+        if (!ChatFloats) return;
+        if (_settings.ChatMinimized) PlaceChatBubble();
+        else PlaceChatOverlay();
+    }
+
+    private Size ChatOverlaySize
+    {
+        get
+        {
+            if (_layoutBody == null) return default;
+            var size = _layoutBody.Bounds.Size;
+            if (_bottomControls is not { IsVisible: true } footer || footer.TranslatePoint(default, _layoutBody) is not { } top)
+                return size;
+            return new Size(size.Width, Math.Clamp(top.Y - footer.Margin.Top, 0, size.Height));
+        }
+    }
+
     private void PlaceChatOverlay()
     {
         if (_layoutBody == null || _chatCard == null || _layoutBody.Bounds.Width <= 0 || _layoutBody.Bounds.Height <= 0) return;
-        var rect = ChatLayout.OverlayBounds(_layoutBody.Bounds.Size, _settings.ChatOverlayWidth, _settings.ChatOverlayHeight, _settings.ChatOverlayX, _settings.ChatOverlayY);
+        var rect = ChatLayout.OverlayBounds(ChatOverlaySize, _settings.ChatOverlayWidth, _settings.ChatOverlayHeight, _settings.ChatOverlayX, _settings.ChatOverlayY);
         _chatCard.HorizontalAlignment = HorizontalAlignment.Left; _chatCard.VerticalAlignment = VerticalAlignment.Top;
         _chatCard.Width = rect.Width; _chatCard.Height = rect.Height; _chatCard.Margin = new Thickness(rect.X, rect.Y, 0, 0);
     }
     private void MoveChatOverlay(double x, double y)
     {
-        var remainingX = Math.Max(0, _layoutBody!.Bounds.Width - _chatCard!.Bounds.Width);
-        var remainingY = Math.Max(0, _layoutBody.Bounds.Height - _chatCard.Bounds.Height);
+        var size = ChatOverlaySize;
+        var remainingX = Math.Max(0, size.Width - _chatCard!.Bounds.Width);
+        var remainingY = Math.Max(0, size.Height - _chatCard.Bounds.Height);
         _settings.ChatOverlayX = remainingX > 0 ? Math.Clamp(x / remainingX, 0, 1) : 0;
         _settings.ChatOverlayY = remainingY > 0 ? Math.Clamp(y / remainingY, 0, 1) : 0;
         PlaceChatOverlay();

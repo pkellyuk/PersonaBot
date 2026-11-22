@@ -88,6 +88,7 @@ public sealed partial class PersonaBotView : UserControl
         {
             System.Diagnostics.Trace.WriteLine($"PersonaBotView.Stop clicked: run active={_run != null}");
             _run?.Cancel();
+            NotifyGoalRunChanged(_current);
         };
         InitializeQueue();
         InitializeAttachments();

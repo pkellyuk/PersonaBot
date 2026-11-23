@@ -360,7 +360,7 @@ public sealed partial class PersonaBotView
         var form = new StackPanel { Spacing = 12 };
         form.Children.Add(new TextBlock
         {
-            Text = Loc.Format("Clear every message in “{0}”, and what the bot remembers of it?{1} The chat stays in the list, ready to start again. The shared desktop and guest files remain.", title, (running ? " The bot's current task stops." : "")),
+            Text = Loc.Format("Clear the messages and working checklist in “{0}”?{1} The chat, its saved goals, and guest files remain.", title, (running ? " The bot's current task stops." : "")),
             TextWrapping = TextWrapping.Wrap
         });
         form.Children.Add(Button(Loc.Text("Clear chat"), async () =>

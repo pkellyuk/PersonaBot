@@ -252,6 +252,7 @@ public sealed partial class PersonaBotView
         composer.Children.Add(_taskStrip);
         composer.Children.Add(_queueStrip);
         composer.Children.Add(_suggestionChip);
+        composer.Children.Add(_commandMenu);
         foreach (var key in new[] { "TextControlBackground", "TextControlBackgroundPointerOver", "TextControlBackgroundFocused" }) _prompt.Resources[key] = Brush("#182235");
         composer.Children.Add(new Border { Background = Brush("#182235"), BorderBrush = Brush("#415271"), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8), Margin = new Thickness(12, 0), Child = _prompt });
         var actions = new DockPanel { Margin = new Thickness(12, 0, 12, 12) };
@@ -616,6 +617,13 @@ public sealed partial class PersonaBotView
     /// </summary>
     private async Task SendAsync()
     {
+        if (ComposerCommands.Parse(_prompt.Text) is { } command)
+        {
+            if (!ComposerReady) return;
+            _prompt.Text = "";
+            await RunComposerCommandAsync(command.Command, command.Argument);
+            return;
+        }
         if (_chat == null || _preview || _switchingChat || _pausePending || _manualInput.CurrentCount == 0)
         {
             System.Diagnostics.Trace.WriteLine($"PersonaBotView.SendAsync: not sent (chat={_chat != null}, preview={_preview}, switching chat={_switchingChat}, pause pending={_pausePending}, input busy={_manualInput.CurrentCount == 0})");
@@ -637,7 +645,7 @@ public sealed partial class PersonaBotView
         _screen.ClearAiMarks();
         var image = _attachment;
         var files = TakeFiles();
-        var text = !string.IsNullOrWhiteSpace(_prompt.Text) ? _prompt.Text!
+        var text = !string.IsNullOrWhiteSpace(_prompt.Text) ? ComposerCommands.MessageText(_prompt.Text)!
             : image != null ? "Please review the marked area in this screenshot." : "Please look at the attached file(s).";
         _prompt.Text = ""; ClearAttachment();
         _screen.ClearAnnotations();

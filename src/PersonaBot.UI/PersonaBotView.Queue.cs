@@ -32,12 +32,15 @@ public sealed partial class PersonaBotView
     {
         Trace.WriteLine("PersonaBotView.InitializeQueue enter");
         _queue.Changed += () => Dispatcher.UIThread.Post(RefreshQueueStrip);
-        _stop.Click += (_, _) =>
-        {
-            Trace.WriteLine($"PersonaBotView: Stop pressed, queue held with {_queue.Count} waiting");
-            _queueHeld = true;
-        };
         Trace.WriteLine("PersonaBotView.InitializeQueue exit");
+    }
+
+    private void StopCurrentRun()
+    {
+        Trace.WriteLine($"PersonaBotView.StopCurrentRun: run active={_run != null}, queue held with {_queue.Count} waiting");
+        _queueHeld = true;
+        _run?.Cancel();
+        NotifyGoalRunChanged(_current);
     }
 
     /// <summary>Whether the composer can take a message now (to send, queue or pass as guidance).</summary>

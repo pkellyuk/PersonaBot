@@ -84,16 +84,12 @@ public sealed partial class PersonaBotView : UserControl
         _turnLimit.Value = _settings.MaxModelTurns;
         _provider.SelectedIndex = _settings.ProviderType == "openai-responses" ? 1 : 0;
         _send.Click += async (_, _) => await SendAsync();
-        _stop.Click += (_, _) =>
-        {
-            System.Diagnostics.Trace.WriteLine($"PersonaBotView.Stop clicked: run active={_run != null}");
-            _run?.Cancel();
-            NotifyGoalRunChanged(_current);
-        };
+        _stop.Click += (_, _) => StopCurrentRun();
         InitializeQueue();
         InitializeAttachments();
         InitializeFileTransfer();
         InitializeAssist();
+        InitializeComposerCommands();
         _screen.HelperMiddleClick = point =>
         {
             if (Mascot.HelperBotMode.Current != Mascot.HelperBotMode.Helpful || _preview || _vm == null || _closing) return false;

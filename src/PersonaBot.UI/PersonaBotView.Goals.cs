@@ -72,45 +72,10 @@ public sealed partial class PersonaBotView
             return run is { } && run.GoalId == goalId && !run.Finished.Task.IsCompleted ? run : null;
         }
 
-        bool CanStart()
-        {
-            if (!ComposerReady || _chat is not { Guide: false } || !IsCurrentChat())
-            {
-                ReportError("Open this chat outside Guide Me to start its goal.");
-                return false;
-            }
-            if (_run != null || _pausePending || _manualInput.CurrentCount == 0)
-            {
-                ReportError("Wait for the current instruction to finish or stop it first.");
-                return false;
-            }
-            return true;
-        }
+        bool CanStart() => CheckGoalStart(store, chat.Id, ReportError);
 
-        async Task StartGoalAsync(string outcome, TrackedGoal? goal = null, IReadOnlyList<string>? criteria = null)
-        {
-            if (!CanStart()) return;
-            if (!Run(() =>
-            {
-                if (goal == null)
-                    goal = service.CreateGoal(caller, new GoalDraft
-                    {
-                        Description = outcome,
-                        WorkingFolder = GuestAccount.For(_persona, CurrentProfile).Home,
-                        // Written by the person: the model must prove these as they stand.
-                        Criteria = (criteria ?? []).Select(text => new GoalCriterionDraft { Description = text }).ToList()
-                    });
-                else
-                    goal = service.GetGoal(caller, goal.Id);
-                if (goal.Status is not (GoalStatus.Active or GoalStatus.Blocked or GoalStatus.Backlog))
-                    throw new GoalRuleException("This goal cannot be started in its current state.");
-                if (goal.Status != GoalStatus.Active)
-                    goal = service.SetGoalStatus(caller, goal.Id, GoalStatus.Active);
-                service.Bind(caller, scope, goal.Id);
-            })) return;
-            CloseModal();
-            await StartRunAsync(outcome, null, goalId: goal!.Id);
-        }
+        Task StartGoalAsync(string outcome, TrackedGoal? goal = null, IReadOnlyList<string>? criteria = null) =>
+            StartChatGoalAsync(store, chat.Id, outcome, ReportError, goal?.Id, criteria);
 
         void Navigate(string? id = null)
         {
@@ -437,6 +402,53 @@ public sealed partial class PersonaBotView
         };
         Run(Refresh);
         ShowModal("Goals", form, 1040, CloseModal);
+    }
+
+    private bool CheckGoalStart(ChatStore store, string chatId, Action<string> report)
+    {
+        if (!ComposerReady || _chat is not { Guide: false } || !ReferenceEquals(_chatStore, store) || store.ActiveId != chatId)
+        {
+            report("Open this chat outside Guide Me to start its goal.");
+            return false;
+        }
+        if (_run != null || _pausePending || _manualInput.CurrentCount == 0)
+        {
+            report("Wait for the current instruction to finish or stop it first.");
+            return false;
+        }
+        return true;
+    }
+
+    private async Task StartChatGoalAsync(ChatStore store, string chatId, string outcome, Action<string> report,
+        string? goalId = null, IReadOnlyList<string>? criteria = null)
+    {
+        if (!CheckGoalStart(store, chatId, report)) return;
+        try
+        {
+            var scope = ChatGoals.ScopeId(store.ProjectId, chatId);
+            var caller = GoalCaller.ForHuman(scope, scope);
+            var service = ChatGoals.Open();
+            var goal = goalId == null
+                ? service.CreateGoal(caller, new GoalDraft
+                {
+                    Description = outcome,
+                    WorkingFolder = GuestAccount.For(_persona, CurrentProfile).Home,
+                    Criteria = (criteria ?? []).Select(text => new GoalCriterionDraft { Description = text }).ToList()
+                })
+                : service.GetGoal(caller, goalId);
+            if (goal.Status is not (GoalStatus.Active or GoalStatus.Blocked or GoalStatus.Backlog))
+                throw new GoalRuleException("This goal cannot be started in its current state.");
+            if (goal.Status != GoalStatus.Active)
+                service.SetGoalStatus(caller, goal.Id, GoalStatus.Active);
+            service.Bind(caller, scope, goal.Id);
+            CloseModal();
+            await StartRunAsync(outcome, null, goalId: goal.Id);
+        }
+        catch (Exception ex) when (ex is GoalRuleException or GoalNotFoundException or ArgumentException
+            or InvalidOperationException or Microsoft.Data.Sqlite.SqliteException)
+        {
+            report(ex.Message);
+        }
     }
 
     private Action? _refreshGoalBar;

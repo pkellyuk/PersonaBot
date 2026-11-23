@@ -564,6 +564,7 @@ public sealed class CloudRuntime : IGuestRuntime, IGuestDisplayStream, IQmpRunti
 
     /// <summary>Whether this start gave the guest a sound card (Settings.PlaySound).</summary>
     public bool SoundEnabled { get; private set; }
+    private bool _disableDirectSound;
 
     /// <summary>"Sound on", "Sound off", or why sound is unavailable; null until checked.</summary>
     public string? SoundStatus { get; private set; }
@@ -901,10 +902,10 @@ public sealed class CloudRuntime : IGuestRuntime, IGuestDisplayStream, IQmpRunti
             if (!support.Available) _progress($"Shared GPU unavailable ({support.Reason}); using basic graphics.");
         }
         var graphicsSupported = SharedGpuEnabled;
-        SoundEnabled = settings.PlaySound;
         var soundWav = CloudSound.WavPathFromEnvironment();
+        SoundEnabled = settings.PlaySound && (!_disableDirectSound || soundWav != null);
         var sound = SoundEnabled ? CloudSound.Arguments(_machine.Architecture, soundWav) : null;
-        SoundStatus = SoundEnabled ? null : "Sound off";
+        SoundStatus = SoundEnabled ? null : settings.PlaySound ? QemuAudio.Unavailable : "Sound off";
         Trace.WriteLine($"CloudRuntime.StartAsync: sound {(SoundEnabled ? soundWav ?? "on" : "off")}");
         var framebufferPort = Port();
         while (framebufferPort < 5900 || framebufferPort == qmpPort || framebufferPort == shellPort) framebufferPort = Port();
@@ -950,8 +951,17 @@ public sealed class CloudRuntime : IGuestRuntime, IGuestDisplayStream, IQmpRunti
                 if (_errorPump != null) await _errorPump;
                 var reason = QemuLog.LastLine(Path.Combine(_machine.Folder, "qemu.log")) is { Length: > 0 } why ? why : $"QEMU stopped with code {_process.ExitCode}";
                 Trace.TraceWarning($"CloudRuntime.StartAsync: {_machine.Id} QEMU exited at once (code {_process.ExitCode}, {Accelerator}, sharedGpu={SharedGpuEnabled}): {reason}");
+                // Keep the graphics and accelerator settings when only Windows audio failed.
+                if (SoundEnabled && soundWav == null && QemuAudio.IsDirectSoundStartupFailure(reason))
+                {
+                    _disableDirectSound = true;
+                    SoundEnabled = false;
+                    SoundStatus = QemuAudio.Unavailable;
+                    sound = null;
+                    _progress(QemuAudio.RetryingWithoutSound);
+                }
                 // Retry graphics independently: an EGL failure must not mark WHPX unavailable.
-                if (SharedGpuEnabled)
+                else if (SharedGpuEnabled)
                 {
                     Trace.WriteLine($"CloudRuntime.StartAsync: {_machine.Id} retrying with basic graphics (required GPU={RequireSharedGpu})");
                     if (RequireSharedGpu) throw new IOException("Required GPU launch failed: " + reason);

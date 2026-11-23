@@ -100,19 +100,38 @@ internal sealed class AndroidGuestRuntime(Machine machine, Action<string> progre
         _shell = new AndroidAdbShell(selected[1]);
         // x86-64 has no boot-time helper in its ramdisk: its network is brought up through the serial console.
         await using var console = arm ? null : new AndroidSerialConsole(selected[3]);
-        var info = new ProcessStartInfo(Path.Combine(BundledQemu.DirectoryPath, arm ? "qemu-system-aarch64.exe" : "qemu-system-x86_64.exe"))
-        { WorkingDirectory = machine.Folder, UseShellExecute = false, CreateNoWindow = true, RedirectStandardError = true };
-        foreach (var arg in Arguments(machine, CpuCount, MemoryMb, qmpPort, selected[1], _displayPort, selected[3], accelerator, settings.PlaySound)) info.ArgumentList.Add(arg);
+        var sound = settings.PlaySound;
+        var soundFallback = false;
         var speed = Emulated ? " (CPU emulation)" : "";
         using var boot = CancellationTokenSource.CreateLinkedTokenSource(token);
         boot.CancelAfter(TimeSpan.FromMinutes(45));
         try
         {
             progress(Emulated ? $"Booting {_image.Label} under CPU emulation; first start can take several minutes…" : $"Booting {_image.Label}…");
-            _process = Process.Start(info) ?? throw new IOException("Android's QEMU could not start.");
-            Trace.WriteLine($"AndroidGuestRuntime.StartAsync: {machine.Id} QEMU started, pid {_process.Id}");
-            _errors = SaveErrorsAsync(_process);
-            await Task.Delay(1000, boot.Token);
+            while (true)
+            {
+                var info = new ProcessStartInfo(Path.Combine(BundledQemu.DirectoryPath, arm ? "qemu-system-aarch64.exe" : "qemu-system-x86_64.exe"))
+                { WorkingDirectory = machine.Folder, UseShellExecute = false, CreateNoWindow = true, RedirectStandardError = true };
+                foreach (var arg in Arguments(machine, CpuCount, MemoryMb, qmpPort, selected[1], _displayPort, selected[3], accelerator, sound))
+                    info.ArgumentList.Add(arg);
+                _process = Process.Start(info) ?? throw new IOException("Android's QEMU could not start.");
+                Trace.WriteLine($"AndroidGuestRuntime.StartAsync: {machine.Id} QEMU started, pid {_process.Id}");
+                _errors = SaveErrorsAsync(_process);
+                await Task.Delay(1000, boot.Token);
+                if (!_process.HasExited) break;
+
+                await _errors;
+                var log = Path.Combine(machine.Folder, "qemu.log");
+                var reason = QemuLog.LastLine(log);
+                if (!sound || !QemuAudio.IsDirectSoundStartupFailure(reason))
+                    throw new IOException($"Android's QEMU stopped with code {_process.ExitCode}. {reason} See {log}.");
+                Trace.TraceWarning($"AndroidGuestRuntime.StartAsync: {machine.Id} retrying without sound: {reason}");
+                sound = false;
+                soundFallback = true;
+                progress(QemuAudio.RetryingWithoutSound);
+                _process.Dispose();
+                _process = null;
+            }
             await _qmp.ConnectAsync(qmpPort, boot.Token);
             Trace.WriteLine($"AndroidGuestRuntime.StartAsync: {machine.Id} QMP connected; waiting for sys.boot_completed");
             var watch = Stopwatch.StartNew();
@@ -186,7 +205,8 @@ internal sealed class AndroidGuestRuntime(Machine machine, Action<string> progre
             await File.WriteAllTextAsync(Path.Combine(machine.Folder, "guest-gpu.log"), graphics, boot.Token);
             var audio = await _shell.ExecuteAsync("cat /proc/asound/cards; dumpsys media.audio_flinger | grep -E 'Output thread|HAL format|Standby' | head -12", boot.Token);
             await File.WriteAllTextAsync(Path.Combine(machine.Folder, "guest-sound.log"), audio, boot.Token);
-            _soundStatus = !settings.PlaySound ? "Sound off" : audio.Contains("virtio", StringComparison.OrdinalIgnoreCase) ? "Sound · VirtIO" : "Sound unavailable (see guest-sound.log)";
+            _soundStatus = soundFallback ? QemuAudio.Unavailable : !sound ? "Sound off"
+                : audio.Contains("virtio", StringComparison.OrdinalIgnoreCase) ? "Sound · VirtIO" : "Sound unavailable (see guest-sound.log)";
             DisplayReady?.Invoke();
             Trace.WriteLine($"AndroidGuestRuntime.StartAsync exit: {machine.Id} ready after {startWatch.Elapsed.TotalSeconds:0}s");
         }

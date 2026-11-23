@@ -310,6 +310,18 @@ public sealed class CloudMachineTests
         Assert.Equal(@"wav,id=personabot-sound,path=C:\checks\a,,b\sound.wav", sound[1]);
     }
 
+    [Theory]
+    [InlineData("qemu-system-x86_64.exe: Could not initialize DirectSoundCapture: No sound driver is available for use", true)]
+    [InlineData("qemu-system-x86_64.exe: Could not initialize DirectSound: No sound driver is available for use", true)]
+    [InlineData("qemu-system-x86_64.exe: Could not create DirectSoundCapture instance", true)]
+    [InlineData("qemu-system-x86_64.exe: -accel whpx: No accelerator found", false)]
+    [InlineData("qemu-system-x86_64.exe: cannot set up guest memory", false)]
+    [InlineData("", false)]
+    public void OnlyDirectSoundStartupErrorsTriggerTheAudioFallback(string reason, bool expected)
+    {
+        Assert.Equal(expected, QemuAudio.IsDirectSoundStartupFailure(reason));
+    }
+
     [Fact]
     public void NewMachinesGetTheSoundPackagesAndTheAudioGroup()
     {

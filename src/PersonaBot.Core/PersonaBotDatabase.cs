@@ -83,8 +83,11 @@ public static class PersonaBotDatabase
                     AiPaused INTEGER NOT NULL DEFAULT 0,
                     Interrupted INTEGER NOT NULL DEFAULT 0,
                     PendingInstructions TEXT,
-                    UpdatedAt TEXT NOT NULL
+                    UpdatedAt TEXT NOT NULL,
+                    SortPosition INTEGER
                 )");
+            if (!db.Query("PRAGMA table_info(PersonaBotChats)").Any(column => (string?)column["name"] == "SortPosition"))
+                db.Execute("ALTER TABLE PersonaBotChats ADD COLUMN SortPosition INTEGER");
             db.Execute("CREATE INDEX IF NOT EXISTS idx_personabotchats_project ON PersonaBotChats(ProjectId)");
             db.Execute(@"
                 CREATE TABLE IF NOT EXISTS PersonaBotTranscript (

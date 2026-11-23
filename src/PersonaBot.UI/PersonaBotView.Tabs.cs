@@ -79,8 +79,7 @@ public sealed partial class PersonaBotView
         System.Diagnostics.Trace.WriteLine($"PersonaBotView.ApplyDesktopFullscreen enter: fullscreen={_desktopFullscreen}");
         _workspaceRoot.Margin = new Avalonia.Thickness(_desktopFullscreen ? 0 : 18);
         if (_workspaceHeader != null) _workspaceHeader.IsVisible = !_desktopFullscreen;
-        if (_workspaceSidebar != null) _workspaceSidebar.IsVisible = !_desktopFullscreen;
-        _workspaceRoot.ColumnSpacing = _desktopFullscreen ? 0 : 10;
+        ApplyChatListHost();
         if (_desktopGrid != null)
             foreach (var child in _desktopGrid.Children)
                 if (!ReferenceEquals(child, _desktopStage)) child.IsVisible = !_desktopFullscreen;

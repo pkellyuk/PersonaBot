@@ -67,27 +67,55 @@ public sealed class ChatStore
         }
         if (!Chats.Any(chat => chat.Id == ActiveId))
         {
-            Trace.WriteLine("ChatStore ctor: the active chat is gone, activating the first");
-            Activate(Chats[0].Id);
+            Trace.WriteLine("ChatStore ctor: the active chat is gone, activating the most recently updated chat with pins first");
+            Activate(FallbackChat(Chats).Id);
         }
         Trace.WriteLine($"ChatStore ctor exit: {Chats.Count} chats, active={ActiveId}");
     }
 
     public string ProjectId => _projectId;
 
-    /// <summary>Pinned first, then most recently updated.</summary>
-    public IReadOnlyList<SavedChat> Chats => _db.Query(@"
+    /// <summary>Pinned first, with saved positions or creation order within each group.</summary>
+    public IReadOnlyList<SavedChat> Chats => ReadChats(pinnedFirst: true);
+
+    private List<SavedChat> ReadChats(bool pinnedFirst) => _db.Query(@"
             SELECT t.Id, t.Name, t.LastModifiedAt, c.Pinned, c.Renamed
             FROM Threads t JOIN PersonaBotChats c ON c.ThreadId = t.Id
             WHERE t.ProjectId = @Project AND COALESCE(t.IsArchived, 0) = 0
-            ORDER BY c.Pinned DESC, t.LastModifiedAt DESC",
-            P("@Project", _projectId))
+            ORDER BY CASE WHEN @PinnedFirst = 1 THEN c.Pinned ELSE 0 END DESC,
+                     c.SortPosition IS NULL, c.SortPosition, t.CreatedAt, t.rowid",
+            P("@Project", _projectId), P("@PinnedFirst", pinnedFirst ? 1 : 0))
         .Select(row => new SavedChat
         {
             Id = (string)row["Id"]!, Title = (string)row["Name"]!, Pinned = Convert.ToInt64(row["Pinned"]) != 0,
             Renamed = Convert.ToInt64(row["Renamed"]) != 0, Updated = DateTimeOffset.Parse((string)row["LastModifiedAt"]!)
         })
         .ToList();
+
+    /// <summary>Move a chat relative to a peer in the same pin group. New chats follow the saved order.</summary>
+    public bool Move(string id, string targetId, bool after)
+    {
+        if (id == targetId) return false;
+        var moved = false;
+        _db.ExecuteInTransaction((_, _) =>
+        {
+            var chats = ReadChats(pinnedFirst: false);
+            var from = chats.FindIndex(chat => chat.Id == id);
+            var to = chats.FindIndex(chat => chat.Id == targetId);
+            if (from < 0 || to < 0 || chats[from].Pinned != chats[to].Pinned) return;
+
+            var chat = chats[from];
+            chats.RemoveAt(from);
+            var destination = to - (from < to ? 1 : 0) + (after ? 1 : 0);
+            if (destination == from) return;
+            chats.Insert(destination, chat);
+            for (var position = 0; position < chats.Count; position++)
+                _db.Execute("UPDATE PersonaBotChats SET SortPosition = @Position WHERE ThreadId = @Id AND ProjectId = @Project",
+                    P("@Position", position), P("@Id", chats[position].Id), P("@Project", _projectId));
+            moved = true;
+        });
+        return moved;
+    }
 
     public string ActiveId => _db.ExecuteScalar<string>("SELECT ActiveThreadId FROM PersonaBotSession WHERE ProjectId = @Project", P("@Project", _projectId))
         ?? throw new InvalidOperationException("No chat is active.");
@@ -299,11 +327,15 @@ public sealed class ChatStore
         }
         else if (CurrentActiveOrNull() == id)
         {
-            Trace.WriteLine($"ChatStore.Delete: {id} was active, activating {remaining[0].Id}");
-            Activate(remaining[0].Id);
+            var fallback = FallbackChat(remaining);
+            Trace.WriteLine($"ChatStore.Delete: {id} was active, activating {fallback.Id}");
+            Activate(fallback.Id);
         }
         Trace.WriteLine($"ChatStore.Delete exit: {remaining.Count} chats remain");
     }
+
+    private static SavedChat FallbackChat(IEnumerable<SavedChat> chats) =>
+        chats.OrderByDescending(chat => chat.Pinned).ThenByDescending(chat => chat.Updated).First();
 
     /// <summary>Removes a chat and its conversation; must run inside a database transaction.</summary>
     internal void DeleteContent(string id)

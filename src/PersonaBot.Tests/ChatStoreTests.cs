@@ -12,6 +12,45 @@ public sealed class ChatStoreTests
     private static string NewProject() => "test-" + Guid.NewGuid().ToString("N");
 
     [Fact]
+    public void ChatsKeepCreationOrderOnSelectionAndPersistManualOrder()
+    {
+        var project = NewProject();
+        var store = new ChatStore(project);
+        var first = store.ActiveId;
+        var second = store.Create().Id;
+        var third = store.Create().Id;
+        store.Activate(first);
+        store.Save(first, new SessionState { Draft = "Changed after the other chats were created" });
+        Assert.Equal(new[] { first, second, third }, store.Chats.Select(chat => chat.Id));
+
+        Assert.True(store.Move(third, first, after: false));
+        Assert.True(store.Move(first, second, after: true));
+        Assert.False(store.Move(first, second, after: true));
+        var fourth = store.Create().Id;
+        store = new ChatStore(project);
+        Assert.Equal(new[] { third, second, first, fourth }, store.Chats.Select(chat => chat.Id));
+    }
+
+    [Fact]
+    public void PinningKeepsTheSavedOrderAndMovesStayInsideTheirProjectAndPinGroup()
+    {
+        var store = new ChatStore(NewProject());
+        var a = store.ActiveId;
+        var b = store.Create().Id;
+        var c = store.Create().Id;
+        var foreign = new ChatStore(NewProject()).ActiveId;
+        store.Pin(b, true);
+        store.Pin(c, true);
+        Assert.False(store.Move(a, b, after: false));
+        Assert.False(store.Move(b, foreign, after: false));
+        Assert.True(store.Move(c, b, after: false));
+        Assert.Equal(new[] { c, b, a }, store.Chats.Select(chat => chat.Id));
+        store.Pin(c, false);
+        store.Pin(b, false);
+        Assert.Equal(new[] { a, c, b }, store.Chats.Select(chat => chat.Id));
+    }
+
+    [Fact]
     public void MigratesLegacyOnceAndKeepsConversationsSeparateFromCheckpoint()
     {
         var project = NewProject();

@@ -567,7 +567,7 @@ public sealed partial class PersonaBotView
             {
                 _recordings?.Delete(recording.Id);
             }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or Microsoft.Data.Sqlite.SqliteException)
             {
                 Trace.TraceWarning($"PersonaBotView.ConfirmDeleteRecording: {recording.Id} could not be deleted: {ex.Message}");
                 SetStatus("Couldn't delete it: " + ex.Message);
@@ -579,7 +579,7 @@ public sealed partial class PersonaBotView
         buttons.Children.Add(delete);
         buttons.Children.Add(Button(Loc.Text("Cancel"), finished ?? CloseModal));
         form.Children.Add(buttons);
-        ShowModal(Loc.Text("Delete?"), form);
+        ShowModal(Loc.Text("Delete?"), form, requestClose: finished ?? CloseModal);
     }
 
     /// <summary>find_in_recordings searches the active bot's recordings, or everyone's.</summary>

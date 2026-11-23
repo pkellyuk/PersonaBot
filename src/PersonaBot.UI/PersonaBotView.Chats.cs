@@ -13,14 +13,18 @@ public sealed partial class PersonaBotView
 {
     private ChatStore? _chatStore;
     private readonly StackPanel _chatItems = new() { Spacing = 2 };
-    private readonly ContentControl _chatSidebarContent = new();
+    private readonly ContentControl _chatSidebarContent = new()
+    {
+        HorizontalContentAlignment = HorizontalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Stretch
+    };
     private Control? _personaSwitcher;
 
-    /// <summary>The expanded chat list's width, and the collapsed rail's.</summary>
-    private const double ChatListWidth = 220, ChatRailWidth = 58;
+    /// <summary>The collapsed chat list's width.</summary>
+    private const double ChatRailWidth = 58;
     private bool _switchingChat;
     private int _chatGeneration;
     private Border? _modal;
+    private Border? _modalContentHost;
 
     /// <summary>
     /// The chat list: the bot switcher, a "CHATS" heading with new-chat and collapse buttons, and the chats as quiet
@@ -31,8 +35,10 @@ public sealed partial class PersonaBotView
     {
         Trace.WriteLine($"PersonaBotView.BuildChatList enter: switcher built={_personaSwitcher != null}");
         _personaSwitcher ??= BuildPersonaSwitcher();
-        var card = Card(_chatSidebarContent);
-        UiKit.QuietButtons(card);
+        var host = new Border { Child = _chatSidebarContent };
+        if (!_platform.PreferCompactLayout) _chatListDock = host;
+        var card = Card(host);
+        UiKit.QuietButtons(_chatSidebarContent);
         BuildChatSidebarContent();
         Trace.WriteLine("PersonaBotView.BuildChatList exit");
         return card;
@@ -40,7 +46,7 @@ public sealed partial class PersonaBotView
 
     private void BuildChatSidebarContent()
     {
-        var collapsed = _settings.ChatListCollapsed;
+        var collapsed = ChatListIsCollapsed;
         Trace.WriteLine($"PersonaBotView.BuildChatSidebarContent: {(collapsed ? "rail" : "list")}");
         // The switcher and the list move between layouts: take them out of the old one first.
         if (_personaSwitcher?.Parent is Panel holder) holder.Children.Remove(_personaSwitcher);
@@ -53,6 +59,7 @@ public sealed partial class PersonaBotView
             await SwitchChatAsync(null);
         });
         var toggle = IconButton(collapsed ? UiIcons.ChevronRight : UiIcons.ChevronLeft, collapsed ? "Show the chat list" : "Collapse the chat list", ToggleChatList, UiKit.Muted);
+        var canFloat = !_platform.PreferCompactLayout;
         if (collapsed)
         {
             var face = new Button { Content = AvatarImage(_persona.Avatar, 34), Padding = new Thickness(4), CornerRadius = new CornerRadius(10) };
@@ -64,6 +71,12 @@ public sealed partial class PersonaBotView
                 Avalonia.Threading.Dispatcher.UIThread.Post(ShowPersonaMenu, Avalonia.Threading.DispatcherPriority.Loaded);
             };
             foreach (var control in new Control[] { face, newChat, toggle }) { control.HorizontalAlignment = HorizontalAlignment.Center; heading.Children.Add(control); }
+            if (canFloat)
+            {
+                var floatList = IconAction(UiIcons.Float, "Float the chat list", ToggleChatListFloating);
+                floatList.HorizontalAlignment = HorizontalAlignment.Center;
+                heading.Children.Add(floatList);
+            }
             heading.Children.Add(new Border { Height = 1, Background = Brush("#2A3853"), Margin = new Thickness(4, 2) });
         }
         else
@@ -71,15 +84,20 @@ public sealed partial class PersonaBotView
             heading.Children.Add(_personaSwitcher!);
             var title = new DockPanel { Margin = new Thickness(4, 2, 0, 0) };
             var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2 };
-            actions.Children.Add(newChat); actions.Children.Add(toggle);
+            actions.Children.Add(newChat);
+            if (!ChatListIsFloating) actions.Children.Add(toggle);
+            if (canFloat && !ChatListIsFloating) actions.Children.Add(IconAction(UiIcons.Float, "Float the chat list", ToggleChatListFloating, small: true));
             DockPanel.SetDock(actions, Dock.Right); title.Children.Add(actions);
-            title.Children.Add(new TextBlock { Text = Loc.Text("CHATS"), FontSize = 11, FontWeight = FontWeight.Bold, LetterSpacing = 1.2, Foreground = Brush(UiKit.Muted), VerticalAlignment = VerticalAlignment.Center });
+            if (!ChatListIsFloating)
+                title.Children.Add(new TextBlock { Text = Loc.Text("CHATS"), FontSize = 11, FontWeight = FontWeight.Bold, LetterSpacing = 1.2, Foreground = Brush(UiKit.Muted), VerticalAlignment = VerticalAlignment.Center });
             heading.Children.Add(title);
         }
         DockPanel.SetDock(heading, Dock.Top); panel.Children.Add(heading);
-        panel.Children.Add(new ScrollViewer { Content = _chatItems, HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled });
+        var scroll = new ScrollViewer { Content = _chatItems, HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled };
+        EnableChatDragScroll(scroll);
+        panel.Children.Add(scroll);
         _chatSidebarContent.Content = panel;
-        _chatSidebarContent.Width = collapsed ? ChatRailWidth : ChatListWidth;
+        ApplyChatListWidth();
         Trace.WriteLine($"PersonaBotView.BuildChatSidebarContent exit: width {_chatSidebarContent.Width}");
     }
 
@@ -101,6 +119,7 @@ public sealed partial class PersonaBotView
         Trace.WriteLine($"PersonaBotView.ToggleChatList: {(_settings.ChatListCollapsed ? "collapsed" : "expanded")}");
         BuildChatSidebarContent();
         RefreshChatList();
+        ApplyChatListHost();
         SaveChatPreferences();
     }
 
@@ -121,7 +140,13 @@ public sealed partial class PersonaBotView
         root.ColumnDefinitions = new ColumnDefinitions("Auto,*"); root.ColumnSpacing = 10;
         Grid.SetColumnSpan(root.Children[0], 2);
         Grid.SetColumn(body, 1);
-        var sidebar = BuildChatList(); _workspaceSidebar = sidebar; Grid.SetRow(sidebar, 1); root.Children.Add(sidebar);
+        var card = BuildChatList();
+        _chatListResize = BuildChatListResize(root);
+        var sidebar = new Grid { Children = { card, _chatListResize } };
+        _workspaceSidebar = sidebar;
+        Grid.SetRow(sidebar, 1);
+        root.Children.Add(sidebar);
+        root.SizeChanged += (_, _) => ApplyChatListWidth();
         Trace.WriteLine("PersonaBotView.AddChatSidebar exit");
     }
     private void InitializeChatList()
@@ -155,11 +180,17 @@ public sealed partial class PersonaBotView
             Trace.WriteLine("PersonaBotView.RefreshChatList: no chat store yet, list left empty");
             return;
         }
-        var collapsed = _settings.ChatListCollapsed;
+        var store = _chatStore;
+        var collapsed = ChatListIsCollapsed;
         var now = DateTimeOffset.Now;
-        foreach (var chat in _chatStore.Chats)
+        var chats = store.Chats;
+        var activeId = store.ActiveId;
+        for (var i = 0; i < chats.Count; i++)
         {
-            var active = chat.Id == _chatStore.ActiveId;
+            var chat = chats[i];
+            var active = chat.Id == activeId;
+            var previous = i > 0 && chats[i - 1].Pinned == chat.Pinned ? chats[i - 1].Id : null;
+            var next = i + 1 < chats.Count && chats[i + 1].Pinned == chat.Pinned ? chats[i + 1].Id : null;
             var icon = UiIcons.Icon(chat.Pinned ? UiIcons.Pin : UiIcons.Chat, Brush(active ? _persona.Colour : UiKit.Muted), collapsed ? 18 : 15);
             Control content;
             if (collapsed) content = icon;
@@ -187,23 +218,20 @@ public sealed partial class PersonaBotView
             // The open chat stands out in the bot's colour; the rest light up only on hover.
             if (active) { button.Background = Brush("#1F3358"); button.BorderBrush = Brush(_persona.Colour); }
             ToolTip.SetTip(button, chat.Title + (chat.Pinned ? " (pinned)" : "") + " · " + ChatWhen(chat.Updated, now));
-            button.Click += async (_, _) =>
-            {
-                Trace.WriteLine($"PersonaBotView.RefreshChatList: chat {chat.Id} clicked (open {_chatStore?.ActiveId})");
-                await SwitchChatAsync(chat.Id);
-            };
             button.ContextMenu = new ContextMenu
             {
                 ItemsSource = new Control[]
                 {
                     UiKit.MenuEntry("Rename…", UiIcons.Draw, () => RenameChat(chat)),
                     UiKit.MenuEntry(chat.Pinned ? "Unpin" : "Pin to top", UiIcons.Pin, () => ChangeChat(() => { _chatStore.Pin(chat.Id, !chat.Pinned); RefreshChatList(); })),
+                    UiKit.MenuEntry("Move up", UiIcons.ChevronUp, () => { if (previous != null) MoveChat(store, chat.Id, previous, after: false); }, enabled: previous != null),
+                    UiKit.MenuEntry("Move down", UiIcons.ChevronDown, () => { if (next != null) MoveChat(store, chat.Id, next, after: true); }, enabled: next != null),
                     UiKit.MenuEntry("Clear…", UiIcons.ClearChat, () => ConfirmClearChat(chat)),
                     new Separator(),
                     UiKit.MenuEntry("Delete…", UiIcons.Delete, () => ConfirmDeleteChat(chat), danger: true)
                 }
             };
-            _chatItems.Children.Add(button);
+            _chatItems.Children.Add(ChatDragRow(button, store, chat));
         }
         Trace.WriteLine($"PersonaBotView.RefreshChatList: {_chatItems.Children.Count} chats listed, open {_chatStore.ActiveId}, {(collapsed ? "rail" : "list")}");
     }
@@ -412,6 +440,9 @@ public sealed partial class PersonaBotView
     {
         if (_modal != null) Trace.WriteLine("PersonaBotView.CloseModal: closing the dialog");
         if (_modal != null && _workspace is Grid root) root.Children.Remove(_modal);
+        // A dialog such as the recordings library can return after a confirmation.
+        if (_modalContentHost != null) _modalContentHost.Child = null;
+        _modalContentHost = null;
         _modal = null;
     }
     /// <param name="maxWidth">The dialog's widest size; wide views such as the calendar pass more.</param>
@@ -427,7 +458,8 @@ public sealed partial class PersonaBotView
         var form = new StackPanel { Spacing = 12, Margin = new Thickness(22), MaxWidth = maxWidth - 50 };
         var heading = new DockPanel(); var close = IconAction(UiIcons.Close, Loc.Text("Close"), requestClose ?? CloseModal); DockPanel.SetDock(close, Dock.Right); heading.Children.Add(close);
         heading.Children.Add(new TextBlock { Text = title, FontSize = 23, FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center });
-        form.Children.Add(heading); form.Children.Add(content);
+        _modalContentHost = new Border { Child = content };
+        form.Children.Add(heading); form.Children.Add(_modalContentHost);
         _modal = new Border { Background = Brush("#CC080D18"), Padding = new Thickness(20), Child = new Border { Background = Brush("#121A2B"), BorderBrush = Brush("#415271"), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(12), MaxWidth = maxWidth, VerticalAlignment = VerticalAlignment.Center, Child = new ScrollViewer { Content = form, HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled } } };
         Grid.SetRowSpan(_modal, 2); Grid.SetColumnSpan(_modal, Math.Max(1, root.ColumnDefinitions.Count)); root.Children.Add(_modal);
         if (requestClose != null)

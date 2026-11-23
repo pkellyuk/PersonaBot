@@ -62,6 +62,12 @@ public sealed class Settings
     /// <summary>The desktop toolbar shows icons only; the chat list is collapsed to a narrow rail.</summary>
     public bool ToolbarCollapsed { get; set; }
     public bool ChatListCollapsed { get; set; }
+    public double ChatListDockedWidth { get; set; } = 220;
+    public bool ChatListFloating { get; set; }
+    public double ChatListFloatingWidth { get; set; } = 360;
+    public double ChatListFloatingHeight { get; set; } = 575;
+    public double ChatListFloatingX { get; set; } = .04;
+    public double ChatListFloatingY { get; set; } = .08;
 
     /// <summary>
     /// The helper bot (the open persona's 3D bot): "Helpful" keeps you company beside the pointer and explains what it's

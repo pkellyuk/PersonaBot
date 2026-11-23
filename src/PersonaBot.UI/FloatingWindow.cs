@@ -34,7 +34,8 @@ internal sealed class FloatingWindow
 
     /// <param name="layer">The overlay panel the window floats in (it takes no clicks itself).</param>
     /// <param name="saved">Called after a move or resize, to keep <see cref="Width"/>, <see cref="Height"/>, <see cref="X"/> and <see cref="Y"/>.</param>
-    public FloatingWindow(Panel layer, string title, double width, double height, double x, double y, Action saved)
+    public FloatingWindow(Panel layer, string title, double width, double height, double x, double y, Action saved,
+        Action? dock = null, bool scrollContent = true)
     {
         _layer = layer ?? throw new ArgumentNullException(nameof(layer));
         _saved = saved ?? throw new ArgumentNullException(nameof(saved));
@@ -42,8 +43,9 @@ internal sealed class FloatingWindow
         _title.Text = title ?? "";
         Trace.WriteLine($"FloatingWindow ctor enter: '{_title.Text}' {width}x{height} at {x},{y}");
         var bar = new DockPanel { Margin = new Thickness(10, 0, 6, 0) };
-        var close = UiKit.IconButton(UiIcons.Close, Loc.Text("Close"), small: true);
-        close.Click += (_, _) => Close();
+        var close = dock == null ? UiKit.IconButton(UiIcons.Close, Loc.Text("Close"), small: true)
+            : UiKit.IconButton(UiIcons.DockFor("Left"), Loc.Text("Dock the chat list"), small: true);
+        close.Click += (_, _) => { if (dock == null) Close(); else dock(); };
         DockPanel.SetDock(close, Dock.Right); bar.Children.Add(close);
         var grip = new TextBlock { Text = "⠿", FontSize = 15, Foreground = UiAppearance.Brush("#76839D"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) };
         DockPanel.SetDock(grip, Dock.Left); bar.Children.Add(grip);
@@ -57,7 +59,9 @@ internal sealed class FloatingWindow
         AttachMove(titleBar);
         var body = new DockPanel();
         DockPanel.SetDock(titleBar, Dock.Top); body.Children.Add(titleBar);
-        body.Children.Add(new ScrollViewer { Content = new Border { Padding = new Thickness(18, 14), Child = _content }, HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled });
+        body.Children.Add(scrollContent
+            ? new ScrollViewer { Content = new Border { Padding = new Thickness(18, 14), Child = _content }, HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled }
+            : _content);
         var card = new Border
         {
             Background = UiAppearance.Brush("#121A2B"), CornerRadius = new CornerRadius(10), ClipToBounds = true, Child = body

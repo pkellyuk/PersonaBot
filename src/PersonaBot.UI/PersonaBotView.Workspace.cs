@@ -394,7 +394,7 @@ public sealed partial class PersonaBotView
         }
         _pausePending = true; _pause.IsEnabled = false; _freeze.IsEnabled = false;
         var goalRun = _current;
-        NotifyGoalRunChanged(goalRun);
+        NotifyRunChanged(goalRun);
         _pendingHover = null;
         _pauseCompletion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         _desktopState.Text = "PAUSING AI"; _desktopState.Foreground = Brush("#FBBF24");
@@ -414,7 +414,7 @@ public sealed partial class PersonaBotView
         finally
         {
             _pausePending = false; _pause.IsEnabled = _freeze.IsEnabled = !_lifetime.IsCancellationRequested; _pauseCompletion.TrySetResult();
-            NotifyGoalRunChanged(goalRun);
+            NotifyRunChanged(goalRun);
             System.Diagnostics.Trace.WriteLine($"PersonaBotView.PauseDesktopAsync exit: paused={_pauseReady}");
         }
     }
@@ -464,7 +464,7 @@ public sealed partial class PersonaBotView
         if (_computer != null) _screen.SetAiPointer(_computer.GetCursorPosition());
         _chat?.Control.Resume(); UpdateSendEnabled();
         UpdateBusyIndicator();
-        NotifyGoalRunChanged(_current);
+        NotifyRunChanged(_current);
         System.Diagnostics.Trace.WriteLine("PersonaBotView.ResumeDesktop exit: live, AI resumed");
     }
 
@@ -703,7 +703,7 @@ public sealed partial class PersonaBotView
         _current = run;
         _run = run.Cancel;
         _runFinished = run.Finished;
-        NotifyGoalRunChanged(run);
+        NotifyRunChanged(run);
         _pendingHover = null;
         UpdateBusyIndicator();
         _stop.IsEnabled = true; UpdateSendEnabled();
@@ -745,7 +745,7 @@ public sealed partial class PersonaBotView
         if (run.InBackground)
         {
             run.Finished.TrySetResult();
-            NotifyGoalRunChanged(run);
+            NotifyRunChanged(run);
             // Its last messages are posted to the UI thread: let them land in its record first.
             await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
             ended?.Invoke(failure != null ? BookingOutcome.Failed : cancelled ? BookingOutcome.Stopped : BookingOutcome.Succeeded, failure ?? run.LastReply);
@@ -765,7 +765,7 @@ public sealed partial class PersonaBotView
             _ = RefreshSkillsAsync("a task ended", backup: true);
             UpdateBusyIndicator();
             run.Finished.TrySetResult();
-            NotifyGoalRunChanged(run);
+            NotifyRunChanged(run);
             NoteGuideRunFinished();
             try { SaveCurrentChat(); RefreshChatList(); } catch (Exception ex) { System.Diagnostics.Trace.TraceWarning($"PersonaBotView.StartRunAsync: chat could not be saved: {ex.Message}"); SetStatus("Chat could not be saved: " + ex.Message); }
             System.Diagnostics.Trace.WriteLine($"PersonaBotView.StartRunAsync exit: replied={replied}, queued={_queue.Count}");

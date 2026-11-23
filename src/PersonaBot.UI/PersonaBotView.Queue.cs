@@ -40,7 +40,7 @@ public sealed partial class PersonaBotView
         Trace.WriteLine($"PersonaBotView.StopCurrentRun: run active={_run != null}, queue held with {_queue.Count} waiting");
         _queueHeld = true;
         _run?.Cancel();
-        NotifyGoalRunChanged(_current);
+        NotifyRunChanged(_current);
     }
 
     /// <summary>Whether the composer can take a message now (to send, queue or pass as guidance).</summary>

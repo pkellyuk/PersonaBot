@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Layout;
@@ -8,7 +9,7 @@ using Avalonia.Media;
 namespace PersonaBot;
 
 /// <summary>
-/// The bot timeline: a slim strip down the left of the desktop listing the bots working in the background, each with
+/// The bot timeline: a slim strip down the left of the desktop listing live chat runs, each with
 /// its avatar, name and a one-line status (its latest status line), and those that have finished, need the person, or
 /// got stuck, with that news in a line. Click one to open its chat; stop a working one, or dismiss a result, from its
 /// row. It shows only while there's something in it.
@@ -21,8 +22,15 @@ public sealed partial class PersonaBotView
     private readonly List<TimelineResult> _timelineResults = [];
     private readonly StackPanel _timelineRows = new() { Spacing = 4 };
     private Border? _botTimeline;
-    // Ticks the "working · 3 min" times while anything works in the background.
-    private Avalonia.Threading.DispatcherTimer? _timelineClock;
+    internal Func<IEnumerable<PersonaBotView>>? BotActivityViews { get; set; }
+    internal Action? ActivateMachineTab { get; set; }
+    internal event Action? BotActivityChanged;
+
+    private void PublishBotActivity()
+    {
+        if (BotActivityChanged is { } changed) changed();
+        else RefreshBotTimeline();
+    }
 
     /// <summary>The strip (built once; hidden while empty).</summary>
     private Control BuildBotTimeline()
@@ -33,7 +41,8 @@ public sealed partial class PersonaBotView
             Text = Loc.Text("BOTS AT WORK"), FontSize = 10, FontWeight = FontWeight.SemiBold, LetterSpacing = 0.8, Foreground = Brush("#7D8BA6"),
             Margin = new Thickness(6, 2, 6, 6)
         };
-        var stack = new StackPanel();
+        var stack = new DockPanel();
+        DockPanel.SetDock(header, Dock.Top);
         stack.Children.Add(header);
         stack.Children.Add(new ScrollViewer { Content = _timelineRows, VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto });
         _botTimeline = new Border
@@ -42,37 +51,50 @@ public sealed partial class PersonaBotView
             Background = Brush(SwitchBar), BorderBrush = Brush(SwitchEdge), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(12),
             VerticalAlignment = VerticalAlignment.Stretch
         };
-        ToolTip.SetTip(_botTimeline, Loc.Text("Bots carrying on in the background, and what they've finished. Click one to open its chat."));
-        _timelineClock = new Avalonia.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(30) };
-        _timelineClock.Tick += (_, _) => { if (_background.Count > 0) RefreshBotTimeline(); };
-        _timelineClock.Start();
+        ToolTip.SetTip(_botTimeline, Loc.Text("Active chats and recent results. Click a row to open its chat."));
+        var clock = new Avalonia.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(30) };
+        clock.Tick += (_, _) => { if (_botTimeline.IsVisible) RefreshBotTimeline(); };
+        _botTimeline.AttachedToVisualTree += (_, _) => { RefreshBotTimeline(); clock.Start(); };
+        _botTimeline.DetachedFromVisualTree += (_, _) => clock.Stop();
         Trace.WriteLine("PersonaBotView.BuildBotTimeline: built");
         return _botTimeline;
     }
 
     /// <summary>Redraws the strip: working bots first (newest last), then results (newest first).</summary>
-    private void RefreshBotTimeline()
+    internal void RefreshBotTimeline()
     {
         if (_botTimeline == null) return;
+        var running = (BotActivityViews?.Invoke() ?? [this])
+            .SelectMany(view => view.LiveChatRuns().Select(run => (Owner: view, Run: run)))
+            .OrderBy(item => item.Run.Started)
+            .ToArray();
         _timelineRows.Children.Clear();
-        foreach (var run in _background)
-            _timelineRows.Children.Add(TimelineRow(run.Persona, run.Chat.Control.IsPaused ? "Goal paused" : run.Activity, null, run.Started, run, null));
-        foreach (var result in Enumerable.Reverse(_timelineResults)) _timelineRows.Children.Add(TimelineRow(result.Persona, result.Line, result.Kind, result.At, null, result));
+        foreach (var (owner, run) in running)
+            _timelineRows.Children.Add(owner.TimelineRow(run.Persona, run.Title, run.Activity, null, run.Started, run, run.ChatId));
+        foreach (var result in Enumerable.Reverse(_timelineResults))
+        {
+            if (running.Any(item => ReferenceEquals(item.Owner, this) && item.Run.Persona.Id == result.Persona.Id && item.Run.ChatId == result.ChatId)) continue;
+            _timelineRows.Children.Add(TimelineRow(result.Persona, result.Title, result.Line, result.Kind, result.At, null, result.ChatId));
+        }
         _botTimeline.IsVisible = _timelineRows.Children.Count > 0;
-        Trace.WriteLine($"PersonaBotView.RefreshBotTimeline: {_background.Count} working, {_timelineResults.Count} result(s)");
+        Trace.WriteLine($"PersonaBotView.RefreshBotTimeline: {running.Length} active, {_timelineResults.Count} result(s)");
     }
 
     /// <summary>One bot in the strip: avatar with a state dot, name and state, the one-line status, and stop/dismiss.</summary>
-    private Control TimelineRow(Persona persona, string line, BotNewsKind? kind, DateTime at, ChatRun? working, TimelineResult? result)
+    private Control TimelineRow(Persona persona, string title, string line, BotNewsKind? kind, DateTime at, ChatRun? working, string chatId)
     {
-        var (dot, state) = working != null ? ("#34D399", $"working · {Since(at)}")
-            : kind switch
-            {
-                BotNewsKind.NeedsYou => ("#FBBF24", "needs you"),
-                BotNewsKind.Done => (SwitchAccent, "done"),
-                BotNewsKind.Stuck => ("#F87171", "stuck"),
-                _ => ("#8E9AB3", "stopped")
-            };
+        var (dot, state) = kind switch
+        {
+            BotNewsKind.NeedsYou => ("#FBBF24", "needs you"),
+            BotNewsKind.Done => (SwitchAccent, "done"),
+            BotNewsKind.Stuck => ("#F87171", "stuck"),
+            _ => ("#8E9AB3", "stopped")
+        };
+        if (working != null)
+        {
+            var (label, colour) = RunStatus(working);
+            (dot, state) = (colour, label == "Working" ? $"working · {Since(at)}" : Loc.Text(label));
+        }
         var avatar = new Panel { Width = 30, Height = 30, VerticalAlignment = VerticalAlignment.Top };
         avatar.Children.Add(AvatarImage(persona.Avatar, 30));
         avatar.Children.Add(new Border
@@ -92,15 +114,26 @@ public sealed partial class PersonaBotView
         };
         var text = new StackPanel { Spacing = 1, VerticalAlignment = VerticalAlignment.Center };
         text.Children.Add(name);
+        text.Children.Add(new TextBlock
+        {
+            Text = title, FontSize = 11.5, Foreground = Brush("#C9D5E8"), TextTrimming = TextTrimming.CharacterEllipsis, MaxLines = 1
+        });
         text.Children.Add(status);
         // Stop a working bot; dismiss a result.
-        var action = UiKit.IconButton(UiIcons.Close, working != null ? $"Stop {persona.Name}" : "Dismiss", small: true);
+        var actionLabel = working != null ? Loc.Format("Stop {0}", title) : Loc.Text("Dismiss");
+        var action = UiKit.IconButton(UiIcons.Close, actionLabel, small: true);
+        AutomationProperties.SetName(action, actionLabel);
+        action.IsEnabled = working?.Cancel.IsCancellationRequested != true;
         action.VerticalAlignment = VerticalAlignment.Top;
         action.Click += (_, e) =>
         {
             e.Handled = true;
-            if (working != null) StopBackground(working);
-            else if (result != null) DismissTimelineResult(result.Persona.Id, result.ChatId);
+            if (working == null) DismissTimelineResult(persona.Id, chatId);
+            else if (!working.Finished.Task.IsCompleted)
+            {
+                if (ReferenceEquals(_current, working)) StopCurrentRun();
+                else StopBackground(working);
+            }
         };
         var row = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"), ColumnSpacing = 8 };
         row.Children.Add(avatar);
@@ -115,11 +148,12 @@ public sealed partial class PersonaBotView
         };
         button.Resources["ButtonBackgroundPointerOver"] = Brush(SwitchHover);
         button.Resources["ButtonBackgroundPressed"] = Brush(SwitchHover);
-        ToolTip.SetTip(button, Loc.Format("{0} · {1}\n{2}\nClick to open its chat.", persona.Name, state, line));
-        var chatId = working?.ChatId ?? result!.ChatId;
+        AutomationProperties.SetName(button, $"{persona.Name} · {title} · {state}");
+        ToolTip.SetTip(button, Loc.Format("{0} · {1}\n{2}\n{3}\nClick to open its chat.", persona.Name, state, title, line));
         button.Click += (_, _) =>
         {
             Trace.WriteLine($"PersonaBotView.TimelineRow: open {persona.Id}'s chat {chatId}");
+            ActivateMachineTab?.Invoke();
             _ = OpenBotChatAsync(persona, chatId);
         };
         return button;

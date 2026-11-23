@@ -73,6 +73,29 @@ public sealed partial class PersonaBotView
     private ChatRun? _current;
     private readonly List<ChatRun> _background = [];
 
+    private IEnumerable<ChatRun> LiveChatRuns()
+    {
+        if (_current is { } current && !current.Finished.Task.IsCompleted) yield return current;
+        foreach (var run in _background)
+            if (!run.Finished.Task.IsCompleted) yield return run;
+    }
+
+    private (string Label, string Colour) RunStatus(ChatRun run)
+    {
+        if (run.Cancel.IsCancellationRequested) return ("Stopping", "#FBBF24");
+        if (ReferenceEquals(run, _current) && _pausePending) return ("Pausing", "#FBBF24");
+        if (run.Chat.Control.IsPaused) return ("Paused", "#FBBF24");
+        return ("Working", "#34D399");
+    }
+
+    private void NotifyRunChanged(ChatRun? run)
+    {
+        if (run == null) return;
+        UpdateChatRunIndicators();
+        PublishBotActivity();
+        if (run.GoalId is { } id) GoalRunChanged?.Invoke(id);
+    }
+
     /// <summary>
     /// Where a run's messages go: the chat on screen while it's the one open, else the run's own record (background).
     /// Called from the AI's thread; everything happens on the UI thread, so switching can't lose a message. "On screen"
@@ -101,8 +124,9 @@ public sealed partial class PersonaBotView
     {
         run.Chat.ActivityChanged += text => Dispatcher.UIThread.Post(() =>
         {
+            if (run.Finished.Task.IsCompleted || run.Activity == text) return;
             run.Activity = text;
-            if (run.InBackground) RefreshBotTimeline();
+            PublishBotActivity();
         });
     }
 
@@ -134,7 +158,8 @@ public sealed partial class PersonaBotView
         _chat = null;
         _stop.IsEnabled = false;
         UpdateBusyIndicator();
-        RefreshBotTimeline();
+        UpdateChatRunIndicators();
+        PublishBotActivity();
     }
 
     /// <summary>The background run for chat <paramref name="chatId"/> in <paramref name="store"/>'s project, if one is still working.</summary>
@@ -170,7 +195,8 @@ public sealed partial class PersonaBotView
         _stop.IsEnabled = true;
         UpdateBusyIndicator();
         ShowActivity(run.Activity);
-        RefreshBotTimeline();
+        UpdateChatRunIndicators();
+        PublishBotActivity();
     }
 
     /// <summary>
@@ -273,7 +299,7 @@ public sealed partial class PersonaBotView
     {
         Trace.WriteLine($"PersonaBotView.StopBackground: {run.Persona.Id}'s chat {run.ChatId}");
         run.Cancel.Cancel();
-        NotifyGoalRunChanged(run);
+        NotifyRunChanged(run);
     }
 
     /// <summary>

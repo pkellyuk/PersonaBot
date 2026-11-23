@@ -191,6 +191,9 @@ public sealed class VmWorkspace : UserControl
         view.IsMachineRunning = id => _open.Any(t => t.View.CurrentMachine?.Id == id && t.View.HasRunningMachine);
         view.HasOtherRunningMachines = () => _open.Any(t => t != tab && t.View.HasRunningMachine);
         view.IsPersonaUsedInAnotherTab = id => _open.Any(t => t != tab && t.View.CurrentPersonaId == id && t.View.HasRunningMachine);
+        view.BotActivityViews = () => _open.Select(t => t.View);
+        view.ActivateMachineTab = () => _strip.SelectedItem = item;
+        view.BotActivityChanged += () => ActiveView?.RefreshBotTimeline();
         view.MachineStateChanged += () => Dispatcher.UIThread.Post(UpdateLabels);
         view.WorkspaceShown += () => Dispatcher.UIThread.Post(PlaceTabBar);
         _open.Add(tab); _items.Add(item); _strip.SelectedItem = item;

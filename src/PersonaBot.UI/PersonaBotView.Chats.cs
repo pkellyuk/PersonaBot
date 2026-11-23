@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
@@ -13,6 +14,7 @@ public sealed partial class PersonaBotView
 {
     private ChatStore? _chatStore;
     private readonly StackPanel _chatItems = new() { Spacing = 2 };
+    private readonly Dictionary<string, (Border Dot, Button Row, string Title, string Tip)> _chatRunIndicators = [];
     private readonly ContentControl _chatSidebarContent = new()
     {
         HorizontalContentAlignment = HorizontalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Stretch
@@ -175,6 +177,7 @@ public sealed partial class PersonaBotView
     private void RefreshChatList()
     {
         _chatItems.Children.Clear();
+        _chatRunIndicators.Clear();
         if (_chatStore == null)
         {
             Trace.WriteLine("PersonaBotView.RefreshChatList: no chat store yet, list left empty");
@@ -192,8 +195,13 @@ public sealed partial class PersonaBotView
             var previous = i > 0 && chats[i - 1].Pinned == chat.Pinned ? chats[i - 1].Id : null;
             var next = i + 1 < chats.Count && chats[i + 1].Pinned == chat.Pinned ? chats[i + 1].Id : null;
             var icon = UiIcons.Icon(chat.Pinned ? UiIcons.Pin : UiIcons.Chat, Brush(active ? _persona.Colour : UiKit.Muted), collapsed ? 18 : 15);
+            var dot = new Border
+            {
+                Width = 7, Height = 7, CornerRadius = new CornerRadius(4), VerticalAlignment = VerticalAlignment.Center,
+                IsVisible = false, IsHitTestVisible = false
+            };
             Control content;
-            if (collapsed) content = icon;
+            if (collapsed) content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, Children = { icon, dot } };
             else
             {
                 var row = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"), ColumnSpacing = 9 };
@@ -205,7 +213,8 @@ public sealed partial class PersonaBotView
                 };
                 Grid.SetColumn(title, 1); row.Children.Add(title);
                 var when = new TextBlock { Text = ChatWhen(chat.Updated, now), FontSize = 10.5, Foreground = Brush(UiKit.Muted), VerticalAlignment = VerticalAlignment.Center };
-                Grid.SetColumn(when, 2); row.Children.Add(when);
+                var metadata = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Children = { dot, when } };
+                Grid.SetColumn(metadata, 2); row.Children.Add(metadata);
                 content = row;
             }
             var button = new Button
@@ -217,7 +226,8 @@ public sealed partial class PersonaBotView
             };
             // The open chat stands out in the bot's colour; the rest light up only on hover.
             if (active) { button.Background = Brush("#1F3358"); button.BorderBrush = Brush(_persona.Colour); }
-            ToolTip.SetTip(button, chat.Title + (chat.Pinned ? " (pinned)" : "") + " · " + ChatWhen(chat.Updated, now));
+            var tip = chat.Title + (chat.Pinned ? " (pinned)" : "") + " · " + ChatWhen(chat.Updated, now);
+            _chatRunIndicators.Add(chat.Id, (dot, button, chat.Title, tip));
             button.ContextMenu = new ContextMenu
             {
                 ItemsSource = new Control[]
@@ -233,7 +243,29 @@ public sealed partial class PersonaBotView
             };
             _chatItems.Children.Add(ChatDragRow(button, store, chat));
         }
+        UpdateChatRunIndicators();
         Trace.WriteLine($"PersonaBotView.RefreshChatList: {_chatItems.Children.Count} chats listed, open {_chatStore.ActiveId}, {(collapsed ? "rail" : "list")}");
+    }
+
+    private void UpdateChatRunIndicators()
+    {
+        if (_chatStore is not { } store || _chatRunIndicators.Count == 0) return;
+        var runs = LiveChatRuns().Where(run => run.Store?.ProjectId == store.ProjectId).ToLookup(run => run.ChatId);
+        foreach (var (chatId, (dot, row, title, tip)) in _chatRunIndicators)
+        {
+            var run = runs[chatId].FirstOrDefault();
+            dot.IsVisible = run != null;
+            if (run == null)
+            {
+                ToolTip.SetTip(row, tip);
+                AutomationProperties.SetName(row, title);
+                continue;
+            }
+            var (status, colour) = RunStatus(run);
+            dot.Background = Brush(colour);
+            ToolTip.SetTip(row, $"{tip} · {Loc.Text(status)}");
+            AutomationProperties.SetName(row, $"{title} · {Loc.Text(status)}");
+        }
     }
     private SessionState CaptureChat()
     {

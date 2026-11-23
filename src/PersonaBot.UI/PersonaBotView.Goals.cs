@@ -326,7 +326,7 @@ public sealed partial class PersonaBotView
             var run = FindRun(id);
             if (run == null) return null;
             run.Cancel.Cancel();
-            NotifyGoalRunChanged(run);
+            NotifyRunChanged(run);
             return run;
         }
 
@@ -454,17 +454,10 @@ public sealed partial class PersonaBotView
     private Action? _refreshGoalBar;
     private event Action<string>? GoalRunChanged;
 
-    private void NotifyGoalRunChanged(ChatRun? run)
-    {
-        if (run?.GoalId is { } id) GoalRunChanged?.Invoke(id);
-    }
-
     private string? GoalRunLabel(ChatRun? run)
     {
         if (run?.GoalId == null || run.Finished.Task.IsCompleted) return null;
-        if (run.Cancel.IsCancellationRequested) return "Stopping";
-        if (ReferenceEquals(run, _current) && _pausePending) return "Pausing";
-        return run.Chat.Control.IsPaused ? "Paused" : "Working";
+        return RunStatus(run).Label;
     }
 
     /// <summary>Shows or hides the active-goal bar for the open chat, after switching chats or changing goals.</summary>

@@ -271,7 +271,8 @@ public sealed class SnapshotTool(Func<IScreenRecorder?> recorder, string madeBy 
 
     public string Description =>
         "Save a screenshot of the desktop to the person's timeline, with the reason you took it (for example an issue you found, or a result). " +
-        "It includes your cu_mark marks and pointer, so mark what matters first. The person can open it later; it is evidence, so say exactly what it shows.";
+        "It includes your cu_mark marks and pointer, then clears the captured marks when the screenshot is saved. " +
+        "The person can open it later; it is evidence, so say exactly what it shows.";
 
     public JsonSchema Parameters { get; } = new()
     {

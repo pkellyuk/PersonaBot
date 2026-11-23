@@ -24,6 +24,7 @@ public sealed class DesktopSurface : Control, IDisposable
 
     private Size _guestSize = DefaultGuestSize;
     private readonly List<ScreenMark> _aiMarks = [];
+    private long _aiMarksAdded;
     private IReadOnlyList<ScreenTag> _tags = [];
     private string? _tagStatus;
 
@@ -31,6 +32,7 @@ public sealed class DesktopSurface : Control, IDisposable
     public event Action? AiMarksChanged;
 
     public bool HasAiMarks => _aiMarks.Count > 0;
+    internal long AiMarkSequence => _aiMarksAdded;
 
     /// <summary>Shows a bot's cu_mark shapes over the desktop (they never reach the guest).</summary>
     public void ShowAiMarks(IReadOnlyList<ScreenMark> marks, bool replace)
@@ -39,6 +41,7 @@ public sealed class DesktopSurface : Control, IDisposable
         Trace.WriteLine($"DesktopSurface.ShowAiMarks enter: {marks.Count} marks, replace={replace}, had {_aiMarks.Count}");
         if (replace) _aiMarks.Clear();
         _aiMarks.AddRange(marks);
+        _aiMarksAdded += marks.Count;
         AiMarksChanged?.Invoke(); InvalidateVisual();
         Trace.WriteLine($"DesktopSurface.ShowAiMarks exit: now {_aiMarks.Count} marks");
     }
@@ -71,11 +74,15 @@ public sealed class DesktopSurface : Control, IDisposable
         set { if (_showAiPointer == value) return; _showAiPointer = value; InvalidateVisual(); }
     }
 
-    public void ClearAiMarks()
+    public void ClearAiMarks() => ClearAiMarksThrough(_aiMarksAdded);
+
+    /// <summary>Remove marks included in a saved capture, keeping any that arrived since it was taken.</summary>
+    internal void ClearAiMarksThrough(long sequence)
     {
-        if (_aiMarks.Count == 0) return;
-        Trace.WriteLine($"DesktopSurface.ClearAiMarks: clearing {_aiMarks.Count} marks");
-        _aiMarks.Clear();
+        var count = (int)Math.Clamp(sequence - (_aiMarksAdded - _aiMarks.Count), 0, _aiMarks.Count);
+        if (count == 0) return;
+        Trace.WriteLine($"DesktopSurface.ClearAiMarksThrough: clearing {count} of {_aiMarks.Count} marks");
+        _aiMarks.RemoveRange(0, count);
         AiMarksChanged?.Invoke(); InvalidateVisual();
     }
 

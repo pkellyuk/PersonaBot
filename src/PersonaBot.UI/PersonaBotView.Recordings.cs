@@ -156,16 +156,17 @@ public sealed partial class PersonaBotView
     /// One frame as the person sees it, as a JPEG: rendered on the UI thread, encoded off it. While the
     /// view is frozen, <paramref name="screenPng"/> is the live capture to draw instead.
     /// </summary>
-    private async Task<byte[]?> CaptureJpegAsync(byte[]? screenPng = null, GuestDisplayFrame? rawFrame = null)
+    private async Task<(byte[]? Jpeg, long MarkSequence)> CaptureJpegAsync(byte[]? screenPng = null, GuestDisplayFrame? rawFrame = null)
     {
         // Stream buffers are borrowed: render an owned snapshot before the receiver advances.
         if (screenPng == null && rawFrame == null && !_displayActive && _vm != null)
             screenPng = await _vm.CaptureAsync(_lifetime.Token);
-        var frame = Dispatcher.UIThread.CheckAccess()
-            ? _screen.CaptureFrame(screenPng, rawFrame)
-            : await Dispatcher.UIThread.InvokeAsync(() => _screen.CaptureFrame(screenPng, rawFrame));
-        if (frame is not { } pixels) return null;
-        return await Task.Run(() => DesktopSurface.EncodeFrameJpeg(pixels));
+        var (frame, sequence) = Dispatcher.UIThread.CheckAccess() ? Capture() : await Dispatcher.UIThread.InvokeAsync(Capture);
+        if (frame is not { } pixels) return (null, sequence);
+        return (await Task.Run(() => DesktopSurface.EncodeFrameJpeg(pixels)), sequence);
+
+        ((byte[] Pixels, int Width, int Height, bool Rgba)? Frame, long Sequence) Capture() =>
+            (_screen.CaptureFrame(screenPng, rawFrame), _screen.AiMarkSequence);
     }
 
     /// <summary>Called by the screen feed for every new capture: adds it to the recording, if one is running.</summary>
@@ -176,7 +177,7 @@ public sealed partial class PersonaBotView
         _capturingFrame = true;
         try
         {
-            if (await CaptureJpegAsync(screenPng, rawFrame) is { } jpeg) await Task.Run(() => recording.AddFrame(jpeg));
+            if ((await CaptureJpegAsync(screenPng, rawFrame)).Jpeg is { } jpeg) await Task.Run(() => recording.AddFrame(jpeg));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
         {
@@ -188,16 +189,21 @@ public sealed partial class PersonaBotView
         }
     }
 
-    private async Task<Recording> SnapshotAsync(string reason, string madeBy)
+    private async Task<Recording> SnapshotAsync(string reason, string madeBy, bool clearAiMarks = false)
     {
         Trace.WriteLine($"PersonaBotView.SnapshotAsync enter: by {madeBy}");
         var store = _recordings ?? throw new InvalidOperationException("The timeline isn't ready yet.");
-        var jpeg = await CaptureJpegAsync() ?? throw new InvalidOperationException("Wait for the desktop to appear before taking a screenshot.");
+        var (jpeg, markSequence) = await CaptureJpegAsync();
+        if (jpeg == null) throw new InvalidOperationException("Wait for the desktop to appear before taking a screenshot.");
         var persona = _persona.Id;
         var chat = _chatStore?.ActiveId;
         var saved = await Task.Run(() => store.AddScreenshot(jpeg, reason, madeBy, persona, chat));
+        await Dispatcher.UIThread.InvokeAsync(() =>
+        {
+            if (clearAiMarks) _screen.ClearAiMarksThrough(markSequence);
+            RefreshTimeline();
+        });
         _ = TagRecordingAsync(saved);
-        await Dispatcher.UIThread.InvokeAsync(RefreshTimeline);
         Trace.WriteLine($"PersonaBotView.SnapshotAsync exit: {saved.Id}");
         return saved;
     }
@@ -230,7 +236,7 @@ public sealed partial class PersonaBotView
             RefreshTimeline();
         });
         // The first frame now, so even a very short recording has one.
-        if (await CaptureJpegAsync() is { } first) recording.AddFrame(first);
+        if ((await CaptureJpegAsync()).Jpeg is { } first) recording.AddFrame(first);
         Trace.WriteLine($"PersonaBotView.StartRecordingAsync exit: {recording.Recording.Id}");
         return recording.Recording;
     }
@@ -245,7 +251,7 @@ public sealed partial class PersonaBotView
         }
         Trace.WriteLine($"PersonaBotView.StopRecordingAsync enter: {recording.Recording.Id}, summary={summary != null}");
         // The last frame shows how it ended.
-        if (await CaptureJpegAsync() is { } last) recording.AddFrame(last);
+        if ((await CaptureJpegAsync()).Jpeg is { } last) recording.AddFrame(last);
         var stopped = recording.Stop(summary);
         Trace.WriteLine($"PersonaBotView.StopRecordingAsync exit: {stopped?.Id}, {stopped?.FrameCount} frames");
         return stopped;
@@ -544,7 +550,8 @@ public sealed partial class PersonaBotView
     {
         public Recording? Active => view._recording is { IsStopped: false } running ? running.Recording : null;
 
-        public Task<Recording> SnapshotAsync(string reason, string madeBy, CancellationToken token) => view.SnapshotAsync(reason, madeBy);
+        public Task<Recording> SnapshotAsync(string reason, string madeBy, CancellationToken token) =>
+            view.SnapshotAsync(reason, madeBy, clearAiMarks: true);
 
         public Task<Recording> StartAsync(string reason, string madeBy, CancellationToken token) => view.StartRecordingAsync(reason, madeBy);
 

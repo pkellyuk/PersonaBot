@@ -255,6 +255,8 @@ public sealed partial class PersonaBotView
         _pointerGesture?.Writer.TryComplete();
         _switchingChat = true; _send.IsEnabled = false;
         ClearSuggestion("switching chats");
+        StopRecordingFor("switched chats.");
+        _recordingWindow?.Close();
         try
         {
             // Running work and suspended goals can remain in the background when switching chats.
@@ -279,7 +281,6 @@ public sealed partial class PersonaBotView
             {
                 // Another bot: its own project's chats, reopened where it left off.
                 Trace.WriteLine($"PersonaBotView.SwitchChatAsync: switching bot {_persona.Id} -> {persona.Id}, bot screen on show={_botScreen != null}");
-                StopRecordingFor($"switched to {persona.Name}.");
                 // The screen on show was the last bot's own: back to the main display.
                 if (_botScreen != null) ShowScreen(null);
                 _personas!.Activate(persona.Id);
@@ -288,12 +289,11 @@ public sealed partial class PersonaBotView
                 next = _chatStore.ActiveId;
                 UpdatePersonaButton();
             }
-            else if (deleting != null) { _chatStore.Delete(deleting); ForgetTaskList(deleting); next = _chatStore.ActiveId; Trace.WriteLine($"PersonaBotView.SwitchChatAsync: deleted {deleting}, opening {next}"); }
+            else if (deleting != null) { await ReleaseChatScreenAsync(deleting); _chatStore.Delete(deleting); ForgetTaskList(deleting); next = _chatStore.ActiveId; Trace.WriteLine($"PersonaBotView.SwitchChatAsync: deleted {deleting}, opening {next}"); }
             else if (clear)
             {
                 Trace.WriteLine($"PersonaBotView.SwitchChatAsync: clearing {_chatStore.ActiveId}");
-                // Its run has stopped and its screen marks go below; what's typed in the box stays. A recording
-                // in progress belongs to the bot, not the chat, so it carries on.
+                // Its run and recording have stopped. What's typed in the box stays.
                 next = _chatStore.ActiveId;
                 _chatStore.Clear(next);
                 ForgetTaskList(next);
@@ -305,6 +305,7 @@ public sealed partial class PersonaBotView
             Trace.WriteLine($"PersonaBotView.SwitchChatAsync: loaded {next}, {state.Transcript.Count} entries, draft {state.Draft?.Length ?? 0} chars, still working in the background={resumed != null}");
             _chatStore.Activate(next!);
             ResumeDesktop(); _screen.ClearAnnotations(); _screen.ClearAiMarks(); ClearAttachment();
+            ShowCurrentChatScreen();
             RefreshTimeline();
             _chatGeneration++;
             foreach (var image in _messages.GetVisualDescendants().OfType<Image>()) (image.Source as Bitmap)?.Dispose();
@@ -398,7 +399,11 @@ public sealed partial class PersonaBotView
             }
             Trace.WriteLine($"PersonaBotView.ConfirmDeleteChat: deleting {chat.Id}, open={store.ActiveId == chat.Id}");
             if (store.ActiveId == chat.Id) await SwitchChatAsync(null, chat.Id);
-            else ChangeChat(() => { store.Delete(chat.Id); ForgetTaskList(chat.Id); RefreshChatList(); });
+            else
+            {
+                await ReleaseChatScreenAsync(chat.Id);
+                ChangeChat(() => { store.Delete(chat.Id); ForgetTaskList(chat.Id); RefreshChatList(); });
+            }
         }, ButtonKind.Destroy));
         ShowModal(Loc.Text("Delete chat"), form);
     }

@@ -29,6 +29,40 @@ public sealed partial class PersonaBotView
     /// <summary>Cancelled when the view switches to another screen, and when the app closes.</summary>
     private CancellationToken ViewToken() => (_viewCancel ??= CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token)).Token;
 
+    private GuestAccount CurrentScreenAccount() => GuestAccount.For(_persona, CurrentProfile).ForChat(_chatStore?.ActiveId);
+
+    private void ShowCurrentChatScreen()
+    {
+        if (_vm is not IBotDisplayHost host || _tools == null) return;
+        try
+        {
+            var account = CurrentScreenAccount();
+            ShowScreen(_tools.UsesOwnScreen(account) ? host.FindBotDisplay(account) : null);
+        }
+        catch (ArgumentException) { ShowScreen(null); }
+    }
+
+    private async Task ReleaseChatScreenAsync(string chatId)
+    {
+        if (_vm is not IBotDisplayHost host) return;
+        try
+        {
+            var account = GuestAccount.For(_persona, CurrentProfile).ForChat(chatId);
+            if (host.FindBotDisplay(account) is { } screen)
+            {
+                if (ReferenceEquals(_botScreen, screen)) ShowScreen(null);
+                _botHumanComputers.Remove(screen);
+                _tools?.ForgetScreen(screen);
+                await host.CloseBotDisplayAsync(account, _lifetime.Token);
+            }
+            _tools?.SetOnMainDisplay(account, false);
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or ArgumentException)
+        {
+            Trace.TraceWarning($"Could not close chat {chatId}'s desktop: {ex.Message}");
+        }
+    }
+
     /// <summary>
     /// Whether the open bot has a screen of its own on this machine: the machine can give it one, and the bot
     /// has its own Linux user. The Website Tester is the desktop's own user, so the main display is its screen.
@@ -38,7 +72,7 @@ public sealed partial class PersonaBotView
         get
         {
             if (_vm is not IBotDisplayHost || _machine == null) return false;
-            try { return !GuestAccount.For(_persona, CurrentProfile).IsDesktopUser; }
+            try { return CurrentScreenAccount() is { Style: GuestAccountStyle.Debian, ChatId: not null }; }
             catch (ArgumentException) { return false; }
         }
     }
@@ -54,12 +88,12 @@ public sealed partial class PersonaBotView
         // the tooltip says what a click does.
         _ = iconsOnly;
         if (_botScreen != null)
-            UiKit.Look(_botScreenButton, UiIcons.Screens, Loc.Text("Bot's screen"), iconOnly: false, "#7DD3FC", tip: Loc.Format("You are looking at {0}'s own screen. Click to switch to the machine's main display", _persona.Name));
+            UiKit.Look(_botScreenButton, UiIcons.Screens, Loc.Text("Chat's screen"), iconOnly: false, "#7DD3FC", tip: Loc.Text("You are looking at this chat's screen. Click to switch to the machine's main display."));
         else
             UiKit.Look(_botScreenButton, UiIcons.Screens, Loc.Text("Main display"), iconOnly: false,
                 tip: _frozen ? "You are looking at the main display. Unfreeze the screen to switch"
                     : can && !own ? $"You are looking at the main display, which is where {_persona.Name} works on this machine"
-                    : $"You are looking at the machine's main display. Click to switch to {_persona.Name}'s own screen: a separate desktop inside this machine that belongs to this bot");
+                    : "You are looking at the machine's main display. Click to switch to this chat's own desktop.");
     }
 
     /// <summary>
@@ -75,6 +109,7 @@ public sealed partial class PersonaBotView
             return;
         }
         if (_settings.BotsUseOwnScreens) tools.OwnScreens = (account, token) => host.OpenBotDisplayAsync(account, SetStatus, token);
+        tools.ForegroundChatId = () => _chat?.ChatId;
         // cu_switch_screen: the bot moves between its own screen and the main display, and the view goes with it.
         tools.ScreenSwitcher = (account, own, reason, token) => Dispatcher.UIThread.InvokeAsync(() => SwitchForBotAsync(account, own, reason, token));
         Trace.WriteLine($"PersonaBotView.ConnectBotScreens: bots {(tools.OwnScreens != null ? "work on their own screens" : "share the main display")}");
@@ -99,14 +134,14 @@ public sealed partial class PersonaBotView
     {
         if (_vm == null || _closing || ReferenceEquals(_botScreen, screen)) return;
         GuestAccount open;
-        try { open = GuestAccount.For(_persona, CurrentProfile); }
+        try { open = CurrentScreenAccount(); }
         catch (ArgumentException ex)
         {
             Trace.TraceWarning($"PersonaBotView.FollowBotScreen: the open bot {_persona.Id} has no account here, not following: {ex.Message}");
             return;
         }
         // Another bot's screen stays in the background; a frozen view is the person's to unfreeze.
-        if (open.User != account.User || _frozen) return;
+        if (open.User != account.User || open.ChatId != account.ChatId || _frozen || _switchingChat) return;
         Trace.WriteLine($"PersonaBotView.FollowBotScreen: {account.User} started work on display :{screen.DisplayNumber}");
         ShowScreen(screen);
         SetStatus(Loc.Format("Showing {0}'s own screen, where it is working.", _persona.Name));
@@ -133,14 +168,15 @@ public sealed partial class PersonaBotView
         }
         var vm = _vm;
         var persona = _persona;
+        var account = CurrentScreenAccount();
         Trace.WriteLine($"PersonaBotView.ToggleBotScreenAsync enter: opening {persona.Id}'s screen");
         _openingBotScreen = true;
         UpdateToolbarLooks();
         try
         {
-            var screen = await host.OpenBotDisplayAsync(GuestAccount.For(persona, CurrentProfile), SetStatus, _lifetime.Token);
+            var screen = await host.OpenBotDisplayAsync(account, SetStatus, _lifetime.Token);
             // The machine stopped, or another bot's chat was opened, while it started.
-            if (!ReferenceEquals(_vm, vm) || persona.Id != _persona.Id || _closing)
+            if (!ReferenceEquals(_vm, vm) || persona.Id != _persona.Id || account.ChatId != _chatStore?.ActiveId || _closing)
             {
                 Trace.WriteLine($"PersonaBotView.ToggleBotScreenAsync: not shown, things changed while it opened (machine changed={!ReferenceEquals(_vm, vm)}, now {_persona.Id}, closing={_closing})");
                 return;
@@ -213,7 +249,7 @@ public sealed partial class PersonaBotView
         get
         {
             if (_tools == null || !OpenBotHasOwnScreen) return false;
-            try { return _tools.IsOnMainDisplay(GuestAccount.For(_persona, CurrentProfile)); }
+            try { return _tools.IsOnMainDisplay(CurrentScreenAccount()); }
             catch (ArgumentException) { return false; }
         }
     }
@@ -247,7 +283,7 @@ public sealed partial class PersonaBotView
         }
         var persona = _persona;
         GuestAccount account;
-        try { account = GuestAccount.For(persona, CurrentProfile); }
+        try { account = CurrentScreenAccount(); }
         catch (ArgumentException ex) { Trace.TraceWarning($"PersonaBotView.ToggleBotOnMainDisplayAsync: {persona.Id} has no account: {ex.Message}"); SetStatus(ex.Message); return; }
         var onMain = !_tools.IsOnMainDisplay(account);
         Trace.WriteLine($"PersonaBotView.ToggleBotOnMainDisplayAsync enter: {persona.Id} -> {(onMain ? "main display" : "own screen")}");
@@ -255,9 +291,9 @@ public sealed partial class PersonaBotView
         UpdateToolbarLooks();
         try
         {
-            var access = await _vm.Shell.ExecuteAsync(account.MainDisplayAccessScript(onMain), _lifetime.Token);
-            Trace.WriteLine($"PersonaBotView.ToggleBotOnMainDisplayAsync: {access.Trim()}");
-            if (!_tools.SetOnMainDisplay(account, onMain) || persona.Id != _persona.Id)
+            if (onMain || !_tools.HasOtherChatsOnMainDisplay(account))
+                await _vm.Shell.ExecuteAsync(account.MainDisplayAccessScript(onMain), _lifetime.Token);
+            if (!_tools.SetOnMainDisplay(account, onMain) || persona.Id != _persona.Id || account.ChatId != _chatStore?.ActiveId)
             {
                 Trace.WriteLine($"PersonaBotView.ToggleBotOnMainDisplayAsync: no change made, or the open bot changed to {_persona.Id}");
                 return;
@@ -265,7 +301,7 @@ public sealed partial class PersonaBotView
             // Its instructions name its screen; a bot at work is told now rather than at its next message.
             _chat?.RefreshPersona(_persona, Household);
             if (_run != null) _chat?.QueueInstruction(GuestTools.MainDisplayMessage(onMain));
-            if (onMain) ShowScreen(null);
+            ShowCurrentChatScreen();
             SetStatus(onMain
                 ? $"{persona.Name} will work on your main display{(_run != null ? " from its next step" : "")}."
                 : $"{persona.Name} is back on its own screen{(_run != null ? " from its next step" : "")}.");
@@ -299,7 +335,7 @@ public sealed partial class PersonaBotView
         }
         var vm = _vm;
         bool isOpenBot;
-        try { isOpenBot = GuestAccount.For(_persona, CurrentProfile).User == account.User; }
+        try { isOpenBot = CurrentScreenAccount() is { } open && open.User == account.User && open.ChatId == account.ChatId; }
         catch (ArgumentException) { isOpenBot = false; }
         var name = isOpenBot ? _persona.Name : account.DisplayName;
         var onMainNow = _tools.IsOnMainDisplay(account);
@@ -308,8 +344,8 @@ public sealed partial class PersonaBotView
             if (onMainNow == own)
             {
                 // Its tools move: the main display is opened to its Linux user, or closed to it again.
-                var access = await vm.Shell.ExecuteAsync(account.MainDisplayAccessScript(!own), token);
-                Trace.WriteLine($"PersonaBotView.SwitchForBotAsync: {access.Trim()}");
+                if (!own || !_tools.HasOtherChatsOnMainDisplay(account))
+                    await vm.Shell.ExecuteAsync(account.MainDisplayAccessScript(!own), token);
                 _tools.SetOnMainDisplay(account, !own);
             }
             IGuestScreen? show = null;
@@ -320,6 +356,7 @@ public sealed partial class PersonaBotView
                 return "The computer restarted while switching: call cu_begin and take a screenshot to see where you are.";
             }
             var viewMoved = false;
+            isOpenBot = isOpenBot && account.ChatId == _chatStore?.ActiveId;
             if (isOpenBot && !_frozen)
             {
                 ShowScreen(show);

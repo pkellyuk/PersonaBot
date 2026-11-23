@@ -12,7 +12,8 @@ namespace PersonaBot;
 /// </summary>
 public static class BotDisplaySmokeCheck
 {
-    public static async Task<int> RunAsync(string distribution, string architecture, string folder, string desktop = "gnome")
+    public static async Task<int> RunAsync(string distribution, string architecture, string folder, string desktop = "gnome",
+        bool parallelChatsOnly = false)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(distribution);
         ArgumentException.ThrowIfNullOrWhiteSpace(architecture);
@@ -47,6 +48,14 @@ public static class BotDisplaySmokeCheck
             var watch = System.Diagnostics.Stopwatch.StartNew();
             await runtime.StartAsync(settings, token);
             Write($"Booted in {watch.Elapsed:h\\:mm\\:ss}: {runtime.Description}");
+            if (parallelChatsOnly)
+            {
+                var guest = platform.ProfileFor(machine);
+                var tester = GuestAccount.For(DefaultPersonas.All.Single(p => p.Id == "website-tester"), guest);
+                await CheckParallelChatsAsync(cloud, tester, Write, token);
+                Write("SMOKE_CHAT_VNC_OK");
+                return 0;
+            }
             await platform.AfterStartAsync(runtime, settings, Write, token);
 
             watch.Restart();
@@ -124,6 +133,7 @@ public static class BotDisplaySmokeCheck
 
             await CheckToolsAsync(cloud, bots[1], screens[1], folder, Write, token);
             await CheckTesterAsync(cloud, profile, Write, token);
+            await CheckParallelChatsAsync(cloud, bots[0], Write, token);
 
             await cloud.StopBotDisplayAsync(2, token);
             await Task.Delay(1500, token);
@@ -258,6 +268,47 @@ public static class BotDisplaySmokeCheck
         write($"Website Tester's own screen: display :{screen.Number}; the desktop user's originals are untouched");
         await cloud.StopBotDisplayAsync(screen.Number, token);
         System.Diagnostics.Trace.WriteLine($"BotDisplaySmokeCheck.CheckTesterAsync exit: tester used :{screen.Number}, first account={first}");
+    }
+
+    private static async Task CheckParallelChatsAsync(CloudRuntime cloud, GuestAccount persona, Action<string> write, CancellationToken token)
+    {
+        var first = persona.ForChat("smoke-checkout-a");
+        var second = persona.ForChat("smoke-checkout-b");
+        var a = await cloud.OpenBotDisplayAsync(first, write, token);
+        var b = await cloud.OpenBotDisplayAsync(second, write, token);
+        if (a.DisplayNumber == b.DisplayNumber || !ReferenceEquals(a, cloud.FindBotDisplay(first)))
+            throw new IOException("The same persona's two chats did not get independent displays.");
+        first = first.OnDisplay(a.DisplayNumber);
+        second = second.OnDisplay(b.DisplayNumber);
+        if (first.Home != second.Home || first.BrowserProfile == second.BrowserProfile)
+            throw new IOException("Each chat must have its own browser profile inside the same home.");
+        try
+        {
+            const string file = "$HOME/.personabot/smoke-shared-home";
+            await new AccountShell(cloud.Shell, first).ExecuteAsync($"echo SHARED_HOME > \"{file}\"; personabot-browser about:blank", token);
+            var opened = await new AccountShell(cloud.Shell, second).ExecuteAsync($"cat \"{file}\"; personabot-browser about:blank", token);
+            if (!opened.Contains("SHARED_HOME", StringComparison.Ordinal))
+                throw new IOException("Files written by one chat were not visible to the other.");
+            using var limit = CancellationTokenSource.CreateLinkedTokenSource(token);
+            limit.CancelAfter(TimeSpan.FromSeconds(60));
+            foreach (var account in new[] { first, second })
+            {
+                var command = BotDisplays.OnDisplay(account, account.Display!.Value,
+                    "xdotool search --onlyvisible --class firefox >/dev/null && echo FIREFOX_READY");
+                while (!(await cloud.Shell.ExecuteAsync(command, limit.Token)).Contains("FIREFOX_READY", StringComparison.Ordinal))
+                    await Task.Delay(500, limit.Token);
+                var profile = GuestShellText.Quote(account.BrowserProfile);
+                var process = await cloud.Shell.ExecuteAsync($"ps -u {account.User} -o args= | grep -F -- {profile} | grep -v grep", limit.Token);
+                if (!process.Contains("--profile " + account.BrowserProfile, StringComparison.Ordinal))
+                    throw new IOException($"Firefox on display :{account.Display} did not use its chat's profile.");
+            }
+            write($"Same Linux user and home, two Firefox profiles running on displays :{a.DisplayNumber} and :{b.DisplayNumber}");
+        }
+        finally
+        {
+            await cloud.CloseBotDisplayAsync(first, token);
+            await cloud.CloseBotDisplayAsync(second, token);
+        }
     }
 
     private static int Colours(byte[] png)

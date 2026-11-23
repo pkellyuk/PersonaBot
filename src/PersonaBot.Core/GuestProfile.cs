@@ -201,7 +201,10 @@ public sealed class GuestProfile
 
             """);
         builder.Append($"Your Linux account: user {account.User}, home folder {account.Home}. The bash, read and write tools run as {account.User} in that folder; keep your work there. ");
-        builder.Append(account.IsDesktopUser
+        var privateDesktop = ownScreen && account.Style == GuestAccountStyle.Debian;
+        builder.Append(privateDesktop
+            ? "This chat has its own Firefox profile. Open it with `personabot-browser [url]`. Chats of this persona share the Linux home directory, so keep test files from different chats separate. "
+            : account.IsDesktopUser
             ? "You are the desktop's own user, so the Firefox already on the desktop is yours. "
             : "Your browser logins are your own: open your Firefox window with `personabot-browser [url]` in bash rather than using another bot's window. ");
         builder.Append(PackageHint).Append(' ');
@@ -215,7 +218,7 @@ public sealed class GuestProfile
         }
         builder.Append('\n');
         // Only a bot with a Linux user of its own gets a screen of its own (XMEETING.md §3).
-        if (ownScreen && !account.IsDesktopUser)
+        if (privateDesktop)
         {
             builder.Append("You have a screen of your own in this computer: a separate desktop that belongs to your Linux user. Your computer-use tools see and control only that screen, " +
                 "your terminal window and `personabot-browser` open on it, and the person watches it. It starts empty: open your Firefox with `personabot-browser [url]` when you need the web. " +
@@ -243,7 +246,7 @@ public sealed class GuestProfile
         {
             builder.Append('\n').Append($"Your role as {persona.Name}:\n").Append(persona.Instructions.Trim());
         }
-        System.Diagnostics.Trace.WriteLine($"GuestProfile.BuildSystemPrompt exit: {persona.Id} as {account.User}, {others.Count} other bots, {builder.Length} chars, own screen={ownScreen && !account.IsDesktopUser}");
+        System.Diagnostics.Trace.WriteLine($"GuestProfile.BuildSystemPrompt exit: {persona.Id} as {account.User}, {others.Count} other bots, {builder.Length} chars, own screen={privateDesktop}");
         return builder.ToString();
     }
 }

@@ -113,6 +113,7 @@ public sealed partial class PersonaBotView
         _chat.Guide = true;
         _tools.Guide = guide;
         _tools.GuideActive = true;
+        _tools.GuideChatId = chatId;
         // The bot looks, points and asks, at the screen they have on show; Control stays as they have it.
         UpdateGuideScreen(announce: true);
         SetStatus(Loc.Text("Guide Me: the bot will show you what to do."));
@@ -214,6 +215,7 @@ public sealed partial class PersonaBotView
         {
             _tools.Guide = null;
             _tools.GuideActive = false;
+            _tools.GuideChatId = null;
         }
         _screen.ClearAiMarks();
         GuidePen = false;

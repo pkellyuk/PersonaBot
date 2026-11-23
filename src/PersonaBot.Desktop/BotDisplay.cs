@@ -122,14 +122,30 @@ public static class BotDisplays
     public static string LauncherScript => $$"""
         cat > {{Launcher}}.new <<'PERSONABOT_EOF'
         #!/bin/bash
-        # A bot's own display, run as the bot's Linux user: personabot-vps <number> <width>x<height> <desktop>
+        # A chat's display, run as its persona: personabot-vps <number> <width>x<height> <desktop> [chat key]
         # Starts Xvnc on display :<number> and the desktop session on it, and ends when the session does.
         set -uo pipefail
-        n=$1; size=$2; desktop=${3:-icewm}
+        n=$1; size=$2; desktop=${3:-icewm}; chat=${4:-}
         export HOME=$(getent passwd "$(id -u)" | cut -d: -f6) USER=$(id -un) LOGNAME=$(id -un)
         cd "$HOME" || exit 1
         export DISPLAY=:$n LANG=C.UTF-8 XDG_SESSION_TYPE=x11 XDG_RUNTIME_DIR=/run/user/$(id -u)
         export XAUTHORITY=$HOME/.personabot-vps-$n.Xauthority
+        if [ -n "$chat" ]; then
+            case "$chat" in *[!a-f0-9]*) echo "{{FailedMarker}}: invalid chat key"; exit 1;; esac
+            export XDG_RUNTIME_DIR="$XDG_RUNTIME_DIR/personabot-$n"
+            export PERSONABOT_TERMINAL_DIR="$HOME/.personabot/chats/$chat"
+            export PERSONABOT_BROWSER_PROFILE="$HOME/.mozilla/firefox/personabot-chats/$chat"
+            export PERSONABOT_BROWSER_SHARED=0 BROWSER={{GuestAccount.BrowserHelper}}
+            umask 077
+            mkdir -p "$XDG_RUNTIME_DIR" "$PERSONABOT_TERMINAL_DIR/bin" "$PERSONABOT_BROWSER_PROFILE" || exit 1
+            for browser in firefox firefox-esr; do
+                ln -sf {{GuestAccount.BrowserHelper}} "$PERSONABOT_TERMINAL_DIR/bin/$browser" || exit 1
+            done
+            export PATH="$PERSONABOT_TERMINAL_DIR/bin:{{GuestAccount.BinFolder}}:$PATH"
+            if [ ! -f "$PERSONABOT_BROWSER_PROFILE/user.js" ]; then
+                printf '%s\n' {{string.Join(" ", GuestAccount.BrowserPreferences.Select(GuestShellText.Quote))}} > "$PERSONABOT_BROWSER_PROFILE/user.js"
+            fi
+        fi
         # Only this user may open windows on the display: an X authority cookie made for this run.
         rm -f "$XAUTHORITY"; (umask 077; : > "$XAUTHORITY")
         xauth -q add ":$n" . "$(mcookie)"
@@ -184,6 +200,7 @@ public static class BotDisplays
         ArgumentNullException.ThrowIfNull(size);
         var name = Desktop(desktop).Name;
         var user = GuestShellText.Quote(account.User);
+        var chat = GuestShellText.Quote(account.ChatKey ?? "");
         var log = $"{LogFolder}/{Checked(number)}.log";
         Trace.WriteLine($"BotDisplays.StartScript: building the start script for :{number}, user {account.User}, {size.Width}x{size.Height}, desktop {name}, log {log}");
         return $$"""
@@ -196,7 +213,7 @@ public static class BotDisplays
             install -d -m 700 -o "$user" -g "$(id -gn "$user")" "/run/user/$(id -u "$user")"
             install -d -m 755 {{LogFolder}}
             : > {{log}}
-            setsid /usr/sbin/runuser -u "$user" -- {{Launcher}} {{number}} {{size.Width}}x{{size.Height}} {{name}} >> {{log}} 2>&1 < /dev/null &
+            setsid /usr/sbin/runuser -u "$user" -- {{Launcher}} {{number}} {{size.Width}}x{{size.Height}} {{name}} {{chat}} >> {{log}} 2>&1 < /dev/null &
             for i in $(seq 1 150); do
                 grep -q -e {{ReadyMarker}} -e {{FailedMarker}} {{log}} && break
                 sleep 0.2
@@ -212,7 +229,21 @@ public static class BotDisplays
     {
         ArgumentNullException.ThrowIfNull(account);
         Trace.WriteLine($"BotDisplays.StopScript: building the stop script for :{number}, user {account.User}");
-        return $"pkill -u {GuestShellText.Quote(account.User)} -f '^Xvnc :{Checked(number)} ' ; rm -f {GuestShellText.Quote(Authority(account, number))}";
+        var match = $"-u {GuestShellText.Quote(account.User)} -f '^Xvnc :{Checked(number)} '";
+        return $$"""
+            (
+            pkill {{match}} || true
+            for attempt in $(seq 1 30); do
+                if ! pgrep {{match}} >/dev/null; then
+                    rm -f {{GuestShellText.Quote(Authority(account, number))}}
+                    exit 0
+                fi
+                sleep 0.1
+            done
+            echo "Display :{{number}} did not stop"
+            exit 1
+            )
+            """;
     }
 
     /// <summary>A command run as root against a bot's display, e.g. xdotool or xprop, with its X authority.</summary>

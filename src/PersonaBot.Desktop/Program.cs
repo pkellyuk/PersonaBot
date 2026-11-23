@@ -79,6 +79,11 @@ internal static class Program
             Environment.ExitCode = CloudSmokeCheck.RunAsync(args[1], args[2], args[3], requireSharedGpu: true).GetAwaiter().GetResult();
             return;
         }
+        if (args.Length == 4 && args[0] == "--smoke-chat-vnc")
+        {
+            Environment.ExitCode = BotDisplaySmokeCheck.RunAsync(args[1], args[2], args[3], parallelChatsOnly: true).GetAwaiter().GetResult();
+            return;
+        }
         if (args.Length is 4 or 5 && args[0] == "--smoke-vps")
         {
             System.Diagnostics.Trace.WriteLine($"Program.Main: running the bot display smoke check for {args[1]} {args[2]}");

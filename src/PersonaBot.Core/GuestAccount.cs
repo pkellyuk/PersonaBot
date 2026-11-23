@@ -80,6 +80,20 @@ public sealed class GuestAccount
     /// display. Set with <see cref="OnDisplay"/>.
     /// </summary>
     public int? Display { get; private init; }
+    public string? ChatId { get; private init; }
+
+    /// <summary>A filesystem-safe key that is stable across display allocation and guest restarts.</summary>
+    public string? ChatKey => ChatId == null ? null : Convert.ToHexString(
+        System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(ChatId))).ToLowerInvariant();
+
+    public GuestAccount ForChat(string? chatId) => string.IsNullOrWhiteSpace(chatId) || chatId == ChatId ? this :
+        Copy(Display, chatId);
+
+    private GuestAccount Copy(int? display, string? chatId) =>
+        new(User, Uid, Home, IsDesktopUser, Profile, DisplayName, FullSudo)
+        {
+            Display = display, CarriesDesktopUser = CarriesDesktopUser, ChatId = chatId
+        };
 
     /// <summary>This account with its commands, terminal and browser opening on its own display.</summary>
     public GuestAccount OnDisplay(int number)
@@ -89,7 +103,7 @@ public sealed class GuestAccount
             Trace.TraceWarning($"GuestAccount.OnDisplay: refused display :{number} for {User}");
             throw new ArgumentOutOfRangeException(nameof(number));
         }
-        return new GuestAccount(User, Uid, Home, IsDesktopUser, Profile, DisplayName, FullSudo) { Display = number, CarriesDesktopUser = CarriesDesktopUser };
+        return Copy(number, ChatId);
     }
 
     /// <summary>
@@ -139,7 +153,8 @@ public sealed class GuestAccount
     public string DisplayAuthority(int number) => $"{Home}/.personabot-vps-{number}.Xauthority";
 
     /// <summary>The Firefox profile this account's browser uses.</summary>
-    public string BrowserProfile => IsDesktopUser ? Profile.DesktopBrowserProfile : Home + "/.mozilla/firefox/persona";
+    public string BrowserProfile => Display != null && ChatKey is { } key ? Home + "/.mozilla/firefox/personabot-chats/" + key :
+        IsDesktopUser ? Profile.DesktopBrowserProfile : Home + "/.mozilla/firefox/persona";
 
     /// <summary>The account a persona runs as on this guest.</summary>
     public static GuestAccount For(Persona persona, GuestProfile profile)
@@ -193,8 +208,11 @@ public sealed class GuestAccount
             ? $" || {{ command -v sudo >/dev/null 2>&1 && test -d /etc/sudoers.d && ! grep -qxF {GuestShellText.Quote(SudoRule)} {SudoFile} 2>/dev/null; }}"
             : "";
         var check = $"if ! id -u {User} >/dev/null 2>&1 || ! test -d {home} || ! test -x {BrowserHelper} || ! test -x {BotTerminal.Helper}{sudo}; then echo {MissingMarker}; exit {MissingExitCode}; fi\n";
-        var environment = $"export HOME={home} USER={User} LOGNAME={User} PATH={BinFolder}:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin " +
-                          $"PERSONABOT_BROWSER_PROFILE={GuestShellText.Quote(BrowserProfile)} PERSONABOT_BROWSER_SHARED={(IsDesktopUser ? 1 : 0)} " +
+        var chatKey = ChatKey;
+        var chatBin = Display != null && chatKey != null ? GuestShellText.Quote($"{Home}/.personabot/chats/{chatKey}/bin") + ":" : "";
+        var terminalDir = chatKey == null ? Home + "/.personabot" : $"{Home}/.personabot/chats/{chatKey}";
+        var environment = $"export HOME={home} USER={User} LOGNAME={User} PATH={chatBin}{BinFolder}:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin " +
+                          $"PERSONABOT_TERMINAL_DIR={GuestShellText.Quote(terminalDir)} PERSONABOT_BROWSER_PROFILE={GuestShellText.Quote(BrowserProfile)} PERSONABOT_BROWSER_SHARED={(IsDesktopUser && Display == null ? 1 : 0)} " +
                           (Display is { } own ? $"DISPLAY=:{own} XAUTHORITY={GuestShellText.Quote(DisplayAuthority(own))}\n" : "DISPLAY=\"${DISPLAY:-:0}\"\n") +
                           "cd \"$HOME\" || exit 1\n";
         if (Style == GuestAccountStyle.SharedRoot || User == "root")
@@ -213,11 +231,7 @@ public sealed class GuestAccount
         var user = User;
         var uid = Uid.ToString(CultureInfo.InvariantCulture);
         var home = GuestShellText.Quote(Home);
-        var lines = new List<string> { "set -e", $"mkdir -p {BinFolder}" };
-        lines.Add($"cat > {BrowserHelper} <<'PERSONABOT_END'\n{BrowserHelperScript}PERSONABOT_END");
-        lines.Add($"chmod 755 {BrowserHelper}");
-        lines.Add($"cat > {BotTerminal.Helper} <<'PERSONABOT_END'\n{BotTerminal.HelperScript}PERSONABOT_END");
-        lines.Add($"chmod 755 {BotTerminal.Helper}");
+        var lines = new List<string> { "set -e", InstallHelpersScript };
         if (Style is GuestAccountStyle.Debian or GuestAccountStyle.SharedRoot)
         {
             // The Bot terminal needs a terminal program; machines installed before it may have none. Best effort.
@@ -270,24 +284,33 @@ public sealed class GuestAccount
         return string.Join("\n", lines);
     }
 
+    /// <summary>Install or upgrade the helpers on an existing guest before launching a chat desktop.</summary>
+    public static string InstallHelpersScript =>
+        $"mkdir -p {BinFolder}\n" +
+        $"cat > {BrowserHelper}.new <<'PERSONABOT_END'\n{BrowserHelperScript}PERSONABOT_END\n" +
+        $"chmod 755 {BrowserHelper}.new && mv -f {BrowserHelper}.new {BrowserHelper}\n" +
+        $"cat > {BotTerminal.Helper}.new <<'PERSONABOT_END'\n{BotTerminal.HelperScript}PERSONABOT_END\n" +
+        $"chmod 755 {BotTerminal.Helper}.new && mv -f {BotTerminal.Helper}.new {BotTerminal.Helper}";
+
     /// <summary>Opens the persona's own Firefox window (its own profile, so logins never mix between bots).</summary>
     private const string BrowserHelperScript = """
         #!/bin/sh
         # personabot-browser [url]: opens this persona's own Firefox window on the shared desktop.
         profile="${PERSONABOT_BROWSER_PROFILE:-$HOME/.mozilla/firefox/persona}"
-        browser=$(command -v firefox-esr || command -v firefox || true)
+        browser=$(PATH=/usr/local/bin:/usr/bin:/bin command -v firefox-esr || PATH=/usr/local/bin:/usr/bin:/bin command -v firefox || true)
         if [ -z "$browser" ]; then echo "Firefox is not installed in this computer."; exit 1; fi
         mkdir -p "$profile"
+        [ "$#" -gt 0 ] || set -- about:blank
         if [ "${PERSONABOT_BROWSER_SHARED:-0}" = 1 ]; then
-            DISPLAY="${DISPLAY:-:0}" nohup "$browser" --profile "$profile" "${1:-about:blank}" >"$HOME/firefox.log" 2>&1 &
+            DISPLAY="${DISPLAY:-:0}" nohup "$browser" --profile "$profile" "$@" >"$profile/firefox.log" 2>&1 &
         else
-            DISPLAY="${DISPLAY:-:0}" nohup "$browser" --no-remote --profile "$profile" "${1:-about:blank}" >"$HOME/firefox.log" 2>&1 &
+            DISPLAY="${DISPLAY:-:0}" nohup "$browser" --no-remote --profile "$profile" "$@" >"$profile/firefox.log" 2>&1 &
         fi
         echo "Opened your Firefox window (profile $profile). Inspect the screen to find it."
 
         """;
 
-    private static readonly string[] BrowserPreferences =
+    public static IReadOnlyList<string> BrowserPreferences { get; } =
     [
         "user_pref(\"browser.shell.checkDefaultBrowser\", false);",
         "user_pref(\"browser.startup.homepage_override.mstone\", \"ignore\");",

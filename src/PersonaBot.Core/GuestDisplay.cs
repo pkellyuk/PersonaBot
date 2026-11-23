@@ -22,6 +22,10 @@ public interface IBotScreen : IGuestScreen
 /// <summary>A machine that can give each bot a display of its own, beside its main display (XMEETING.md §3).</summary>
 public interface IBotDisplayHost
 {
+    IBotScreen? FindBotDisplay(GuestAccount account);
+
+    Task CloseBotDisplayAsync(GuestAccount account, CancellationToken token);
+
     /// <summary>
     /// The bot's own display as a screen, started if it isn't running (and its packages installed first, the
     /// first time on a machine, which <paramref name="status"/> reports). The same screen each time while it runs.

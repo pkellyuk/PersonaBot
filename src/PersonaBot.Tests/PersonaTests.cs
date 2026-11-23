@@ -196,7 +196,8 @@ public sealed class PersonaTests
         Assert.Contains("adduser -D -H -h '/home/researcher' -s /bin/sh -G staff -u 2001 researcher", setup);
         Assert.Contains("researcher ALL=(tc) NOPASSWD: /usr/bin/tce-load", setup);
         Assert.Contains("xhost +si:localuser:researcher", setup);
-        Assert.Contains("cat > /opt/personabot/bin/personabot-browser <<'PERSONABOT_END'\n#!/bin/sh\n", setup);
+        Assert.Contains("cat > /opt/personabot/bin/personabot-browser.new <<'PERSONABOT_END'\n#!/bin/sh\n", setup);
+        Assert.Contains("mv -f /opt/personabot/bin/personabot-browser.new /opt/personabot/bin/personabot-browser", setup);
         Assert.EndsWith("echo PERSONABOT_ACCOUNT_READY", setup);
     }
 

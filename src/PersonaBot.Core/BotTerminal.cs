@@ -26,7 +26,7 @@ public static class BotTerminal
     public const int MaxLogBytes = 2_000_000;
 
     private const string Setup = """
-        pb_dir="$HOME/.personabot"; pb_log="$pb_dir/terminal.log"
+        pb_dir="${PERSONABOT_TERMINAL_DIR:-$HOME/.personabot}"; pb_log="$pb_dir/terminal.log"
         mkdir -p "$pb_dir" && touch "$pb_log"
         if [ "$(wc -c < "$pb_log")" -gt MAXLOG ]; then tail -c 200000 "$pb_log" > "$pb_log.cut" && cat "$pb_log.cut" > "$pb_log"; rm -f "$pb_log.cut"; fi
 
@@ -108,7 +108,7 @@ public static class BotTerminal
     public const string HelperScript = """
         #!/bin/sh
         # personabot-terminal [title]: shows this bot's commands and their output in a window on the desktop.
-        dir="$HOME/.personabot"; log="$dir/terminal.log"; pidfile="$dir/terminal.pid"
+        dir="${PERSONABOT_TERMINAL_DIR:-$HOME/.personabot}"; log="$dir/terminal.log"; pidfile="$dir/terminal.pid"
         mkdir -p "$dir" && touch "$log"
         if [ -f "$pidfile" ] && kill -0 "$(cat "$pidfile")" 2>/dev/null; then exit 0; fi
         term=$(command -v xterm || command -v aterm || command -v x-terminal-emulator || true)

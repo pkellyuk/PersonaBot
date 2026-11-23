@@ -113,16 +113,22 @@ public sealed class GuestTools : IDisposable
         ArgumentNullException.ThrowIfNull(account);
         // The desktop's own user (the Website Tester) lives on the main display: its Firefox is already open there.
         // A bot the person asked onto the main display works there too.
-        return OwnScreens != null && !account.IsDesktopUser && account.Style == GuestAccountStyle.Debian && !IsOnMainDisplay(account);
+        return OwnScreens != null && (account.ChatId != null || !account.IsDesktopUser) &&
+            account.Style == GuestAccountStyle.Debian && !IsOnMainDisplay(account);
     }
 
-    private readonly HashSet<string> _onMainDisplay = new(StringComparer.Ordinal);
+    private readonly HashSet<(string User, string? ChatId)> _onMainDisplay = [];
 
     /// <summary>Whether the person has asked this bot to work on the machine's main display instead of its own screen.</summary>
     public bool IsOnMainDisplay(GuestAccount account)
     {
         ArgumentNullException.ThrowIfNull(account);
-        lock (_onMainDisplay) return _onMainDisplay.Contains(account.User);
+        lock (_onMainDisplay) return _onMainDisplay.Contains((account.User, account.ChatId));
+    }
+
+    public bool HasOtherChatsOnMainDisplay(GuestAccount account)
+    {
+        lock (_onMainDisplay) return _onMainDisplay.Any(entry => entry.User == account.User && entry.ChatId != account.ChatId);
     }
 
     /// <summary>
@@ -133,7 +139,8 @@ public sealed class GuestTools : IDisposable
     {
         ArgumentNullException.ThrowIfNull(account);
         bool changed;
-        lock (_onMainDisplay) changed = onMain ? _onMainDisplay.Add(account.User) : _onMainDisplay.Remove(account.User);
+        var key = (account.User, account.ChatId);
+        lock (_onMainDisplay) changed = onMain ? _onMainDisplay.Add(key) : _onMainDisplay.Remove(key);
         System.Diagnostics.Trace.WriteLine($"GuestTools.SetOnMainDisplay: {account.User} {(onMain ? "on the main display" : "on its own screen")}{(changed ? "" : " (already)")}");
         return changed;
     }
@@ -153,7 +160,7 @@ public sealed class GuestTools : IDisposable
         var (own, reason) = SwitchScreenTool.Read(arguments);
         System.Diagnostics.Trace.WriteLine($"GuestTools.SwitchScreenAsync enter: {account?.User ?? "root"} to {(own ? "its own screen" : "the main display")} (chat {chatId ?? "?"}), reason {reason?.Length ?? 0} chars");
         string? cannot = account == null ? "You have no screen of your own here: you work on the main display."
-            : account.IsDesktopUser ? "You are the desktop's own user: the main display is your screen, so there's no other screen to switch to."
+            : account.IsDesktopUser && account.ChatId == null ? "The main display is your screen, so there's no other screen to switch to."
             : account.Style != GuestAccountStyle.Debian || OwnScreens == null ? "Bots don't have screens of their own on this computer (or it's turned off in Settings): you work on the main display."
             : ScreenSwitcher == null ? "Screens can't be switched just now."
             : null;
@@ -216,6 +223,12 @@ public sealed class GuestTools : IDisposable
             System.Diagnostics.Trace.WriteLine($"GuestTools.ToolsFor: computer-use tools for display :{screen.DisplayNumber}");
             return (made, true);
         }
+    }
+
+    public void ForgetScreen(IBotScreen screen)
+    {
+        lock (_botTools)
+            if (_botTools.Remove(screen, out var tools)) tools.Session.Dispose();
     }
 
     /// <summary>Ends every computer-use session: the main display's and each bot's.</summary>
@@ -316,6 +329,8 @@ public sealed class GuestTools : IDisposable
     /// them to change it when it's wrong for a step, and never changes it itself.
     /// </summary>
     public bool GuideActive { get; set; }
+    public string? GuideChatId { get; set; }
+    public Func<string?>? ForegroundChatId { get; set; }
 
     /// <summary>
     /// In a Guide Me session, whether the person is looking at the main display (their desktop) rather than the bot's
@@ -334,6 +349,7 @@ public sealed class GuestTools : IDisposable
     {
         token.ThrowIfCancellationRequested();
         ArgumentNullException.ThrowIfNull(arguments);
+        account = account?.ForChat(chatId);
         System.Diagnostics.Trace.WriteLine($"GuestTools.ExecuteAsync enter: {id} for {account?.User ?? "root"} (chat {chatId ?? "?"}, {arguments.Length} chars of arguments)");
         var watch = System.Diagnostics.Stopwatch.StartNew();
         // Bad JSON from the model becomes a tool error the bot can fix, not the end of the chat.
@@ -344,7 +360,10 @@ public sealed class GuestTools : IDisposable
             System.Diagnostics.Trace.TraceWarning($"GuestTools.ExecuteAsync: unknown tool {id} (chat {chatId ?? "?"})");
             throw new ArgumentException("This tool is unavailable in PersonaBot: " + id);
         }
-        if (PersonHasControl && UsesInput(id))
+        var usesOwnScreen = account != null && UsesOwnScreen(account) &&
+            !(GuideActive && GuideOnMainDisplay && (GuideChatId == null || GuideChatId == chatId));
+        if (PersonHasControl && UsesInput(id) &&
+            (!usesOwnScreen || ForegroundChatId == null || ForegroundChatId() == chatId))
         {
             // Take control / give back (as Automaton's VPS handover): the bot may look, not touch.
             System.Diagnostics.Trace.WriteLine($"GuestTools.ExecuteAsync: {id} refused: the person has control (chat {chatId ?? "?"})");
@@ -370,7 +389,7 @@ public sealed class GuestTools : IDisposable
         }
         if (id == SwitchScreenTool.ToolId) return await SwitchScreenAsync(account, arguments, chatId, token);
         // A guide sees what the person sees: on the main display, a bot's own screen is set aside.
-        if (account != null && UsesOwnScreen(account) && !(GuideActive && GuideOnMainDisplay))
+        if (account != null && usesOwnScreen)
         {
             // This bot works on its own screen: its computer-use tools are that screen's, and its shell, terminal
             // and browser open there.

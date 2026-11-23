@@ -426,15 +426,26 @@ public sealed class CloudRuntime : IGuestRuntime, IGuestDisplayStream, IQmpRunti
             if (_botDisplays.TryGetValue(number, out var running))
             {
                 Trace.WriteLine($"CloudRuntime.StartBotDisplayAsync: :{number} is already running for {running.Account.User}");
-                return running;
+                if (running.Account.User == account.User && running.Account.ChatId == account.ChatId) return running;
+                throw new InvalidOperationException($"Display :{number} already belongs to another chat.");
             }
         Trace.WriteLine($"CloudRuntime.StartBotDisplayAsync enter: :{number} for {account.User}, {size}, {desktop}");
-        await Shell.ExecuteAsync(BotDisplays.LauncherScript, token);
-        var output = await Shell.ExecuteAsync(BotDisplays.StartScript(account, number, size, desktop), token);
-        if (!output.Contains(BotDisplays.ReadyMarker, StringComparison.Ordinal) || output.Contains(BotDisplays.FailedMarker, StringComparison.Ordinal))
+        var helpers = await Shell.ExecuteAsync("set -e\n" + GuestAccount.InstallHelpersScript + "\n" + BotDisplays.LauncherScript, token);
+        if (!helpers.TrimEnd().EndsWith("Exit code: 0", StringComparison.Ordinal))
+            throw new IOException("Could not install the chat desktop helpers: " + helpers.Trim());
+        try
         {
-            Trace.TraceError($"CloudRuntime.StartBotDisplayAsync: :{number} for {account.User} didn't start: {output.Trim()}");
-            throw new IOException($"{account.DisplayName}'s display didn't start: {output.Trim()}");
+            var output = await Shell.ExecuteAsync(BotDisplays.StartScript(account, number, size, desktop), token);
+            if (!output.Contains(BotDisplays.ReadyMarker, StringComparison.Ordinal) || output.Contains(BotDisplays.FailedMarker, StringComparison.Ordinal))
+                throw new IOException($"{account.DisplayName}'s display didn't start: {output.Trim()}");
+        }
+        catch (Exception ex) when (ex is IOException or OperationCanceledException)
+        {
+            using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+            try { await Shell.ExecuteAsync(BotDisplays.StopScript(account, number), cleanup.Token); }
+            catch (Exception error) when (error is IOException or OperationCanceledException or ObjectDisposedException)
+            { Trace.TraceWarning($"Could not clean up display :{number}: {error.Message}"); }
+            throw;
         }
         var screen = new BotDisplayScreen(account, number, _botDisplayPorts[number - 1], size);
         // If its server stops (a bot restarted it, or it crashed), the next connection starts it again on the same
@@ -461,6 +472,23 @@ public sealed class CloudRuntime : IGuestRuntime, IGuestDisplayStream, IQmpRunti
     /// <summary>The desktop a bot's display runs (Operator, 15 Nov 2026: GNOME everywhere).</summary>
     public const string BotDesktop = "gnome";
 
+    public IBotScreen? FindBotDisplay(GuestAccount account)
+    {
+        lock (_botDisplays)
+            return _botDisplays.Values.FirstOrDefault(display =>
+                display.Account.User == account.User && display.Account.ChatId == account.ChatId);
+    }
+
+    public async Task CloseBotDisplayAsync(GuestAccount account, CancellationToken token)
+    {
+        await _botDisplayGate.WaitAsync(token);
+        try
+        {
+            if (FindBotDisplay(account) is { } display) await StopBotDisplayAsync(display.DisplayNumber, token);
+        }
+        finally { _botDisplayGate.Release(); }
+    }
+
     /// <summary>
     /// A bot's own display, at the machine's screen size: installs the display server and desktop the first
     /// time (minutes on a slow link), makes sure the bot's Linux user exists, and gives the bot the lowest
@@ -474,12 +502,11 @@ public sealed class CloudRuntime : IGuestRuntime, IGuestDisplayStream, IQmpRunti
         await _botDisplayGate.WaitAsync(token);
         try
         {
-            lock (_botDisplays)
-                if (_botDisplays.Values.FirstOrDefault(d => d.Account.User == account.User) is { } open)
-                {
-                    Trace.WriteLine($"CloudRuntime.OpenBotDisplayAsync exit: {account.User} already has :{open.Number}");
-                    return open;
-                }
+            if (FindBotDisplay(account) is { } open)
+            {
+                Trace.WriteLine($"CloudRuntime.OpenBotDisplayAsync exit: {account.User}'s chat already has :{open.DisplayNumber}");
+                return open;
+            }
             if (!_botDisplaysInstalled)
             {
                 status($"Getting {account.DisplayName}'s own screen ready…");
@@ -531,15 +558,17 @@ public sealed class CloudRuntime : IGuestRuntime, IGuestDisplayStream, IQmpRunti
         BotDisplayScreen? screen;
         lock (_botDisplays)
         {
-            if (!_botDisplays.Remove(number, out screen))
+            if (!_botDisplays.TryGetValue(number, out screen))
             {
                 Trace.WriteLine($"CloudRuntime.StopBotDisplayAsync: :{number} isn't running on {_machine.Id}");
                 return;
             }
         }
         Trace.WriteLine($"CloudRuntime.StopBotDisplayAsync enter: :{number} for {screen.Account.User} on {_machine.Id}");
-        await screen.DisposeAsync();
         var stopped = await Shell.ExecuteAsync(BotDisplays.StopScript(screen.Account, number), token);
+        if (!stopped.TrimEnd().EndsWith("Exit code: 0", StringComparison.Ordinal)) throw new IOException(stopped.Trim());
+        lock (_botDisplays) _botDisplays.Remove(number);
+        await screen.DisposeAsync();
         Trace.WriteLine($"CloudRuntime.StopBotDisplayAsync exit: :{number} stopped: {stopped.Trim()}");
     }
 

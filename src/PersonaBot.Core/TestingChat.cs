@@ -23,7 +23,7 @@ public sealed class TestingChat(Settings settings, GuestTools tools, IAIProvider
     public Persona Persona { get; private set; } = persona ?? DefaultPersonas.All[0];
 
     /// <summary>The persona's Linux account: bash, read and write run as this user.</summary>
-    public GuestAccount Account => GuestAccount.For(Persona, _profile);
+    public GuestAccount Account => GuestAccount.For(Persona, _profile).ForChat(ChatId);
 
     private IReadOnlyList<Persona> _household = household ?? (persona == null ? DefaultPersonas.All : [persona]);
 

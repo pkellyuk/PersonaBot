@@ -167,7 +167,7 @@ public sealed class OwnScreenTests
         Assert.Contains("chown -R tester:tester '/home/tester'", script);
         // Copies only: nothing of the desktop user's is moved or deleted.
         Assert.DoesNotContain("rm -rf", script);
-        Assert.DoesNotContain("mv ", script);
+        Assert.DoesNotContain("mv -f '/home/personabot", script);
         // The copy comes before the profile's own preferences are written, so a copied profile keeps its own.
         Assert.True(script.IndexOf("from-desktop-user", StringComparison.Ordinal) < script.IndexOf("user.js", StringComparison.Ordinal));
 
@@ -270,6 +270,48 @@ public sealed class OwnScreenTests
         Assert.Equal((account.User, account.Uid, account.Home, account.DisplayName, account.BrowserProfile), (on.User, on.Uid, on.Home, on.DisplayName, on.BrowserProfile));
         Assert.Equal("/home/coder/.personabot-vps-2.Xauthority", on.DisplayAuthority(2));
         Assert.Throws<ArgumentOutOfRangeException>(() => account.OnDisplay(0));
+    }
+
+    [Fact]
+    public async Task TwoChatsOfOnePersonaRouteInputAndMainDisplayOverridesIndependently()
+    {
+        var main = new Screen(0);
+        var first = new Screen(1);
+        var second = new Screen(2);
+        var shell = new Shell();
+        using var tools = new GuestTools(new GuestComputer(main), shell)
+        {
+            OwnScreens = (account, _) => Task.FromResult<IBotScreen>(account.ChatId == "chat-a" ? first : second),
+            ForegroundChatId = () => "chat-a"
+        };
+        var persona = Account("researcher");
+        var token = CancellationToken.None;
+        await Task.WhenAll(
+            tools.ExecuteAsync("cu_begin", """{"reason":"A"}""", token, persona, "chat-a"),
+            tools.ExecuteAsync("cu_begin", """{"reason":"B"}""", token, persona, "chat-b"));
+        tools.PersonHasControl = true;
+        await tools.ExecuteAsync("cu_key", """{"keys":"enter"}""", token, persona, "chat-b");
+        Assert.Contains("keys:enter", second.Input.Events);
+        Assert.Empty(first.Input.Events);
+        Assert.Empty(main.Input.Events);
+
+        tools.SetOnMainDisplay(persona.ForChat("chat-a"), true);
+        Assert.False(tools.UsesOwnScreen(persona.ForChat("chat-a")));
+        Assert.True(tools.UsesOwnScreen(persona.ForChat("chat-b")));
+    }
+
+    [Fact]
+    public void AChatProfileStaysTheSameWhenItsDisplayNumberChanges()
+    {
+        var persona = Account("researcher");
+        var a = persona.ForChat("chat-a").OnDisplay(1);
+        var b = persona.ForChat("chat-b").OnDisplay(2);
+        Assert.Equal(persona.Home, a.Home);
+        Assert.Equal(a.Home, b.Home);
+        Assert.Equal(a.BrowserProfile, a.OnDisplay(9).BrowserProfile);
+        Assert.NotEqual(a.BrowserProfile, b.BrowserProfile);
+        Assert.Contains(a.BrowserProfile, a.Wrap("personabot-browser"));
+        Assert.Contains(b.BrowserProfile, b.Wrap("personabot-browser"));
     }
 
     [Fact]

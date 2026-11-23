@@ -257,6 +257,7 @@ public sealed partial class PersonaBotView
         ClearSuggestion("switching chats");
         StopRecordingFor("switched chats.");
         _recordingWindow?.Close();
+        if (_refreshRecordingLibrary != null) CloseModal();
         try
         {
             // Running work and suspended goals can remain in the background when switching chats.

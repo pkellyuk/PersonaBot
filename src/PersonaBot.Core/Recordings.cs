@@ -13,6 +13,55 @@ public enum RecordingKind
     Video
 }
 
+public enum RecordingCategory { Uncategorized, UiIssue, FunctionalIssue, ObservedError }
+
+public readonly record struct RecordingClassification
+{
+    private static readonly Dictionary<string, RecordingCategory> Categories =
+        Enum.GetValues<RecordingCategory>().ToDictionary(Label, category => category, StringComparer.OrdinalIgnoreCase);
+
+    public RecordingClassification(RecordingCategory category, int priority)
+    {
+        if (!Enum.IsDefined(category)) throw new ArgumentOutOfRangeException(nameof(category));
+        if (priority is < 0 or > 10) throw new ArgumentOutOfRangeException(nameof(priority), "Priority must be from 0 to 10.");
+        Category = category;
+        Priority = priority;
+    }
+
+    public RecordingCategory Category { get; }
+    public int Priority { get; }
+
+    public static string Label(RecordingCategory category) => category switch
+    {
+        RecordingCategory.UiIssue => "UI Issue",
+        RecordingCategory.FunctionalIssue => "Functional Issue",
+        RecordingCategory.ObservedError => "Observed Error",
+        _ => "Uncategorized"
+    };
+
+    internal static RecordingClassification Parse(JsonElement args)
+    {
+        var category = RecordingCategory.Uncategorized;
+        if (args.TryGetProperty("category", out var value))
+        {
+            if (value.ValueKind != JsonValueKind.String || !Categories.TryGetValue(value.GetString()!, out category))
+                throw new ArgumentException("Use UI Issue, Functional Issue, Observed Error, or Uncategorized.");
+        }
+        var priority = 0;
+        if (args.TryGetProperty("priority", out value) &&
+            (value.ValueKind != JsonValueKind.Number || !value.TryGetInt32(out priority)))
+            throw new ArgumentException("Priority must be a whole number from 0 to 10.");
+        return new RecordingClassification(category, priority);
+    }
+
+    internal static Dictionary<string, JsonSchemaProperty> ToolProperties(Dictionary<string, JsonSchemaProperty> properties)
+    {
+        properties["category"] = new() { Type = "string", Description = "The type of evidence being captured.", Enum = Categories.Keys.ToList() };
+        properties["priority"] = new() { Type = "integer", Description = "Issue priority from 0 (low) to 10 (high). Defaults to 0." };
+        return properties;
+    }
+}
+
 /// <summary>
 /// Evidence on the person's timeline: what the desktop showed (with the bots' marks and pointer drawn in),
 /// who captured it and why. Frames are JPEG files in the recording's own folder, listed with their time
@@ -20,7 +69,7 @@ public enum RecordingKind
 /// </summary>
 public sealed record Recording(
     string Id, RecordingKind Kind, string? PersonaId, string? ChatId, string MadeBy, string Reason, string? Summary,
-    DateTimeOffset StartedAt, DateTimeOffset? EndedAt, string Folder, int FrameCount)
+    DateTimeOffset StartedAt, DateTimeOffset? EndedAt, string Folder, int FrameCount, RecordingClassification Classification = default)
 {
     public const string FramesFile = "frames.txt";
 
@@ -66,7 +115,7 @@ public sealed class RecordingStore
     public static string Directory => Path.Combine(Settings.Root, "Recordings");
 
     /// <summary>The newest recordings, oldest first (the timeline's order), for one persona or for everyone.</summary>
-    public IReadOnlyList<Recording> List(string? personaId, int limit = 200, string? projectId = null)
+    public IReadOnlyList<Recording> List(string? personaId, int limit = 200, string? projectId = null, string? chatId = null)
     {
         if (limit < 1)
         {
@@ -77,7 +126,8 @@ public sealed class RecordingStore
         var rows = _db.Query(@"SELECT * FROM PersonaBotRecordings
             WHERE (@Persona IS NULL OR PersonaId = @Persona)
               AND (@Project IS NULL OR ChatId IN (SELECT Id FROM Threads WHERE ProjectId = @Project))
-            ORDER BY StartedAt DESC LIMIT @Limit", ChatStore.P("@Persona", personaId),
+              AND (@Chat IS NULL OR ChatId = @Chat)
+            ORDER BY StartedAt DESC, Id DESC LIMIT @Limit", ChatStore.P("@Persona", personaId), ChatStore.P("@Chat", chatId),
             ChatStore.P("@Project", projectId), ChatStore.P("@Limit", limit));
         var list = rows.Select(Read).Reverse().ToList();
         Trace.WriteLine($"RecordingStore.List exit: {list.Count} recordings ({list.Count(r => r.IsLive)} live)");
@@ -93,11 +143,11 @@ public sealed class RecordingStore
     }
 
     /// <summary>Saves a screenshot: one frame, finished at once.</summary>
-    public Recording AddScreenshot(byte[] jpeg, string reason, string madeBy, string? personaId, string? chatId)
+    public Recording AddScreenshot(byte[] jpeg, string reason, string madeBy, string? personaId, string? chatId, RecordingClassification classification = default)
     {
         ArgumentNullException.ThrowIfNull(jpeg);
         Trace.WriteLine($"RecordingStore.AddScreenshot enter: {jpeg.Length} bytes by {madeBy}, persona {personaId ?? "none"}, chat {chatId ?? "none"}");
-        var recording = Begin(RecordingKind.Screenshot, reason, madeBy, personaId, chatId);
+        var recording = Begin(RecordingKind.Screenshot, reason, madeBy, personaId, chatId, classification);
         File.WriteAllBytes(recording.FramePath(1), jpeg);
         File.WriteAllText(Path.Combine(recording.Folder, Recording.FramesFile), "1 0\n");
         var done = recording with { EndedAt = recording.StartedAt, FrameCount = 1 };
@@ -107,13 +157,31 @@ public sealed class RecordingStore
     }
 
     /// <summary>Starts a video: registered at once (so the timeline shows it live), frames added by <see cref="ScreenRecording"/>.</summary>
-    public ScreenRecording StartVideo(string reason, string madeBy, string? personaId, string? chatId)
+    public ScreenRecording StartVideo(string reason, string madeBy, string? personaId, string? chatId, RecordingClassification classification = default)
     {
         Trace.WriteLine($"RecordingStore.StartVideo enter: by {madeBy}, persona {personaId ?? "none"}, chat {chatId ?? "none"}");
-        var recording = Begin(RecordingKind.Video, reason, madeBy, personaId, chatId);
+        var recording = Begin(RecordingKind.Video, reason, madeBy, personaId, chatId, classification);
         Trace.WriteLine($"RecordingStore.StartVideo: {recording.Id} by {madeBy}: {reason}");
         return new ScreenRecording(this, recording);
     }
+
+    public void SetClassification(string id, RecordingClassification classification)
+    {
+        var updated = _db.Execute("UPDATE PersonaBotRecordings SET Category = @Category, Priority = @Priority WHERE Id = @Id",
+            ChatStore.P("@Category", classification.Category.ToString()), ChatStore.P("@Priority", classification.Priority), ChatStore.P("@Id", id));
+        if (updated == 0) throw new ArgumentException("This recording has been removed.", nameof(id));
+    }
+
+    /// <summary>Updates only a recording in the calling chat, optionally requiring the classification seen before review.</summary>
+    internal bool SetClassificationForChat(string chatId, string id, RecordingClassification classification,
+        RecordingClassification? expected = null) =>
+        _db.Execute("""
+            UPDATE PersonaBotRecordings SET Category = @Category, Priority = @Priority
+            WHERE Id = @Id AND ChatId = @Chat
+              AND (@PreviousCategory IS NULL OR (Category = @PreviousCategory AND Priority = @PreviousPriority))
+            """, ChatStore.P("@Category", classification.Category.ToString()), ChatStore.P("@Priority", classification.Priority),
+            ChatStore.P("@Id", id), ChatStore.P("@Chat", chatId), ChatStore.P("@PreviousCategory", expected?.Category.ToString()),
+            ChatStore.P("@PreviousPriority", expected?.Priority)) == 1;
 
     /// <summary>Deletes a recording and its frames.</summary>
     public void Delete(string id)
@@ -135,7 +203,7 @@ public sealed class RecordingStore
             ChatStore.P("@Frames", recording.FrameCount), ChatStore.P("@Id", recording.Id));
     }
 
-    private Recording Begin(RecordingKind kind, string reason, string madeBy, string? personaId, string? chatId)
+    private Recording Begin(RecordingKind kind, string reason, string madeBy, string? personaId, string? chatId, RecordingClassification classification)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(madeBy);
         var why = (reason ?? "").Trim();
@@ -153,12 +221,13 @@ public sealed class RecordingStore
         var id = started.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture) + "-" + Guid.NewGuid().ToString("N")[..6];
         var folder = Path.Combine(Directory, id);
         System.IO.Directory.CreateDirectory(folder);
-        var recording = new Recording(id, kind, personaId, chatId, madeBy.Trim(), why, null, started, null, folder, 0);
-        _db.Execute(@"INSERT INTO PersonaBotRecordings (Id, Kind, PersonaId, ChatId, MadeBy, Reason, StartedAt, Folder, FrameCount)
-                VALUES (@Id, @Kind, @Persona, @Chat, @By, @Reason, @Started, @Folder, 0)",
+        var recording = new Recording(id, kind, personaId, chatId, madeBy.Trim(), why, null, started, null, folder, 0, classification);
+        _db.Execute(@"INSERT INTO PersonaBotRecordings (Id, Kind, PersonaId, ChatId, MadeBy, Reason, StartedAt, Folder, FrameCount, Category, Priority)
+                VALUES (@Id, @Kind, @Persona, @Chat, @By, @Reason, @Started, @Folder, 0, @Category, @Priority)",
             ChatStore.P("@Id", id), ChatStore.P("@Kind", kind.ToString()), ChatStore.P("@Persona", (object?)personaId ?? DBNull.Value),
             ChatStore.P("@Chat", (object?)chatId ?? DBNull.Value), ChatStore.P("@By", recording.MadeBy), ChatStore.P("@Reason", why),
-            ChatStore.P("@Started", started.ToString("O", CultureInfo.InvariantCulture)), ChatStore.P("@Folder", id));
+            ChatStore.P("@Started", started.ToString("O", CultureInfo.InvariantCulture)), ChatStore.P("@Folder", id),
+            ChatStore.P("@Category", classification.Category.ToString()), ChatStore.P("@Priority", classification.Priority));
         Trace.WriteLine($"RecordingStore.Begin: {kind} {id} in {folder}");
         return recording;
     }
@@ -168,7 +237,8 @@ public sealed class RecordingStore
         (string)row["MadeBy"]!, (string)row["Reason"]!, row["Summary"] as string,
         DateTimeOffset.Parse((string)row["StartedAt"]!, CultureInfo.InvariantCulture),
         row["EndedAt"] is string ended ? DateTimeOffset.Parse(ended, CultureInfo.InvariantCulture) : null,
-        Path.Combine(Directory, (string)row["Folder"]!), Convert.ToInt32(row["FrameCount"], CultureInfo.InvariantCulture));
+        Path.Combine(Directory, (string)row["Folder"]!), Convert.ToInt32(row["FrameCount"], CultureInfo.InvariantCulture),
+        new RecordingClassification(Enum.Parse<RecordingCategory>((string)row["Category"]!), Convert.ToInt32(row["Priority"], CultureInfo.InvariantCulture)));
 }
 
 /// <summary>
@@ -253,12 +323,12 @@ public interface IScreenRecorder
     /// <summary>The video being recorded, if any.</summary>
     Recording? Active { get; }
 
-    Task<Recording> SnapshotAsync(string reason, string madeBy, CancellationToken token);
+    Task<Recording> SnapshotAsync(string reason, string madeBy, CancellationToken token, RecordingClassification classification = default, string? chatId = null);
 
-    Task<Recording> StartAsync(string reason, string madeBy, CancellationToken token);
+    Task<Recording> StartAsync(string reason, string madeBy, CancellationToken token, RecordingClassification classification = default, string? chatId = null);
 
     /// <summary>Stops the video being recorded; null when none was.</summary>
-    Task<Recording?> StopAsync(string? summary, CancellationToken token);
+    Task<Recording?> StopAsync(string? summary, CancellationToken token, string? chatId = null);
 }
 
 /// <summary>
@@ -272,14 +342,14 @@ public sealed class SnapshotTool(Func<IScreenRecorder?> recorder, string madeBy 
     public string Description =>
         "Save a screenshot of the desktop to the person's timeline, with the reason you took it (for example an issue you found, or a result). " +
         "It includes your cu_mark marks and pointer, then clears the captured marks when the screenshot is saved. " +
-        "The person can open it later; it is evidence, so say exactly what it shows.";
+        "Set an issue category and priority when applicable. The person can open it later, so say exactly what it shows.";
 
     public JsonSchema Parameters { get; } = new()
     {
-        Properties = new Dictionary<string, JsonSchemaProperty>
+        Properties = RecordingClassification.ToolProperties(new()
         {
             ["reason"] = new() { Type = "string", Description = "What this screenshot shows and why it matters, in one or two sentences." }
-        },
+        }),
         Required = ["reason"]
     };
 
@@ -294,9 +364,13 @@ public sealed class SnapshotTool(Func<IScreenRecorder?> recorder, string madeBy 
         var target = recorder() ?? throw new InvalidOperationException("Screenshots aren't available in this window.");
         using var doc = JsonDocument.Parse(args);
         var reason = doc.RootElement.TryGetProperty("reason", out var r) && r.ValueKind == JsonValueKind.String ? r.GetString() ?? "" : "";
-        var saved = await target.SnapshotAsync(reason, madeBy, context.CancellationToken);
+        var saved = await target.SnapshotAsync(reason, madeBy, context.CancellationToken, RecordingClassification.Parse(doc.RootElement), context.SessionId);
         Trace.WriteLine($"SnapshotTool.ExecuteAsync exit: saved {saved.Id}");
-        return new ToolResult { Title = "Screenshot saved", Output = $"Saved a screenshot to the person's timeline at {saved.StartedAt.ToLocalTime():HH:mm:ss}: \"{saved.Reason}\"." };
+        return new ToolResult
+        {
+            Title = "Screenshot saved",
+            Output = $"Saved screenshot {saved.Id} to the person's timeline at {saved.StartedAt.ToLocalTime():HH:mm:ss}: \"{saved.Reason}\"."
+        };
     }
 }
 
@@ -310,17 +384,17 @@ public sealed class RecordTool(Func<IScreenRecorder?> recorder, string madeBy = 
 
     public string Description =>
         "Record the desktop as a video on the person's timeline. Use action=start with a reason before you reproduce an issue or demonstrate steps, " +
-        "do the steps visibly, then action=stop with a summary of what the recording shows. Recordings include your marks and pointer, " +
+        "set an issue category and priority when applicable, do the steps visibly, then action=stop with a summary. Recordings include your marks and pointer, " +
         $"and stop by themselves after {ScreenRecording.MaxDuration.TotalMinutes:0} minutes.";
 
     public JsonSchema Parameters { get; } = new()
     {
-        Properties = new Dictionary<string, JsonSchemaProperty>
+        Properties = RecordingClassification.ToolProperties(new()
         {
             ["action"] = new() { Type = "string", Description = "start or stop.", Enum = ["start", "stop"] },
             ["reason"] = new() { Type = "string", Description = "For start: what you are about to record and why." },
             ["summary"] = new() { Type = "string", Description = "For stop: what the recording shows (the issue found, or the outcome)." }
-        },
+        }),
         Required = ["action"]
     };
 
@@ -337,16 +411,17 @@ public sealed class RecordTool(Func<IScreenRecorder?> recorder, string madeBy = 
         switch (Text("action"))
         {
             case "start":
-                if (target.Active is { } active)
+                if (target.Active is { } active &&
+                    (string.IsNullOrEmpty(context.SessionId) || active.ChatId == context.SessionId))
                 {
                     Trace.TraceWarning($"RecordTool.ExecuteAsync: refused start: {active.Id} by {active.MadeBy} is already recording");
                     throw new InvalidOperationException($"A recording is already running (\"{active.Reason}\", by {active.MadeBy}). Stop it first.");
                 }
-                var started = await target.StartAsync(Text("reason"), madeBy, context.CancellationToken);
+                var started = await target.StartAsync(Text("reason"), madeBy, context.CancellationToken, RecordingClassification.Parse(doc.RootElement), context.SessionId);
                 Trace.WriteLine($"RecordTool.ExecuteAsync exit: started {started.Id}");
-                return new ToolResult { Title = "Recording", Output = $"Recording the screen to the person's timeline: \"{started.Reason}\". Do the steps visibly, then call cu_record with action=stop and a summary." };
+                return new ToolResult { Title = "Recording", Output = $"Recording {started.Id} to the person's timeline: \"{started.Reason}\". Do the steps visibly, then call cu_record with action=stop and a summary." };
             case "stop":
-                var stopped = await target.StopAsync(Text("summary"), context.CancellationToken);
+                var stopped = await target.StopAsync(Text("summary"), context.CancellationToken, context.SessionId);
                 Trace.WriteLine($"RecordTool.ExecuteAsync exit: {(stopped == null ? "nothing was recording" : $"stopped {stopped.Id}, {stopped.FrameCount} frames")}");
                 return stopped == null
                     ? new ToolResult { Title = "Recording", Output = "No recording was running." }

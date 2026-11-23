@@ -1,5 +1,7 @@
 using System.Text.Json;
+using Automaton.AI.Interfaces;
 using Automaton.Core.Interfaces;
+using Automaton.Core.Streaming;
 using PersonaBot;
 using Xunit;
 
@@ -87,6 +89,100 @@ public sealed class RecordingTests
     }
 
     [Fact]
+    public void BrowsingFiltersAndSortsClassifiedRecordingsWithinOneChat()
+    {
+        var store = new RecordingStore();
+        var chat = Guid.NewGuid().ToString("N");
+        var low = store.AddScreenshot(Jpeg, "Checkout alignment", "Tester", "same-persona", chat,
+            new RecordingClassification(RecordingCategory.UiIssue, 2));
+        var high = store.AddScreenshot(Jpeg, "Checkout button missing", "Tester", "same-persona", chat);
+        var other = store.AddScreenshot(Jpeg, "Checkout failure in another chat", "Tester", "same-persona", chat + "-other",
+            new RecordingClassification(RecordingCategory.UiIssue, 10));
+        try
+        {
+            Assert.Equal(default, store.Get(high.Id)!.Classification);
+            store.SetClassification(high.Id, new RecordingClassification(RecordingCategory.UiIssue, 9));
+            var visible = store.List(null, chatId: chat);
+            var ordered = RecordingBrowse.Find(visible, "checkout", RecordingCategory.UiIssue, null,
+                RecordingKind.Screenshot, RecordingSort.HighestPriority, CancellationToken.None);
+            Assert.Equal(new[] { high.Id, low.Id }, ordered.Select(row => row.Recording.Id));
+            Assert.Equal(high.Id, Assert.Single(RecordingBrowse.Find(visible, "UI Issue", null, 9, null,
+                RecordingSort.Newest, CancellationToken.None)).Recording.Id);
+            Assert.Throws<ArgumentOutOfRangeException>(() => new RecordingClassification(RecordingCategory.UiIssue, 11));
+        }
+        finally
+        {
+            foreach (var recording in new[] { low, high, other }) store.Delete(recording.Id);
+        }
+    }
+
+    [Fact]
+    public async Task TheAiCanClassifySavedEvidenceOnlyInTheCallingChat()
+    {
+        var store = new RecordingStore();
+        var shot = store.AddScreenshot(Jpeg, "The dialog overlaps the button", "Tester", "test", "review-chat");
+        var tool = new ClassifyRecordingTool(() => store);
+        var args = JsonSerializer.Serialize(new { recordingId = shot.Id, category = "UI Issue", priority = 4 });
+        try
+        {
+            await Assert.ThrowsAsync<ArgumentException>(async () => await tool.ExecuteAsync(args, new ToolContext { SessionId = "other-chat" }));
+            Assert.Equal(default, store.Get(shot.Id)!.Classification);
+            await tool.ExecuteAsync(args, new ToolContext { SessionId = "review-chat" });
+            Assert.Equal(new RecordingClassification(RecordingCategory.UiIssue, 4), store.Get(shot.Id)!.Classification);
+        }
+        finally { store.Delete(shot.Id); }
+    }
+
+    [Fact]
+    public async Task TheReviewOnlySendsUnclassifiedScreenshotsAndKeepsAnEditMadeDuringReview()
+    {
+        var store = new RecordingStore();
+        var chat = Guid.NewGuid().ToString("N");
+        var shot = store.AddScreenshot(Jpeg, "Checkout error", "Tester", null, chat);
+        var concurrent = store.AddScreenshot(Jpeg, "Editing this", "Tester", null, chat);
+        var other = store.AddScreenshot(Jpeg, "Other chat", "Tester", null, chat + "-other");
+        var manual = new RecordingClassification(RecordingCategory.UiIssue, 3);
+        var classified = store.AddScreenshot(Jpeg, "Already classified", "Tester", null, chat, manual);
+        var video = store.StartVideo("Video", "Tester", null, chat).Stop(null);
+        var requests = 0;
+        var provider = new ReviewProvider(messages =>
+        {
+            requests++;
+            var evidence = messages[^1];
+            Assert.Equal(Jpeg, Convert.FromBase64String(Assert.Single(evidence.Attachments).Base64Data!));
+            if (evidence.Content.Contains("Editing this")) store.SetClassification(concurrent.Id, manual);
+            return "{\"category\":\"Observed Error\",\"priority\":8}";
+        });
+        try
+        {
+            var result = await RecordingReview.ReviewAsync(store, chat, () => provider, "fixture", new Progress<RecordingReviewProgress>(), CancellationToken.None);
+            Assert.Equal(new RecordingReviewProgress(2, 2, 1, 1), result);
+            Assert.Equal(2, requests);
+            Assert.Equal(new RecordingClassification(RecordingCategory.ObservedError, 8), store.Get(shot.Id)!.Classification);
+            Assert.Equal(manual, store.Get(concurrent.Id)!.Classification);
+            Assert.Equal(manual, store.Get(classified.Id)!.Classification);
+            Assert.Equal(default, store.Get(other.Id)!.Classification);
+            Assert.Equal(default, store.Get(video.Id)!.Classification);
+        }
+        finally
+        {
+            foreach (var item in new[] { shot, concurrent, other, classified, video }) store.Delete(item.Id);
+        }
+    }
+
+    private sealed class ReviewProvider(Func<List<Message>, string> reply) : IAIProvider
+    {
+        public string Id => "recording-review-fixture";
+        public Task<AIResponse> GenerateResponseAsync(List<Message> messages, Dictionary<string, JsonSchema> tools, string model,
+            double? temperature = null, int? maxTokens = null, CancellationToken cancellationToken = default,
+            Action<string>? textDeltaCallback = null, RawStreamRecorder? rawStreamRecorder = null)
+        {
+            Assert.Empty(tools);
+            return Task.FromResult(new AIResponse { Text = reply(messages) });
+        }
+    }
+
+    [Fact]
     public async Task TheBotsToolsRecordWithTheirNameAndReason()
     {
         var recorder = new FakeRecorder();
@@ -96,7 +192,12 @@ public sealed class RecordingTests
         Assert.Equal(("snapshot", "Build failed with 3 errors", "Coder"), recorder.Calls[^1]);
 
         var record = new RecordTool(() => recorder).For("Coder");
-        await record.ExecuteAsync("""{"action":"start","reason":"Reproduce the crash"}""", new ToolContext());
+        await record.ExecuteAsync("""{"action":"start","reason":"Reproduce the crash","category":"Observed Error","priority":10}""",
+            new ToolContext { SessionId = "issue-chat" });
+        Assert.Equal("issue-chat", recorder.Active!.ChatId);
+        Assert.Equal(new RecordingClassification(RecordingCategory.ObservedError, 10), recorder.Active.Classification);
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() =>
+            snapshot.ExecuteAsync("""{"reason":"x","priority":11}""", new ToolContext()));
         Assert.Equal(("start", "Reproduce the crash", "Coder"), recorder.Calls[^1]);
         await Assert.ThrowsAsync<InvalidOperationException>(() => record.ExecuteAsync("""{"action":"start","reason":"again"}""", new ToolContext()));
         var stopped = await record.ExecuteAsync("""{"action":"stop","summary":"Crashes on save"}""", new ToolContext());
@@ -146,20 +247,20 @@ public sealed class RecordingTests
         private static Recording Make(RecordingKind kind, string reason, string by) =>
             new("id", kind, null, null, by, reason, null, DateTimeOffset.UtcNow, kind == RecordingKind.Screenshot ? DateTimeOffset.UtcNow : null, ".", 1);
 
-        public Task<Recording> SnapshotAsync(string reason, string madeBy, CancellationToken token)
+        public Task<Recording> SnapshotAsync(string reason, string madeBy, CancellationToken token, RecordingClassification classification = default, string? chatId = null)
         {
             Calls.Add(("snapshot", reason, madeBy));
-            return Task.FromResult(Make(RecordingKind.Screenshot, reason, madeBy));
+            return Task.FromResult(Make(RecordingKind.Screenshot, reason, madeBy) with { Classification = classification, ChatId = chatId });
         }
 
-        public Task<Recording> StartAsync(string reason, string madeBy, CancellationToken token)
+        public Task<Recording> StartAsync(string reason, string madeBy, CancellationToken token, RecordingClassification classification = default, string? chatId = null)
         {
             Calls.Add(("start", reason, madeBy));
-            Active = Make(RecordingKind.Video, reason, madeBy);
+            Active = Make(RecordingKind.Video, reason, madeBy) with { Classification = classification, ChatId = chatId };
             return Task.FromResult(Active);
         }
 
-        public Task<Recording?> StopAsync(string? summary, CancellationToken token)
+        public Task<Recording?> StopAsync(string? summary, CancellationToken token, string? chatId = null)
         {
             if (Active == null) return Task.FromResult<Recording?>(null);
             Calls.Add(("stop", summary, Active.MadeBy));

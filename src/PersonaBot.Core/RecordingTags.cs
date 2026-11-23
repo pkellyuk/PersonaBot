@@ -112,7 +112,7 @@ public static class RecordingTags
     /// Where the recordings show <paramref name="query"/>: each word is matched against tag names ("person",
     /// "dog"; "control" for controls). Results are per recording and label, newest recording first.
     /// </summary>
-    public static IReadOnlyList<RecordingMatch> Search(IEnumerable<Recording> recordings, string query)
+    public static IReadOnlyList<RecordingMatch> Search(IEnumerable<Recording> recordings, string query, CancellationToken token = default)
     {
         ArgumentNullException.ThrowIfNull(recordings);
         if (string.IsNullOrWhiteSpace(query))
@@ -125,13 +125,16 @@ public static class RecordingTags
         var matches = new List<RecordingMatch>();
         foreach (var recording in recordings.OrderByDescending(r => r.StartedAt))
         {
-            if (new[] { recording.Reason, recording.Summary, recording.MadeBy }.Any(text => text?.Contains(query.Trim(), StringComparison.OrdinalIgnoreCase) == true))
+            token.ThrowIfCancellationRequested();
+            if (new[] { recording.Reason, recording.Summary, recording.MadeBy, RecordingClassification.Label(recording.Classification.Category) }
+                .Any(text => text?.Contains(query.Trim(), StringComparison.OrdinalIgnoreCase) == true))
                 matches.Add(new RecordingMatch(recording, recording.Reason, [(TimeSpan.Zero, TimeSpan.Zero, 1, 1)]));
             searched++;
             var frames = Read(recording).OrderBy(f => f.Ms).ToList();
             var byLabel = new Dictionary<string, List<(TimeSpan Time, int Frame, int Count)>>(StringComparer.OrdinalIgnoreCase);
             foreach (var frame in frames)
             {
+                token.ThrowIfCancellationRequested();
                 foreach (var group in ScreenTags.Filter(frame.Tags, query).GroupBy(t => t.Kind == "ui" ? "control" : t.Label))
                 {
                     if (!byLabel.TryGetValue(group.Key, out var seen)) byLabel[group.Key] = seen = [];
@@ -180,7 +183,7 @@ public static class RecordingTags
 /// <summary>What find_in_recordings needs from the app: the recordings it may search, and the tagger to finish any not yet tagged.</summary>
 public interface IRecordingSearch
 {
-    IReadOnlyList<Recording> Recordings(bool everyone);
+    IReadOnlyList<Recording> Recordings(string chatId);
 
     IScreenTagger? Tagger { get; }
 }
@@ -191,7 +194,7 @@ public sealed class FindInRecordingsTool(Func<IRecordingSearch?> search) : ITool
     public string Id => "find_in_recordings";
 
     public string Description =>
-        "Search the screenshots and recordings on the timeline for what they show, using the local vision model's tags: " +
+        "Search this chat's screenshots and recordings for what they show, using the local vision model's tags: " +
         "everyday objects by name (\"person\", \"dog\", \"car\", \"laptop\", \"cell phone\": the 80 COCO classes) or \"control\". " +
         "Returns each recording with the times it appears. Recordings are tagged as they are saved; one not yet tagged is tagged now.";
 
@@ -199,8 +202,7 @@ public sealed class FindInRecordingsTool(Func<IRecordingSearch?> search) : ITool
     {
         Properties = new Dictionary<string, JsonSchemaProperty>
         {
-            ["query"] = new() { Type = "string", Description = "What to look for: one or more names, comma or space separated." },
-            ["everyone"] = new() { Type = "boolean", Description = "Search every bot's recordings, not just yours (default false)." }
+            ["query"] = new() { Type = "string", Description = "What to look for: one or more names, comma or space separated." }
         },
         Required = ["query"]
     };
@@ -222,16 +224,15 @@ public sealed class FindInRecordingsTool(Func<IRecordingSearch?> search) : ITool
             Trace.TraceWarning("FindInRecordingsTool.ExecuteAsync: refused: no query");
             throw new ArgumentException("Say what to look for in query.");
         }
-        var everyone = doc.RootElement.TryGetProperty("everyone", out var e) && e.ValueKind == JsonValueKind.True;
-        var recordings = source.Recordings(everyone);
+        var recordings = source.Recordings(context.SessionId ?? "");
         var untagged = 0;
         foreach (var recording in recordings.Where(r => !r.IsLive && !RecordingTags.IsComplete(r)))
         {
             if (source.Tagger is { } tagger && recording.FrameCount <= 60) await RecordingTags.TagAsync(recording, tagger, context.CancellationToken);
             else untagged++;
         }
-        Trace.WriteLine($"FindInRecordingsTool.ExecuteAsync: {recordings.Count} recording(s) (everyone={everyone}), {untagged} left untagged, tagger {(source.Tagger == null ? "none" : "on")}");
-        var matches = RecordingTags.Search(recordings, query);
+        Trace.WriteLine($"FindInRecordingsTool.ExecuteAsync: {recordings.Count} recording(s), {untagged} left untagged, tagger {(source.Tagger == null ? "none" : "on")}");
+        var matches = RecordingTags.Search(recordings, query, context.CancellationToken);
         Trace.WriteLine($"FindInRecordingsTool.ExecuteAsync exit: {matches.Count} matches in {recordings.Count} recordings");
         return new ToolResult { Title = $"{matches.Count} matches", Output = RecordingTags.Describe(matches, query, untagged) };
     }

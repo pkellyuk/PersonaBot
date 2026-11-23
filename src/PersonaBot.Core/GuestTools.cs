@@ -87,6 +87,8 @@ public sealed class GuestTools : IDisposable
         _tools[SwitchScreenTool.ToolId] = new SwitchScreenTool();
         var find = new FindInRecordingsTool(() => RecordingSearch);
         _tools[find.Id] = find;
+        var classify = new ClassifyRecordingTool(() => Recordings, () => RecordingClassificationChanged?.Invoke());
+        _tools[classify.Id] = classify;
         // Guide Me: pointing, offering, and Automaton's question tool (answered in the guide's bubble).
         _tools[GuidePointTool.ToolId] = new GuidePointTool(() => Guide, computer.GetVirtualDesktopBounds);
         _tools[GuideOfferTool.ToolId] = new GuideOfferTool(() => Guide);
@@ -266,6 +268,8 @@ public sealed class GuestTools : IDisposable
 
     /// <summary>The timeline find_in_recordings searches; null where there is none (smoke checks).</summary>
     public IRecordingSearch? RecordingSearch { get; set; }
+    public RecordingStore? Recordings { get; set; }
+    public event Action? RecordingClassificationChanged;
 
     /// <summary>The host's local vision model for cu_tags; null where there is none.</summary>
     public IScreenTagger? Tagger { get; set; }
@@ -389,7 +393,7 @@ public sealed class GuestTools : IDisposable
         }
         if (id == SwitchScreenTool.ToolId) return await SwitchScreenAsync(account, arguments, chatId, token);
         // A guide sees what the person sees: on the main display, a bot's own screen is set aside.
-        if (account != null && usesOwnScreen)
+        if (tool is not (ClassifyRecordingTool or FindInRecordingsTool) && account != null && usesOwnScreen)
         {
             // This bot works on its own screen: its computer-use tools are that screen's, and its shell, terminal
             // and browser open there.

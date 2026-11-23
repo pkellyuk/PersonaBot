@@ -123,8 +123,8 @@ public sealed class RecordingTagTests
 
     private sealed class FakeSearch(IReadOnlyList<Recording> recordings, IScreenTagger? tagger) : IRecordingSearch
     {
-        public bool AskedForEveryone;
-        public IReadOnlyList<Recording> Recordings(bool everyone) { AskedForEveryone = everyone; return recordings; }
+        public string? AskedForChat;
+        public IReadOnlyList<Recording> Recordings(string chatId) { AskedForChat = chatId; return recordings; }
         public IScreenTagger? Tagger => tagger;
     }
 
@@ -137,8 +137,8 @@ public sealed class RecordingTagTests
             var recording = Video(folder, false, true);
             var search = new FakeSearch([recording], new FakeTagger());
             var tool = new FindInRecordingsTool(() => search);
-            var result = await tool.ExecuteAsync("{\"query\":\"dog\",\"everyone\":true}", new Automaton.Core.Interfaces.ToolContext());
-            Assert.True(search.AskedForEveryone);
+            var result = await tool.ExecuteAsync("{\"query\":\"dog\"}", new Automaton.Core.Interfaces.ToolContext { SessionId = "test-chat" });
+            Assert.Equal("test-chat", search.AskedForChat);
             Assert.Contains("dog: recording", result.Output);
             Assert.Contains("at 0:00", result.Output);
             await Assert.ThrowsAsync<ArgumentException>(() => tool.ExecuteAsync("{\"query\":\" \"}", new Automaton.Core.Interfaces.ToolContext()));

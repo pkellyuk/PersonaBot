@@ -187,8 +187,15 @@ public static class PersonaBotDatabase
                     StartedAt TEXT NOT NULL,
                     EndedAt TEXT,
                     Folder TEXT NOT NULL,
-                    FrameCount INTEGER NOT NULL DEFAULT 0
+                    FrameCount INTEGER NOT NULL DEFAULT 0,
+                    Category TEXT NOT NULL DEFAULT 'Uncategorized',
+                    Priority INTEGER NOT NULL DEFAULT 0 CHECK (Priority BETWEEN 0 AND 10)
                 )");
+            var recordingColumns = db.Query("PRAGMA table_info(PersonaBotRecordings)").Select(column => (string?)column["name"]).ToHashSet();
+            if (!recordingColumns.Contains("Category"))
+                db.Execute("ALTER TABLE PersonaBotRecordings ADD COLUMN Category TEXT NOT NULL DEFAULT 'Uncategorized'");
+            if (!recordingColumns.Contains("Priority"))
+                db.Execute("ALTER TABLE PersonaBotRecordings ADD COLUMN Priority INTEGER NOT NULL DEFAULT 0 CHECK (Priority BETWEEN 0 AND 10)");
             db.Execute("CREATE INDEX IF NOT EXISTS IX_PersonaBotRecordings_Persona ON PersonaBotRecordings (PersonaId, StartedAt)");
             db.Execute(@"
                 CREATE TABLE IF NOT EXISTS PersonaBotPreferences (

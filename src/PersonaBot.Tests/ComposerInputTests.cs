@@ -47,4 +47,17 @@ public sealed class ComposerInputTests
         Assert.Null(ComposerCommands.Parse("  //clear"));
         Assert.Equal("  /clear", ComposerCommands.MessageText("  //clear"));
     }
+
+    [Theory]
+    [InlineData("restart the goal", true, false)]
+    [InlineData("Can you please resume the stopped goal?", true, false)]
+    [InlineData("Resume.", true, true)]
+    [InlineData("continue it please", true, true)]
+    [InlineData("continue testing on mobile", false, false)]
+    [InlineData("what does resume the goal do?", false, false)]
+    public void RecognisesChatRequestsToResumeAGoal(string input, bool expected, bool expectedBare)
+    {
+        Assert.Equal(expected, ComposerCommands.TryParseGoalResumeRequest(input, out var bare));
+        Assert.Equal(expectedBare, bare);
+    }
 }

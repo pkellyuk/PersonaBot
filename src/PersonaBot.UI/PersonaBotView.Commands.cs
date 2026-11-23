@@ -135,8 +135,14 @@ public sealed partial class PersonaBotView
         }
     }
 
-    private async Task RunGoalCommandAsync(ComposerCommand command, ChatStore store)
+    private async Task<bool> RunGoalCommandAsync(ComposerCommand command, ChatStore store, string? resumeRequest = null,
+        bool bareResume = false)
     {
+        void AcceptRequest()
+        {
+            if (resumeRequest != null) _prompt.Text = "";
+        }
+
         var chatId = store.ActiveId;
         var run = _current;
         var runningGoal = run is { GoalId: { } } && !run.Cancel.IsCancellationRequested && !run.Finished.Task.IsCompleted
@@ -145,13 +151,15 @@ public sealed partial class PersonaBotView
         {
             if (runningGoal != null) await PauseDesktopAsync();
             else SetStatus("There’s no running goal to pause in this chat.");
-            return;
+            return true;
         }
         if (command == ComposerCommand.ResumeGoal && runningGoal != null)
         {
+            if (bareResume && !_pauseReady) return false;
+            AcceptRequest();
             if (_pauseReady) ResumeDesktop();
             else SetStatus(_pausePending ? "The goal is still pausing." : "The goal is already running.");
-            return;
+            return true;
         }
 
         var scope = ChatGoals.ScopeId(store.ProjectId, chatId);
@@ -162,20 +170,25 @@ public sealed partial class PersonaBotView
             var service = ChatGoals.Open();
             choices = service.ListGoals(GoalCaller.ForHuman(scope, scope))
                 .Where(row => command == ComposerCommand.GoalStatus ||
-                    row.Goal.Status is GoalStatus.Active or GoalStatus.Blocked or GoalStatus.Backlog).ToArray();
+                    row.Goal.Status is GoalStatus.Active or GoalStatus.Blocked or GoalStatus.Backlog)
+                .Where(row => !bareResume || ChatGoals.RunOf(row.Goal.Id) is { Started: true, State: not GoalRunState.Working })
+                .ToArray();
             focused = runningGoal ?? service.GetBinding(scope);
         }
         catch (Exception ex) when (ex is InvalidOperationException or Microsoft.Data.Sqlite.SqliteException)
         {
+            AcceptRequest();
             SetStatus(ex.Message);
-            return;
+            return true;
         }
 
+        if (bareResume && choices.Count == 0) return false;
+        AcceptRequest();
         Task ChooseAsync(GoalHeader row)
         {
             if (!ReferenceEquals(_chatStore, store) || store.ActiveId != chatId) return Task.CompletedTask;
             if (command == ComposerCommand.ResumeGoal)
-                return StartChatGoalAsync(store, chatId, $"Work toward goal: {row.Goal.Title}", SetStatus, row.Goal.Id);
+                return StartChatGoalAsync(store, chatId, resumeRequest ?? $"Work toward goal: {row.Goal.Title}", SetStatus, row.Goal.Id);
             ShowGoalsBoard(row.Goal.Id);
             return Task.CompletedTask;
         }
@@ -184,12 +197,12 @@ public sealed partial class PersonaBotView
         if (target != null)
         {
             await ChooseAsync(target);
-            return;
+            return true;
         }
         if (choices.Count == 0)
         {
             SetStatus(command == ComposerCommand.ResumeGoal ? "There’s no goal to resume in this chat." : "This chat has no goals yet.");
-            return;
+            return true;
         }
         var picker = new StackPanel { Spacing = 8 };
         foreach (var row in choices)
@@ -199,5 +212,6 @@ public sealed partial class PersonaBotView
             picker.Children.Add(button);
         }
         ShowModal(command == ComposerCommand.ResumeGoal ? "Resume a goal" : "Goal status", picker, requestClose: CloseModal);
+        return true;
     }
 }

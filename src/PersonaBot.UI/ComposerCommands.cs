@@ -2,7 +2,7 @@ namespace PersonaBot;
 
 internal enum ComposerCommand { Help, Goals, AchieveGoal, GoalStatus, PauseGoal, ResumeGoal, Stop, New, Clear, Unknown }
 
-internal static class ComposerCommands
+internal static partial class ComposerCommands
 {
     internal sealed record Entry(string Text, string Description, ComposerCommand Command);
 
@@ -51,5 +51,18 @@ internal static class ComposerCommands
         var input = text?.TrimStart();
         if (input == null || !input.StartsWith("//", StringComparison.Ordinal)) return text;
         return text!.Remove(text.Length - input.Length, 1);
+    }
+
+    // Keep conversational routing narrow so ordinary instructions such as "continue testing on mobile" still reach the model.
+    [System.Text.RegularExpressions.GeneratedRegex(
+        @"^(?:(?:can|could|would) you\s+)?(?:please\s+)?(?:(?<bare>resume|continue)(?:\s+it)?|(?:resume|continue|restart)\s+(?:(?:the|my|this)\s+)?(?:(?:current|stopped|paused)\s+)?goal)(?:\s+please)?[.!?]*$",
+        System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant)]
+    private static partial System.Text.RegularExpressions.Regex ResumePattern();
+
+    public static bool TryParseGoalResumeRequest(string? text, out bool bare)
+    {
+        var match = ResumePattern().Match(text?.Trim() ?? "");
+        bare = match.Groups["bare"].Success;
+        return match.Success;
     }
 }

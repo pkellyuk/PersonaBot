@@ -634,6 +634,11 @@ public sealed partial class PersonaBotView
             System.Diagnostics.Trace.WriteLine("PersonaBotView.SendAsync: nothing to send");
             return;
         }
+        if (_chatStore is { } store && _chat is { Guide: false } && _attachment == null && _files.Count == 0 && !_screen.HasAnnotations &&
+            ComposerCommands.TryParseGoalResumeRequest(_prompt.Text, out var bare) &&
+            (_run == null || _current?.GoalId != null) &&
+            await RunGoalCommandAsync(ComposerCommand.ResumeGoal, store, _prompt.Text!.Trim(), bare))
+            return;
         System.Diagnostics.Trace.WriteLine($"PersonaBotView.SendAsync enter: chat {_chatStore?.ActiveId}, {_prompt.Text?.Length ?? 0} chars, screenshot={_attachment != null}, files={_files.Count}, run active={_run != null}, paused={_pauseReady}");
         ClearSuggestion("a message was sent");
         // A drawing (live or on a frozen frame) goes with the message: as a screenshot with the ink, and in words with

@@ -272,13 +272,13 @@ public sealed class WindowsPlatform : IPersonaBotPlatform
         System.Diagnostics.Trace.WriteLine($"WindowsPlatform.AfterStartAsync exit: Tiny Core ready after {watch.ElapsedMilliseconds}ms, restored={vm.Restored}");
     }
 
-    public Control CreateMachineSettings(Settings settings)
+    public Control CreateMachineSettings(Settings settings, Machine? machine = null)
     {
         ArgumentNullException.ThrowIfNull(settings);
         System.Diagnostics.Trace.WriteLine($"WindowsPlatform.CreateMachineSettings: cpus={settings.CpuCount}, ramMb={settings.MemoryMb}, diskGb={settings.DiskGb}, hypervisor={settings.UseHypervisor}, sharedGpu={settings.UseSharedGpu}, sound={settings.PlaySound}");
         _cpus = new NumericUpDown { Minimum = 1, Maximum = 256 };
-        _ram = new NumericUpDown { Minimum = 1024, Maximum = 131072, Increment = 1024 };
-        _disk = new NumericUpDown { Minimum = 4, Maximum = 512 };
+        _ram = new NumericUpDown { Minimum = machine?.Distribution.StartsWith("android-", StringComparison.Ordinal) == true ? 4096 : 1024, Maximum = 131072, Increment = 1024 };
+        _disk = new NumericUpDown { Minimum = machine == null ? 4 : 8, Maximum = 512, IsEnabled = machine == null || MachineResources.CanGrowDisk(machine) };
         _useHypervisor = new CheckBox { Content = $"Use the {WindowsHypervisor.Name} when it's switched on", IsChecked = settings.UseHypervisor };
         _useSharedGpu = new CheckBox { Content = "Try shared GPU acceleration (Debian and Ubuntu)", IsChecked = settings.UseSharedGpu };
         _playSound = new CheckBox { Content = "Play the machine's sound on this PC (Debian and Ubuntu)", IsChecked = settings.PlaySound };

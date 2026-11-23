@@ -117,10 +117,15 @@ public sealed partial class PersonaBotView
         var (voiceBody, voiceSummary, applyVoice) = VoiceSettingsSection(candidate);
 
         // 4 Linux computer.
+        var editedMachine = _preview ? null : _machine;
+        var machineSettings = editedMachine == null ? candidate : candidate.ForMachine(editedMachine);
+        var savedResources = new MachineResources(machineSettings.MemoryMb, machineSettings.DiskGb);
         var machineBody = Fields();
         machineBody.Children.Add(new TextBlock { Text = _vm == null ? "The Linux computer isn't running." : $"Running: {_vm.CpuCount} cores · {_vm.MemoryMb} MB RAM", TextWrapping = TextWrapping.Wrap });
-        machineBody.Children.Add(_platform.CreateMachineSettings(candidate));
-        machineBody.Children.Add(UiKit.Hint(Loc.Text("CPU and RAM changes apply when the computer next starts; a saved RAM checkpoint keeps its original size. A bigger disk size grows each machine's disk at its next start; disks never shrink.")));
+        if (editedMachine != null)
+            machineBody.Children.Add(UiKit.Hint(Loc.Format("RAM and disk settings for {0}.", editedMachine.Name)));
+        machineBody.Children.Add(_platform.CreateMachineSettings(machineSettings, editedMachine));
+        machineBody.Children.Add(UiKit.Hint(Loc.Text("Restart the computer from PersonaBot to apply CPU, RAM and disk changes. Disks can only grow.")));
 
         // 5 Logging: Automaton's syslog settings, and whether the machines' own logs go there too.
         var log = candidate.Logging;
@@ -210,8 +215,29 @@ public sealed partial class PersonaBotView
                 };
                 Trace.WriteLine($"PersonaBotView.ShowSettingsPanel: saving provider={candidate.ProviderType}, model={candidate.Model}, turns={candidate.MaxModelTurns}, context={candidate.MaxContextTokens?.ToString() ?? "default"}, output={candidate.MaxOutputTokens?.ToString() ?? "default"}, new key={!string.IsNullOrEmpty(key.Text)}, dock={candidate.ChatDockPosition}, floating={candidate.ChatFloating}, syslog={candidate.Logging.SyslogEnabled} {candidate.Logging.SyslogServer}:{candidate.Logging.SyslogPort} min={candidate.Logging.MinimumSeverity}, preview={_preview}");
                 if (candidate.Logging.Problem() is { } logProblem) throw new ArgumentException(logProblem);
-                _platform.ApplyMachineSettings(candidate); candidate.Validate();
-                if (!_preview) candidate.Save();
+                // Save VM resources to the same record used by the VM panel and the next cold boot.
+                var defaultResources = new MachineResources(_settings.MemoryMb, _settings.DiskGb);
+                candidate.MemoryMb = savedResources.MemoryMb;
+                candidate.DiskGb = savedResources.DiskGb;
+                _platform.ApplyMachineSettings(candidate);
+                var resources = new MachineResources(candidate.MemoryMb, candidate.DiskGb);
+                if (editedMachine != null)
+                {
+                    candidate.MemoryMb = defaultResources.MemoryMb;
+                    candidate.DiskGb = defaultResources.DiskGb;
+                }
+                candidate.Validate();
+                var resourcesChanged = editedMachine != null && resources != savedResources;
+                if (!_preview)
+                {
+                    if (resourcesChanged && editedMachine != null)
+                        PersonaBotDatabase.EnsureReady().ExecuteInTransaction((_, _) =>
+                        {
+                            resources.Save(editedMachine);
+                            candidate.Save();
+                        });
+                    else candidate.Save();
+                }
                 // TestingChat holds this settings instance; update it after validation and saving.
                 foreach (var property in typeof(Settings).GetProperties().Where(p => p.CanWrite && p.GetMethod?.IsStatic == false && p.Name != nameof(Settings.ApiKey))) property.SetValue(_settings, property.GetValue(candidate));
                 _clipboardEpoch++;
@@ -221,7 +247,9 @@ public sealed partial class PersonaBotView
                 Mascot.HelperBotMode.Set(_settings.HelperBot, _settings, save: false);
                 _modelLabel.Text = _settings.Model; ApplyChatLayout(); UpdateThinkingButton();
                 if (_chat != null) UpdateContextRing(_chat.ContextUsage);
-                CloseModal(); SetStatus(Loc.Text("Settings saved · Desktop is still running"));
+                CloseModal();
+                SetStatus(resourcesChanged ? Loc.Text("Settings saved · Restart this VM to apply its RAM and disk settings")
+                    : Loc.Text("Settings saved · Desktop is still running"));
                 Trace.WriteLine("PersonaBotView.ShowSettingsPanel: saved");
                 return true;
             }

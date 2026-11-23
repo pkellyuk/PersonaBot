@@ -120,7 +120,7 @@ public sealed class MacPlatform : IPersonaBotPlatform
         MacLog.Write("MacPlatform.AfterStartAsync exit");
     }
 
-    public Control CreateMachineSettings(Settings settings)
+    public Control CreateMachineSettings(Settings settings, Machine? machine = null)
     {
         ArgumentNullException.ThrowIfNull(settings);
         MacLog.Write("MacPlatform.CreateMachineSettings enter");
@@ -128,7 +128,7 @@ public sealed class MacPlatform : IPersonaBotPlatform
         _qemu = new TextBox { Text = settings.QemuPath };
         _cpus = new NumericUpDown { Minimum = 1, Maximum = 64, Value = Math.Min(settings.CpuCount, 4) };
         _ram = new NumericUpDown { Minimum = 2048, Maximum = 131072, Increment = 1024, Value = settings.MemoryMb };
-        _disk = new NumericUpDown { Minimum = 10, Maximum = 512, Value = Math.Max(20, settings.DiskGb) };
+        _disk = new NumericUpDown { Minimum = 10, Maximum = 512, Value = machine == null ? Math.Max(20, settings.DiskGb) : settings.DiskGb };
         var panel = new StackPanel { Spacing = 8 };
         foreach (var (label, control) in new (string, Control)[]
         {

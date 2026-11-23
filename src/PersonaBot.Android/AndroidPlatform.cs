@@ -85,7 +85,7 @@ public sealed class AndroidPlatform : IPersonaBotPlatform
 
     public Task AfterStartAsync(IGuestRuntime runtime, Settings settings, Action<string> status, CancellationToken token) => Task.CompletedTask;
 
-    public Control CreateMachineSettings(Settings settings)
+    public Control CreateMachineSettings(Settings settings, Machine? machine = null)
     {
         var free = new global::Android.OS.StatFs(_context.FilesDir!.AbsolutePath).AvailableBytes / (1024 * 1024 * 1024.0);
         var panel = new StackPanel { Spacing = 12 };

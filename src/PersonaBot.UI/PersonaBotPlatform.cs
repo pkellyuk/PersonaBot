@@ -66,7 +66,7 @@ public interface IPersonaBotPlatform
     Task AfterStartAsync(IGuestRuntime runtime, Settings settings, Action<string> status, CancellationToken token);
 
     /// <summary>The second wizard page's fields for this platform's testing computer.</summary>
-    Control CreateMachineSettings(Settings settings);
+    Control CreateMachineSettings(Settings settings, Machine? machine = null);
 
     /// <summary>Copies the machine fields back into <paramref name="settings"/>; throws ArgumentException when invalid.</summary>
     void ApplyMachineSettings(Settings settings);

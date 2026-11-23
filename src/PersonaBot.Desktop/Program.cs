@@ -1,11 +1,17 @@
 using Avalonia;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Themes.Fluent;
+using System.Runtime.InteropServices;
 
 namespace PersonaBot;
 
 internal static class Program
 {
+    private const int SmRemoteSession = 0x1000;
+
+    [DllImport("user32.dll", ExactSpelling = true)]
+    private static extern int GetSystemMetrics(int index);
+
     [STAThread]
     public static void Main(string[] args)
     {
@@ -100,7 +106,19 @@ internal static class Program
         PersonaBotApp.Preview = args.SequenceEqual(new[] { "--preview-vm" });
         PersonaBotApp.RestartVm = args.Contains("--restart-vm");
         System.Diagnostics.Trace.WriteLine($"Program.Main: starting the desktop app, preview={PersonaBotApp.Preview}, restartVm={PersonaBotApp.RestartVm}");
-        AppBuilder.Configure<PersonaBotApp>().UsePlatformDetect().WithInterFont().StartWithClassicDesktopLifetime(args);
+        var builder = AppBuilder.Configure<PersonaBotApp>().UsePlatformDetect().WithInterFont();
+        if (GetSystemMetrics(SmRemoteSession) != 0)
+        {
+            // Remote Desktop can stall the accelerated compositor during moves and resizes.
+            // This controls the Windows UI only. QEMU still initializes its own graphics backend.
+            builder.With(new Win32PlatformOptions
+            {
+                RenderingMode = [Win32RenderingMode.Software],
+                CompositionMode = [Win32CompositionMode.RedirectionSurface]
+            });
+            System.Diagnostics.Trace.WriteLine("Program.Main: using software UI composition for Remote Desktop");
+        }
+        builder.StartWithClassicDesktopLifetime(args);
     }
 }
 

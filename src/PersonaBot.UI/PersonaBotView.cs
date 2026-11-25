@@ -362,6 +362,9 @@ public sealed partial class PersonaBotView : UserControl
             // cu_snapshot and cu_record save to the timeline under the desktop.
             InitializeRecordings(_tools);
             // The main display's pointer and clicks aren't drawn over a bot's own screen (ConnectBotScreens draws that screen's).
+            var mainPointerScreen = _vm;
+            _computer.PointerMoved += point => TrackCompanionPointer(mainPointerScreen, point, click: false);
+            _computer.PointerClicked += point => TrackCompanionPointer(mainPointerScreen, point, click: true);
             _computer.PointerMoved += point => Dispatcher.UIThread.Post(() =>
             {
                 if (_frozen || _botScreen != null) return;

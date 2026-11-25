@@ -129,7 +129,7 @@ public sealed partial class MainActivity
                 button.Click += (_, _) => Send(new("key", Text: key));
             }
             panel.AddView(keys);
-            using var builder = new AlertDialog.Builder(_activity);
+            using var builder = _activity.Dialog();
             builder.SetTitle("VM keyboard");
             builder.SetView(panel);
             builder.SetPositiveButton("Type text", (_, _) =>

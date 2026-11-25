@@ -65,7 +65,7 @@ public sealed partial class MainActivity
         choose.Click += (_, _) =>
         {
             var modes = Enum.GetValues<HelperMode>();
-            using var dialog = new AlertDialog.Builder(this);
+            using var dialog = Dialog();
             dialog.SetTitle("Helper bot");
             dialog.SetSingleChoiceItems(modes.Select(item => item.ToString()).ToArray(), (int)_helperMode, (sender, selection) =>
             {

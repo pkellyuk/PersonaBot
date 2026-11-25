@@ -114,6 +114,8 @@ public sealed partial class PersonaBotView
         tools.ScreenSwitcher = (account, own, reason, token) => Dispatcher.UIThread.InvokeAsync(() => SwitchForBotAsync(account, own, reason, token));
         Trace.WriteLine($"PersonaBotView.ConnectBotScreens: bots {(tools.OwnScreens != null ? "work on their own screens" : "share the main display")}");
         tools.BotScreenInUse += (screen, account) => Dispatcher.UIThread.Post(() => FollowBotScreen(screen, account));
+        tools.BotPointerMoved += (screen, point) => TrackCompanionPointer(screen, point, click: false);
+        tools.BotPointerClicked += (screen, point) => TrackCompanionPointer(screen, point, click: true);
         tools.BotPointerMoved += (screen, point) => Dispatcher.UIThread.Post(() =>
         {
             if (_frozen || !ReferenceEquals(_botScreen, screen)) return;

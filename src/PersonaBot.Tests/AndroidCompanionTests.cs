@@ -10,6 +10,51 @@ using Xunit;
 
 public sealed class AndroidCompanionTests
 {
+    [Fact]
+    public async Task AiPointerStreamsOverAnIdleDisplayForClientsThatRequestIt()
+    {
+        var folder = Directory.CreateTempSubdirectory("personabot-android-pointer-");
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var token = deadline.Token;
+        var screen = new IdleScreen();
+        var click = new CompanionPointer(.48f, .72f, .48f, .72f, 3);
+        var clicked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        try
+        {
+            await using var host = new AndroidCompanionHost(IPAddress.Loopback, 0, folder.FullName, new DpapiKeyStore(),
+                (_, _) => Task.FromResult(true), (request, _) => Task.FromResult(new AndroidCompanionHost.Response(new(), screen,
+                    Pointer: request.Value == CompanionPointer.Mode ? () => clicked.Task.IsCompletedSuccessfully ? click : null : null)));
+            var pair = await new CompanionClient(host.Offer()).RequestAsync(new("pair", DeviceName: "Test phone"), token);
+            var client = new CompanionClient(Assert.IsType<string>(pair.DeviceCode));
+            await using var frames = client.FramesAsync(new("screen", Value: CompanionPointer.Mode), token).GetAsyncEnumerator();
+            Assert.True(await frames.MoveNextAsync());
+            Assert.False(CompanionPointer.IsPacket(frames.Current));
+            clicked.SetResult();
+            Assert.True(await frames.MoveNextAsync());
+            Assert.True(CompanionPointer.IsPacket(frames.Current));
+            Assert.Equal(click, CompanionPointer.Decode(frames.Current));
+
+            await using var legacy = client.FramesAsync(new("screen"), token).GetAsyncEnumerator();
+            Assert.True(await legacy.MoveNextAsync());
+            Assert.False(CompanionPointer.IsPacket(legacy.Current));
+        }
+        finally { folder.Delete(recursive: true); }
+    }
+
+    private sealed class IdleScreen : IGuestScreen, IGuestDisplayStream
+    {
+        public ScreenRect ScreenBounds => new(0, 0, 16, 16);
+        public Task<byte[]> CaptureAsync(CancellationToken token) => throw new NotSupportedException();
+        public IGuestInput CreateInput() => throw new NotSupportedException();
+
+        public async IAsyncEnumerable<GuestDisplayFrame> StreamDisplayAsync(
+            [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken token)
+        {
+            yield return new(16, 16, new byte[16 * 16 * 4]);
+            await Task.Delay(Timeout.Infinite, token);
+        }
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

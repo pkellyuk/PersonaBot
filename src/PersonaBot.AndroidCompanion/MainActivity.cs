@@ -21,16 +21,6 @@ namespace PersonaBot;
 public sealed partial class MainActivity : Activity
 {
     private enum Tab { Chats, Screen, Settings }
-    private static readonly Color Canvas = Color.Rgb(17, 25, 39);
-    private static readonly Color Surface = Color.Rgb(24, 34, 52);
-    private static readonly Color Raised = Color.Rgb(32, 50, 68);
-    private static readonly Color Line = Color.Rgb(45, 75, 86);
-    private static readonly Color Ink = Color.Rgb(232, 238, 248);
-    private static readonly Color Muted = Color.Rgb(164, 183, 207);
-    private static readonly Color Teal = Color.Rgb(115, 214, 196);
-    private static readonly Color Blue = Color.Rgb(39, 74, 149);
-    private static readonly Color Amber = Color.Rgb(255, 189, 105);
-
     private readonly Android.AndroidKeyStore _vault = new();
     private ISharedPreferences _preferences = null!;
     private CompanionClient? _client;
@@ -66,6 +56,7 @@ public sealed partial class MainActivity : Activity
     {
         base.OnCreate(savedInstanceState);
         _preferences = GetSharedPreferences("companion", FileCreationMode.Private)!;
+        LoadPalette(_preferences.GetString("theme", null));
         _navigation = Enum.TryParse<NavigationMode>(_preferences.GetString("navigation", null), out var mode) &&
             Enum.IsDefined(mode) ? mode : NavigationMode.Buttons;
         _botId = _preferences.GetString("selected-bot", null);
@@ -98,12 +89,9 @@ public sealed partial class MainActivity : Activity
         logo.SetImageResource(AndroidCompanion.Resource.Drawable.personabot_icon);
         header.AddView(logo, new LinearLayout.LayoutParams(Dp(32), Dp(32)) { RightMargin = Dp(8) });
         var words = Column();
-        var wordmark = new global::Android.Text.SpannableString("PersonaBot");
-        wordmark.SetSpan(new global::Android.Text.Style.ForegroundColorSpan(Teal), 7, 10, SpanTypes.ExclusiveExclusive);
         var title = Label("", 22, bold: true);
         title.SetSingleLine(true);
         title.Ellipsize = TextUtils.TruncateAt.End;
-        title.SetText(wordmark, TextView.BufferType.Spannable);
         _connection = Label("", 12, Muted);
         _connection.SetSingleLine(true);
         _connection.Ellipsize = TextUtils.TruncateAt.Middle;
@@ -129,6 +117,22 @@ public sealed partial class MainActivity : Activity
         _nav.SetBackgroundColor(Surface);
         root.AddView(_nav);
         SetContentView(WithMascot(root));
+        _paintHeader = () =>
+        {
+            root.SetBackgroundColor(Canvas);
+            _nav.SetBackgroundColor(Surface);
+            using var wordmark = new global::Android.Text.SpannableString("PersonaBot");
+            wordmark.SetSpan(new global::Android.Text.Style.ForegroundColorSpan(Accent), 7, 10, SpanTypes.ExclusiveExclusive);
+            title.SetTextColor(Ink);
+            title.SetText(wordmark, TextView.BufferType.Spannable);
+            _connection.SetTextColor(Muted);
+            PaintButton(_screensMenu, primary: false);
+            PaintButton(_settingsButton, primary: false);
+            _mascotSpeech.SetFill(Raised);
+            _mascotSpeech.SetTextColor(Ink);
+            PaintSystemBars();
+        };
+        _paintHeader();
         root.ViewTreeObserver!.GlobalLayout += (_, _) =>
         {
             var keyboard = OperatingSystem.IsAndroidVersionAtLeast(30)
@@ -219,6 +223,7 @@ public sealed partial class MainActivity : Activity
 
     private void RenderPage(Tab tab, CancellationToken token)
     {
+        _body.SetBackgroundColor(Canvas);
         _body.SetPadding(Dp(14), Dp(12), Dp(14), Dp(10));
         if (tab == Tab.Settings) ShowSettings(token);
         else if (_client == null)
@@ -238,6 +243,7 @@ public sealed partial class MainActivity : Activity
     {
         var content = ScrollBody();
         content.AddView(Label("Settings", 26, bold: true));
+        AddSpaced(content, AppearanceSetting());
         AddSpaced(content, NavigationSetting());
         AddSpaced(content, MascotSetting());
         var status = Label(_client == null ? "On Windows, open Phone and generate a pairing code." : $"Paired with {_pcName ?? "your PC"}", 14, Muted);
@@ -251,13 +257,13 @@ public sealed partial class MainActivity : Activity
             var forget = ActionButton("Forget this PC");
             forget.Click += (_, _) =>
             {
-                var dialog = new AlertDialog.Builder(this);
+                var dialog = Dialog();
                 dialog.SetTitle("Forget this PC?");
                 dialog.SetMessage("To reconnect, pair again from PersonaBot on Windows.");
                 dialog.SetNegativeButton("Cancel", (_, _) => { });
                 dialog.SetPositiveButton("Forget", (_, _) =>
                 {
-                    _preferences.Edit()!.Clear()!.PutString("navigation", _navigation.ToString())!.Commit();
+                    _preferences.Edit()!.Clear()!.PutString("navigation", _navigation.ToString())!.PutString("theme", _theme.Id)!.Commit();
                     _client = null;
                     _savedDirectory = null;
                     _pcName = null;
@@ -398,7 +404,7 @@ public sealed partial class MainActivity : Activity
                 titleRow.SetGravity(GravityFlags.CenterVertical);
                 titleRow.AddView(title, new LinearLayout.LayoutParams(0, -2, 1));
                 if (chat.RunStatus is { } state)
-                    titleRow.AddView(Label($"● {state}", 12, state == "Working" ? Teal : Amber, bold: true),
+                    titleRow.AddView(Label($"● {state}", 12, state == "Working" ? Accent : Amber, bold: true),
                         new LinearLayout.LayoutParams(-2, -2) { LeftMargin = Dp(8) });
                 var card = Card(titleRow, bot);
                 card.Clickable = true;
@@ -469,7 +475,7 @@ public sealed partial class MainActivity : Activity
         stop.SetPadding(0, 0, 0, 0);
         stop.Enabled = false;
         var send = ActionButton("Send", primary: true);
-        stop.SetTextColor(Color.Rgb(255, 133, 140));
+        stop.SetTextColor(Danger);
         attach.SetPadding(0, 0, 0, 0);
         actions.AddView(attach, new LinearLayout.LayoutParams(Dp(36), Dp(44)));
         actions.AddView(mic, new LinearLayout.LayoutParams(Dp(40), Dp(44)) { LeftMargin = Dp(4) });
@@ -494,7 +500,7 @@ public sealed partial class MainActivity : Activity
             chip.Visibility = ViewStates.Gone;
         };
         AddSpaced(composePanel, chip, 4);
-        var voiceStatus = Label("", 12, Teal);
+        var voiceStatus = Label("", 12, Accent);
         voiceStatus.SetMaxLines(2);
         voiceStatus.Visibility = ViewStates.Gone;
         AddSpaced(composePanel, voiceStatus, 4);
@@ -566,10 +572,10 @@ public sealed partial class MainActivity : Activity
                     AddChatImage(card, client, chat.Key, imagePosition, message.Time, images, token);
                 card.Background = message.Role switch
                 {
-                    "You" => Shape(Color.Rgb(36, 68, 108), border: Line),
-                    "Thinking" => Shape(Color.Rgb(34, 26, 61), border: Line),
-                    "Tool" or "Result" => Shape(Color.Rgb(23, 56, 46), border: Line),
-                    "Error" => Shape(Color.Rgb(74, 31, 40), border: Line),
+                    "You" => Shape(SelectedSurface, border: Line),
+                    "Thinking" => Shape(Mix(Surface, Color.Rgb(157, 125, 240), .12f), border: Line),
+                    "Tool" or "Result" => Shape(Mix(Surface, Color.Rgb(70, 180, 140), .13f), border: Line),
+                    "Error" => Shape(Mix(Surface, Danger, .18f), border: Line),
                     _ => card.Background
                 };
                 AddSpaced(transcript, card);
@@ -586,7 +592,7 @@ public sealed partial class MainActivity : Activity
             attach.Enabled = commandsAvailable;
             stop.Enabled = runStatus is not null and not "Stopping";
             UpdateSendLabel();
-            status.SetTextColor(runStatus == "Working" ? Teal : runStatus == null ? Muted : Amber);
+            status.SetTextColor(runStatus == "Working" ? Accent : runStatus == null ? Muted : Amber);
             status.Text = runStatus == null ? "Ready" : string.IsNullOrWhiteSpace(result.Activity)
                 ? $"● {runStatus}" : $"● {runStatus} · {result.Activity}";
             queue(result.Queue);
@@ -718,7 +724,7 @@ public sealed partial class MainActivity : Activity
             if (_phoneGuide != null) { status.Text = "End Guide Me before switching displays."; return; }
             var machines = _machines.ToArray();
             if (machines.Length == 0) { status.Text = "Open a VM on the PC first."; return; }
-            var dialog = new AlertDialog.Builder(this);
+            var dialog = Dialog();
             dialog.SetTitle("Choose display");
             var showChat = _selected != null;
             var options = machines.Select(machine => machine.Name).ToList();
@@ -812,8 +818,14 @@ public sealed partial class MainActivity : Activity
                     var target = _useMainDisplay ? null : _selected;
                     var machine = target?.Key.MachineId ?? _mainDisplay ?? _machines.FirstOrDefault(item => item.State == "Running")?.Id;
                     if (machine == null) throw new InvalidOperationException("Open a VM on the PC first.");
-                    await foreach (var jpeg in client.FramesAsync(new("screen", target?.Key, machine), token))
+                    await foreach (var jpeg in client.FramesAsync(new("screen", target?.Key, machine, Value: CompanionPointer.Mode), token))
                     {
+                        if (CompanionPointer.IsPacket(jpeg))
+                        {
+                            var pointer = CompanionPointer.Decode(jpeg);
+                            viewer.SetAiPointer(pointer.X, pointer.Y, pointer.ClickX, pointer.ClickY, pointer.ClickId);
+                            continue;
+                        }
                         var bitmap = await Task.Run(() => BitmapFactory.DecodeByteArray(jpeg, 0, jpeg.Length), token);
                         if (token.IsCancellationRequested) { bitmap?.Dispose(); return; }
                         if (bitmap == null) throw new InvalidDataException("The VM returned an unreadable frame.");
@@ -943,11 +955,16 @@ public sealed partial class MainActivity : Activity
     {
         var button = new Button(this) { Text = text, TextSize = 14 };
         button.SetAllCaps(false);
-        button.Background = Shape(primary ? Teal : Raised, primary ? Teal : Line);
-        button.SetTextColor(primary ? Canvas : Ink);
+        PaintButton(button, primary);
         button.SetTypeface(Typeface.Default, TypefaceStyle.Bold);
         button.SetPadding(Dp(12), 0, Dp(12), 0);
         return button;
+    }
+
+    private void PaintButton(Button button, bool primary)
+    {
+        button.Background = Shape(primary ? Accent : Raised, primary ? Accent : Line);
+        button.SetTextColor(primary ? OnAccent : Ink);
     }
 
     private EditText Field(string hint, string initial)
@@ -981,9 +998,9 @@ public sealed partial class MainActivity : Activity
         return shape;
     }
 
-    private static Color PersonaColour(string value)
+    private Color PersonaColour(string value)
     {
-        try { return Color.ParseColor(value); }
-        catch (Java.Lang.IllegalArgumentException) { return Teal; }
+        try { return _theme.Light ? Mix(Color.ParseColor(value), Ink, .48f) : Color.ParseColor(value); }
+        catch (Java.Lang.IllegalArgumentException) { return Accent; }
     }
 }

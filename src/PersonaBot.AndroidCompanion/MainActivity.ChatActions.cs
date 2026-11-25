@@ -19,7 +19,7 @@ public sealed partial class MainActivity
         {
             if (token.IsCancellationRequested) return;
             if (machines.Length == 1) { _ = CreateChatAsync(client, bot, machines[0], button, status, token); return; }
-            using var dialog = new AlertDialog.Builder(this);
+            using var dialog = Dialog();
             dialog.SetTitle("Choose a VM");
             dialog.SetItems(machines.Select(machine => machine.Name).ToArray(), (_, choice) =>
                 _ = CreateChatAsync(client, bot, machines[choice.Which], button, status, token));
@@ -29,7 +29,7 @@ public sealed partial class MainActivity
         if (bots.FirstOrDefault(bot => bot.Id == _botId) is { } selected) ChooseMachine(selected);
         else
         {
-            using var dialog = new AlertDialog.Builder(this);
+            using var dialog = Dialog();
             dialog.SetTitle("Choose a bot");
             dialog.SetItems(bots.Select(bot => bot.Name).ToArray(), (_, choice) => ChooseMachine(bots[choice.Which]));
             dialog.SetNegativeButton("Cancel", (_, _) => { });
@@ -155,7 +155,7 @@ public sealed partial class MainActivity
             panel.AddView(rows);
             var scroll = new ScrollView(this);
             scroll.AddView(panel);
-            using var builder = new AlertDialog.Builder(this);
+            using var builder = Dialog();
             builder.SetTitle("Message queue");
             builder.SetView(scroll);
             builder.SetPositiveButton("Done", (_, _) => { });

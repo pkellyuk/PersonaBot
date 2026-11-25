@@ -57,7 +57,7 @@ public sealed partial class MainActivity
         else icon.SetImageResource(AndroidCompanion.Resource.Drawable.personabot_icon);
         icon.SetScaleType(ImageView.ScaleType.FitCenter);
         picker.AddView(icon, new FrameLayout.LayoutParams(Dp(34), Dp(34), GravityFlags.Center));
-        var arrow = Label("▾", 12, Teal, bold: true);
+        var arrow = Label("▾", 12, Accent, bold: true);
         arrow.Gravity = GravityFlags.Center;
         arrow.SetPadding(0, 0, 0, 0);
         arrow.Background = Shape(Canvas, Line);
@@ -90,7 +90,7 @@ public sealed partial class MainActivity
             var row = new LinearLayout(this)
             {
                 Clickable = true, Focusable = true,
-                Background = Shape(selected ? Blue : Surface, selected ? Teal : Surface)
+                Background = Shape(selected ? SelectedSurface : Surface, selected ? Accent : Surface)
             };
             row.SetGravity(GravityFlags.CenterVertical);
             row.SetMinimumHeight(Dp(54));
@@ -152,7 +152,7 @@ public sealed partial class MainActivity
             words.AddView(detail);
         }
         row.AddView(words, new LinearLayout.LayoutParams(0, -2, 1));
-        if (tail != null) row.AddView(Label(tail, 15, Teal, bold: true));
+        if (tail != null) row.AddView(Label(tail, 15, Accent, bold: true));
     }
 
     private Bitmap? GetBotAvatar(string? key)

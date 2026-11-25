@@ -13,7 +13,8 @@ namespace PersonaBot;
 internal sealed partial class AndroidCompanionHost : IAsyncDisposable
 {
     internal sealed record Phone(string Name, string KeyHash, string? PublishKey = null, string? LookupKey = null);
-    internal sealed record Response(CompanionReply Reply, IGuestScreen? Screen = null, CompanionControl? Control = null);
+    internal sealed record Response(CompanionReply Reply, IGuestScreen? Screen = null, CompanionControl? Control = null,
+        Func<CompanionPointer?>? Pointer = null);
 
     private sealed record PairedPhone(Phone Phone, CancellationTokenSource Revocation);
     private sealed record Remote(AndroidCompanionDirectory Directory, CancellationTokenSource Stop, SemaphoreSlim Pulse,
@@ -259,7 +260,8 @@ internal sealed partial class AndroidCompanionHost : IAsyncDisposable
                 if (response is { Screen: { } screen, Reply.Error: null })
                 {
                     session.CancelAfter(Timeout.InfiniteTimeSpan);
-                    await AndroidScreenPreview.SendAsync(stream, ct => ScreenFrames(screen, ct), session.Token);
+                    await AndroidScreenPreview.SendAsync(stream, ct => response.Pointer is { } pointer
+                        ? ScreenFramesWithPointer(screen, pointer, ct) : ScreenFrames(screen, ct), session.Token);
                 }
             }
             catch (Exception ex) when (ex is IOException or InvalidDataException or SocketException or AuthenticationException or
@@ -312,6 +314,39 @@ internal sealed partial class AndroidCompanionHost : IAsyncDisposable
             using var jpeg = bitmap.Encode(SkiaSharp.SKEncodedImageFormat.Jpeg, 70);
             yield return jpeg.ToArray();
             await Task.Delay(350, token);
+        }
+    }
+
+    private static async IAsyncEnumerable<byte[]> ScreenFramesWithPointer(IGuestScreen screen, Func<CompanionPointer?> pointer,
+        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken token)
+    {
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(token);
+        await using var frames = ScreenFrames(screen, stop.Token).GetAsyncEnumerator();
+        Task<bool>? pending = null;
+        CompanionPointer? sent = null;
+        try
+        {
+            while (!token.IsCancellationRequested)
+            {
+                pending ??= frames.MoveNextAsync().AsTask();
+                try { await pending.WaitAsync(TimeSpan.FromMilliseconds(65), token); }
+                catch (TimeoutException) { }
+                if (pointer() is { } current && current != sent)
+                {
+                    sent = current;
+                    yield return current.Encode();
+                }
+                if (!pending.IsCompleted) continue;
+                if (!await pending) yield break;
+                pending = null;
+                yield return frames.Current;
+            }
+        }
+        finally
+        {
+            await stop.CancelAsync();
+            if (pending != null)
+                try { await pending; } catch (OperationCanceledException) { }
         }
     }
 

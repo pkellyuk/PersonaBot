@@ -40,7 +40,7 @@ public sealed partial class MainActivity
         var mic = HeaderButton("🎙", "Dictate one message", 42);
         var live = HeaderButton("Live", "Start live voice", 48);
         var toggle = HeaderButton("", "", 40);
-        var voiceStatus = Label("", 12, Teal);
+        var voiceStatus = Label("", 12, Accent);
         voiceStatus.SetMaxLines(2);
         voiceStatus.Visibility = ViewStates.Gone;
         card.AddView(voiceStatus);

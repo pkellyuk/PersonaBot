@@ -350,7 +350,8 @@ public sealed partial class MainWindow
                 return new(new());
             case "screen":
                 return target.CompanionScreen(request.Chat) is { } screen
-                    ? new(new(), screen) : new(new(Error: "This display is not available. Start the VM or open the chat’s desktop on the PC."));
+                    ? new(new(), screen, Pointer: request.Value == CompanionPointer.Mode ? () => target.ReadCompanionPointer(screen) : null)
+                    : new(new(Error: "This display is not available. Start the VM or open the chat’s desktop on the PC."));
             default:
                 return new(new(Error: "Invalid companion request."));
         }

@@ -49,7 +49,7 @@ public sealed partial class MainActivity
             else spans.RemoveSpan(span);
         }
         view.SetText(spans, TextView.BufferType.Spannable);
-        view.SetLinkTextColor(Teal);
+        view.SetLinkTextColor(Accent);
         if (hasLinks) view.MovementMethod = LinkMovementMethod.Instance;
         return view;
     }

@@ -11,6 +11,12 @@ internal sealed class MascotSpeechBubble(Context context, Color fill, int tail) 
     private bool _above;
     private float _tailX;
 
+    public void SetFill(Color colour)
+    {
+        _paint.Color = colour;
+        Invalidate();
+    }
+
     public void PointAt(float x, bool above)
     {
         if (_tailX == x && _above == above) return;

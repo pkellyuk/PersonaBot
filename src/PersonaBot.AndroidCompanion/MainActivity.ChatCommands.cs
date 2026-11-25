@@ -21,7 +21,7 @@ public sealed partial class MainActivity
             scroll.Visibility = commands.Count == 0 ? ViewStates.Gone : ViewStates.Visible;
             foreach (var command in commands)
             {
-                var row = Card(Label(command.Text, 14, Teal, bold: true), Label(command.Description, 12, Muted));
+                var row = Card(Label(command.Text, 14, Accent, bold: true), Label(command.Description, 12, Muted));
                 row.Clickable = row.Focusable = true;
                 row.Click += (_, _) =>
                 {
@@ -82,7 +82,7 @@ public sealed partial class MainActivity
             if (reply.Goals == null) return;
             if (parsed.Command == ComposerCommand.ResumeGoal && goal == null)
             {
-                using var choices = new AlertDialog.Builder(this);
+                using var choices = Dialog();
                 choices.SetTitle("Resume a goal");
                 choices.SetItems(reply.Goals.Select(item => item.Title).ToArray(), (_, selected) =>
                     _ = SubmitChatCommandAsync(client, chat, text, null, id, send, status, token, resetHistory,
@@ -106,7 +106,7 @@ public sealed partial class MainActivity
     private async Task<bool> ConfirmClearAsync(CancellationToken token)
     {
         var result = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        using var builder = new AlertDialog.Builder(this);
+        using var builder = Dialog();
         builder.SetTitle("Clear chat?");
         builder.SetMessage("Clear this chat’s messages, queue, and working checklist. A running task will stop.");
         builder.SetNegativeButton("Cancel", (_, _) => result.TrySetResult(false));
@@ -123,7 +123,7 @@ public sealed partial class MainActivity
         var rows = Column();
         if (error != null) AddSpaced(rows, Label(error, 14, Amber));
         foreach (var command in ComposerCommands.Entries)
-            AddSpaced(rows, Card(Label(command.Text, 14, Teal, bold: true), Label(command.Description, 13, Muted)));
+            AddSpaced(rows, Card(Label(command.Text, 14, Accent, bold: true), Label(command.Description, 13, Muted)));
         AddSpaced(rows, Label("Use // to send a message that starts with a slash.", 13, Muted));
         ShowChatPanel("Slash commands", rows);
     }
@@ -139,7 +139,7 @@ public sealed partial class MainActivity
         if (goals.Count == 0) AddSpaced(rows, Label("No saved goals", 14, Muted));
         foreach (var goal in goals)
         {
-            var card = Card(Label(goal.Title, 16, bold: true), Label($"{goal.Status} · {goal.Progress}", 13, Teal));
+            var card = Card(Label(goal.Title, 16, bold: true), Label($"{goal.Status} · {goal.Progress}", 13, Accent));
             if (!string.IsNullOrWhiteSpace(goal.Outcome) && goal.Outcome != goal.Title) card.AddView(Label(goal.Outcome, 14));
             if (goal.Blocker != null) card.AddView(Label(goal.Blocker, 13, Amber));
             foreach (var item in goal.Tasks) card.AddView(WorkItem(item));
@@ -179,7 +179,7 @@ public sealed partial class MainActivity
         layout.SetPadding(Dp(16), 0, Dp(16), Dp(8));
         var scroll = new ScrollView(this);
         scroll.AddView(layout);
-        using var dialog = new AlertDialog.Builder(this);
+        using var dialog = Dialog();
         dialog.SetTitle(title);
         dialog.SetView(scroll);
         dialog.SetPositiveButton("Done", (_, _) => { });
@@ -191,7 +191,7 @@ public sealed partial class MainActivity
     {
         if (token.IsCancellationRequested) return;
         var actions = new[] { "Rename", chat.Pinned ? "Unpin" : "Pin to top", "Move up", "Move down", "Delete chat" };
-        using var builder = new AlertDialog.Builder(this);
+        using var builder = Dialog();
         builder.SetTitle(chat.Title);
         builder.SetItems(actions, (_, item) =>
         {
@@ -199,7 +199,7 @@ public sealed partial class MainActivity
             {
                 case 0:
                     var title = Field("Chat name", chat.Title);
-                    using (var rename = new AlertDialog.Builder(this))
+                    using (var rename = Dialog())
                     {
                         rename.SetTitle("Rename chat");
                         rename.SetView(title);
@@ -212,7 +212,7 @@ public sealed partial class MainActivity
                 case 2: _ = ChangeAsync("move-chat", "up"); break;
                 case 3: _ = ChangeAsync("move-chat", "down"); break;
                 case 4:
-                    using (var confirm = new AlertDialog.Builder(this))
+                    using (var confirm = Dialog())
                     {
                         confirm.SetTitle("Delete chat?");
                         confirm.SetMessage("Delete this chat, its messages, and its goals?");
@@ -296,7 +296,7 @@ public sealed partial class MainActivity
             void Choose(string title, string setting, string[] choices, bool firstIsDefault)
             {
                 dialog.Dismiss();
-                using var options = new AlertDialog.Builder(this);
+                using var options = Dialog();
                 options.SetTitle(title);
                 options.SetItems(choices, (_, item) =>
                     _ = ShowResponseSettingsAsync(client, chat, status, token, setting,

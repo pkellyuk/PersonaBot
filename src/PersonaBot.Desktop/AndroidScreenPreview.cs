@@ -99,7 +99,7 @@ internal sealed class AndroidScreenPreview : IAsyncDisposable
                 write.CancelAfter(TimeSpan.FromSeconds(5));
                 await ScreenPreviewProtocol.WriteFrameAsync(stream, frame, write.Token);
                 await ScreenPreviewProtocol.RequireFrameAcknowledgmentAsync(stream, write.Token);
-                if (frame.Length != 0) await Task.Delay(125, token);
+                if (frame.Length != 0 && !CompanionPointer.IsPacket(frame)) await Task.Delay(125, token);
             }
         }
         finally

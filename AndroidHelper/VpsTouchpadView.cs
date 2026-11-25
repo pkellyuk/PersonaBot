@@ -37,6 +37,10 @@ public sealed class VpsTouchpadView : View
     private readonly Paint _bitmapPaint = new() { FilterBitmap = true };
     private readonly Paint _pointerFill = new() { AntiAlias = true, Color = Color.White };
     private readonly Paint _pointerEdge = new() { AntiAlias = true, Color = Color.Black, StrokeWidth = 2f };
+    private readonly Paint _aiFill = new() { AntiAlias = true, Color = Color.Rgb(79, 140, 255) };
+    private readonly Paint _aiEdge = new() { AntiAlias = true, Color = Color.White };
+    private readonly Paint _aiTagText = new() { AntiAlias = true, Color = Color.Rgb(10, 25, 50) };
+    private readonly Paint _aiHalo = new() { AntiAlias = true, Color = Color.Rgb(98, 161, 255) };
     private readonly float _slop;
     private readonly float _scrollStepPx;
     private readonly float _density;
@@ -82,6 +86,12 @@ public sealed class VpsTouchpadView : View
         _slop = ViewConfiguration.Get(context)?.ScaledTouchSlop ?? (int)(8 * _density);
         _scrollStepPx = 28 * _density;
         _pointerEdge.SetStyle(Paint.Style.Stroke);
+        _aiEdge.SetStyle(Paint.Style.Stroke);
+        _aiEdge.StrokeWidth = 1.5f * _density;
+        _aiHalo.SetStyle(Paint.Style.Stroke);
+        _aiHalo.StrokeWidth = 3 * _density;
+        _aiTagText.TextSize = 10 * _density;
+        _aiTagText.FakeBoldText = true;
         SetBackgroundColor(Color.Black);
     }
 
@@ -114,6 +124,20 @@ public sealed class VpsTouchpadView : View
 
     public bool HasPicture => _bitmap != null;
     private (float X, float Y)? _guideMarker;
+    private (float X, float Y)? _aiPointer;
+    private (float X, float Y, long Time) _aiClick;
+    private int _aiClickId;
+
+    public void SetAiPointer(float x, float y, float clickX, float clickY, int clickId)
+    {
+        _aiPointer = (x, y);
+        if (clickId != 0 && clickId != _aiClickId)
+        {
+            _aiClickId = clickId;
+            _aiClick = (clickX, clickY, Android.OS.SystemClock.UptimeMillis());
+        }
+        Invalidate();
+    }
 
     public void SetGuideMarker(double? x, double? y)
     {
@@ -158,6 +182,9 @@ public sealed class VpsTouchpadView : View
     {
         var old = _bitmap;
         _bitmap = null;
+        _aiPointer = null;
+        _aiClick = default;
+        _aiClickId = 0;
         old?.Recycle();
         Invalidate();
     }
@@ -226,6 +253,13 @@ public sealed class VpsTouchpadView : View
                 canvas.DrawCircle(x, y, 15 * _density, halo);
                 canvas.DrawCircle(x, y, 5 * _density, halo);
             }
+            if (!_inControl && _aiPointer is { } ai)
+            {
+                var x = offsetX + ai.X * (_screenWidth - 1) * scale;
+                var y = offsetY + ai.Y * (_screenHeight - 1) * scale;
+                DrawAiClick(canvas, offsetX, offsetY, scale);
+                DrawPointer(canvas, x, y, ai: true);
+            }
         }
 
         if (_inControl)
@@ -235,8 +269,9 @@ public sealed class VpsTouchpadView : View
     }
 
     /// <summary>An arrow, tip at the point, a fixed size whatever the zoom.</summary>
-    private void DrawPointer(Canvas canvas, float x, float y)
+    private void DrawPointer(Canvas canvas, float x, float y, bool ai = false)
     {
+        if (x < 0 || y < 0 || x >= Width || y >= Height) return;
         var size = 18 * _density;
         using var path = new Android.Graphics.Path();
         path.MoveTo(x, y);
@@ -247,8 +282,25 @@ public sealed class VpsTouchpadView : View
         path.LineTo(x + size * 0.44f, y + size * 0.66f);
         path.LineTo(x + size * 0.78f, y + size * 0.66f);
         path.Close();
-        canvas.DrawPath(path, _pointerFill);
-        canvas.DrawPath(path, _pointerEdge);
+        canvas.DrawPath(path, ai ? _aiFill : _pointerFill);
+        canvas.DrawPath(path, ai ? _aiEdge : _pointerEdge);
+        if (!ai) return;
+        var tagX = Math.Clamp(x + 13 * _density, 0, Math.Max(0, Width - 20 * _density));
+        var tagY = Math.Clamp(y + 13 * _density, 0, Math.Max(0, Height - 16 * _density));
+        canvas.DrawRoundRect(tagX, tagY, tagX + 19 * _density, tagY + 15 * _density, 4 * _density, 4 * _density, _aiFill);
+        canvas.DrawText("AI", tagX + 4 * _density, tagY + 11 * _density, _aiTagText);
+    }
+
+    private void DrawAiClick(Canvas canvas, float offsetX, float offsetY, float scale)
+    {
+        const int duration = 650;
+        var age = Android.OS.SystemClock.UptimeMillis() - _aiClick.Time;
+        if (_aiClickId == 0 || age >= duration) return;
+        var progress = age / (float)duration;
+        _aiHalo.Alpha = (int)(255 * (1 - progress));
+        canvas.DrawCircle(offsetX + _aiClick.X * (_screenWidth - 1) * scale,
+            offsetY + _aiClick.Y * (_screenHeight - 1) * scale, (7 + 17 * progress) * _density, _aiHalo);
+        PostInvalidateOnAnimation();
     }
 
     // ---- Touch ----

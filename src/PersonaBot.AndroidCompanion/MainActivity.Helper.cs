@@ -72,7 +72,7 @@ public sealed partial class MainActivity
                 row.AddView(_lookButton, new LinearLayout.LayoutParams(0, activity.Dp(42), 1) { LeftMargin = activity.Dp(6) });
                 _lookButton.Click += (_, _) => _ = LookAsync(requested: true);
             }
-            _notice = activity.Label("", 13, Muted);
+            _notice = activity.Label("", 13, _activity.Muted);
             _notice.Visibility = ViewStates.Gone;
             _panel = activity.Card();
             _bubble = new ScrollView(activity) { Visibility = ViewStates.Gone };
@@ -191,9 +191,9 @@ public sealed partial class MainActivity
                     _suggestion = suggestion;
                     _hideSuggestionAt = DateTimeOffset.UtcNow.AddSeconds(30);
                     _panel.RemoveAllViews();
-                    _panel.AddView(_activity.Label(suggestion.Say, 15, Ink, bold: true));
+                    _panel.AddView(_activity.Label(suggestion.Say, 15, _activity.Ink, bold: true));
                     if (!string.IsNullOrWhiteSpace(suggestion.Question))
-                        _activity.AddSpaced(_panel, _activity.Label(suggestion.Question, 13, Muted));
+                        _activity.AddSpaced(_panel, _activity.Label(suggestion.Question, 13, _activity.Muted));
                     foreach (var option in suggestion.Options.Take(4))
                         AddAction(option, () => AskForGoal($"{suggestion.Question ?? suggestion.Say} {option}"));
                     AddAction("Guide Me", () => AskForGoal(suggestion.Question ?? suggestion.Say));
@@ -227,7 +227,7 @@ public sealed partial class MainActivity
         {
             if (_page.IsCancellationRequested || !_supported || _display == null || _activity._phoneGuide != null) return;
             var input = _activity.Field("What would you like to do?", initial ?? "");
-            using var dialog = new AlertDialog.Builder(_activity);
+            using var dialog = _activity.Dialog();
             dialog.SetTitle("Guide Me");
             dialog.SetMessage("The helper will show you the steps on the VM’s main display.");
             dialog.SetView(input);
@@ -290,16 +290,16 @@ public sealed partial class MainActivity
             _viewer.SetGuideMarker(step?.X, step?.Y);
             _panel.RemoveAllViews();
             _panel.AddView(_activity.Label(step?.Text ?? guide.Reply ?? (guide.Working ? "The helper is looking…" : "Ask me what to do next."),
-                15, Ink, bold: true));
+                15, _activity.Ink, bold: true));
             if (step?.Kind == "point-click")
-                _activity.AddSpaced(_panel, _activity.Label("Use Take control to click the marked spot, or tap Done.", 13, Muted));
+                _activity.AddSpaced(_panel, _activity.Label("Use Take control to click the marked spot, or tap Done.", 13, _activity.Muted));
             if (step is { Options.Count: > 0, Multiple: true })
             {
                 var options = step.Options.Take(8).ToArray();
                 var checkedOptions = new bool[options.Length];
                 AddAction("Choose answers", () =>
                 {
-                    using var chooser = new AlertDialog.Builder(_activity);
+                    using var chooser = _activity.Dialog();
                     chooser.SetTitle(step.Text);
                     chooser.SetMultiChoiceItems(options, checkedOptions, (_, entry) => checkedOptions[entry.Which] = entry.IsChecked);
                     chooser.SetPositiveButton("Send", (_, _) => _ = ReplyAsync(guide.Id, step.Id, "answer", choices:
@@ -321,7 +321,7 @@ public sealed partial class MainActivity
             else if (step?.Kind == "offer")
             {
                 if (!step.CanDelegate)
-                    _activity.AddSpaced(_panel, _activity.Label("Give back control to let the helper do this step.", 13, Muted));
+                    _activity.AddSpaced(_panel, _activity.Label("Give back control to let the helper do this step.", 13, _activity.Muted));
                 AddAction("I’ll do it", () => _ = ReplyAsync(guide.Id, step.Id, "decline"));
             }
             if (step?.CanDelegate == true && step.Kind != "question")
@@ -339,7 +339,7 @@ public sealed partial class MainActivity
         private void AskForReply(Guid guide, Guid? step)
         {
             var input = _activity.Field("Reply to the helper", "");
-            using var dialog = new AlertDialog.Builder(_activity);
+            using var dialog = _activity.Dialog();
             dialog.SetTitle("Reply");
             dialog.SetView(input);
             dialog.SetPositiveButton("Send", (_, _) =>

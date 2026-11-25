@@ -27,6 +27,8 @@
     <Compile Include="../PersonaBot.Core/IKeyStore.cs" Link="IKeyStore.cs" />
     <Compile Include="../PersonaBot.Core/ScreenPreviewProtocol.cs" Link="ScreenPreviewProtocol.cs" />
     <Compile Include="../PersonaBot.Core/AndroidCompanionProtocol.cs" Link="AndroidCompanionProtocol.cs" />
+    <Compile Include="../PersonaBot.Core/CompanionPointer.cs" Link="CompanionPointer.cs" />
+    <Compile Include="../PersonaBot.Core/PersonaThemes.cs" Link="PersonaThemes.cs" />
     <Compile Include="../PersonaBot.UI/ComposerCommands.cs" Link="ComposerCommands.cs" />
     <Compile Include="../PersonaBot.UI/Mascot/MascotModel.cs;../PersonaBot.UI/Mascot/Mesh3D.cs;../PersonaBot.UI/Mascot/Renderer3D.cs;../PersonaBot.UI/Mascot/Scene3D.cs"
              Link="Mascot/%(Filename)%(Extension)" />

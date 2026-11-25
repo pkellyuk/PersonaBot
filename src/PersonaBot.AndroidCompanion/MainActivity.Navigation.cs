@@ -29,7 +29,7 @@ public sealed partial class MainActivity
         button.Click += (_, _) =>
         {
             var modes = Enum.GetValues<NavigationMode>();
-            using var dialog = new AlertDialog.Builder(this);
+            using var dialog = Dialog();
             dialog.SetTitle("Navigation");
             dialog.SetSingleChoiceItems(modes.Select(mode => mode.ToString()).ToArray(), Array.IndexOf(modes, _navigation), (sender, item) =>
             {
@@ -58,7 +58,7 @@ public sealed partial class MainActivity
     private void ChooseScreen()
     {
         var tabs = DisplayTabs;
-        using var dialog = new AlertDialog.Builder(this);
+        using var dialog = Dialog();
         dialog.SetTitle("Screens");
         dialog.SetSingleChoiceItems(tabs.Select(tab => tab.ToString()).ToArray(), Array.IndexOf(tabs, _tab), (sender, item) =>
         {

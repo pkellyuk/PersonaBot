@@ -38,11 +38,9 @@ public sealed class ChatStore
     /// <param name="legacy">A pre-multichat session to turn into the first chat when the project has none.</param>
     /// <param name="projectName">The project's display name when it has to be created (the persona's name).</param>
     public ChatStore(string? projectId = null, SessionState? legacy = null, string? projectName = null)
+        : this(projectId, projectName)
     {
-        _projectId = string.IsNullOrWhiteSpace(projectId) ? DefaultProjectId : projectId.Trim();
-        _projectName = string.IsNullOrWhiteSpace(projectName) ? null : projectName.Trim();
         Trace.WriteLine($"ChatStore ctor enter: project={_projectId}");
-        _db = PersonaBotDatabase.EnsureReady();
         // Creating the project and importing the old JSON chats commit together: a failed import
         // leaves no project row, so it runs again next time instead of being skipped.
         var fresh = false;
@@ -73,6 +71,13 @@ public sealed class ChatStore
         Trace.WriteLine($"ChatStore ctor exit: {Chats.Count} chats, active={ActiveId}");
     }
 
+    private ChatStore(string? projectId, string? projectName)
+    {
+        _projectId = string.IsNullOrWhiteSpace(projectId) ? DefaultProjectId : projectId.Trim();
+        _projectName = string.IsNullOrWhiteSpace(projectName) ? null : projectName.Trim();
+        _db = PersonaBotDatabase.EnsureReady();
+    }
+
     public string ProjectId => _projectId;
 
     /// <summary>Pinned first, with saved positions or creation order within each group.</summary>
@@ -91,14 +96,36 @@ public sealed class ChatStore
     {
         const int pageSize = 40;
         var rows = PersonaBotDatabase.EnsureReady().Query("""
-            SELECT Position, Role, SUBSTR(Text, 1, 12000) AS Text, Time
+            SELECT Position, Role, SUBSTR(Text, 1, 12000) AS Text, Time, length(Image) AS ImageSize
             FROM PersonaBotTranscript WHERE ThreadId = @Id AND Position < @Before
             ORDER BY Position DESC LIMIT @Limit
             """, P("@Id", chatId), P("@Before", before ?? int.MaxValue), P("@Limit", pageSize + 1)).ToArray();
         var messages = rows.Take(pageSize).Reverse().Select(row => new CompanionMessage(
-            (string)row["Role"]!, (string)row["Text"]!, DateTimeOffset.Parse((string)row["Time"]!))).ToArray();
+            (string)row["Role"]!, (string)row["Text"]!, DateTimeOffset.Parse((string)row["Time"]!),
+            row["ImageSize"] is long and > 0 and <= CompanionMessage.MaxImageBytes
+                ? Convert.ToInt32(row["Position"]) : null)).ToArray();
         return new(Messages: messages, Earlier: rows.Length > pageSize ? Convert.ToInt32(rows[pageSize - 1]["Position"]) : null);
     }
+
+    public static byte[]? ReadCompanionImage(string chatId, int position, DateTimeOffset time)
+    {
+        var row = PersonaBotDatabase.EnsureReady().Query("""
+            SELECT Image, Time FROM PersonaBotTranscript WHERE ThreadId = @Id AND Position = @Position
+            AND length(Image) BETWEEN 1 AND @Maximum
+            """, P("@Id", chatId), P("@Position", position), P("@Maximum", CompanionMessage.MaxImageBytes)).SingleOrDefault();
+        return row != null && DateTimeOffset.Parse((string)row["Time"]!) == time ? row["Image"] as byte[] : null;
+    }
+
+    public static IReadOnlyList<CompanionQueuedMessage> ReadCompanionQueue(string chatId) =>
+        PersonaBotDatabase.EnsureReady().Query("""
+            SELECT Id, SUBSTR(Text, 1, 400) AS Text, (Image IS NOT NULL OR Files IS NOT NULL) AS HasAttachments
+            FROM PersonaBotQueue WHERE ThreadId = @Id ORDER BY Position
+            """, P("@Id", chatId)).Select(row => new CompanionQueuedMessage((string)row["Id"]!,
+                ChatQueue.Preview((string)row["Text"]!, 110), Convert.ToInt64(row["HasAttachments"]) != 0)).ToArray();
+
+    public static bool CancelCompanionQueueItem(string chatId, string id) =>
+        PersonaBotDatabase.EnsureReady().Execute("DELETE FROM PersonaBotQueue WHERE ThreadId = @Thread AND Id = @Id",
+            P("@Thread", chatId), P("@Id", id)) > 0;
 
     private List<SavedChat> ReadChats(bool pinnedFirst) => ReadChats(_db, _projectId, pinnedFirst);
 
@@ -177,14 +204,36 @@ public sealed class ChatStore
         var now = DateTime.UtcNow;
         _db.ExecuteInTransaction((_, _) =>
         {
-            _db.SaveThread(chat.Id, _projectId, chat.Title, StateId(chat.Id), false, now, now);
-            _db.Execute("INSERT INTO PersonaBotChats (ThreadId, ProjectId, UpdatedAt) VALUES (@Id, @Project, @Now)",
-                P("@Id", chat.Id), P("@Project", _projectId), P("@Now", now.ToString("O")));
+            InsertChat(chat, now);
             SetActive(chat.Id);
         });
         Save(chat.Id, legacy ?? new());
         Trace.WriteLine($"ChatStore.Create exit: {chat.Id}");
         return chat;
+    }
+
+    public static SavedChat CreateFromCompanion(string projectId, string projectName, Guid requestId)
+    {
+        var store = new ChatStore(projectId, projectName);
+        var id = requestId.ToString("N");
+        var chat = new SavedChat { Id = id };
+        store._db.ExecuteInTransaction((_, _) =>
+        {
+            store.EnsureProject();
+            var existing = store.Chats.FirstOrDefault(item => item.Id == id);
+            if (existing != null) { chat = existing; return; }
+            if (store._db.ExecuteScalar<long>("SELECT COUNT(*) FROM Threads WHERE Id = @Id", P("@Id", id)) != 0)
+                throw new InvalidOperationException("This new chat request is already in use.");
+            store.InsertChat(chat, chat.Updated.UtcDateTime);
+        });
+        return chat;
+    }
+
+    private void InsertChat(SavedChat chat, DateTime now)
+    {
+        _db.SaveThread(chat.Id, _projectId, chat.Title, StateId(chat.Id), false, now, now);
+        _db.Execute("INSERT INTO PersonaBotChats (ThreadId, ProjectId, UpdatedAt) VALUES (@Id, @Project, @Now)",
+            P("@Id", chat.Id), P("@Project", _projectId), P("@Now", now.ToString("O")));
     }
 
     /// <summary>Saves a chat's content. Any VM checkpoint on <paramref name="state"/> is ignored here.</summary>

@@ -318,6 +318,10 @@ public sealed partial class MainActivity : Activity
         AddSpaced(_body, picker);
         var status = Label("Connecting to your PC…", 13, Muted);
         _body.AddView(status);
+        var create = ActionButton("New chat", primary: true);
+        create.Enabled = false;
+        create.Click += (_, _) => ChooseNewChat(client, create, status, token);
+        AddSpaced(_body, create);
         var scroll = new ScrollView(this);
         var rows = Column();
         scroll.AddView(rows);
@@ -327,13 +331,14 @@ public sealed partial class MainActivity : Activity
         void DrawChats()
         {
             UpdateBotPicker(picker);
+            create.Enabled = !token.IsCancellationRequested && !_creatingChat && _supportsNewChat && _bots.Count > 0 && _machines.Count > 0;
             var chats = _botId == null ? _chats : _chats.Where(chat => chat.Key.PersonaId == _botId).ToArray();
             if (current != null && current.SequenceEqual(chats)) return;
             current = chats;
             var offset = rows.ChildCount == 0 ? _chatListOffset : scroll.ScrollY;
             rows.RemoveAllViews();
-            if (chats.Count == 0) AddSpaced(rows, Label(_botId == null ? "Open a chat on the PC to see it here."
-                : "This bot has no open chats on the PC.", 15, Muted));
+            if (chats.Count == 0) AddSpaced(rows, Label(_supportsNewChat ? "No chats yet."
+                : "Open a chat on the PC to see it here.", 15, Muted));
             foreach (var chat in chats)
             {
                 var title = Label(chat.Title, 17, bold: true);
@@ -367,6 +372,7 @@ public sealed partial class MainActivity : Activity
         var transcript = Column();
         scroll.AddView(transcript);
         _body.AddView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+        var queue = BuildChatQueue(client, chat.Key, status, token);
         var composer = Field("Message PersonaBot", _drafts.GetValueOrDefault(chat.Key, ""));
         composer.InputType = InputTypes.ClassText | InputTypes.TextFlagMultiLine | InputTypes.TextFlagCapSentences;
         composer.SetMaxLines(4);
@@ -385,6 +391,7 @@ public sealed partial class MainActivity : Activity
         var older = savedPosition?.Older ?? [];
         int? earlier = savedPosition?.Earlier;
         bool loadingOlder = false;
+        var images = new Dictionary<(int Position, DateTimeOffset Time), Bitmap>();
         _saveScroll = () =>
         {
             if (recent == null) return;
@@ -425,7 +432,9 @@ public sealed partial class MainActivity : Activity
             {
                 var label = message.Role == "PersonaBot" ? chat.Persona : message.Role;
                 var card = Card(Label($"{label} · {message.Time.ToLocalTime():HH:mm}", 12, message.Role == "You" ? Ink : Muted, bold: true),
-                    Label(message.Text, 15, selectable: true));
+                    RenderChatText(message));
+                if (message.ImagePosition is { } imagePosition && !token.IsCancellationRequested)
+                    AddChatImage(card, client, chat.Key, imagePosition, message.Time, images, token);
                 if (message.Role == "You") card.Background = Shape(Blue, border: Blue);
                 AddSpaced(transcript, card);
             }
@@ -440,6 +449,7 @@ public sealed partial class MainActivity : Activity
             stop.Enabled = run is not null and not "Stopping";
             send.Text = run == null ? "Send" : "Queue";
             status.Text = run ?? "Ready";
+            queue(result.Queue);
             var messages = result.Messages ?? [];
             if (recent != null && recent.SequenceEqual(messages)) return;
             var offset = recent == null ? savedPosition?.Offset :

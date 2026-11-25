@@ -12,6 +12,47 @@ public sealed class ChatStoreTests
     private static string NewProject() => "test-" + Guid.NewGuid().ToString("N");
 
     [Fact]
+    public void CompanionCreationIsRetryableWithoutSwitchingTheDesktopChat()
+    {
+        var project = NewProject();
+        var store = new ChatStore(project);
+        var current = store.ActiveId;
+        var requestId = Guid.NewGuid();
+        var created = ChatStore.CreateFromCompanion(project, "Test Persona", requestId);
+        var retried = ChatStore.CreateFromCompanion(project, "Test Persona", requestId);
+
+        Assert.Equal(created.Id, retried.Id);
+        Assert.Equal(current, store.ActiveId);
+        Assert.Equal([current, created.Id], store.Chats.Select(chat => chat.Id));
+        Assert.Empty(store.Load(created.Id).Transcript);
+        Assert.Throws<InvalidOperationException>(() => ChatStore.CreateFromCompanion(NewProject(), "Other Persona", requestId));
+    }
+
+    [Fact]
+    public void CompanionQueueCancellationAndImageLookupPreserveTheRestOfTheSavedChat()
+    {
+        var store = new ChatStore(NewProject());
+        var chat = store.ActiveId;
+        var time = DateTimeOffset.UtcNow;
+        byte[] image = [1, 2, 3];
+        store.Save(chat, new SessionState
+        {
+            Transcript = [new("You", "Look at this", image, time)],
+            Queue = [new("one", "First", image, time), new("two", "Second", null, time)]
+        });
+        var queued = ChatStore.ReadCompanionQueue(chat);
+        Assert.Equal(["one", "two"], queued.Select(item => item.Id));
+        Assert.True(queued[0].HasAttachments);
+        Assert.False(ChatStore.CancelCompanionQueueItem(store.Create().Id, "one"));
+        Assert.True(ChatStore.CancelCompanionQueueItem(chat, "one"));
+        Assert.False(ChatStore.CancelCompanionQueueItem(chat, "one"));
+        Assert.Equal("two", Assert.Single(store.Load(chat).Queue).Id);
+        Assert.Equal(0, Assert.Single(ChatStore.ReadCompanionHistory(chat, null).Messages!).ImagePosition);
+        Assert.Null(ChatStore.ReadCompanionImage(chat, 0, time.AddSeconds(1)));
+        Assert.Equal(image, ChatStore.ReadCompanionImage(chat, 0, time));
+    }
+
+    [Fact]
     public void ChatsKeepCreationOrderOnSelectionAndPersistManualOrder()
     {
         var project = NewProject();

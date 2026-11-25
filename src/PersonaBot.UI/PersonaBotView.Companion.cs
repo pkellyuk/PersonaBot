@@ -27,18 +27,71 @@ public sealed partial class PersonaBotView
 
     public CompanionReply CompanionHistory(CompanionChatKey key, int? before)
     {
-        var persona = CompanionPersona(key);
-        var project = CompanionProjectId(persona);
-        if (!ChatStore.ExistingChat(project, key.ChatId))
-            throw new InvalidOperationException("This chat is no longer available.");
+        var project = ExistingCompanionProject(key);
         var run = CompanionRun(project, key.ChatId);
-        var entries = IsCompanionChatOpen(project, key.ChatId) ? _entries : run?.Entries;
-        if (entries == null) return ChatStore.ReadCompanionHistory(key.ChatId, before);
+        var open = IsCompanionChatOpen(project, key.ChatId);
+        var entries = run is { InBackground: true } ? run.Entries : open ? _entries : null;
+        var queue = before.HasValue ? null : CompanionQueue(key.ChatId, open, run);
+        if (entries == null) return ChatStore.ReadCompanionHistory(key.ChatId, before) with { Queue = queue };
         var end = Math.Clamp(before ?? entries.Count, 0, entries.Count);
         var start = Math.Max(0, end - 40);
         return new(Messages: entries.Skip(start).Take(end - start)
-            .Select(entry => new CompanionMessage(entry.Role, entry.Text.Length > 12_000 ? entry.Text[..12_000] + "…" : entry.Text, entry.Time))
-            .ToArray(), RunStatus: run == null ? null : RunStatus(run).Label, Earlier: start > 0 ? start : null);
+            .Select((entry, index) => new CompanionMessage(entry.Role,
+                entry.Text.Length > 12_000 ? entry.Text[..12_000] + "…" : entry.Text, entry.Time,
+                entry.Image is { Length: > 0 and <= CompanionMessage.MaxImageBytes } ? start + index : null))
+            .ToArray(), RunStatus: run == null ? null : RunStatus(run).Label, Earlier: start > 0 ? start : null, Queue: queue);
+    }
+
+    public CompanionChat CreateCompanionChat(string machineId, string personaId, Guid requestId)
+    {
+        if (_closing || _vmChanging || _switchingChat)
+            throw new InvalidOperationException("This VM is busy changing state.");
+        var machine = _machine ?? throw new InvalidOperationException("Open this VM on the PC first.");
+        var key = new CompanionChatKey(machineId, personaId, requestId.ToString("N"));
+        var persona = CompanionPersona(key);
+        var project = CompanionProjectId(persona);
+        var chat = ChatStore.CreateFromCompanion(project, _machineTabs ? $"{persona.Name} · {machine.Name}" : persona.Name, requestId);
+        if (_chatStore?.ProjectId == project) RefreshChatList();
+        var run = CompanionRun(project, chat.Id);
+        return new(key, machine.Name, persona.Name, chat.Title, persona.Colour, chat.Updated,
+            run == null ? null : RunStatus(run).Label, chat.Pinned);
+    }
+
+    public CompanionReply CancelCompanionQueueItem(CompanionChatKey key, string id)
+    {
+        if (_switchingChat || _vmChanging || _closing)
+            throw new InvalidOperationException("The PC is switching chats or VMs. Try again.");
+        var project = ExistingCompanionProject(key);
+        var run = CompanionRun(project, key.ChatId);
+        var open = IsCompanionChatOpen(project, key.ChatId);
+        bool removed;
+        if (run is { InBackground: true })
+            removed = run.Queue?.RemoveAll(item => item.Id == id) > 0;
+        else if (open)
+        {
+            removed = _queue.Cancel(id);
+            if (removed) SaveQueueQuietly();
+        }
+        else removed = ChatStore.CancelCompanionQueueItem(key.ChatId, id);
+        return new(Error: removed ? null : "That message is no longer waiting in the queue.",
+            Queue: CompanionQueue(key.ChatId, open, run));
+    }
+
+    private IReadOnlyList<CompanionQueuedMessage> CompanionQueue(string chatId, bool open, ChatRun? run)
+    {
+        IReadOnlyList<QueuedMessage>? queue = run is { InBackground: true } ? run.Queue ?? [] : open ? _queue.Snapshot() : null;
+        return queue == null ? ChatStore.ReadCompanionQueue(chatId) : queue.Select(item => new CompanionQueuedMessage(
+            item.Id, ChatQueue.Preview(item.Text, 110), item.Image != null || item.Files is { Count: > 0 })).ToArray();
+    }
+
+    public byte[]? CompanionMessageImage(CompanionChatKey key, int position, DateTimeOffset time)
+    {
+        var project = ExistingCompanionProject(key);
+        var run = CompanionRun(project, key.ChatId);
+        var entries = run is { InBackground: true } ? run.Entries : IsCompanionChatOpen(project, key.ChatId) ? _entries : null;
+        if (entries == null) return ChatStore.ReadCompanionImage(key.ChatId, position, time);
+        if (position < 0 || position >= entries.Count || entries[position].Time != time) return null;
+        return entries[position].Image is { Length: > 0 and <= CompanionMessage.MaxImageBytes } image ? image : null;
     }
 
     public async Task SendFromCompanionAsync(CompanionChatKey key, string text, Guid messageId, CancellationToken token)
@@ -92,6 +145,14 @@ public sealed partial class PersonaBotView
 
     private string CompanionProjectId(Persona persona) =>
         _machineTabs && _machine != null ? MachineSessions.ProjectId(_machine.Id, persona) : persona.ProjectId;
+
+    private string ExistingCompanionProject(CompanionChatKey key)
+    {
+        var project = CompanionProjectId(CompanionPersona(key));
+        if (!ChatStore.ExistingChat(project, key.ChatId))
+            throw new InvalidOperationException("This chat is no longer available.");
+        return project;
+    }
 
     private bool IsCompanionChatOpen(string project, string chatId) =>
         _chatStore?.ProjectId == project && _chatStore.ActiveId == chatId;

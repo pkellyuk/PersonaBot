@@ -12,6 +12,7 @@ public sealed partial class MainActivity
     private IReadOnlyList<CompanionBot> _bots = [];
     private IReadOnlyList<CompanionChat> _chats = [];
     private bool _hasOverview;
+    private bool _supportsNewChat;
     private PopupWindow? _botPopup;
     private readonly Dictionary<string, Bitmap?> _botAvatars = [];
 
@@ -19,6 +20,7 @@ public sealed partial class MainActivity
     {
         UpdateDirectory(client, overview.Directory);
         _hasOverview = true;
+        _supportsNewChat = overview.SupportsNewChat;
         _machines = overview.Machines ?? [];
         _chats = overview.Chats ?? [];
         _bots = (overview.Bots ?? []).Concat(_chats.Select(chat => new CompanionBot(chat.Key.PersonaId, chat.Persona,

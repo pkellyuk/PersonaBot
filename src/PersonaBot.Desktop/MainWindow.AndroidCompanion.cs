@@ -308,14 +308,24 @@ public sealed partial class MainWindow
                 Machines: views.Select(view => view.CompanionMachineInfo()).OfType<CompanionMachine>().ToArray(),
                 Bots: views.Where(view => view.CurrentMachine != null).SelectMany(view => view.AllPersonas)
                     .DistinctBy(persona => persona.Id)
-                    .Select(persona => new CompanionBot(persona.Id, persona.Name, persona.Avatar, persona.Colour, persona.Tagline)).ToArray()));
+                    .Select(persona => new CompanionBot(persona.Id, persona.Name, persona.Avatar, persona.Colour, persona.Tagline)).ToArray(),
+                SupportsNewChat: true));
         var machineId = request.Chat?.MachineId ?? request.MachineId;
         var target = views.FirstOrDefault(view => view.CurrentMachine?.Id == machineId && machineId != null);
         if (target == null) return new(new(Error: "Open this VM on the PC first."));
         switch (request.Action)
         {
+            case "new-chat" when request.PersonaId is { Length: > 0 and <= 128 } personaId &&
+                    request.MessageId is { } requestId && requestId != Guid.Empty:
+                return new(new(CreatedChat: target.CreateCompanionChat(machineId!, personaId, requestId)));
             case "history" when request.Chat is { } chat:
                 return new(target.CompanionHistory(chat, request.Before));
+            case "cancel-queued" when request.Chat is { } chat && request.QueueId is { Length: > 0 and <= 128 } id:
+                return new(target.CancelCompanionQueueItem(chat, id));
+            case "message-image" when request.Chat is { } chat && request.ImagePosition is >= 0 and var position &&
+                    request.MessageTime is { } time:
+                return target.CompanionMessageImage(chat, position, time) is { } image
+                    ? new(new(MessageImage: image)) : new(new(Error: "This image is no longer available."));
             case "send" when request.Chat is { } chat && request.Text is { Length: > 0 and <= 4000 } text &&
                     !string.IsNullOrWhiteSpace(text) && request.MessageId is { } messageId && messageId != Guid.Empty:
                 await target.SendFromCompanionAsync(chat, text.Trim(), messageId, token);

@@ -68,7 +68,7 @@ public sealed partial class MainActivity
             _creatingChat = false;
             if (!token.IsCancellationRequested)
             {
-                button.Text = "New chat";
+                button.Text = "+ New chat";
                 button.Enabled = _supportsNewChat;
             }
         }

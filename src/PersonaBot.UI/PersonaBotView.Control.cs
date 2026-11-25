@@ -43,7 +43,7 @@ public sealed partial class PersonaBotView
     private string? _refusedChat;
 
     /// <summary>The person's mouse and keyboard reach the desktop: Control is On or Shared.</summary>
-    private bool PersonCanUseDesktop => _controlMode != ControlMode.Off;
+    private bool PersonCanUseDesktop => _phoneControl == null && _controlMode != ControlMode.Off;
 
     /// <summary>The bots' mouse and keyboard are refused: Control is On.</summary>
     private bool BotsMustNotTouch => _controlMode == ControlMode.On;
@@ -166,7 +166,8 @@ public sealed partial class PersonaBotView
     /// <summary>The label over the desktop, for a running machine whose Control is On or Shared (Off shows LIVE).</summary>
     private void ShowControlState()
     {
-        if (_controlMode == ControlMode.On) { _desktopState.Text = "YOU HAVE CONTROL"; _desktopState.Foreground = Brush(SwitchAccent); }
+        if (_phoneControl != null) { _desktopState.Text = "PHONE HAS CONTROL"; _desktopState.Foreground = Brush(SwitchAccent); }
+        else if (_controlMode == ControlMode.On) { _desktopState.Text = "YOU HAVE CONTROL"; _desktopState.Foreground = Brush(SwitchAccent); }
         else if (_controlMode == ControlMode.Shared) { _desktopState.Text = "SHARED"; _desktopState.Foreground = Brush(SwitchAccent); }
     }
 
@@ -174,6 +175,7 @@ public sealed partial class PersonaBotView
     /// <param name="announce">False when a bot took the desktop back itself: it needs no telling.</param>
     private void SetControl(ControlMode mode, bool announce = true)
     {
+        if (announce) _phoneControl?.Cancel();
         // A toggle un-checks itself when clicked again: the switch always shows exactly one segment.
         _controlOff.IsChecked = mode == ControlMode.Off; _controlOn.IsChecked = mode == ControlMode.On; _controlShared.IsChecked = mode == ControlMode.Shared;
         if (mode == _controlMode) return;
@@ -249,7 +251,7 @@ public sealed partial class PersonaBotView
         var own = PersonCanUseDesktop && (_botScreen != null || _vm?.DrawsOwnCursor == true);
         // The blue AI pointer marks where the bots point, so it shows while they can use the desktop (Control off
         // or shared); with Control on the pointer is the person's alone and the marker would be a stranger there.
-        _screen.ShowAiPointer = !BotsMustNotTouch;
+        _screen.ShowAiPointer = _phoneControl == null && !BotsMustNotTouch;
         // Drawing: a crayon shows where the ink goes.
         if (_screen.Annotating)
         {

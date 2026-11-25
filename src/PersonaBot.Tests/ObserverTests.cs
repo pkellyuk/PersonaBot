@@ -196,5 +196,10 @@ public sealed class ObserverTests
         Assert.Equal("halfords.com", look.Place);
         Assert.True(look.Text.Contains("Pilot Sport", StringComparison.OrdinalIgnoreCase), "Read: " + look.Text.Replace('\n', '|'));
         Assert.Equal(ObserverEyes.ThumbnailWidth * ObserverEyes.ThumbnailHeight, look.Thumbnail.Length);
+
+        var corner = ObserverEyes.Look(png.ToArray(), 0, 0)!;
+        var display = ObserverEyes.Look(png.ToArray(), 0, 0, wholeDisplay: true)!;
+        Assert.DoesNotContain("Pilot Sport", corner.Text, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("Pilot Sport", display.Text, StringComparison.OrdinalIgnoreCase);
     }
 }

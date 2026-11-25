@@ -10,22 +10,45 @@ public sealed record CompanionMessage(string Role, string Text, DateTimeOffset T
     public const int MaxImageBytes = 3_000_000;
 }
 public sealed record CompanionQueuedMessage(string Id, string Preview, bool HasAttachments);
+public sealed record CompanionInput(string Kind, double X = 0, double Y = 0, int Buttons = 0, int Scroll = 0,
+    string? Text = null);
+public sealed record CompanionSuggestion(string Say, string? Question, IReadOnlyList<string> Options);
+public sealed record CompanionGuideStep(Guid Id, string Kind, string Text, IReadOnlyList<string> Options,
+    double? X = null, double? Y = null, bool Multiple = false, bool CanDelegate = false);
+public sealed record CompanionGuideState(Guid Id, CompanionChatKey Chat, bool Working, string? Reply, CompanionGuideStep? Step);
+public sealed record CompanionWorkItem(string Title, string Status, string? Details = null);
+public sealed record CompanionGoal(string Id, string Title, string Status, string Progress,
+    IReadOnlyList<CompanionWorkItem> Tasks, string? Blocker = null, string? Outcome = null,
+    IReadOnlyList<CompanionWorkItem>? Criteria = null);
+public sealed record CompanionChatPreferences(string Model, string Verbosity, string? Effort,
+    IReadOnlyList<string> VerbosityOptions, IReadOnlyList<string> EffortLevels);
+public sealed record CompanionUpload(string Name, byte[] Data)
+{
+    public const int MaximumBytes = 3_000_000;
+}
 public sealed record CompanionMachine(string Id, string Name, string State, int? Cpus, int? MemoryMb, string? Display);
 public sealed record CompanionBot(string Id, string Name, string? Avatar = null, string? Colour = null, string? Tagline = null);
 public sealed record CompanionRequest(string Action, CompanionChatKey? Chat = null, string? MachineId = null,
     string? Text = null, Guid? MessageId = null, string? DeviceName = null, int? Before = null,
-    string? PersonaId = null, string? QueueId = null, int? ImagePosition = null, DateTimeOffset? MessageTime = null);
+    string? PersonaId = null, string? QueueId = null, int? ImagePosition = null, DateTimeOffset? MessageTime = null,
+    string? GoalId = null, string? Value = null, CompanionUpload? Upload = null,
+    Guid? GuideSession = null, Guid? GuideStep = null, IReadOnlyList<string>? Choices = null);
 public sealed record CompanionReply(string? Error = null, string? Pc = null, string? DeviceCode = null,
     IReadOnlyList<CompanionChat>? Chats = null, IReadOnlyList<CompanionMessage>? Messages = null,
     IReadOnlyList<CompanionMachine>? Machines = null, string? RunStatus = null, int? Earlier = null,
     CompanionDirectoryAccess? Directory = null, IReadOnlyList<CompanionBot>? Bots = null,
     bool SupportsNewChat = false, CompanionChat? CreatedChat = null,
-    IReadOnlyList<CompanionQueuedMessage>? Queue = null, byte[]? MessageImage = null);
+    IReadOnlyList<CompanionQueuedMessage>? Queue = null, byte[]? MessageImage = null,
+    bool SupportsScreenControl = false, bool SupportsChatCommands = false, string? Activity = null,
+    IReadOnlyList<CompanionGoal>? Goals = null, IReadOnlyList<CompanionWorkItem>? Tasks = null, string? Notice = null,
+    CompanionChatPreferences? ChatPreferences = null, bool SupportsHelper = false,
+    CompanionSuggestion? Suggestion = null, CompanionGuideState? Guide = null);
 
 // One request and reply per authenticated connection. A screen request then uses the preview frame format.
 internal static class AndroidCompanionProtocol
 {
     public const int MaxRequestBytes = 24 * 1024;
+    public const int MaxUploadRequestBytes = 4 * 1024 * 1024;
     public const int MaxReplyBytes = 4 * 1024 * 1024;
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { MaxDepth = 12 };
 

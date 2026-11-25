@@ -291,7 +291,7 @@ public sealed partial class PersonaBotView
     }
     /// <summary>
     /// Opens another chat: <paramref name="id"/>, a new one when null, the next after <paramref name="deleting"/>,
-    /// or, given a <paramref name="persona"/>, that persona's open chat (its own chats replace the list).
+    /// or, given a <paramref name="persona"/>, a chat for that persona (its own chats replace the list).
     /// With <paramref name="clear"/>, the open chat is emptied (ChatStore.Clear) and opened again, empty.
     /// </summary>
     private async Task SwitchChatAsync(string? id, string? deleting = null, Persona? persona = null, bool clear = false)
@@ -340,14 +340,15 @@ public sealed partial class PersonaBotView
             var next = deleting != null ? null : id;
             if (persona != null)
             {
-                // Another bot: its own project's chats, reopened where it left off.
+                var nextPersona = _personas!.Get(persona.Id);
+                var nextStore = OpenChatStore(nextPersona);
+                next = id != null && nextStore.Chats.Any(chat => chat.Id == id) ? id : nextStore.ActiveId;
                 Trace.WriteLine($"PersonaBotView.SwitchChatAsync: switching bot {_persona.Id} -> {persona.Id}, bot screen on show={_botScreen != null}");
                 // The screen on show was the last bot's own: back to the main display.
                 if (_botScreen != null) ShowScreen(null);
-                _personas!.Activate(persona.Id);
-                _persona = _personas.Get(persona.Id);
-                _chatStore = OpenChatStore(_persona);
-                next = _chatStore.ActiveId;
+                _personas.Activate(nextPersona.Id);
+                _persona = nextPersona;
+                _chatStore = nextStore;
                 UpdatePersonaButton();
             }
             else if (deleting != null) { await ReleaseChatScreenAsync(deleting); _chatStore.Delete(deleting); ForgetTaskList(deleting); next = _chatStore.ActiveId; Trace.WriteLine($"PersonaBotView.SwitchChatAsync: deleted {deleting}, opening {next}"); }

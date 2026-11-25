@@ -13,6 +13,7 @@ public sealed partial class MainActivity
     private IReadOnlyList<CompanionChat> _chats = [];
     private bool _hasOverview;
     private bool _supportsNewChat;
+    private bool _supportsChatCommands;
     private PopupWindow? _botPopup;
     private readonly Dictionary<string, Bitmap?> _botAvatars = [];
 
@@ -21,6 +22,7 @@ public sealed partial class MainActivity
         UpdateDirectory(client, overview.Directory);
         _hasOverview = true;
         _supportsNewChat = overview.SupportsNewChat;
+        _supportsChatCommands = overview.SupportsChatCommands;
         _machines = overview.Machines ?? [];
         _chats = overview.Chats ?? [];
         _bots = (overview.Bots ?? []).Concat(_chats.Select(chat => new CompanionBot(chat.Key.PersonaId, chat.Persona,
@@ -28,30 +30,38 @@ public sealed partial class MainActivity
             .DistinctBy(bot => bot.Id).OrderBy(bot => bot.Name, StringComparer.CurrentCultureIgnoreCase).ToArray();
     }
 
-    private LinearLayout BotPicker()
+    private FrameLayout BotPicker(CompanionChat? chat = null)
     {
-        var picker = new LinearLayout(this)
+        var picker = new FrameLayout(this)
         {
             Clickable = true, Focusable = true, Background = Shape(Raised, Line)
         };
-        picker.SetGravity(GravityFlags.CenterVertical);
-        picker.SetMinimumHeight(Dp(50));
-        picker.SetPadding(Dp(9), Dp(4), Dp(10), Dp(4));
-        UpdateBotPicker(picker);
+        UpdateBotPicker(picker, chat);
         picker.Click += (_, _) => ShowBotDropdown(picker);
         return picker;
     }
 
-    private void UpdateBotPicker(LinearLayout picker)
+    private void UpdateBotPicker(FrameLayout picker, CompanionChat? chat = null)
     {
-        var bot = _bots.FirstOrDefault(item => item.Id == _botId);
-        var name = bot?.Name ?? (_botId == null ? "All bots" : "Choose bot");
-        var display = $"Bot: {name}";
-        if (Equals(picker.Tag?.ToString(), $"{display}|{bot?.Avatar}|{bot?.Colour}")) return;
-        picker.Tag = new Java.Lang.String($"{display}|{bot?.Avatar}|{bot?.Colour}");
+        var id = chat?.Key.PersonaId ?? _botId;
+        var bot = _bots.FirstOrDefault(item => item.Id == id);
+        var name = chat?.Persona ?? bot?.Name ?? (_botId == null ? "All bots" : "Choose bot");
+        var avatar = bot?.Avatar ?? id;
+        var display = $"Switch bot. Current bot: {name}";
+        if (Equals(picker.Tag?.ToString(), $"{display}|{avatar}")) return;
+        picker.Tag = new Java.Lang.String($"{display}|{avatar}");
         picker.ContentDescription = display;
         picker.RemoveAllViews();
-        AddBotRow(picker, bot, name, subtitle: null, tail: "▾");
+        var icon = new ImageView(this);
+        if (GetBotAvatar(avatar) is { } image) icon.SetImageBitmap(image);
+        else icon.SetImageResource(AndroidCompanion.Resource.Drawable.personabot_icon);
+        icon.SetScaleType(ImageView.ScaleType.FitCenter);
+        picker.AddView(icon, new FrameLayout.LayoutParams(Dp(34), Dp(34), GravityFlags.Center));
+        var arrow = Label("▾", 12, Teal, bold: true);
+        arrow.Gravity = GravityFlags.Center;
+        arrow.SetPadding(0, 0, 0, 0);
+        arrow.Background = Shape(Canvas, Line);
+        picker.AddView(arrow, new FrameLayout.LayoutParams(Dp(15), Dp(15), GravityFlags.Bottom | GravityFlags.Right));
     }
 
     private async void ShowBotDropdown(View anchor)
@@ -106,7 +116,7 @@ public sealed partial class MainActivity
         DrawChoices();
         _botPopup = popup;
         popup.DismissEvent += (_, _) => { if (ReferenceEquals(_botPopup, popup)) _botPopup = null; };
-        popup.ShowAsDropDown(anchor, 0, Dp(4), GravityFlags.End);
+        popup.ShowAsDropDown(anchor, 0, Dp(4), GravityFlags.Start);
         try
         {
             var overview = await client.RequestAsync(new("overview"), token);

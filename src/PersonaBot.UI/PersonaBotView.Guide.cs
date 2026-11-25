@@ -57,7 +57,7 @@ public sealed partial class PersonaBotView
     public bool PersonMayAct => PersonCanUseDesktop;
 
     /// <summary>The bots can use the desktop now (Control Off or Shared).</summary>
-    public bool BotMayAct => !BotsMustNotTouch;
+    public bool BotMayAct => _phoneControl == null && !BotsMustNotTouch;
 
     /// <summary>The Control switch changed.</summary>
     public event Action? ControlChanged;
@@ -81,7 +81,7 @@ public sealed partial class PersonaBotView
     /// or a new "Guide: …" chat, in guide mode, <paramref name="guide"/> on screen for the bot's pointing and questions,
     /// and the question sent. The Control switch is left as the person has it. Returns false when Guide Me can't start now.
     /// </summary>
-    public async Task<bool> StartGuideAsync(string question, IGuide guide)
+    public async Task<bool> StartGuideAsync(string question, IGuide guide, bool useMainDisplay = false)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(question);
         ArgumentNullException.ThrowIfNull(guide);
@@ -106,6 +106,7 @@ public sealed partial class PersonaBotView
             Trace.TraceWarning("PersonaBotView.StartGuideAsync exit: no chat to guide in");
             return false;
         }
+        if (useMainDisplay && _botScreen != null) ShowScreen(null);
         if (recent == null) _chatStore.Rename(chatId, GuideRules.ChatTitle(question));
         else _chat.QueueInstruction("The person pressed Guide Me again with a new request. This is the same guide chat as before, so use what you already know about them and what they were doing.");
         RefreshChatList();
@@ -236,6 +237,7 @@ public sealed partial class PersonaBotView
     /// <summary>A live reply from the bot in a guide session goes to the guide's bubble.</summary>
     private void NoteGuideSaid(string role, string text)
     {
+        if (_guiding && role == "Error") _companionGuide?.Failed();
         if (!_guiding || role != "PersonaBot" || string.IsNullOrWhiteSpace(text)) return;
         GuideSaid?.Invoke(text);
     }

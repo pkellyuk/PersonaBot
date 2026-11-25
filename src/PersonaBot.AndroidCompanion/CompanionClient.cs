@@ -4,6 +4,7 @@ using System.Net.Http.Json;
 using System.Net.Security;
 using System.Net.Sockets;
 using System.Security.Authentication;
+using System.Threading.Channels;
 
 namespace PersonaBot;
 
@@ -60,6 +61,48 @@ internal sealed class CompanionClient(string code, CompanionDirectoryAccess? dir
             read.CancelAfter(TimeSpan.FromSeconds(10));
             var frame = await ScreenPreviewProtocol.ReceiveFrameAsync(session.Stream, read.Token);
             if (frame.Length != 0) yield return frame;
+        }
+    }
+
+    public async Task ControlAsync(CompanionRequest request, ChannelReader<CompanionInput> commands, Action acquired,
+        CancellationToken token)
+    {
+        using var session = await OpenAsync(token);
+        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(token);
+        using var startup = CancellationTokenSource.CreateLinkedTokenSource(token);
+        startup.CancelAfter(TimeSpan.FromSeconds(20));
+        var response = await SendAsync(session.Stream, request, startup.Token);
+        if (response.Error is { } error) throw new CompanionConnectionException(error);
+        acquired();
+        var closed = session.Stream.ReadAsync(new byte[1].AsMemory(), lifetime.Token).AsTask();
+        var sent = SendInputsAsync();
+        var completed = await Task.WhenAny(sent, closed);
+        await lifetime.CancelAsync();
+        try
+        {
+            await completed;
+            token.ThrowIfCancellationRequested();
+            throw new CompanionConnectionException("The PC released screen control.");
+        }
+        finally
+        {
+            try { await Task.WhenAll(sent, closed); }
+            catch (Exception ex) when (ex is OperationCanceledException or IOException or SocketException) { }
+        }
+
+        async Task SendInputsAsync()
+        {
+            while (!lifetime.IsCancellationRequested)
+            {
+                using var heartbeat = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+                heartbeat.CancelAfter(TimeSpan.FromSeconds(2));
+                CompanionInput input;
+                try { input = await commands.ReadAsync(heartbeat.Token); }
+                catch (OperationCanceledException) when (!lifetime.IsCancellationRequested) { input = new("keep-alive"); }
+                using var write = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+                write.CancelAfter(TimeSpan.FromSeconds(6));
+                await AndroidCompanionProtocol.WriteAsync(session.Stream, input, 8_192, write.Token);
+            }
         }
     }
 
@@ -154,7 +197,8 @@ internal sealed class CompanionClient(string code, CompanionDirectoryAccess? dir
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
         deadline.CancelAfter(TimeSpan.FromSeconds(request.Action == "pair" ? 105 : 24));
-        await AndroidCompanionProtocol.WriteAsync(secure, request, AndroidCompanionProtocol.MaxRequestBytes, deadline.Token);
+        await AndroidCompanionProtocol.WriteAsync(secure, request, request.Upload == null
+            ? AndroidCompanionProtocol.MaxRequestBytes : AndroidCompanionProtocol.MaxUploadRequestBytes, deadline.Token);
         return await AndroidCompanionProtocol.ReadAsync<CompanionReply>(secure, AndroidCompanionProtocol.MaxReplyBytes, deadline.Token);
     }
 }

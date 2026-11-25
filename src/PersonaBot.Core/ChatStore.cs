@@ -63,10 +63,12 @@ public sealed class ChatStore
             Trace.WriteLine($"ChatStore ctor: no chats yet, creating one{(fresh && legacy != null ? " from the legacy session" : "")}");
             Create(fresh ? legacy : null);
         }
-        if (!Chats.Any(chat => chat.Id == ActiveId))
+        var active = CurrentActiveOrNull();
+        var chats = Chats;
+        if (!chats.Any(chat => chat.Id == active))
         {
-            Trace.WriteLine("ChatStore ctor: the active chat is gone, activating the most recently updated chat with pins first");
-            Activate(FallbackChat(Chats).Id);
+            Trace.WriteLine("ChatStore ctor: no active chat, activating the most recently updated chat with pins first");
+            Activate(FallbackChat(chats).Id);
         }
         Trace.WriteLine($"ChatStore ctor exit: {Chats.Count} chats, active={ActiveId}");
     }

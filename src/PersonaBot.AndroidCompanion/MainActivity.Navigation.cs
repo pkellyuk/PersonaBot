@@ -7,6 +7,7 @@ namespace PersonaBot;
 public sealed partial class MainActivity
 {
     private enum NavigationMode { Buttons, Swipe, Both }
+    private static readonly Tab[] DisplayTabs = [Tab.Chats, Tab.Screen];
 
     private NavigationMode _navigation;
     private Button _screensMenu = null!;
@@ -56,7 +57,7 @@ public sealed partial class MainActivity
 
     private void ChooseScreen()
     {
-        var tabs = Enum.GetValues<Tab>();
+        var tabs = DisplayTabs;
         using var dialog = new AlertDialog.Builder(this);
         dialog.SetTitle("Screens");
         dialog.SetSingleChoiceItems(tabs.Select(tab => tab.ToString()).ToArray(), Array.IndexOf(tabs, _tab), (sender, item) =>
@@ -78,8 +79,10 @@ public sealed partial class MainActivity
                 _swipeX = touch.RawX;
                 _swipeY = touch.RawY;
                 var width = Window?.DecorView?.Width ?? 0;
-                _trackingSwipe = _navigation != NavigationMode.Buttons && !_keyboardOpen
+                _trackingSwipe = _tab != Tab.Settings && _navigation != NavigationMode.Buttons && !_keyboardOpen
                     && _swipeX > Dp(24) && _swipeX < width - Dp(24)
+                    && !_mascot.HitOnScreen(_swipeX, _swipeY)
+                    && (_mascotAvoid == null || !ContainsPoint(_mascotAvoid, _swipeX, _swipeY))
                     && (_screen == null || !ContainsPoint(_screen, _swipeX, _swipeY));
                 _swipeVelocity?.Dispose();
                 _swipeVelocity = _trackingSwipe ? VelocityTracker.Obtain() : null;
@@ -135,7 +138,7 @@ public sealed partial class MainActivity
         var width = _pageHost.Width;
         if (width == 0) return;
         var next = (int)_tab + (dx <= 0 ? 1 : -1);
-        Tab? target = Enum.IsDefined(typeof(Tab), next) ? (Tab)next : null;
+        Tab? target = next >= 0 && next < DisplayTabs.Length ? DisplayTabs[next] : null;
         if (target != _swipeTarget)
         {
             RemoveSwipePreview();

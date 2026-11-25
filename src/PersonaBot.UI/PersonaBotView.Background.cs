@@ -278,8 +278,8 @@ public sealed partial class PersonaBotView
         ArgumentNullException.ThrowIfNull(persona);
         Trace.WriteLine($"PersonaBotView.OpenBotChatAsync enter: {persona.Id}'s chat {chatId} (open now: {_persona.Id})");
         DismissTimelineResult(persona.Id, chatId);
-        if (persona.Id != _persona.Id) await SwitchPersonaAsync(_personas?.Get(persona.Id) ?? persona);
-        if (_chatStore != null && _chatStore.ActiveId != chatId && _chatStore.Chats.Any(c => c.Id == chatId)) await SwitchChatAsync(chatId);
+        if (persona.Id != _persona.Id && _personas != null) await SwitchChatAsync(chatId, persona: persona);
+        else if (_chatStore != null && _chatStore.ActiveId != chatId && _chatStore.Chats.Any(c => c.Id == chatId)) await SwitchChatAsync(chatId);
         Trace.WriteLine($"PersonaBotView.OpenBotChatAsync exit: now {_persona.Id}'s chat {_chatStore?.ActiveId}");
     }
 

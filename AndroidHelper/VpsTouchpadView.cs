@@ -113,6 +113,22 @@ public sealed class VpsTouchpadView : View
     }
 
     public bool HasPicture => _bitmap != null;
+    private (float X, float Y)? _guideMarker;
+
+    public void SetGuideMarker(double? x, double? y)
+    {
+        _guideMarker = x is >= 0 and <= 1 && y is >= 0 and <= 1 ? ((float)x.Value, (float)y.Value) : null;
+        Invalidate();
+    }
+
+    public PointF? PicturePoint(double x, double y)
+    {
+        if (!HasPicture || Width == 0 || Height == 0) return null;
+        var scale = Scale();
+        var (left, top) = Offset();
+        return new PointF(Math.Clamp(left + (float)x * _screenWidth * scale, 0, Width),
+            Math.Clamp(top + (float)y * _screenHeight * scale, 0, Height));
+    }
 
     /// <summary>Zoomed in: one finger pans the picture, so it is not free for swiping between screens.</summary>
     public bool IsZoomed => _zoom > 1.001f;
@@ -201,6 +217,15 @@ public sealed class VpsTouchpadView : View
             canvas.Scale(scale * _screenWidth / bitmap.Width, scale * _screenHeight / bitmap.Height);
             canvas.DrawBitmap(bitmap, 0, 0, _bitmapPaint);
             canvas.Restore();
+            if (_guideMarker is { } marker)
+            {
+                var x = offsetX + marker.X * (_screenWidth - 1) * scale;
+                var y = offsetY + marker.Y * (_screenHeight - 1) * scale;
+                using var halo = new Paint { AntiAlias = true, Color = Color.Rgb(115, 214, 196), StrokeWidth = 3 * _density };
+                halo.SetStyle(Paint.Style.Stroke);
+                canvas.DrawCircle(x, y, 15 * _density, halo);
+                canvas.DrawCircle(x, y, 5 * _density, halo);
+            }
         }
 
         if (_inControl)

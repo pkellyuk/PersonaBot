@@ -421,16 +421,24 @@ public sealed class BotDisplayScreen : IBotScreen, IGuestDisplayStream, IAsyncDi
         Trace.WriteLine($"BotDisplayScreen.CreateInput enter: :{Number}");
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
         var token = timeout.Token;
-        async Task<(Stream, IAsyncDisposable?)> Open(CancellationToken t)
-        {
-            var connection = await ConnectAsync(t);
-            return (connection.Stream, connection);
-        }
-        var input = Task.Run(() => RfbInput.ConnectAsync(Open, token), token).GetAwaiter().GetResult();
+        var input = Task.Run(() => RfbInput.ConnectAsync(OpenInputStreamAsync, token), token).GetAwaiter().GetResult();
         int inputCount;
         lock (_inputs) { _inputs.Add(input); inputCount = _inputs.Count; }
         Trace.WriteLine($"BotDisplayScreen.CreateInput exit: :{Number} now has {inputCount} input connections");
         return input;
+    }
+
+    // A lost connection ends the phone's lease. Retrying it could start a new desktop during a handoff.
+    internal async Task<RfbInput> OpenPhoneInputAsync(CancellationToken token)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        return await RfbInput.ConnectAsync(OpenInputStreamAsync, token, reconnect: false);
+    }
+
+    private async Task<(Stream, IAsyncDisposable?)> OpenInputStreamAsync(CancellationToken token)
+    {
+        var connection = await ConnectAsync(token);
+        return (connection.Stream, connection);
     }
 
     public async ValueTask DisposeAsync()

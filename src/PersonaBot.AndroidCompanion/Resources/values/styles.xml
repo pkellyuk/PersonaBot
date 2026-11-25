@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <style name="PersonaBotTheme" parent="android:style/Theme.Material.NoActionBar">
+    <item name="android:colorAccent">#73D6C4</item>
+    <item name="android:colorPrimary">#182234</item>
+    <item name="android:windowBackground">#111927</item>
+    <item name="android:statusBarColor">#111927</item>
+    <item name="android:navigationBarColor">#111927</item>
+    <item name="android:alertDialogTheme">@style/PersonaBotDialog</item>
+    <item name="android:colorBackgroundFloating">#182234</item>
+  </style>
+  <style name="PersonaBotDialog" parent="android:style/Theme.Material.Dialog.Alert">
+    <item name="android:colorAccent">#73D6C4</item>
+    <item name="android:colorBackgroundFloating">#182234</item>
+    <item name="android:textColorPrimary">#E8EEF8</item>
+    <item name="android:textColorSecondary">#A4B7CF</item>
+  </style>
+</resources>

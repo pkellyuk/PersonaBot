@@ -10,10 +10,10 @@ using System.Text.Json;
 
 namespace PersonaBot;
 
-internal sealed class AndroidCompanionHost : IAsyncDisposable
+internal sealed partial class AndroidCompanionHost : IAsyncDisposable
 {
     internal sealed record Phone(string Name, string KeyHash, string? PublishKey = null, string? LookupKey = null);
-    internal sealed record Response(CompanionReply Reply, IGuestScreen? Screen = null);
+    internal sealed record Response(CompanionReply Reply, IGuestScreen? Screen = null, CompanionControl? Control = null);
 
     private sealed record PairedPhone(Phone Phone, CancellationTokenSource Revocation);
     private sealed record Remote(AndroidCompanionDirectory Directory, CancellationTokenSource Stop, SemaphoreSlim Pulse,
@@ -234,7 +234,8 @@ internal sealed class AndroidCompanionHost : IAsyncDisposable
                 }
                 await ScreenPreviewProtocol.WriteFrameAsync(stream, [], handshake.Token);
                 var request = await AndroidCompanionProtocol.ReadAsync<CompanionRequest>(
-                    stream, AndroidCompanionProtocol.MaxRequestBytes, handshake.Token);
+                    stream, paired == null ? AndroidCompanionProtocol.MaxRequestBytes : AndroidCompanionProtocol.MaxUploadRequestBytes,
+                    handshake.Token);
                 using var session = CancellationTokenSource.CreateLinkedTokenSource(
                     _end.Token, paired?.Revocation.Token ?? CancellationToken.None, remote?.Stop.Token ?? CancellationToken.None);
                 session.CancelAfter(TimeSpan.FromSeconds(paired == null ? 100 : 20));
@@ -248,6 +249,11 @@ internal sealed class AndroidCompanionHost : IAsyncDisposable
                 catch (InvalidOperationException ex) { response = new(new(Error: ex.Message)); }
                 if (request.Action == "overview" && paired != null && response.Reply.Error == null)
                     response = response with { Reply = response.Reply with { Directory = _remote?.Directory.For(paired.Phone) } };
+                if (response.Control is { } control)
+                {
+                    await DriveScreenAsync(stream, control, session);
+                    return;
+                }
                 session.Token.ThrowIfCancellationRequested();
                 await AndroidCompanionProtocol.WriteAsync(stream, response.Reply, AndroidCompanionProtocol.MaxReplyBytes, session.Token);
                 if (response is { Screen: { } screen, Reply.Error: null })
@@ -256,7 +262,7 @@ internal sealed class AndroidCompanionHost : IAsyncDisposable
                     await AndroidScreenPreview.SendAsync(stream, ct => ScreenFrames(screen, ct), session.Token);
                 }
             }
-            catch (Exception ex) when (ex is IOException or SocketException or AuthenticationException or
+            catch (Exception ex) when (ex is IOException or InvalidDataException or SocketException or AuthenticationException or
                 OperationCanceledException or JsonException or CryptographicException or InvalidOperationException)
             {
                 Trace.WriteLine($"Android companion connection ended ({ex.GetType().Name}).");

@@ -9,6 +9,7 @@
     <ApplicationDisplayVersion>0.1</ApplicationDisplayVersion>
     <AndroidPackageFormat>apk</AndroidPackageFormat>
     <RunAOTCompilation>false</RunAOTCompilation>
+    <AndroidManifest>AndroidManifest.xml</AndroidManifest>
     <AndroidEnableProfiledAot>false</AndroidEnableProfiledAot>
     <RuntimeIdentifiers>android-arm64;android-x64</RuntimeIdentifiers>
     <Nullable>enable</Nullable>
@@ -17,6 +18,8 @@
   <ItemGroup>
     <PackageReference Include="ZXing.Net" Version="0.16.11" />
     <PackageReference Include="Markdig" Version="1.4.0" />
+    <PackageReference Include="SkiaSharp" Version="3.119.4" />
+    <PackageReference Include="SkiaSharp.NativeAssets.Android" Version="3.119.4" />
     <AndroidResource Include="Resources/drawable/personabot_icon.png" />
     <AndroidAsset Include="../PersonaBot.Desktop/LICENSE.ZXing.Net" Link="licenses/ZXing.Net.txt" />
     <AndroidAsset Include="LICENSE.Markdig" Link="licenses/Markdig.txt" />
@@ -24,6 +27,9 @@
     <Compile Include="../PersonaBot.Core/IKeyStore.cs" Link="IKeyStore.cs" />
     <Compile Include="../PersonaBot.Core/ScreenPreviewProtocol.cs" Link="ScreenPreviewProtocol.cs" />
     <Compile Include="../PersonaBot.Core/AndroidCompanionProtocol.cs" Link="AndroidCompanionProtocol.cs" />
+    <Compile Include="../PersonaBot.UI/ComposerCommands.cs" Link="ComposerCommands.cs" />
+    <Compile Include="../PersonaBot.UI/Mascot/MascotModel.cs;../PersonaBot.UI/Mascot/Mesh3D.cs;../PersonaBot.UI/Mascot/Renderer3D.cs;../PersonaBot.UI/Mascot/Scene3D.cs"
+             Link="Mascot/%(Filename)%(Extension)" />
     <Compile Include="../PersonaBot.Core/CompanionDirectoryProtocol.cs" Link="CompanionDirectoryProtocol.cs" />
     <Compile Include="../PersonaBot.Desktop/CompanionPairingQr.cs" Link="CompanionPairingQr.cs" />
     <Compile Include="../PersonaBot.Android/AndroidKeyStore.cs" Link="AndroidKeyStore.cs" />

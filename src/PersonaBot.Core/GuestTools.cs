@@ -71,6 +71,7 @@ public sealed class GuestTools : IDisposable
         // Take control / give back: a bot may take the desktop back itself, saying why (TakeControlTool).
         var take = new TakeControlTool(() => PersonHasControl, (reason, chat) =>
         {
+            if (PhoneHasControl) return false;
             if (!PersonHasControl) return true;
             if (ControlTakenBack is not { } handler)
             {
@@ -281,7 +282,9 @@ public sealed class GuestTools : IDisposable
     /// tools are refused, with <see cref="PersonHasControlMessage"/>, until it is given back. Looking (screenshots,
     /// grids, text) and the shell still work.
     /// </summary>
-    public bool PersonHasControl { get => _personHasControl; set => _personHasControl = value; }
+    private volatile bool _phoneHasControl;
+    public bool PhoneHasControl { get => _phoneHasControl; set => _phoneHasControl = value; }
+    public bool PersonHasControl { get => _personHasControl || PhoneHasControl; set => _personHasControl = value; }
 
     /// <summary>What a bot is told when it tries the mouse or keyboard while the person has control.</summary>
     public const string PersonHasControlMessage =

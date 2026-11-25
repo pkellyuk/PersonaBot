@@ -23,7 +23,7 @@ public static class ObserverEyes
     private static readonly Lazy<ITextRecognizer> Ocr = new(TextRecognizers.Default);
 
     /// <summary>A look at <paramref name="png"/> around (<paramref name="x"/>, <paramref name="y"/>) in its pixels; null when the frame can't be read.</summary>
-    public static ObserverLook? Look(byte[] png, double x, double y, ITextRecognizer? recognizer = null)
+    public static ObserverLook? Look(byte[] png, double x, double y, ITextRecognizer? recognizer = null, bool wholeDisplay = false)
     {
         ArgumentNullException.ThrowIfNull(png);
         var watch = Stopwatch.StartNew();
@@ -33,14 +33,18 @@ public static class ObserverEyes
             Trace.TraceWarning("ObserverEyes.Look: the frame couldn't be read");
             return null;
         }
-        var width = Math.Min(AreaWidth, frame.Width);
-        var height = Math.Min(AreaHeight, frame.Height);
+        var width = wholeDisplay ? frame.Width : Math.Min(AreaWidth, frame.Width);
+        var height = wholeDisplay ? frame.Height : Math.Min(AreaHeight, frame.Height);
         var left = (int)Math.Clamp(x - width / 2.0, 0, frame.Width - width);
         var top = (int)Math.Clamp(y - height / 2.0, 0, frame.Height - height);
         using var area = Crop(frame, new SKRectI(left, top, left + width, top + height));
         using var bar = Crop(frame, new SKRectI(0, 0, frame.Width, Math.Min(TopBarHeight, frame.Height)));
         var ocr = recognizer ?? Ocr.Value;
-        var near = Read(ocr, area);
+        var areaScale = Math.Min(1, ocr.MaxImageDimension / (double)Math.Max(width, height));
+        using var fitted = wholeDisplay && areaScale < 1
+            ? area.Resize(new SKImageInfo(Math.Max(1, (int)(width * areaScale)), Math.Max(1, (int)(height * areaScale))), new SKSamplingOptions(SKCubicResampler.Mitchell))
+            : null;
+        var near = Read(ocr, fitted ?? area);
         // The address bar's text is small: read at twice the size (within what the OCR takes) it comes out far truer.
         var scale = Math.Min(2.0, ocr.MaxImageDimension / (double)Math.Max(bar.Width, 1));
         using var bigBar = scale > 1.2 ? bar.Resize(new SKImageInfo((int)(bar.Width * scale), (int)(bar.Height * scale), SKColorType.Bgra8888, SKAlphaType.Premul), new SKSamplingOptions(SKCubicResampler.Mitchell)) : null;

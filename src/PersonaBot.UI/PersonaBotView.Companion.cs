@@ -1,3 +1,6 @@
+using Automaton.Core.Models;
+using Automaton.Core.Services;
+
 namespace PersonaBot;
 
 public sealed partial class PersonaBotView
@@ -32,14 +35,15 @@ public sealed partial class PersonaBotView
         var open = IsCompanionChatOpen(project, key.ChatId);
         var entries = run is { InBackground: true } ? run.Entries : open ? _entries : null;
         var queue = before.HasValue ? null : CompanionQueue(key.ChatId, open, run);
-        if (entries == null) return ChatStore.ReadCompanionHistory(key.ChatId, before) with { Queue = queue };
+        if (entries == null) return ChatStore.ReadCompanionHistory(key.ChatId, before) with { Queue = queue, SupportsChatCommands = true };
         var end = Math.Clamp(before ?? entries.Count, 0, entries.Count);
         var start = Math.Max(0, end - 40);
         return new(Messages: entries.Skip(start).Take(end - start)
             .Select((entry, index) => new CompanionMessage(entry.Role,
                 entry.Text.Length > 12_000 ? entry.Text[..12_000] + "…" : entry.Text, entry.Time,
                 entry.Image is { Length: > 0 and <= CompanionMessage.MaxImageBytes } ? start + index : null))
-            .ToArray(), RunStatus: run == null ? null : RunStatus(run).Label, Earlier: start > 0 ? start : null, Queue: queue);
+            .ToArray(), RunStatus: run == null ? null : RunStatus(run).Label, Earlier: start > 0 ? start : null, Queue: queue,
+            SupportsChatCommands: true, Activity: run?.Activity);
     }
 
     public CompanionChat CreateCompanionChat(string machineId, string personaId, Guid requestId)
@@ -94,14 +98,33 @@ public sealed partial class PersonaBotView
         return entries[position].Image is { Length: > 0 and <= CompanionMessage.MaxImageBytes } image ? image : null;
     }
 
-    public async Task SendFromCompanionAsync(CompanionChatKey key, string text, Guid messageId, CancellationToken token)
+    public async Task SendFromCompanionAsync(CompanionChatKey key, string text, Guid messageId, CancellationToken token,
+        CompanionUpload? upload = null)
+    {
+        if (_companionMessages.Contains(messageId)) return;
+        ChatAttachment? attachment = null;
+        if (upload != null)
+        {
+            if (upload.Name is not { Length: > 0 and <= 160 } name || string.IsNullOrWhiteSpace(name) ||
+                name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || name.Contains('/') || name.Contains('\\') ||
+                name is "." or ".." || upload.Data is not { Length: > 0 and <= CompanionUpload.MaximumBytes })
+                throw new InvalidOperationException("The attachment has an invalid name or is over 3 MB.");
+            attachment = await Task.Run(() => AttachmentPreparer.Prepare(name, upload.Data), token);
+            if (attachment.Error is { Length: > 0 } error) throw new InvalidOperationException(error);
+        }
+        await OpenCompanionChatAsync(key, token);
+        if (_companionMessages.Contains(messageId)) return;
+        RememberCompanionMessage(messageId);
+        var files = attachment == null ? null : new[] { attachment };
+        if (_run != null) _queue.Enqueue(text, files: files);
+        else _ = StartRunAsync(text, null, files);
+    }
+
+    private async Task<ChatStore> OpenCompanionChatAsync(CompanionChatKey key, CancellationToken token)
     {
         var persona = CompanionPersona(key);
-        if (_companionMessages.Contains(messageId)) return;
         if (!ComposerReady || _vmChanging || _pausePending) throw new InvalidOperationException("This VM is busy changing state.");
-        var project = CompanionProjectId(persona);
-        if (!ChatStore.ExistingChat(project, key.ChatId))
-            throw new InvalidOperationException("This chat is no longer available.");
+        var project = ExistingCompanionProject(key);
         if (!IsCompanionChatOpen(project, key.ChatId))
         {
             if (_current is { } current && !CanRunInBackground(current, null, false))
@@ -109,14 +132,16 @@ public sealed partial class PersonaBotView
             await OpenBotChatAsync(persona, key.ChatId);
         }
         token.ThrowIfCancellationRequested();
-        if (_companionMessages.Contains(messageId)) return;
-        if (!IsCompanionChatOpen(project, key.ChatId) || !ComposerReady)
+        if (!IsCompanionChatOpen(project, key.ChatId) || !ComposerReady || _chatStore == null)
             throw new InvalidOperationException("The requested chat could not be opened.");
+        return _chatStore;
+    }
+
+    private void RememberCompanionMessage(Guid messageId)
+    {
         _companionMessages.Add(messageId);
         _companionMessageOrder.Enqueue(messageId);
         if (_companionMessageOrder.Count > 512) _companionMessages.Remove(_companionMessageOrder.Dequeue());
-        if (_run != null) _queue.Enqueue(text);
-        else _ = StartRunAsync(text, null);
     }
 
     public void StopFromCompanion(CompanionChatKey key)

@@ -552,6 +552,7 @@ public sealed partial class PersonaBotView : UserControl
         }
         System.Diagnostics.Trace.WriteLine($"PersonaBotView.ShutdownAsync enter: booting={_booting}, run active={_run != null}, machine={_machine?.Id}, running={_vm != null}");
         _closing = true;
+        _phoneControl?.Cancel();
         _pointerGesture?.Writer.TryComplete();
         _hoverTimer.Stop();
         ShowShutdownDialog();

@@ -103,12 +103,15 @@ public sealed class MascotModel
     private readonly Node3D _mouthO;
 
     /// <param name="outfit">Which persona it's dressed as.</param>
-    /// <param name="colour">A made-up persona's own colour (its avatar's); null for the outfit's brand colour.</param>
-    public MascotModel(MascotOutfit outfit = MascotOutfit.Accountant, uint? colour = null)
+    /// <param name="colour">The persona's own colour, or null for the outfit's brand colour.</param>
+    /// <param name="matchPersonaColour">Use the given colour even for a built-in outfit.</param>
+    public MascotModel(MascotOutfit outfit = MascotOutfit.Accountant, uint? colour = null, bool matchPersonaColour = false)
     {
         var watch = Stopwatch.StartNew();
         Outfit = outfit;
-        Colours = colour is { } own && outfit == MascotOutfit.YourOwn ? Palette.From(own) : PaletteFor(outfit);
+        var brand = PaletteFor(outfit);
+        Colours = colour is { } own && (outfit == MascotOutfit.YourOwn || matchPersonaColour && own != brand.Body)
+            ? Palette.From(own) : brand;
         var c = Colours;
         var plasticLeg = Material3D.Plastic(c.Leg);
         var plasticTrim = Material3D.Plastic(c.Trim);

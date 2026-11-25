@@ -64,12 +64,14 @@ internal sealed class RfbInput : IGuestInput, IAsyncDisposable
     }
 
     /// <summary>Opens a connection through <paramref name="connector"/>, which is used again whenever it breaks.</summary>
-    internal static async Task<RfbInput> ConnectAsync(Connector connector, CancellationToken token)
+    internal static async Task<RfbInput> ConnectAsync(Connector connector, CancellationToken token, bool reconnect = true)
     {
         ArgumentNullException.ThrowIfNull(connector);
         System.Diagnostics.Trace.WriteLine("RfbInput.ConnectAsync: opening the first connection");
         var (stream, connection) = await connector(token);
-        return new RfbInput(stream, connection, connector);
+        var input = new RfbInput(stream, connection, reconnect ? connector : null);
+        if (!reconnect) input.Drain(stream);
+        return input;
     }
 
     /// <summary>

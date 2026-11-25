@@ -29,6 +29,19 @@ public sealed class ChatStoreTests
     }
 
     [Fact]
+    public void FirstCompanionChatBecomesUsableWhenTheDesktopOpensThatPersona()
+    {
+        var project = NewProject();
+        var created = ChatStore.CreateFromCompanion(project, "New Persona", Guid.NewGuid());
+        var store = new ChatStore(project);
+        Assert.Equal(created.Id, store.ActiveId);
+        Assert.Equal(created.Id, Assert.Single(store.Chats).Id);
+        Assert.Empty(store.Load(created.Id).Transcript);
+        store.Save(created.Id, new SessionState { Transcript = [new("You", "First message from Android", null, DateTimeOffset.UtcNow)] });
+        Assert.Equal("First message from Android", Assert.Single(store.Load(created.Id).Transcript).Text);
+    }
+
+    [Fact]
     public void CompanionQueueCancellationAndImageLookupPreserveTheRestOfTheSavedChat()
     {
         var store = new ChatStore(NewProject());

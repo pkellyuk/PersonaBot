@@ -309,17 +309,32 @@ public sealed partial class MainWindow
                 Bots: views.Where(view => view.CurrentMachine != null).SelectMany(view => view.AllPersonas)
                     .DistinctBy(persona => persona.Id)
                     .Select(persona => new CompanionBot(persona.Id, persona.Name, persona.Avatar, persona.Colour, persona.Tagline)).ToArray(),
-                SupportsNewChat: true));
+                SupportsNewChat: true, SupportsScreenControl: true, SupportsChatCommands: true, SupportsHelper: true));
         var machineId = request.Chat?.MachineId ?? request.MachineId;
         var target = views.FirstOrDefault(view => view.CurrentMachine?.Id == machineId && machineId != null);
         if (target == null) return new(new(Error: "Open this VM on the PC first."));
         switch (request.Action)
         {
+            case "helper-look":
+                return new(await target.SuggestCompanionHelpAsync(request.Chat, request.Value == "requested", token));
+            case "guide-start" when request.Text is { Length: > 0 and <= 2_000 } question:
+                return new(await target.StartCompanionGuideAsync(request.Chat, question, token));
+            case "guide-state" or "guide-reply" or "guide-end" when request.GuideSession is { } guide:
+                return new(target.UpdateCompanionGuide(guide, request));
+            case "take-control":
+                return new(new(), Control: target.TakeCompanionControl(request.Chat));
             case "new-chat" when request.PersonaId is { Length: > 0 and <= 128 } personaId &&
                     request.MessageId is { } requestId && requestId != Guid.Empty:
                 return new(new(CreatedChat: target.CreateCompanionChat(machineId!, personaId, requestId)));
             case "history" when request.Chat is { } chat:
                 return new(target.CompanionHistory(chat, request.Before));
+            case "chat-command" when request.Chat is { } chat && request.Text is { Length: > 0 and <= 4_000 } command &&
+                    request.MessageId is { } commandId && commandId != Guid.Empty:
+                return new(await target.RunCompanionCommandAsync(chat, command, request.GoalId, commandId, token));
+            case "chat-preferences" when request.Chat is { } chat:
+                return new(target.CompanionPreferences(chat, request.Text, request.Value));
+            case "rename-chat" or "pin-chat" or "move-chat" or "delete-chat" when request.Chat is { } chat:
+                return new(await target.ManageCompanionChatAsync(chat, request.Action, request.Value, token));
             case "cancel-queued" when request.Chat is { } chat && request.QueueId is { Length: > 0 and <= 128 } id:
                 return new(target.CancelCompanionQueueItem(chat, id));
             case "message-image" when request.Chat is { } chat && request.ImagePosition is >= 0 and var position &&
@@ -328,7 +343,7 @@ public sealed partial class MainWindow
                     ? new(new(MessageImage: image)) : new(new(Error: "This image is no longer available."));
             case "send" when request.Chat is { } chat && request.Text is { Length: > 0 and <= 4000 } text &&
                     !string.IsNullOrWhiteSpace(text) && request.MessageId is { } messageId && messageId != Guid.Empty:
-                await target.SendFromCompanionAsync(chat, text.Trim(), messageId, token);
+                await target.SendFromCompanionAsync(chat, text.Trim(), messageId, token, request.Upload);
                 return new(new());
             case "stop" when request.Chat is { } chat:
                 target.StopFromCompanion(chat);

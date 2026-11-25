@@ -1,0 +1,195 @@
+using System.Text.Json;
+using Android.Graphics;
+using Android.Text;
+using Android.Views;
+using Android.Widget;
+
+namespace PersonaBot;
+
+public sealed partial class MainActivity
+{
+    private string? _botId;
+    private IReadOnlyList<CompanionBot> _bots = [];
+    private IReadOnlyList<CompanionChat> _chats = [];
+    private bool _hasOverview;
+    private PopupWindow? _botPopup;
+    private readonly Dictionary<string, Bitmap?> _botAvatars = [];
+
+    private void ApplyOverview(CompanionClient client, CompanionReply overview)
+    {
+        UpdateDirectory(client, overview.Directory);
+        _hasOverview = true;
+        _machines = overview.Machines ?? [];
+        _chats = overview.Chats ?? [];
+        _bots = (overview.Bots ?? []).Concat(_chats.Select(chat => new CompanionBot(chat.Key.PersonaId, chat.Persona,
+                Avatar: chat.Key.PersonaId, Colour: chat.Colour)))
+            .DistinctBy(bot => bot.Id).OrderBy(bot => bot.Name, StringComparer.CurrentCultureIgnoreCase).ToArray();
+    }
+
+    private LinearLayout BotPicker()
+    {
+        var picker = new LinearLayout(this)
+        {
+            Clickable = true, Focusable = true, Background = Shape(Raised, Line)
+        };
+        picker.SetGravity(GravityFlags.CenterVertical);
+        picker.SetMinimumHeight(Dp(50));
+        picker.SetPadding(Dp(9), Dp(4), Dp(10), Dp(4));
+        UpdateBotPicker(picker);
+        picker.Click += (_, _) => ShowBotDropdown(picker);
+        return picker;
+    }
+
+    private void UpdateBotPicker(LinearLayout picker)
+    {
+        var bot = _bots.FirstOrDefault(item => item.Id == _botId);
+        var name = bot?.Name ?? (_botId == null ? "All bots" : "Choose bot");
+        var display = $"Bot: {name}";
+        if (Equals(picker.Tag?.ToString(), $"{display}|{bot?.Avatar}|{bot?.Colour}")) return;
+        picker.Tag = new Java.Lang.String($"{display}|{bot?.Avatar}|{bot?.Colour}");
+        picker.ContentDescription = display;
+        picker.RemoveAllViews();
+        AddBotRow(picker, bot, name, subtitle: null, tail: "▾");
+    }
+
+    private async void ShowBotDropdown(View anchor)
+    {
+        if (_botPopup?.IsShowing == true) { _botPopup.Dismiss(); return; }
+        if (_client is not { } client || _page is not { } page) return;
+        var token = page.Token;
+        var list = Column();
+        list.SetPadding(Dp(6), Dp(6), Dp(6), Dp(6));
+        var title = Label("Personas", 13, Muted, bold: true);
+        title.SetPadding(Dp(8), Dp(3), 0, Dp(6));
+        list.AddView(title);
+        var scroll = new ScrollView(this);
+        scroll.AddView(list);
+        var width = Math.Min(_body.Width - Dp(28), Math.Max(anchor.Width, Dp(268)));
+        var height = Math.Min(Dp(390), Dp(45 + (_bots.Count + 1) * 58));
+        var popup = new PopupWindow(scroll, width, height, true)
+        {
+            OutsideTouchable = true, Elevation = Dp(12)
+        };
+        popup.SetBackgroundDrawable(Shape(Surface, Line));
+        void AddChoice(CompanionBot? bot)
+        {
+            var id = bot?.Id;
+            var selected = id == _botId;
+            var row = new LinearLayout(this)
+            {
+                Clickable = true, Focusable = true,
+                Background = Shape(selected ? Blue : Surface, selected ? Teal : Surface)
+            };
+            row.SetGravity(GravityFlags.CenterVertical);
+            row.SetMinimumHeight(Dp(54));
+            var working = _chats.Count(chat => chat.Key.PersonaId == id && chat.RunStatus == "Working");
+            var subtitle = bot == null ? "Chats across personas" : bot.Tagline;
+            if (working > 0) subtitle = string.IsNullOrWhiteSpace(subtitle) ? $"{working} working" : $"{subtitle} · {working} working";
+            row.SetPadding(Dp(8), Dp(4), Dp(8), Dp(4));
+            AddBotRow(row, bot, bot?.Name ?? "All bots", subtitle, selected ? "✓" : null);
+            list.AddView(row, new LinearLayout.LayoutParams(-1, -2) { BottomMargin = Dp(4) });
+            row.Click += (_, _) =>
+            {
+                popup.Dismiss();
+                SelectBot(id);
+            };
+        }
+
+        void DrawChoices()
+        {
+            if (list.ChildCount > 1) list.RemoveViews(1, list.ChildCount - 1);
+            AddChoice(null);
+            foreach (var bot in _bots) AddChoice(bot);
+        }
+        DrawChoices();
+        _botPopup = popup;
+        popup.DismissEvent += (_, _) => { if (ReferenceEquals(_botPopup, popup)) _botPopup = null; };
+        popup.ShowAsDropDown(anchor, 0, Dp(4), GravityFlags.End);
+        try
+        {
+            var overview = await client.RequestAsync(new("overview"), token);
+            if (token.IsCancellationRequested || _botPopup != popup || overview.Error != null) return;
+            var bots = _bots;
+            var chats = _chats;
+            ApplyOverview(client, overview);
+            if (bots.SequenceEqual(_bots) && chats.SequenceEqual(_chats)) return;
+            popup.Height = Math.Min(Dp(390), Dp(45 + (_bots.Count + 1) * 58));
+            popup.Update();
+            DrawChoices();
+        }
+        catch (Exception ex) when (IsConnectionFailure(ex)) { }
+    }
+
+    private void AddBotRow(LinearLayout row, CompanionBot? bot, string name, string? subtitle, string? tail)
+    {
+        var avatar = new ImageView(this);
+        if (GetBotAvatar(bot?.Avatar ?? bot?.Id) is { } image) avatar.SetImageBitmap(image);
+        else avatar.SetImageResource(AndroidCompanion.Resource.Drawable.personabot_icon);
+        avatar.SetScaleType(ImageView.ScaleType.FitCenter);
+        row.AddView(avatar, new LinearLayout.LayoutParams(Dp(36), Dp(36)) { RightMargin = Dp(9) });
+        var words = Column();
+        var label = Label(name, 15, bot?.Colour is { } colour ? PersonaColour(colour) : Ink, bold: true);
+        label.SetMaxLines(1);
+        label.Ellipsize = TextUtils.TruncateAt.End;
+        words.AddView(label);
+        if (!string.IsNullOrWhiteSpace(subtitle))
+        {
+            var detail = Label(subtitle, 12, Muted);
+            detail.SetMaxLines(2);
+            detail.Ellipsize = TextUtils.TruncateAt.End;
+            words.AddView(detail);
+        }
+        row.AddView(words, new LinearLayout.LayoutParams(0, -2, 1));
+        if (tail != null) row.AddView(Label(tail, 15, Teal, bold: true));
+    }
+
+    private Bitmap? GetBotAvatar(string? key)
+    {
+        if (string.IsNullOrEmpty(key) || !key.All(ch => char.IsAsciiLetterOrDigit(ch) || ch is '-' or '_')) return null;
+        if (_botAvatars.TryGetValue(key, out var cached)) return cached;
+        try
+        {
+            using var stream = Assets!.Open($"avatars/{key}.png");
+            using var options = new BitmapFactory.Options { InSampleSize = 2 };
+            return _botAvatars[key] = BitmapFactory.DecodeStream(stream, null, options);
+        }
+        catch (Exception ex) when (ex is IOException or Java.IO.IOException)
+        {
+            return _botAvatars[key] = null;
+        }
+    }
+
+    private void SelectBot(string? bot)
+    {
+        if (bot == _botId) return;
+        _botId = bot;
+        _preferences.Edit()!.PutString("selected-bot", bot)!.Apply();
+        _chatListOffset = 0;
+        _saveScroll = null;
+        if (bot != null && LastChat(bot) is { } previous) OpenChat(previous);
+        else
+        {
+            _selected = null;
+            Show(Tab.Chats);
+        }
+    }
+
+    private CompanionChat? LastChat(string bot)
+    {
+        if (_preferences.GetString("last-chat-" + bot, null) is not { } saved) return null;
+        try
+        {
+            var key = JsonSerializer.Deserialize<CompanionChatKey>(saved);
+            return _chats.FirstOrDefault(chat => chat.Key == key && chat.Key.PersonaId == bot);
+        }
+        catch (JsonException) { return null; }
+    }
+
+    private void OpenChat(CompanionChat chat)
+    {
+        _selected = chat;
+        _useMainDisplay = false;
+        _preferences.Edit()!.PutString("last-chat-" + chat.Key.PersonaId, JsonSerializer.Serialize(chat.Key))!.Apply();
+        Show(Tab.Chats);
+    }
+}

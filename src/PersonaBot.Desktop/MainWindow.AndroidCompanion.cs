@@ -305,7 +305,10 @@ public sealed partial class MainWindow
         var views = _view.CompanionViews();
         if (request.Action == "overview")
             return new(new(Pc: Environment.MachineName, Chats: views.SelectMany(view => view.CompanionChats()).Take(500).ToArray(),
-                Machines: views.Select(view => view.CompanionMachineInfo()).OfType<CompanionMachine>().ToArray()));
+                Machines: views.Select(view => view.CompanionMachineInfo()).OfType<CompanionMachine>().ToArray(),
+                Bots: views.Where(view => view.CurrentMachine != null).SelectMany(view => view.AllPersonas)
+                    .DistinctBy(persona => persona.Id)
+                    .Select(persona => new CompanionBot(persona.Id, persona.Name, persona.Avatar, persona.Colour, persona.Tagline)).ToArray()));
         var machineId = request.Chat?.MachineId ?? request.MachineId;
         var target = views.FirstOrDefault(view => view.CurrentMachine?.Id == machineId && machineId != null);
         if (target == null) return new(new(Error: "Open this VM on the PC first."));

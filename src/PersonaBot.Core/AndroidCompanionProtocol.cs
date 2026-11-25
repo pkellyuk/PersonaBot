@@ -7,12 +7,13 @@ public sealed record CompanionChat(CompanionChatKey Key, string Machine, string 
     DateTimeOffset Updated, string? RunStatus, bool Pinned);
 public sealed record CompanionMessage(string Role, string Text, DateTimeOffset Time);
 public sealed record CompanionMachine(string Id, string Name, string State, int? Cpus, int? MemoryMb, string? Display);
+public sealed record CompanionBot(string Id, string Name, string? Avatar = null, string? Colour = null, string? Tagline = null);
 public sealed record CompanionRequest(string Action, CompanionChatKey? Chat = null, string? MachineId = null,
     string? Text = null, Guid? MessageId = null, string? DeviceName = null, int? Before = null);
 public sealed record CompanionReply(string? Error = null, string? Pc = null, string? DeviceCode = null,
     IReadOnlyList<CompanionChat>? Chats = null, IReadOnlyList<CompanionMessage>? Messages = null,
     IReadOnlyList<CompanionMachine>? Machines = null, string? RunStatus = null, int? Earlier = null,
-    CompanionDirectoryAccess? Directory = null);
+    CompanionDirectoryAccess? Directory = null, IReadOnlyList<CompanionBot>? Bots = null);
 
 // One request and reply per authenticated connection. A screen request then uses the preview frame format.
 internal static class AndroidCompanionProtocol

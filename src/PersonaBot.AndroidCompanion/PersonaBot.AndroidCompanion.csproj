@@ -18,6 +18,7 @@
     <PackageReference Include="ZXing.Net" Version="0.16.11" />
     <AndroidResource Include="Resources/drawable/personabot_icon.png" />
     <AndroidAsset Include="../PersonaBot.Desktop/LICENSE.ZXing.Net" Link="licenses/ZXing.Net.txt" />
+    <AndroidAsset Include="../PersonaBot.UI/Assets/avatars/*.png" Link="avatars/%(Filename)%(Extension)" />
     <Compile Include="../PersonaBot.Core/IKeyStore.cs" Link="IKeyStore.cs" />
     <Compile Include="../PersonaBot.Core/ScreenPreviewProtocol.cs" Link="ScreenPreviewProtocol.cs" />
     <Compile Include="../PersonaBot.Core/AndroidCompanionProtocol.cs" Link="AndroidCompanionProtocol.cs" />

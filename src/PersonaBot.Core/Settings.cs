@@ -4,17 +4,6 @@ using Automaton.Core.Models;
 
 namespace PersonaBot;
 
-/// <summary>
-/// Protects the provider API key at rest. Windows uses DPAPI for the current user; Android uses
-/// an AES key held in Android Keystore. Each host sets <see cref="Settings.KeyStore"/> at startup.
-/// </summary>
-public interface IKeyStore
-{
-    string Protect(string plain);
-
-    string Unprotect(string protectedValue);
-}
-
 public sealed class Settings
 {
     public Settings ForMachine(Machine machine)

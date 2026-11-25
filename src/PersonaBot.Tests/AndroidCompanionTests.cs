@@ -1,0 +1,215 @@
+using System.Net;
+using System.Net.Http;
+using System.Net.Http.Json;
+using System.Net.Sockets;
+using System.Security.Authentication;
+using PersonaBot;
+using Xunit;
+
+public sealed class AndroidCompanionTests
+{
+    [Theory]
+    [InlineData("127.0.0.1", true)]
+    [InlineData("192.168.1.20", true)]
+    [InlineData("1.1.1.1", false)]
+    public void PairingQrRoundTripsLocalCodesOnly(string address, bool accepted)
+    {
+        var code = $"{address}:38145/{new string('a', 96)}";
+        var pixels = CompanionPairingQr.Encode(code, 232);
+        var luma = new byte[pixels.Width * pixels.Height];
+        for (var y = 0; y < pixels.Height; y++)
+            for (var x = 0; x < pixels.Width; x++)
+                luma[y * pixels.Width + x] = pixels[x, y] ? (byte)0 : (byte)255;
+        Assert.Equal(accepted ? code : null, CompanionPairingQr.Decode(luma, pixels.Width, pixels.Height));
+    }
+
+    [Theory]
+    [InlineData("1.1.1.1", true)]
+    [InlineData("100.64.12.3", false)]
+    [InlineData("127.0.0.1", false)]
+    [InlineData("192.168.1.2", false)]
+    [InlineData("203.0.113.5", false)]
+    [InlineData("224.0.0.1", false)]
+    [InlineData("::1", false)]
+    public void DirectoryOnlyAdvertisesPublicIpv4(string address, bool expected)
+    {
+        Assert.Equal(expected, CompanionDirectoryProtocol.IsPublicAddress(IPAddress.Parse(address)));
+    }
+
+    [Fact]
+    public void DirectoryRequiresHttpsWithoutInlineCredentials()
+    {
+        Assert.Null(CompanionDirectoryProtocol.Normalize("http://directory.example"));
+        Assert.Null(CompanionDirectoryProtocol.Normalize("https://user:password@directory.example"));
+        Assert.Null(CompanionDirectoryProtocol.Normalize("https://directory.example/?token=secret"));
+        var root = Assert.IsType<Uri>(CompanionDirectoryProtocol.Normalize("https://directory.example/personabot"));
+        var id = CompanionDirectoryProtocol.HashKey(CompanionDirectoryProtocol.NewKey());
+        Assert.Equal($"/personabot/v1/endpoints/{id}", CompanionDirectoryProtocol.RecordUri(root, id).AbsolutePath);
+    }
+
+    [Fact]
+    public async Task PhoneFallsBackToTheDirectoryAndStillAuthenticatesThePairedPc()
+    {
+        var folder = Directory.CreateTempSubdirectory("personabot-android-route-");
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var token = deadline.Token;
+        try
+        {
+            await using var host = new AndroidCompanionHost(IPAddress.Loopback, 0, folder.FullName, new DpapiKeyStore(),
+                (_, _) => Task.FromResult(true),
+                (_, _) => Task.FromResult(new AndroidCompanionHost.Response(new(Pc: "Paired PC"))));
+            var pair = await new CompanionClient(host.Offer()).RequestAsync(new("pair", DeviceName: "Test phone"), token);
+            var code = Assert.IsType<string>(pair.DeviceCode);
+            var access = new CompanionDirectoryAccess("https://directory.invalid/", CompanionDirectoryProtocol.NewKey(),
+                CompanionDirectoryProtocol.NewKey());
+            var router = new AddressLookup(access);
+            using var directory = new HttpClient(router);
+            var lanAvailable = true;
+            var remoteAvailable = true;
+            var cachedAddress = IPAddress.Parse("1.1.1.1");
+            var newAddress = IPAddress.Parse("8.8.8.8");
+            var hostPort = IPEndPoint.Parse(host.Endpoint).Port;
+            async Task Dial(TcpClient tcp, IPEndPoint target, CancellationToken ct)
+            {
+                if (IPAddress.IsLoopback(target.Address) ? !lanAvailable :
+                    !remoteAvailable || !target.Address.Equals(IPAddress.Parse(router.Address)))
+                    throw new SocketException((int)SocketError.ConnectionRefused);
+                Assert.Equal(IPAddress.IsLoopback(target.Address) ? hostPort : router.Port, target.Port);
+                await tcp.ConnectAsync(IPAddress.Loopback, hostPort, ct);
+            }
+
+            var client = new CompanionClient(code, access, directory, Dial);
+            var overview = new CompanionRequest("overview");
+            Assert.Equal("Paired PC", (await client.RequestAsync(overview, token)).Pc);
+            Assert.False(client.DirectRemote);
+            Assert.Equal(0, router.Calls);
+
+            lanAvailable = false;
+            router.Address = cachedAddress.ToString();
+            Assert.Equal("Paired PC", (await client.RequestAsync(overview, token)).Pc);
+            Assert.True(client.DirectRemote);
+            Assert.Equal(1, router.Calls);
+            Assert.Equal("Paired PC", (await client.RequestAsync(overview, token)).Pc);
+            Assert.Equal(1, router.Calls);
+
+            router.Address = newAddress.ToString();
+            router.Port++;
+            Assert.Equal("Paired PC", (await client.RequestAsync(overview, token)).Pc);
+            Assert.Equal(2, router.Calls);
+
+            remoteAvailable = false;
+            var unreachable = await Assert.ThrowsAsync<CompanionConnectionException>(() => client.RequestAsync(overview, token));
+            Assert.Contains("unreachable", unreachable.Message);
+            remoteAvailable = true;
+
+            var digit = code.IndexOf('/') + 1;
+            var altered = code[..digit] + (code[digit] == '0' ? '1' : '0') + code[(digit + 1)..];
+            await Assert.ThrowsAsync<AuthenticationException>(() =>
+                new CompanionClient(altered, access, directory, Dial).RequestAsync(overview, token));
+
+            host.Revoke(Assert.Single(host.Phones()).KeyHash);
+            await Assert.ThrowsAsync<EndOfStreamException>(() => client.RequestAsync(overview, token));
+        }
+        finally { folder.Delete(recursive: true); }
+    }
+
+    private sealed class AddressLookup(CompanionDirectoryAccess access) : HttpMessageHandler
+    {
+        public int Calls { get; private set; }
+        public string Address { get; set; } = "1.1.1.1";
+        public int Port { get; set; } = 38145;
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Calls++;
+            Assert.Equal(HttpMethod.Get, request.Method);
+            Assert.Equal($"{access.Url}v1/endpoints/{access.Id}", request.RequestUri?.AbsoluteUri);
+            Assert.Equal("Bearer", request.Headers.Authorization?.Scheme);
+            Assert.Equal(access.ReadKey, request.Headers.Authorization?.Parameter);
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = JsonContent.Create(new CompanionDirectoryRecord(Address, Port, DateTimeOffset.UtcNow.AddMinutes(1)))
+            });
+        }
+    }
+
+    [Fact]
+    public async Task PairingRequiresApprovalAndCredentialsSurviveRestartUntilRevoked()
+    {
+        var folder = Directory.CreateTempSubdirectory("personabot-android-companion-");
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(18));
+        var approved = "";
+        var calls = 0;
+        bool allow = false;
+        var reading = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var cancelled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var protection = new DpapiKeyStore();
+        var token = deadline.Token;
+
+        AndroidCompanionHost Start() =>
+            new(IPAddress.Loopback, 0, folder.FullName, protection,
+                (name, _) => { approved = name; return Task.FromResult(allow); },
+                async (request, ct) =>
+                {
+                    if (request.Action == "history")
+                    {
+                        reading.TrySetResult();
+                        try { await Task.Delay(Timeout.InfiniteTimeSpan, ct); }
+                        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                        {
+                            cancelled.TrySetResult();
+                            throw;
+                        }
+                    }
+                    Interlocked.Increment(ref calls);
+                    return new AndroidCompanionHost.Response(new(Pc: request.Action));
+                });
+
+        async Task<CompanionReply> Request(string code, CompanionRequest request)
+        {
+            using var client = new TcpClient();
+            using var stream = await ScreenPreviewProtocol.ConnectAsync(client, ScreenPreviewProtocol.ParseCode(code), token);
+            await AndroidCompanionProtocol.WriteAsync(stream, request, AndroidCompanionProtocol.MaxRequestBytes, token);
+            return await AndroidCompanionProtocol.ReadAsync<CompanionReply>(stream, AndroidCompanionProtocol.MaxReplyBytes, token);
+        }
+
+        try
+        {
+            string device;
+            await using (var host = Start())
+            {
+                var offer = host.Offer();
+                Assert.NotNull((await Request(offer, new("overview"))).Error);
+                var rejected = await Request(offer, new("pair", DeviceName: "Test phone"));
+                Assert.Null(rejected.DeviceCode);
+                Assert.Empty(host.Phones());
+                Assert.Equal("Test phone", approved);
+                Assert.Equal(0, Volatile.Read(ref calls));
+
+                allow = true;
+                offer = host.Offer();
+                var paired = await Request(offer, new("pair", DeviceName: "Test phone"));
+                device = Assert.IsType<string>(paired.DeviceCode);
+                Assert.Single(host.Phones());
+                Assert.Equal("overview", (await Request(device, new("overview"))).Pc);
+                var digit = device.IndexOf('/') + 1;
+                var differentPc = device[..digit] + (device[digit] == '0' ? '1' : '0') + device[(digit + 1)..];
+                await Assert.ThrowsAsync<AuthenticationException>(() => Request(differentPc, new("overview")));
+                await Assert.ThrowsAsync<EndOfStreamException>(() => Request(offer, new("pair", DeviceName: "Replay")));
+            }
+            await using (var restarted = Start())
+            {
+                device = restarted.Endpoint + device[device.IndexOf('/')..];
+                Assert.Equal("overview", (await Request(device, new("overview"))).Pc);
+                var active = Request(device, new("history"));
+                await reading.Task.WaitAsync(token);
+                restarted.Revoke(Assert.Single(restarted.Phones()).KeyHash);
+                await cancelled.Task.WaitAsync(token);
+                await Assert.ThrowsAsync<EndOfStreamException>(() => active);
+                await Assert.ThrowsAsync<EndOfStreamException>(() => Request(device, new("overview")));
+            }
+            Assert.Equal(2, Volatile.Read(ref calls));
+        }
+        finally { folder.Delete(recursive: true); }
+    }
+}

@@ -36,6 +36,7 @@ public sealed class VmWorkspace : UserControl
     public event Action? ShutdownCompleted;
     public event Action<bool>? FullscreenChanged;
     public event Action<PersonaBotView, Automaton.Core.Services.ComputerUse.ScreenPoint>? HelperLookRequested;
+    public Action? ShowAndroidCompanion { get; set; }
 
     public VmWorkspace(Func<IPersonaBotPlatform> platformFactory, bool preview = false)
     {
@@ -59,6 +60,13 @@ public sealed class VmWorkspace : UserControl
             ToggleFullscreen();
         };
         var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
+        if (!preview)
+        {
+            var phone = UiKit.TextButton("Phone", small: true);
+            ToolTip.SetTip(phone, "Pair and manage Android phones");
+            phone.Click += (_, _) => ShowAndroidCompanion?.Invoke();
+            actions.Children.Add(phone);
+        }
         actions.Children.Add(fullscreen);
         var bar = new DockPanel();
         DockPanel.SetDock(actions, Dock.Right); bar.Children.Add(actions);
@@ -218,6 +226,8 @@ public sealed class VmWorkspace : UserControl
 
     /// <summary>The open tab's view (its persona is the one the mascot dresses as), or null before any.</summary>
     public PersonaBotView? ActiveView => _open.FirstOrDefault(t => ReferenceEquals(t.Item, _strip.SelectedItem))?.View;
+
+    public IReadOnlyList<PersonaBotView> CompanionViews() => _open.Select(tab => tab.View).ToArray();
 
     private void SelectTab()
     {

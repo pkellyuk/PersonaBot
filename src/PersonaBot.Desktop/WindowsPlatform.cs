@@ -338,7 +338,7 @@ public sealed class WindowsPlatform : IPersonaBotPlatform
     }
 
     /// <summary>
-    /// A Debian or Ubuntu machine is ready when Firefox shows on its desktop. The virtio GPU starts at the
+    /// A Debian or Ubuntu machine is ready when its desktop answers. The virtio GPU starts at the
     /// machine's size; if the guest came up at another, the app follows the real one.
     /// </summary>
     private async Task AfterCloudStartAsync(CloudRuntime cloud, Action<string> status, CancellationToken token)
@@ -355,14 +355,16 @@ public sealed class WindowsPlatform : IPersonaBotPlatform
             System.Diagnostics.Trace.TraceWarning($"WindowsPlatform.AfterCloudStartAsync: {cloud.MachineId} graphics fallback: {graphicsFallback}");
             status($"{cloud.GraphicsSummary}: {graphicsFallback}");
         }
-        status("Checking the desktop and Firefox…");
-        var check = await cloud.Shell.ExecuteAsync($"test -f {GuestNames.ProvisionedMarker} && xdotool search --onlyvisible --classname Navigator >/dev/null", token);
+        // CloudRuntime handles provisioning and reports Firefox startup separately. Some older
+        // guests can have a working desktop without the current provisioning marker.
+        status("Checking the desktop…");
+        var check = await cloud.Shell.ExecuteAsync("xdpyinfo >/dev/null", token);
         if (!check.TrimEnd().EndsWith("Exit code: 0", StringComparison.Ordinal))
         {
-            System.Diagnostics.Trace.TraceError($"WindowsPlatform.AfterCloudStartAsync: {cloud.MachineId} desktop isn't ready (provisioned marker or Firefox missing): {check.Trim()}");
+            System.Diagnostics.Trace.TraceError($"WindowsPlatform.AfterCloudStartAsync: {cloud.MachineId} desktop isn't ready (X display missing): {check.Trim()}");
             throw new IOException("The desktop isn't ready: " + check.Trim());
         }
-        System.Diagnostics.Trace.WriteLine($"WindowsPlatform.AfterCloudStartAsync: {cloud.MachineId} desktop and Firefox found");
+        System.Diagnostics.Trace.WriteLine($"WindowsPlatform.AfterCloudStartAsync: {cloud.MachineId} desktop found");
         var asked = new GuestResolution(cloud.ScreenBounds.Width, cloud.ScreenBounds.Height);
         var mode = $"{asked.Width}x{asked.Height}";
         System.Diagnostics.Trace.WriteLine($"WindowsPlatform.AfterCloudStartAsync: {cloud.MachineId} setting xrandr mode {mode}");

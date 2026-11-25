@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0-android</TargetFramework>
+    <SupportedOSPlatformVersion>26</SupportedOSPlatformVersion>
+    <OutputType>Exe</OutputType>
+    <ApplicationId>com.personabot.screenpreview</ApplicationId>
+    <ApplicationTitle>PersonaBot Screen Preview</ApplicationTitle>
+    <ApplicationVersion>1</ApplicationVersion>
+    <ApplicationDisplayVersion>0.1</ApplicationDisplayVersion>
+    <AndroidPackageFormat>apk</AndroidPackageFormat>
+    <RuntimeIdentifiers>android-arm64;android-x64</RuntimeIdentifiers>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../PersonaBot.Core/ScreenPreviewProtocol.cs" Link="ScreenPreviewProtocol.cs" />
+    <Compile Include="../../AndroidHelper/VpsTouchpadView.cs" Link="VpsTouchpadView.cs" />
+    <Compile Include="../../AndroidHelper/Protocol/AutomatonDebug.cs" Link="AutomatonDebug.cs" />
+  </ItemGroup>
+</Project>

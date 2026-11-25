@@ -1,0 +1,661 @@
+using System.Net.Sockets;
+using System.Security.Authentication;
+using System.Text.Json;
+using Android;
+using Android.App;
+using Android.Content;
+using Android.Graphics;
+using Android.Graphics.Drawables;
+using Android.Text;
+using Android.Views;
+using Android.Views.InputMethods;
+using Android.Widget;
+using AndroidHelper;
+
+[assembly: UsesPermission(Manifest.Permission.Internet)]
+
+namespace PersonaBot;
+
+[Activity(Label = "PersonaBot", Icon = "@drawable/personabot_icon", MainLauncher = true, Exported = true,
+    Theme = "@android:style/Theme.Material.NoActionBar", WindowSoftInputMode = SoftInput.AdjustResize)]
+public sealed class MainActivity : Activity
+{
+    private enum Tab { Chats, Screen, Settings }
+    private static readonly Color Canvas = Color.Rgb(11, 19, 32);
+    private static readonly Color Surface = Color.Rgb(22, 34, 52);
+    private static readonly Color Raised = Color.Rgb(31, 47, 71);
+    private static readonly Color Line = Color.Rgb(44, 66, 93);
+    private static readonly Color Ink = Color.Rgb(232, 238, 248);
+    private static readonly Color Muted = Color.Rgb(164, 183, 207);
+    private static readonly Color Teal = Color.Rgb(45, 212, 191);
+    private static readonly Color Blue = Color.Rgb(39, 74, 149);
+    private static readonly Color Amber = Color.Rgb(255, 189, 105);
+
+    private readonly Android.AndroidKeyStore _vault = new();
+    private ISharedPreferences _preferences = null!;
+    private CompanionClient? _client;
+    private CompanionDirectoryAccess? _savedDirectory;
+    private string? _pcName;
+    private string? _pairName;
+    private string? _scannedCode;
+    private Tab _tab;
+    private CompanionChat? _selected;
+    private string? _mainDisplay;
+    private bool _useMainDisplay;
+    private IReadOnlyList<CompanionMachine> _machines = [];
+    private CancellationTokenSource? _page;
+    private VpsTouchpadView? _screen;
+    private LinearLayout _body = null!;
+    private LinearLayout _nav = null!;
+    private TextView _connection = null!;
+    private readonly Dictionary<CompanionChatKey, string> _drafts = [];
+    private readonly Dictionary<CompanionChatKey, (string Text, Guid Id)> _pending = [];
+    private readonly Dictionary<CompanionChatKey, HistoryPosition> _historyPositions = [];
+    private int _chatListOffset;
+    private Action? _saveScroll;
+
+    private sealed record HistoryPosition(List<CompanionMessage> Older, int? Earlier, int? Offset);
+
+    protected override void OnCreate(global::Android.OS.Bundle? savedInstanceState)
+    {
+        base.OnCreate(savedInstanceState);
+        _preferences = GetSharedPreferences("companion", FileCreationMode.Private)!;
+        try
+        {
+            if (_preferences.GetString("device", null) is { } sealedCode)
+            {
+                if (_preferences.GetString("directory", null) is { } sealedDirectory)
+                {
+                    try { _savedDirectory = JsonSerializer.Deserialize<CompanionDirectoryAccess>(_vault.Unprotect(sealedDirectory)); }
+                    catch (Exception ex) when (ex is JsonException or FormatException or Java.Lang.Exception or InvalidOperationException) { }
+                }
+                _client = new CompanionClient(_vault.Unprotect(sealedCode), _savedDirectory);
+            }
+            _pcName = _preferences.GetString("pc", null);
+        }
+        catch (Exception ex) when (ex is ArgumentException or FormatException or Java.Lang.Exception or InvalidOperationException)
+        {
+            _client = null;
+        }
+        _tab = _client == null ? Tab.Settings : Tab.Chats;
+        var root = Column();
+        root.SetBackgroundColor(Canvas);
+        root.SetFitsSystemWindows(true);
+        var header = new LinearLayout(this);
+        header.SetGravity(GravityFlags.CenterVertical);
+        header.SetPadding(Dp(16), Dp(10), Dp(16), Dp(10));
+        var logo = new ImageView(this);
+        logo.SetImageResource(AndroidCompanion.Resource.Drawable.personabot_icon);
+        header.AddView(logo, new LinearLayout.LayoutParams(Dp(37), Dp(37)) { RightMargin = Dp(10) });
+        var words = Column();
+        var wordmark = new global::Android.Text.SpannableString("PersonaBot");
+        wordmark.SetSpan(new global::Android.Text.Style.ForegroundColorSpan(Teal), 7, 10, SpanTypes.ExclusiveExclusive);
+        var title = Label("", 24, bold: true);
+        title.SetText(wordmark, TextView.BufferType.Spannable);
+        _connection = Label("", 12, Muted);
+        words.AddView(title);
+        words.AddView(_connection);
+        header.AddView(words);
+        root.AddView(header);
+        _body = Column();
+        _body.SetPadding(Dp(14), Dp(12), Dp(14), Dp(10));
+        root.AddView(_body, new LinearLayout.LayoutParams(-1, 0, 1));
+        _nav = new LinearLayout(this);
+        _nav.SetPadding(Dp(10), Dp(6), Dp(10), Dp(8));
+        _nav.SetBackgroundColor(Surface);
+        root.AddView(_nav);
+        SetContentView(root);
+        root.ViewTreeObserver!.GlobalLayout += (_, _) =>
+        {
+            var keyboardOpen = OperatingSystem.IsAndroidVersionAtLeast(30)
+                ? root.RootWindowInsets?.IsVisible(WindowInsets.Type.Ime()) == true
+                : KeyboardCovers(root);
+            var visibility = keyboardOpen ? ViewStates.Gone : ViewStates.Visible;
+            if (_nav.Visibility != visibility) _nav.Visibility = visibility;
+        };
+    }
+
+    protected override void OnStart()
+    {
+        base.OnStart();
+        Show(_tab);
+    }
+
+    protected override void OnStop()
+    {
+        EndPage();
+        base.OnStop();
+    }
+
+    private void EndPage()
+    {
+        _saveScroll?.Invoke();
+        _saveScroll = null;
+        var page = _page;
+        _page = null;
+        page?.Cancel();
+        page?.Dispose();
+        _screen?.ClearPicture();
+        _screen = null;
+    }
+
+    private void Show(Tab tab)
+    {
+        EndPage();
+        _page = new();
+        var token = _page.Token;
+        _tab = tab;
+        _body.RemoveAllViews();
+        _nav.RemoveAllViews();
+        _connection.Text = _client == null ? "No PC paired" : _pcName ?? "Paired PC";
+        foreach (var item in Enum.GetValues<Tab>())
+        {
+            var button = ActionButton(item.ToString(), primary: tab == item);
+            var slot = new LinearLayout.LayoutParams(0, Dp(46), 1) { LeftMargin = Dp(3), RightMargin = Dp(3) };
+            _nav.AddView(button, slot);
+            button.Click += (_, _) => Show(item);
+        }
+        if (tab == Tab.Settings) ShowSettings(token);
+        else if (_client == null)
+        {
+            _body.AddView(Label(tab == Tab.Chats ? "Chats" : "Screen", 26, bold: true));
+            _body.AddView(Label("Pair with PersonaBot on your PC to get started.", 15, Muted));
+            var pair = ActionButton("Open settings", primary: true);
+            pair.Click += (_, _) => Show(Tab.Settings);
+            _body.AddView(pair);
+        }
+        else if (tab == Tab.Screen) ShowScreen(_client, token);
+        else if (_selected == null) ShowChats(_client, token);
+        else ShowChat(_client, _selected, token);
+    }
+
+    private void ShowSettings(CancellationToken token)
+    {
+        var content = ScrollBody();
+        content.AddView(Label("Settings", 26, bold: true));
+        var status = Label(_client == null ? "On Windows, open Phone and generate a pairing code." : $"Paired with {_pcName ?? "your PC"}", 14, Muted);
+        content.AddView(status);
+        if (_client is { } paired)
+        {
+            var remote = Label(RemoteStatus(paired), 14, Muted);
+            AddSpaced(content, Card(Label("Connection", 16, bold: true), Label($"Local · {paired.Address}", 14, Muted), remote));
+            var details = Column();
+            AddSpaced(content, details);
+            var forget = ActionButton("Forget this PC");
+            forget.Click += (_, _) =>
+            {
+                var dialog = new AlertDialog.Builder(this);
+                dialog.SetTitle("Forget this PC?");
+                dialog.SetMessage("To reconnect, pair again from PersonaBot on Windows.");
+                dialog.SetNegativeButton("Cancel", (_, _) => { });
+                dialog.SetPositiveButton("Forget", (_, _) =>
+                {
+                    _preferences.Edit()!.Clear()!.Commit();
+                    _client = null;
+                    _savedDirectory = null;
+                    _pcName = null;
+                    _selected = null;
+                    _mainDisplay = null;
+                    _useMainDisplay = false;
+                    _machines = [];
+                    _drafts.Clear();
+                    _pending.Clear();
+                    Show(Tab.Settings);
+                    _historyPositions.Clear();
+                    _chatListOffset = 0;
+                });
+                dialog.Show();
+            };
+            AddSpaced(content, forget);
+            _ = RefreshAsync(paired, new("overview"), token, result =>
+            {
+                remote.Text = RemoteStatus(paired);
+                _machines = result.Machines ?? [];
+                details.RemoveAllViews();
+                foreach (var vm in _machines)
+                {
+                    var info = $"{vm.State}" + (vm.Cpus is { } cpus && vm.MemoryMb is { } ram ? $" · {cpus} CPUs · {ram:N0} MB RAM" : "");
+                    AddSpaced(details, Card(Label(vm.Name, 16, bold: true), Label(info, 14, Muted),
+                        Label(vm.Display ?? "Display unavailable", 13, Muted)));
+                }
+            }, status, TimeSpan.FromSeconds(5));
+            return;
+        }
+        var name = Field("Phone name", _pairName ?? global::Android.OS.Build.Model ?? "Android phone");
+        var code = Field("Pairing code", _scannedCode ?? "");
+        _scannedCode = null;
+        code.InputType = InputTypes.ClassText | InputTypes.TextVariationPassword;
+        code.ImportantForAutofill = ImportantForAutofill.No;
+        var pair = ActionButton("Request pairing", primary: true);
+        var scan = ActionButton("Scan QR code");
+        scan.Visibility = PackageManager?.HasSystemFeature("android.hardware.camera") == true ? ViewStates.Visible : ViewStates.Gone;
+        scan.Click += (_, _) =>
+        {
+            _pairName = name.Text;
+            HideKeyboard(code);
+            StartActivityForResult(new Intent(this, typeof(PairingScannerActivity)), 1);
+        };
+        AddSpaced(content, Card(Label("Connect on the same Wi-Fi", 16, bold: true), name, scan, code, pair));
+        pair.Click += async (_, _) =>
+        {
+            if (string.IsNullOrWhiteSpace(name.Text)) { status.Text = "Enter a name for this phone."; return; }
+            pair.Enabled = false;
+            try
+            {
+                var host = new CompanionClient(code.Text ?? "");
+                HideKeyboard(code);
+                status.Text = "Waiting for approval on the PC…";
+                var result = await host.RequestAsync(new("pair", DeviceName: name.Text.Trim()), token);
+                if (token.IsCancellationRequested) return;
+                if (result.DeviceCode is not { } granted) { status.Text = result.Error ?? "The PC could not pair this phone."; return; }
+                var client = new CompanionClient(granted, result.Directory);
+                var edit = _preferences.Edit()!.PutString("device", _vault.Protect(granted))!.PutString("pc", result.Pc)!;
+                if (result.Directory is { } directory) edit.PutString("directory", _vault.Protect(JsonSerializer.Serialize(directory)));
+                else edit.Remove("directory");
+                if (!edit.Commit())
+                    throw new InvalidOperationException("The pairing could not be saved.");
+                _client = client;
+                _savedDirectory = result.Directory;
+                _pcName = result.Pc;
+                Show(Tab.Chats);
+            }
+            catch (Exception ex) when (IsConnectionFailure(ex) || ex is FormatException or Java.Lang.Exception or InvalidOperationException)
+            {
+                if (!token.IsCancellationRequested) status.Text = ex is FormatException ? "Enter the full code shown on the PC."
+                    : "Pairing failed. Check the PC, then generate a new code.";
+            }
+            finally { pair.Enabled = true; }
+        };
+    }
+
+    protected override void OnActivityResult(int requestCode, Result resultCode, Intent? data)
+    {
+        base.OnActivityResult(requestCode, resultCode, data);
+        if (requestCode != 1 || resultCode != Result.Ok || _client != null) return;
+        _scannedCode = data?.GetStringExtra("pairing-code");
+        if (_page != null) Show(Tab.Settings);
+    }
+
+    private void ShowChats(CompanionClient client, CancellationToken token)
+    {
+        _body.AddView(Label("Chats", 26, bold: true));
+        var status = Label("Connecting to your PC…", 13, Muted);
+        _body.AddView(status);
+        var scroll = new ScrollView(this);
+        var rows = Column();
+        scroll.AddView(rows);
+        _body.AddView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+        _saveScroll = () => { if (rows.ChildCount > 0) _chatListOffset = scroll.ScrollY; };
+        IReadOnlyList<CompanionChat>? current = null;
+        _ = RefreshAsync(client, new("overview"), token, result =>
+        {
+            _machines = result.Machines ?? [];
+            var chats = result.Chats ?? [];
+            if (current != null && current.SequenceEqual(chats)) return;
+            current = chats;
+            var offset = rows.ChildCount == 0 ? _chatListOffset : scroll.ScrollY;
+            rows.RemoveAllViews();
+            if (chats.Count == 0) AddSpaced(rows, Label("Open a chat on the PC to see it here.", 15, Muted));
+            foreach (var chat in chats)
+            {
+                var title = Label(chat.Title, 17, bold: true);
+                var bot = Label($"{chat.Persona} · {chat.Machine}", 13, PersonaColour(chat.Colour));
+                var card = chat.RunStatus == null
+                    ? Card(title, bot) : Card(title, bot, Label(chat.RunStatus, 12, chat.RunStatus == "Working" ? Teal : Amber, bold: true));
+                card.Clickable = true;
+                card.Focusable = true;
+                card.Click += (_, _) => { _selected = chat; _useMainDisplay = false; Show(Tab.Chats); };
+                AddSpaced(rows, card);
+            }
+            scroll.Post(() => scroll.ScrollTo(0, offset));
+        }, status, TimeSpan.FromSeconds(3));
+    }
+
+    private void ShowChat(CompanionClient client, CompanionChat chat, CancellationToken token)
+    {
+        var back = ActionButton("All chats");
+        back.Click += (_, _) => { _selected = null; Show(Tab.Chats); };
+        _body.AddView(back, new LinearLayout.LayoutParams(-2, Dp(42)));
+        AddSpaced(_body, Label(chat.Title, 23, bold: true));
+        _body.AddView(Label($"{chat.Persona} · {chat.Machine}", 13, PersonaColour(chat.Colour)));
+        var status = Label("Loading chat…", 13, Muted);
+        _body.AddView(status);
+        var scroll = new ScrollView(this);
+        var transcript = Column();
+        scroll.AddView(transcript);
+        _body.AddView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+        var composer = Field("Message PersonaBot", _drafts.GetValueOrDefault(chat.Key, ""));
+        composer.InputType = InputTypes.ClassText | InputTypes.TextFlagMultiLine | InputTypes.TextFlagCapSentences;
+        composer.SetMaxLines(4);
+        composer.TextChanged += (_, _) => _drafts[chat.Key] = composer.Text ?? "";
+        var actions = new LinearLayout(this);
+        var stop = ActionButton("Stop");
+        stop.Enabled = false;
+        var send = ActionButton("Send", primary: true);
+        actions.AddView(stop, new LinearLayout.LayoutParams(0, Dp(46), 1) { RightMargin = Dp(6) });
+        actions.AddView(send, new LinearLayout.LayoutParams(0, Dp(46), 1));
+        _body.AddView(composer);
+        _body.AddView(actions);
+        IReadOnlyList<CompanionMessage>? recent = null;
+        _historyPositions.TryGetValue(chat.Key, out var savedPosition);
+        var older = savedPosition?.Older ?? [];
+        int? earlier = savedPosition?.Earlier;
+        bool loadingOlder = false;
+        _saveScroll = () =>
+        {
+            if (recent == null) return;
+            var atEnd = transcript.Height - scroll.ScrollY - scroll.Height <= Dp(70);
+            _historyPositions[chat.Key] = new(older, earlier, atEnd ? null : scroll.ScrollY);
+        };
+
+        void Draw(int? offset)
+        {
+            transcript.RemoveAllViews();
+            if (earlier.HasValue)
+            {
+                var load = ActionButton("Load earlier messages");
+                load.Enabled = !loadingOlder;
+                load.Click += async (_, _) =>
+                {
+                    if (loadingOlder) return;
+                    loadingOlder = true;
+                    load.Enabled = false;
+                    try
+                    {
+                        var reply = await client.RequestAsync(new("history", chat.Key, Before: earlier), token);
+                        if (token.IsCancellationRequested) return;
+                        if (reply.Error is { } error) { status.Text = error; return; }
+                        older.InsertRange(0, reply.Messages ?? []);
+                        earlier = reply.Earlier;
+                        Draw(scroll.ScrollY);
+                    }
+                    catch (Exception ex) when (IsConnectionFailure(ex))
+                    {
+                        if (!token.IsCancellationRequested) status.Text = "Could not load earlier messages.";
+                    }
+                    finally { loadingOlder = false; load.Enabled = true; }
+                };
+                AddSpaced(transcript, load);
+            }
+            foreach (var message in older.Concat(recent ?? []).Distinct())
+            {
+                var label = message.Role == "PersonaBot" ? chat.Persona : message.Role;
+                var card = Card(Label($"{label} · {message.Time.ToLocalTime():HH:mm}", 12, message.Role == "You" ? Ink : Muted, bold: true),
+                    Label(message.Text, 15, selectable: true));
+                if (message.Role == "You") card.Background = Shape(Blue, border: Blue);
+                AddSpaced(transcript, card);
+            }
+            if (offset is { } saved) scroll.Post(() => scroll.ScrollTo(0, saved));
+            else scroll.Post(() => scroll.ScrollTo(0, Math.Max(0, transcript.Height - scroll.Height)));
+        }
+
+        _ = RefreshAsync(client, new("history", chat.Key), token, result =>
+        {
+            var run = result.RunStatus;
+            stop.Enabled = run is not null and not "Stopping";
+            send.Text = run == null ? "Send" : "Queue";
+            status.Text = run ?? "Ready";
+            var messages = result.Messages ?? [];
+            if (recent != null && recent.SequenceEqual(messages)) return;
+            var offset = recent == null ? savedPosition?.Offset :
+                transcript.Height - scroll.ScrollY - scroll.Height > Dp(70) ? scroll.ScrollY : (int?)null;
+            if (recent != null && older.Count > 0 && messages.Count > 0)
+                older.AddRange(recent.Where(message => message.Time < messages[0].Time && !older.Contains(message)));
+            if (older.Count == 0) earlier = result.Earlier;
+            recent = messages;
+            Draw(offset);
+        }, status, TimeSpan.FromSeconds(2));
+        send.Click += async (_, _) =>
+        {
+            var text = composer.Text?.Trim();
+            if (string.IsNullOrEmpty(text)) return;
+            if (text.Length > 4000) { status.Text = "Keep the message under 4,000 characters."; return; }
+            var id = _pending.TryGetValue(chat.Key, out var existing) && existing.Text == text ? existing.Id : Guid.NewGuid();
+            _pending[chat.Key] = (text, id);
+            send.Enabled = false;
+            HideKeyboard(composer);
+            try
+            {
+                var response = await client.RequestAsync(new("send", chat.Key, Text: text, MessageId: id), token);
+                if (token.IsCancellationRequested) return;
+                if (response.Error is { } error) { status.Text = error; return; }
+                _pending.Remove(chat.Key);
+                if (composer.Text?.Trim() == text) composer.Text = "";
+                status.Text = "Sent to your PC";
+            }
+            catch (Exception ex) when (IsConnectionFailure(ex))
+            {
+                if (!token.IsCancellationRequested) status.Text = "Could not confirm delivery. Tap Send again to retry.";
+            }
+            finally { send.Enabled = true; }
+        };
+        stop.Click += async (_, _) =>
+        {
+            stop.Enabled = false;
+            try
+            {
+                var response = await client.RequestAsync(new("stop", chat.Key), token);
+                if (!token.IsCancellationRequested) status.Text = response.Error ?? "Stop requested";
+            }
+            catch (Exception ex) when (IsConnectionFailure(ex))
+            {
+                if (!token.IsCancellationRequested) status.Text = "Could not reach your PC.";
+            }
+        };
+    }
+
+    private void ShowScreen(CompanionClient client, CancellationToken token)
+    {
+        _body.AddView(Label("Screen", 26, bold: true));
+        var title = Label(_useMainDisplay ? "Main display" : _selected?.Title ?? "Main display", 15, Muted);
+        _body.AddView(title);
+        var status = Label("Connecting to the display…", 13, Muted);
+        _body.AddView(status);
+        var select = ActionButton("Choose display");
+        select.Click += (_, _) =>
+        {
+            var machines = _machines.ToArray();
+            if (machines.Length == 0) { status.Text = "Open a VM on the PC first."; return; }
+            var dialog = new AlertDialog.Builder(this);
+            dialog.SetTitle("Choose display");
+            var showChat = _selected != null;
+            var options = machines.Select(machine => machine.Name).ToList();
+            if (showChat) options.Add("Selected chat’s display");
+            dialog.SetItems(options.ToArray(), (_, item) =>
+                {
+                    _useMainDisplay = item.Which < machines.Length;
+                    if (_useMainDisplay) _mainDisplay = machines[item.Which].Id;
+                    Show(Tab.Screen);
+                });
+            dialog.Show();
+        };
+        _body.AddView(select, new LinearLayout.LayoutParams(-2, Dp(42)));
+        var viewer = new VpsTouchpadView(this) { InControl = false, ContentDescription = "VM desktop, read only" };
+        _screen = viewer;
+        _body.AddView(viewer, new LinearLayout.LayoutParams(-1, 0, 1) { TopMargin = Dp(9) });
+        _ = ViewScreenAsync(client, viewer, title, status, token);
+    }
+
+    private async Task ViewScreenAsync(CompanionClient client, VpsTouchpadView viewer, TextView title, TextView status, CancellationToken token)
+    {
+        try
+        {
+            while (!token.IsCancellationRequested)
+            {
+                try
+                {
+                    var overview = await client.RequestAsync(new("overview"), token);
+                    if (token.IsCancellationRequested) return;
+                    if (overview.Error is { } error) throw new InvalidOperationException(error);
+                    UpdateDirectory(client, overview.Directory);
+                    _machines = overview.Machines ?? [];
+                    var target = _useMainDisplay ? null : _selected;
+                    var machine = target?.Key.MachineId ?? _mainDisplay ?? _machines.FirstOrDefault(item => item.State == "Running")?.Id;
+                    if (machine == null) throw new InvalidOperationException("Open a VM on the PC first.");
+                    title.Text = target == null ? _machines.FirstOrDefault(item => item.Id == machine)?.Name ?? "Main display"
+                        : $"{target.Title} · {target.Machine}";
+                    await foreach (var jpeg in client.FramesAsync(new("screen", target?.Key, machine), token))
+                    {
+                        var bitmap = await Task.Run(() => BitmapFactory.DecodeByteArray(jpeg, 0, jpeg.Length), token);
+                        if (token.IsCancellationRequested) { bitmap?.Dispose(); return; }
+                        if (bitmap == null) throw new InvalidDataException("The VM returned an unreadable frame.");
+                        viewer.SetPicture(bitmap, bitmap.Width, bitmap.Height);
+                        status.Text = client.DirectRemote ? "Live · read only · direct remote" : "Live · read only";
+                    }
+                }
+                catch (Exception ex) when (IsConnectionFailure(ex) || ex is InvalidOperationException)
+                {
+                    if (token.IsCancellationRequested) return;
+                    viewer.ClearPicture();
+                    status.Text = ConnectionProblem(ex, "Connection lost. Reconnecting…");
+                }
+                await Task.Delay(TimeSpan.FromSeconds(2), token);
+            }
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+    }
+
+    private async Task RefreshAsync(CompanionClient client, CompanionRequest request, CancellationToken token,
+        Action<CompanionReply> update, TextView status, TimeSpan interval)
+    {
+        try
+        {
+            while (!token.IsCancellationRequested)
+            {
+                try
+                {
+                    var result = await client.RequestAsync(request, token);
+                    if (token.IsCancellationRequested) return;
+                    if (result.Error is { } error) status.Text = error;
+                    else
+                    {
+                        _connection.Text = $"{_pcName ?? "Paired PC"} · {(client.DirectRemote ? "Direct remote" : "Connected")}";
+                        if (request.Action == "overview") UpdateDirectory(client, result.Directory);
+                        if (request.Action == "overview") status.Text = _tab == Tab.Settings ? $"Paired with {_pcName ?? "your PC"}" : "";
+                        update(result);
+                    }
+                }
+                catch (Exception ex) when (IsConnectionFailure(ex))
+                {
+                    if (token.IsCancellationRequested) return;
+                    status.Text = ConnectionProblem(ex, "PC unavailable. Check that PersonaBot is running and phone access is enabled.");
+                    _connection.Text = $"{_pcName ?? "Paired PC"} · Offline";
+                }
+                await Task.Delay(interval, token);
+            }
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+    }
+
+    private static bool IsConnectionFailure(Exception ex) =>
+        ex is IOException or SocketException or OperationCanceledException or AuthenticationException or JsonException or HttpRequestException;
+
+    private static string ConnectionProblem(Exception ex, string fallback) => ex switch
+    {
+        CompanionConnectionException or InvalidOperationException => ex.Message,
+        AuthenticationException => "The connection did not match the paired PC’s identity.",
+        _ => fallback
+    };
+
+    private static string RemoteStatus(CompanionClient client) =>
+        client.DirectRemote ? "Direct remote connection" : client.HasDirectory ? "Remote address lookup enabled" : "Remote access is off";
+
+    private void UpdateDirectory(CompanionClient client, CompanionDirectoryAccess? directory)
+    {
+        client.SetDirectory(directory);
+        if (_savedDirectory == directory) return;
+        try
+        {
+            var edit = _preferences.Edit()!;
+            if (directory == null) edit.Remove("directory");
+            else edit.PutString("directory", _vault.Protect(JsonSerializer.Serialize(directory)));
+            if (edit.Commit()) _savedDirectory = directory;
+        }
+        catch (Exception ex) when (ex is Java.Lang.Exception or InvalidOperationException)
+        {
+            global::Android.Util.Log.Warn("PersonaBot", "Could not save remote address lookup settings.");
+        }
+    }
+
+    private void HideKeyboard(View field)
+    {
+        if (GetSystemService(InputMethodService) is InputMethodManager input)
+            input.HideSoftInputFromWindow(field.WindowToken, HideSoftInputFlags.None);
+    }
+
+    private bool KeyboardCovers(View root)
+    {
+        using var frame = new Rect();
+        root.GetWindowVisibleDisplayFrame(frame);
+        return root.RootView is { } full && full.Height - frame.Bottom > Dp(120);
+    }
+
+    private int Dp(float value) => (int)(value * (Resources?.DisplayMetrics?.Density ?? 1) + .5f);
+    private LinearLayout Column() => new(this) { Orientation = Orientation.Vertical };
+    private LinearLayout ScrollBody()
+    {
+        var nested = Column();
+        var scroll = new ScrollView(this);
+        scroll.AddView(nested);
+        _body.AddView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+        return nested;
+    }
+
+    private TextView Label(string value, float size, Color? colour = null, bool bold = false, bool selectable = false)
+    {
+        var view = new TextView(this) { Text = value, TextSize = size };
+        view.SetTextColor(colour ?? Ink);
+        if (bold) view.SetTypeface(Typeface.Default, TypefaceStyle.Bold);
+        if (selectable) view.SetTextIsSelectable(true);
+        view.SetPadding(0, Dp(2), 0, Dp(2));
+        return view;
+    }
+
+    private Button ActionButton(string text, bool primary = false)
+    {
+        var button = new Button(this) { Text = text, TextSize = 14 };
+        button.SetAllCaps(false);
+        button.Background = Shape(primary ? Teal : Raised, primary ? Teal : Line);
+        button.SetTextColor(primary ? Canvas : Ink);
+        button.SetTypeface(Typeface.Default, TypefaceStyle.Bold);
+        button.SetPadding(Dp(12), 0, Dp(12), 0);
+        return button;
+    }
+
+    private EditText Field(string hint, string initial)
+    {
+        var field = new EditText(this) { Hint = hint, Text = initial, TextSize = 16 };
+        field.SetTextColor(Ink);
+        field.SetHintTextColor(Muted);
+        field.Background = Shape(Canvas, Line);
+        field.SetPadding(Dp(12), Dp(12), Dp(12), Dp(12));
+        return field;
+    }
+
+    private LinearLayout Card(params View[] children)
+    {
+        var card = Column();
+        card.Background = Shape(Surface, Line);
+        card.SetPadding(Dp(13), Dp(9), Dp(13), Dp(9));
+        foreach (var item in children) AddSpaced(card, item, 4);
+        return card;
+    }
+
+    private void AddSpaced(LinearLayout parent, View child, int margin = 8) =>
+        parent.AddView(child, new LinearLayout.LayoutParams(-1, -2) { TopMargin = Dp(margin) });
+
+    private GradientDrawable Shape(Color fill, Color border)
+    {
+        var shape = new GradientDrawable();
+        shape.SetColor(fill);
+        shape.SetCornerRadius(Dp(10));
+        shape.SetStroke(Dp(1), border);
+        return shape;
+    }
+
+    private static Color PersonaColour(string value)
+    {
+        try { return Color.ParseColor(value); }
+        catch (Java.Lang.IllegalArgumentException) { return Teal; }
+    }
+}

@@ -78,13 +78,37 @@ public sealed class ChatStore
     /// <summary>Pinned first, with saved positions or creation order within each group.</summary>
     public IReadOnlyList<SavedChat> Chats => ReadChats(pinnedFirst: true);
 
-    private List<SavedChat> ReadChats(bool pinnedFirst) => _db.Query(@"
+    public static IReadOnlyList<SavedChat> ListExisting(string projectId) =>
+        ReadChats(PersonaBotDatabase.EnsureReady(), projectId, pinnedFirst: true);
+
+    public static bool ExistingChat(string projectId, string chatId) =>
+        PersonaBotDatabase.EnsureReady().ExecuteScalar<long>("""
+            SELECT COUNT(*) FROM Threads t JOIN PersonaBotChats c ON c.ThreadId = t.Id
+            WHERE t.Id = @Id AND t.ProjectId = @Project AND COALESCE(t.IsArchived, 0) = 0
+            """, P("@Id", chatId), P("@Project", projectId)) != 0;
+
+    public static CompanionReply ReadCompanionHistory(string chatId, int? before)
+    {
+        const int pageSize = 40;
+        var rows = PersonaBotDatabase.EnsureReady().Query("""
+            SELECT Position, Role, SUBSTR(Text, 1, 12000) AS Text, Time
+            FROM PersonaBotTranscript WHERE ThreadId = @Id AND Position < @Before
+            ORDER BY Position DESC LIMIT @Limit
+            """, P("@Id", chatId), P("@Before", before ?? int.MaxValue), P("@Limit", pageSize + 1)).ToArray();
+        var messages = rows.Take(pageSize).Reverse().Select(row => new CompanionMessage(
+            (string)row["Role"]!, (string)row["Text"]!, DateTimeOffset.Parse((string)row["Time"]!))).ToArray();
+        return new(Messages: messages, Earlier: rows.Length > pageSize ? Convert.ToInt32(rows[pageSize - 1]["Position"]) : null);
+    }
+
+    private List<SavedChat> ReadChats(bool pinnedFirst) => ReadChats(_db, _projectId, pinnedFirst);
+
+    private static List<SavedChat> ReadChats(ConfigDatabase db, string projectId, bool pinnedFirst) => db.Query(@"
             SELECT t.Id, t.Name, t.LastModifiedAt, c.Pinned, c.Renamed
             FROM Threads t JOIN PersonaBotChats c ON c.ThreadId = t.Id
             WHERE t.ProjectId = @Project AND COALESCE(t.IsArchived, 0) = 0
             ORDER BY CASE WHEN @PinnedFirst = 1 THEN c.Pinned ELSE 0 END DESC,
                      c.SortPosition IS NULL, c.SortPosition, t.CreatedAt, t.rowid",
-            P("@Project", _projectId), P("@PinnedFirst", pinnedFirst ? 1 : 0))
+            P("@Project", projectId), P("@PinnedFirst", pinnedFirst ? 1 : 0))
         .Select(row => new SavedChat
         {
             Id = (string)row["Id"]!, Title = (string)row["Name"]!, Pinned = Convert.ToInt64(row["Pinned"]) != 0,

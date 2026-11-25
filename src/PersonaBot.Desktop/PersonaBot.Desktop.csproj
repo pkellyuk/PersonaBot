@@ -14,12 +14,14 @@
     <InternalsVisibleTo Include="PersonaBot.Tests" />
     <PackageReference Include="Avalonia.Desktop" Version="12.0.2" />
     <PackageReference Include="DiscUtils.Iso9660" Version="0.16.13" />
+    <PackageReference Include="ZXing.Net" Version="0.16.11" />
     <!-- First boot of Debian and Ubuntu machines (DISTROS.md phase 2), sent to the guest by cloud-init. -->
     <EmbeddedResource Include="Guest/cloud-provision.sh" LogicalName="PersonaBot.Guest.cloud-provision.sh" />
     <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="10.0.7" />
     <ProjectReference Include="../PersonaBot.UI/PersonaBot.UI.csproj" />
   </ItemGroup>
   <ItemGroup>
+    <Content Include="LICENSE.ZXing.Net" Link="licenses/ZXing.Net.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="Guest\Android\*.py;Guest\Android\LICENSE.*;Guest\Android\NOTICE.txt" Link="android\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="$(BundledQemuDirectory)\**\*" Link="qemu\%(RecursiveDir)%(Filename)%(Extension)"
              CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />

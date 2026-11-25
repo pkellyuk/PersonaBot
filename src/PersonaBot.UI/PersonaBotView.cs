@@ -442,6 +442,9 @@ public sealed partial class PersonaBotView : UserControl
         }
     }
 
+    /// <summary>The running VM's main display for the opt-in Android screen prototype.</summary>
+    public IGuestDisplayStream? AndroidPreviewDisplay => !_booting && !_closing && !_vmChanging ? _vm as IGuestDisplayStream : null;
+
     private async Task RefreshScreenAsync()
     {
         var vm = _vm;

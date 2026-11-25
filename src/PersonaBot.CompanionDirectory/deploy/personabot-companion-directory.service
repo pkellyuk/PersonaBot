@@ -1,0 +1,19 @@
+[Unit]
+Description=PersonaBot companion address directory
+After=network.target
+
+[Service]
+Type=simple
+DynamicUser=yes
+ExecStart=/opt/personabot-companion-directory/PersonaBot.CompanionDirectory
+WorkingDirectory=/opt/personabot-companion-directory
+Environment=ASPNETCORE_URLS=http://127.0.0.1:38152
+Environment=TrustLoopbackProxy=true
+Restart=on-failure
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

@@ -105,6 +105,18 @@ internal static class Program
         if (args.Length > 0 && args[0].StartsWith("--smoke", StringComparison.Ordinal)) System.Diagnostics.Trace.TraceWarning($"Program.Main: unrecognised smoke check '{args[0]}' with {args.Length - 1} argument(s); starting the app");
         PersonaBotApp.Preview = args.SequenceEqual(new[] { "--preview-vm" });
         PersonaBotApp.RestartVm = args.Contains("--restart-vm");
+        var previewAt = Array.IndexOf(args, "--android-screen-preview");
+        if (previewAt >= 0)
+        {
+            if (previewAt + 1 >= args.Length || !System.Net.IPAddress.TryParse(args[previewAt + 1], out var address) ||
+                !ScreenPreviewProtocol.IsLocalAddress(address))
+            {
+                Console.Error.WriteLine("--android-screen-preview needs the PC's private IPv4 address.");
+                Environment.ExitCode = 2;
+                return;
+            }
+            PersonaBotApp.AndroidPreviewAddress = address;
+        }
         System.Diagnostics.Trace.WriteLine($"Program.Main: starting the desktop app, preview={PersonaBotApp.Preview}, restartVm={PersonaBotApp.RestartVm}");
         var builder = AppBuilder.Configure<PersonaBotApp>().UsePlatformDetect().WithInterFont();
         if (GetSystemMetrics(SmRemoteSession) != 0)
@@ -126,6 +138,7 @@ public sealed class PersonaBotApp : Application
 {
     public static bool Preview { get; set; }
     public static bool RestartVm { get; set; }
+    internal static System.Net.IPAddress? AndroidPreviewAddress { get; set; }
     /// <summary>The data folder's lock this copy holds (see <see cref="SingleInstance"/>).</summary>
     internal static SingleInstance? Instance { get; set; }
     public override void Initialize()

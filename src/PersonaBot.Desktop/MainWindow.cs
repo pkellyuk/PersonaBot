@@ -7,7 +7,7 @@ using Avalonia.Styling;
 namespace PersonaBot;
 
 /// <summary>The Windows window around the shared <see cref="PersonaBotView"/>. Closing saves the session first.</summary>
-public sealed class MainWindow : Window
+public sealed partial class MainWindow : Window
 {
     private readonly VmWorkspace _view;
     private WindowState _beforeFullscreen;
@@ -147,6 +147,13 @@ public sealed class MainWindow : Window
         Background = UiAppearance.Brush("#0B1020");
         Icon = AppIcon.Load();
         _view = new VmWorkspace(() => new WindowsPlatform(restartVm), preview);
+        if (!preview)
+        {
+            _view.ShowAndroidCompanion = ShowAndroidCompanion;
+            Opened += (_, _) => RestoreAndroidCompanion();
+        }
+        if (PersonaBotApp.AndroidPreviewAddress is { } previewAddress)
+            Opened += (_, _) => AndroidScreenPreview.Show(this, previewAddress, () => _view.ActiveView?.AndroidPreviewDisplay);
         _view.HelperLookRequested += async (view, point) => { if (_observer != null && _guide == null) await _observer.RequestLookAsync(view, point); };
         // The helper bot's saved mode, before any tab builds its Bot control switch.
         Mascot.HelperBotMode.Load(_view.SharedSettings);
@@ -180,12 +187,6 @@ public sealed class MainWindow : Window
                 e.Handled = true;
             }
         }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
-        _view.ShutdownCompleted += () =>
-        {
-            Trace.WriteLine("MainWindow: shutdown completed; closing the window");
-            _allowClose = true;
-            Close();
-        };
         // VRX's look: the window draws its own title bar (WindowTitleBar) inside a one-pixel edge; Windows keeps
         // the resize borders, shadow and rounded corners, and snapping through the title bar's role.
         ExtendClientAreaToDecorationsHint = true;
@@ -230,7 +231,8 @@ public sealed class MainWindow : Window
             frame.Padding = maximised ? OffScreenMargin : default;
             frame.BorderThickness = new Thickness(maximised || WindowState == WindowState.FullScreen ? 0 : 1);
         };
-        Closing += (_, args) =>
+        var shuttingDown = false;
+        Closing += async (_, args) =>
         {
             if (_allowClose)
             {
@@ -238,10 +240,21 @@ public sealed class MainWindow : Window
             }
             args.Cancel = true;
             Trace.WriteLine($"MainWindow: close requested; saving the session first (already closing={_view.IsClosing})");
-            if (!_view.IsClosing)
+            if (shuttingDown) return;
+            shuttingDown = true;
+            try
             {
-                _ = _view.ShutdownAsync();
+                if (!await _view.ShutdownAsync()) return;
+                try { await StopAndroidCompanionAsync(save: false); }
+                catch (Exception ex) when (CompanionSetupError(ex))
+                {
+                    Trace.TraceWarning($"Android companion cleanup during shutdown failed ({ex.GetType().Name}).");
+                }
+                Trace.WriteLine("MainWindow: shutdown completed; closing the window");
+                _allowClose = true;
+                Avalonia.Threading.Dispatcher.UIThread.Post(Close);
             }
+            finally { shuttingDown = false; }
         };
         Trace.WriteLine("MainWindow exit");
     }

@@ -47,7 +47,7 @@ public sealed class AndroidKeyStore : IKeyStore
         {
             return existing;
         }
-        PersonaBotLog.Info("AndroidKeyStore: creating the API key's Keystore key");
+        global::Android.Util.Log.Info("PersonaBot", "Creating the credential encryption key.");
         var generator = KeyGenerator.GetInstance(KeyProperties.KeyAlgorithmAes, Provider) ?? throw new InvalidOperationException("No AES key generator.");
         generator.Init(new KeyGenParameterSpec.Builder(Alias, KeyStorePurpose.Encrypt | KeyStorePurpose.Decrypt)
             .SetBlockModes(KeyProperties.BlockModeGcm)

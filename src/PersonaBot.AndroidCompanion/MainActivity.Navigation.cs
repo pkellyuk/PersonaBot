@@ -83,7 +83,8 @@ public sealed partial class MainActivity
                     && _swipeX > Dp(24) && _swipeX < width - Dp(24)
                     && !_mascot.HitOnScreen(_swipeX, _swipeY)
                     && (_mascotAvoid == null || !ContainsPoint(_mascotAvoid, _swipeX, _swipeY))
-                    && (_screen == null || !ContainsPoint(_screen, _swipeX, _swipeY));
+                    && (_screen == null || !ContainsPoint(_screen, _swipeX, _swipeY))
+                    && (_tab != Tab.Chats || _selected == null || !StartsInScrollableMarkdown(_body, _swipeX, _swipeY));
                 _swipeVelocity?.Dispose();
                 _swipeVelocity = _trackingSwipe ? VelocityTracker.Obtain() : null;
                 _swipeVelocity?.AddMovement(touch);
@@ -220,5 +221,14 @@ public sealed partial class MainActivity
         var origin = new int[2];
         view.GetLocationOnScreen(origin);
         return x >= origin[0] && x < origin[0] + view.Width && y >= origin[1] && y < origin[1] + view.Height;
+    }
+
+    private static bool StartsInScrollableMarkdown(View view, float x, float y)
+    {
+        if (view is not ViewGroup group || view.Visibility != ViewStates.Visible || !ContainsPoint(view, x, y)) return false;
+        if (group is MarkdownBlockScroll scroll) return scroll.CanScrollHorizontally(-1) || scroll.CanScrollHorizontally(1);
+        for (var i = 0; i < group.ChildCount; i++)
+            if (group.GetChildAt(i) is { } child && StartsInScrollableMarkdown(child, x, y)) return true;
+        return false;
     }
 }

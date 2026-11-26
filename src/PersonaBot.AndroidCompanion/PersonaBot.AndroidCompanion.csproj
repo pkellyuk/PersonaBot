@@ -30,6 +30,7 @@
     <Compile Include="../PersonaBot.Core/CompanionPointer.cs" Link="CompanionPointer.cs" />
     <Compile Include="../PersonaBot.Core/PersonaThemes.cs" Link="PersonaThemes.cs" />
     <Compile Include="../PersonaBot.UI/ComposerCommands.cs" Link="ComposerCommands.cs" />
+    <Compile Include="../PersonaBot.UI/TranscriptNavigation.cs" Link="TranscriptNavigation.cs" />
     <Compile Include="../PersonaBot.UI/Mascot/MascotModel.cs;../PersonaBot.UI/Mascot/Mesh3D.cs;../PersonaBot.UI/Mascot/Renderer3D.cs;../PersonaBot.UI/Mascot/Scene3D.cs"
              Link="Mascot/%(Filename)%(Extension)" />
     <Compile Include="../PersonaBot.Core/CompanionDirectoryProtocol.cs" Link="CompanionDirectoryProtocol.cs" />

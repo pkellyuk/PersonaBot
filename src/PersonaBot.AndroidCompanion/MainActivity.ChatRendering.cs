@@ -1,4 +1,4 @@
-using System.Text.RegularExpressions;
+using System.Globalization;
 using Android.Graphics;
 using Android.Text;
 using Android.Text.Method;
@@ -6,23 +6,25 @@ using Android.Text.Style;
 using Android.Views;
 using Android.Widget;
 using Markdig;
+using Markdig.Extensions.Tables;
+using Markdig.Renderers;
 using Markdig.Syntax;
 using Markdig.Syntax.Inlines;
+using MarkdownTableRow = Markdig.Extensions.Tables.TableRow;
 
 namespace PersonaBot;
 
 public sealed partial class MainActivity
 {
     private static readonly MarkdownPipeline ChatMarkdown = new MarkdownPipelineBuilder()
-        .DisableHtml().UsePipeTables()
+        .DisableHtml().UsePipeTables().UseAutoLinks().UseSoftlineBreakAsHardlineBreak()
         .UseEmphasisExtras(Markdig.Extensions.EmphasisExtras.EmphasisExtraOptions.Strikethrough).Build();
 
-    private TextView RenderChatText(CompanionMessage message)
+    private View RenderChatText(CompanionMessage message)
     {
         if (message.Role is "Thinking" or "Tool" or "Result")
             return Label(message.Text, 15, selectable: true);
 
-        var view = Label("", 15, selectable: true);
         var document = Markdown.Parse(message.Text, ChatMarkdown);
         // Only load images stored with the chat, through its authenticated PC connection.
         foreach (var image in document.Descendants<LinkInline>().Where(link => link.IsImage))
@@ -31,14 +33,126 @@ public sealed partial class MainActivity
             image.Url = "";
             image.GetDynamicUrl = null;
         }
-        var html = Markdown.ToHtml(document, ChatMarkdown);
-        // Android's text parser has no preformatted block or table layout.
-        html = Regex.Replace(html, @"<pre><code(?: [^>]*)?>(.*?)</code></pre>", block =>
-            "<blockquote><tt>" + block.Groups[1].Value.TrimEnd('\n').Replace(" ", "&#160;").Replace("\n", "<br>") +
-            "</tt></blockquote>", RegexOptions.Singleline);
-        html = Regex.Replace(html, @"</t[dh]>\s*<t[dh](?: [^>]*)?>", " &nbsp;│&nbsp; ");
-        html = html.Replace("</tr>", "<br>", StringComparison.Ordinal);
-        using var formatted = Html.FromHtml(html.TrimEnd(), FromHtmlOptions.ModeCompact);
+        return RenderMarkdownBlocks(document);
+    }
+
+    private LinearLayout RenderMarkdownBlocks(ContainerBlock blocks)
+    {
+        var column = Column();
+        foreach (var block in blocks)
+        {
+            var margin = column.ChildCount == 0 ? 0 : block is HeadingBlock ? 13 : 8;
+            AddSpaced(column, RenderMarkdownBlock(block), margin);
+        }
+        return column;
+    }
+
+    private View RenderMarkdownBlock(Block block)
+    {
+        switch (block)
+        {
+            case HeadingBlock heading:
+                var title = RenderMarkdownText(heading, heading.Level switch { 1 => 22, 2 => 19, _ => 17 }, bold: true);
+                if (OperatingSystem.IsAndroidVersionAtLeast(28)) title.AccessibilityHeading = true;
+                return title;
+            case Table table:
+                return RenderMarkdownTable(table);
+            case CodeBlock code:
+                var text = Label(code.Lines.ToString(), 13, selectable: true);
+                text.Typeface = Typeface.Monospace;
+                text.SetHorizontallyScrolling(true);
+                text.SetPadding(Dp(10), Dp(8), Dp(10), Dp(8));
+                var codeScroll = ScrollMarkdownBlock(text);
+                codeScroll.Background = Shape(Canvas, Line);
+                return codeScroll;
+            case ListBlock list:
+                var items = Column();
+                var number = int.TryParse(list.OrderedStart, out var start) ? start : 1;
+                foreach (var item in list.OfType<ListItemBlock>())
+                {
+                    var line = new LinearLayout(this);
+                    var marker = Label(list.IsOrdered ? $"{number++}." : "•", 15, Muted);
+                    line.AddView(marker, new LinearLayout.LayoutParams(-2, -2) { LeftMargin = Dp(4), RightMargin = Dp(9) });
+                    line.AddView(RenderMarkdownBlocks(item), new LinearLayout.LayoutParams(0, -2, 1));
+                    AddSpaced(items, line, items.ChildCount == 0 ? 0 : 4);
+                }
+                return items;
+            case QuoteBlock quote:
+                var quoted = RenderMarkdownBlocks(quote);
+                quoted.Background = Shape(Raised, Line);
+                quoted.SetPadding(Dp(10), Dp(5), Dp(9), Dp(5));
+                return quoted;
+            case ThematicBreakBlock:
+                var rule = new View(this);
+                rule.SetMinimumHeight(Dp(1));
+                rule.SetBackgroundColor(Line);
+                return rule;
+            case LeafBlock leaf:
+                return RenderMarkdownText(leaf);
+            case ContainerBlock container:
+                return RenderMarkdownBlocks(container);
+            default:
+                return new View(this);
+        }
+    }
+
+    private HorizontalScrollView RenderMarkdownTable(Table table)
+    {
+        var grid = new TableLayout(this);
+        grid.SetBackgroundColor(Line);
+        grid.SetPadding(Dp(1), Dp(1), Dp(1), 0);
+        var rowIndex = 0;
+        foreach (var source in table.OfType<MarkdownTableRow>())
+        {
+            var row = new global::Android.Widget.TableRow(this);
+            var rowColor = source.IsHeader ? Raised : rowIndex % 2 == 0 ? Surface : Canvas;
+            var column = 0;
+            foreach (var cell in source.OfType<TableCell>())
+            {
+                var alignment = column < table.ColumnDefinitions.Count ? table.ColumnDefinitions[column].Alignment switch
+                {
+                    TableColumnAlign.Right => GravityFlags.Right,
+                    TableColumnAlign.Center => GravityFlags.CenterHorizontal,
+                    _ => GravityFlags.Left
+                } : GravityFlags.Left;
+                var body = Column();
+                body.SetBackgroundColor(rowColor);
+                body.SetPadding(Dp(8), Dp(5), Dp(8), Dp(5));
+                body.SetMinimumWidth(Dp(42));
+                foreach (var leaf in cell.OfType<LeafBlock>())
+                {
+                    var text = RenderMarkdownText(leaf, 14, source.IsHeader);
+                    text.SetMaxWidth(Dp(200));
+                    text.Gravity = alignment;
+                    body.AddView(text, new LinearLayout.LayoutParams(-1, -2));
+                }
+                row.AddView(body, new global::Android.Widget.TableRow.LayoutParams(-2, -1)
+                { LeftMargin = column++ == 0 ? 0 : Dp(1) });
+            }
+            grid.AddView(row, new TableLayout.LayoutParams(-1, -2) { BottomMargin = Dp(1) });
+            rowIndex++;
+        }
+        return ScrollMarkdownBlock(grid, fillViewport: false);
+    }
+
+    private HorizontalScrollView ScrollMarkdownBlock(View block, bool fillViewport = true)
+    {
+        var scroll = new MarkdownBlockScroll(this) { HorizontalScrollBarEnabled = true, FillViewport = fillViewport };
+        scroll.AddView(block, new FrameLayout.LayoutParams(-2, -2));
+        return scroll;
+    }
+
+    private sealed class MarkdownBlockScroll(global::Android.Content.Context context) : HorizontalScrollView(context) { }
+
+    private TextView RenderMarkdownText(LeafBlock leaf, float size = 15, bool bold = false)
+    {
+        if (leaf.Inline == null) return Label(leaf.Lines.ToString(), size, bold: bold, selectable: true);
+        var view = Label("", size, bold: bold, selectable: true);
+        using var writer = new StringWriter(CultureInfo.InvariantCulture);
+        var renderer = new HtmlRenderer(writer);
+        ChatMarkdown.Setup(renderer);
+        renderer.WriteLeafInline(leaf);
+        using var formatted = Html.FromHtml(writer.ToString(), FromHtmlOptions.ModeCompact);
         using var spans = new SpannableString(formatted);
         using var urlSpanClass = Java.Lang.Class.FromType(typeof(URLSpan));
         var hasLinks = false;

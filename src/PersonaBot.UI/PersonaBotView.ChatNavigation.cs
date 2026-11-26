@@ -121,21 +121,3 @@ public sealed partial class PersonaBotView
         Avalonia.Threading.Dispatcher.UIThread.Post(UpdateNavigationArrows, Avalonia.Threading.DispatcherPriority.Loaded);
     }
 }
-
-/// <summary>Which of your messages the chat's ↑/↓ arrows go to.</summary>
-public static class TranscriptNavigation
-{
-    /// <summary>
-    /// The scroll offset of the message to go to: the nearest of <paramref name="mine"/> above the top of
-    /// the view (previous) or below it (next), or null when there is none in that direction.
-    /// </summary>
-    public static double? Target(IReadOnlyList<double> mine, double offset, bool previous)
-    {
-        ArgumentNullException.ThrowIfNull(mine);
-        // A message already at the top (within the 8px margin the jump leaves, and a little slack) counts as current.
-        const double slack = 12;
-        return previous
-            ? mine.Where(y => y < offset - slack + 8).Select(y => (double?)y).LastOrDefault()
-            : mine.Where(y => y > offset + slack).Select(y => (double?)y).FirstOrDefault();
-    }
-}

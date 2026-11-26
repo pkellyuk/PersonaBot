@@ -453,7 +453,12 @@ public sealed partial class MainActivity : Activity
         var scroll = new ScrollView(this);
         var transcript = Column();
         scroll.AddView(transcript);
-        _body.AddView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+        var transcriptLayer = new FrameLayout(this);
+        transcriptLayer.AddView(scroll, new FrameLayout.LayoutParams(-1, -1));
+        _body.AddView(transcriptLayer, new LinearLayout.LayoutParams(-1, 0, 1));
+        var previousMessage = AddChatArrow(transcriptLayer, previous: true);
+        var nextMessage = AddChatArrow(transcriptLayer, previous: false);
+        if (!token.IsCancellationRequested) _mascotAvoid = nextMessage;
         SetMascotAnchor(scroll, token);
         var queue = BuildChatQueue(client, chat.Key, status, token);
         var composer = Field("Message PersonaBot", _drafts.GetValueOrDefault(chat.Key, ""));
@@ -525,6 +530,9 @@ public sealed partial class MainActivity : Activity
         var older = savedPosition?.Older ?? [];
         int? earlier = savedPosition?.Earlier;
         bool loadingOlder = false;
+        var historyVersion = 0;
+        Button? loadEarlier = null;
+        var cards = new List<(CompanionMessage Message, View Card)>();
         var images = new Dictionary<(int Position, DateTimeOffset Time), Bitmap>();
         _saveScroll = () =>
         {
@@ -533,33 +541,90 @@ public sealed partial class MainActivity : Activity
             _historyPositions[chat.Key] = new(older, earlier, atEnd ? null : scroll.ScrollY);
         };
 
-        void Draw(int? offset)
+        int Bottom() => Math.Max(0, transcript.Height - scroll.Height);
+
+        void UpdateArrows()
+        {
+            previousMessage.Visibility = (earlier.HasValue || scroll.ScrollY > 1) ? ViewStates.Visible : ViewStates.Gone;
+            nextMessage.Visibility = scroll.ScrollY < Bottom() - 1 ? ViewStates.Visible : ViewStates.Gone;
+            previousMessage.Enabled = nextMessage.Enabled = !loadingOlder;
+            if (loadEarlier != null) loadEarlier.Enabled = !loadingOlder;
+        }
+
+        async Task LoadEarlierAsync(bool toStart = false, bool previousHuman = false)
+        {
+            if (loadingOlder || !earlier.HasValue || token.IsCancellationRequested) return;
+            var version = historyVersion;
+            var offset = scroll.ScrollY;
+            var visible = cards.FirstOrDefault(entry => entry.Card.Bottom > offset);
+            var anchorOffset = visible.Card == null ? 0 : offset - visible.Card.Top;
+            CompanionMessage? previous = null;
+            bool changed = false;
+            loadingOlder = true;
+            UpdateArrows();
+            try
+            {
+                while (earlier is { } boundary)
+                {
+                    var reply = await client.RequestAsync(new("history", chat.Key, Before: boundary), token);
+                    if (token.IsCancellationRequested || version != historyVersion) return;
+                    if (reply.Error is { } error) { status.Text = error; break; }
+                    var page = reply.Messages ?? [];
+                    older.InsertRange(0, page);
+                    // Every page must advance the cursor toward the beginning.
+                    earlier = reply.Earlier is { } next && next < boundary ? next : null;
+                    changed = true;
+                    if (previousHuman) previous = page.LastOrDefault(message => message.Role == "You");
+                    if (!toStart && (!previousHuman || previous != null)) break;
+                }
+            }
+            catch (Exception ex) when (IsConnectionFailure(ex))
+            {
+                if (!token.IsCancellationRequested && version == historyVersion) status.Text = "Could not load earlier messages.";
+            }
+            finally
+            {
+                loadingOlder = false;
+                if (!token.IsCancellationRequested) UpdateArrows();
+            }
+            if (!changed || token.IsCancellationRequested || version != historyVersion) return;
+            if (previous != null) Draw(0, previous, -Dp(8));
+            else if ((toStart || previousHuman) && earlier == null) Draw(0);
+            else Draw(offset, visible.Message, anchorOffset);
+        }
+
+        void Step(bool previous)
+        {
+            var mine = cards.Where(entry => entry.Message.Role == "You").Select(entry => (double)entry.Card.Top).ToArray();
+            if (TranscriptNavigation.Target(mine, scroll.ScrollY, previous, Dp(8), Dp(12)) is { } y)
+                scroll.ScrollTo(0, Math.Max(0, (int)y - Dp(8)));
+            else if (previous && earlier.HasValue) _ = LoadEarlierAsync(previousHuman: true);
+            else scroll.ScrollTo(0, previous ? 0 : Bottom());
+        }
+
+        previousMessage.Click += (_, _) => Step(previous: true);
+        nextMessage.Click += (_, _) => Step(previous: false);
+        previousMessage.LongClick += (_, press) =>
+        {
+            press.Handled = true;
+            if (earlier.HasValue) _ = LoadEarlierAsync(toStart: true);
+            else scroll.ScrollTo(0, 0);
+        };
+        nextMessage.LongClick += (_, press) => { press.Handled = true; scroll.ScrollTo(0, Bottom()); };
+        scroll.ScrollChange += (_, _) => UpdateArrows();
+        scroll.LayoutChange += (_, _) => UpdateArrows();
+
+        void Draw(int? offset, CompanionMessage? anchor = null, int anchorOffset = 0)
         {
             transcript.RemoveAllViews();
+            cards.Clear();
+            loadEarlier = null;
             if (earlier.HasValue)
             {
                 var load = ActionButton("Load earlier messages");
                 load.Enabled = !loadingOlder;
-                load.Click += async (_, _) =>
-                {
-                    if (loadingOlder) return;
-                    loadingOlder = true;
-                    load.Enabled = false;
-                    try
-                    {
-                        var reply = await client.RequestAsync(new("history", chat.Key, Before: earlier), token);
-                        if (token.IsCancellationRequested) return;
-                        if (reply.Error is { } error) { status.Text = error; return; }
-                        older.InsertRange(0, reply.Messages ?? []);
-                        earlier = reply.Earlier;
-                        Draw(scroll.ScrollY);
-                    }
-                    catch (Exception ex) when (IsConnectionFailure(ex))
-                    {
-                        if (!token.IsCancellationRequested) status.Text = "Could not load earlier messages.";
-                    }
-                    finally { loadingOlder = false; load.Enabled = true; }
-                };
+                loadEarlier = load;
+                load.Click += (_, _) => _ = LoadEarlierAsync();
                 AddSpaced(transcript, load);
             }
             foreach (var message in older.Concat(recent ?? []).Distinct())
@@ -579,9 +644,14 @@ public sealed partial class MainActivity : Activity
                     _ => card.Background
                 };
                 AddSpaced(transcript, card);
+                cards.Add((message, card));
             }
-            if (offset is { } saved) scroll.Post(() => scroll.ScrollTo(0, saved));
-            else scroll.Post(() => scroll.ScrollTo(0, Math.Max(0, transcript.Height - scroll.Height)));
+            scroll.Post(() =>
+            {
+                var target = anchor == null ? null : cards.FirstOrDefault(entry => entry.Message == anchor).Card;
+                scroll.ScrollTo(0, target != null ? Math.Max(0, target.Top + anchorOffset) : offset ?? Bottom());
+                UpdateArrows();
+            });
         }
 
         if (recent != null) Draw(savedPosition?.Offset);
@@ -602,7 +672,7 @@ public sealed partial class MainActivity : Activity
                 transcript.Height - scroll.ScrollY - scroll.Height > Dp(70) ? scroll.ScrollY : (int?)null;
             if (recent != null && older.Count > 0 && messages.Count > 0)
                 older.AddRange(recent.Where(message => message.Time < messages[0].Time && !older.Contains(message)));
-            if (older.Count == 0) earlier = result.Earlier;
+            if (older.Count == 0 && !loadingOlder) earlier = result.Earlier;
             recent = messages;
             _chatPreview = (chat.Key, messages.TakeLast(12).ToArray());
             Draw(offset);
@@ -638,6 +708,7 @@ public sealed partial class MainActivity : Activity
         };
         void ResetHistory()
         {
+            historyVersion++;
             older.Clear();
             earlier = null;
             recent = null;
@@ -958,6 +1029,27 @@ public sealed partial class MainActivity : Activity
         PaintButton(button, primary);
         button.SetTypeface(Typeface.Default, TypefaceStyle.Bold);
         button.SetPadding(Dp(12), 0, Dp(12), 0);
+        return button;
+    }
+
+    private Button AddChatArrow(FrameLayout transcript, bool previous)
+    {
+        var button = ActionButton(previous ? "⌃" : "⌄");
+        var description = previous ? "Previous message you sent" : "Next message you sent or latest reply";
+        button.ContentDescription = $"{description}. Hold to jump to the {(previous ? "start" : "end")}.";
+        button.TooltipText = button.ContentDescription;
+        button.SetPadding(0, 0, 0, 0);
+        button.TextSize = 20;
+        button.Elevation = Dp(2);
+        var background = Shape(Raised, Line);
+        background.SetCornerRadius(Dp(22));
+        button.Background = background;
+        button.Visibility = ViewStates.Gone;
+        transcript.AddView(button, new FrameLayout.LayoutParams(Dp(44), Dp(44),
+            GravityFlags.Right | (previous ? GravityFlags.Top : GravityFlags.Bottom))
+        {
+            RightMargin = Dp(8), TopMargin = Dp(8), BottomMargin = Dp(8)
+        });
         return button;
     }
 

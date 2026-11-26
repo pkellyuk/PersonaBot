@@ -106,7 +106,7 @@ public sealed partial class MainActivity
         var left = Math.Clamp(x, 0, maxX);
         var top = Math.Clamp(y, 0, maxY);
         var bottom = y + anchor.Height;
-        if (_mascotAvoid is { Height: > 0 } overlay)
+        if (_mascotAvoid is { Visibility: ViewStates.Visible, Height: > 0 } overlay)
         {
             overlay.GetLocationOnScreen(_mascotAnchorLocation);
             var panelTop = _mascotAnchorLocation[1] - _mascotHostLocation[1];

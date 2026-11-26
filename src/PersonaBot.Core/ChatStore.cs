@@ -118,6 +118,12 @@ public sealed class ChatStore
         return row != null && DateTimeOffset.Parse((string)row["Time"]!) == time ? row["Image"] as byte[] : null;
     }
 
+    public static string? ReadCompanionBotReply(string chatId, DateTimeOffset time) =>
+        PersonaBotDatabase.EnsureReady().Query("""
+            SELECT Text FROM PersonaBotTranscript WHERE ThreadId = @Id AND Time = @Time AND Role = 'PersonaBot'
+            ORDER BY Position DESC LIMIT 1
+            """, P("@Id", chatId), P("@Time", time.ToString("O"))).SingleOrDefault()?["Text"] as string;
+
     public static IReadOnlyList<CompanionQueuedMessage> ReadCompanionQueue(string chatId) =>
         PersonaBotDatabase.EnsureReady().Query("""
             SELECT Id, SUBSTR(Text, 1, 400) AS Text, (Image IS NOT NULL OR Files IS NOT NULL) AS HasAttachments

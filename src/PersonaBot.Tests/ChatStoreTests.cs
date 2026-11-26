@@ -66,6 +66,28 @@ public sealed class ChatStoreTests
     }
 
     [Fact]
+    public async Task CompanionHumanSpeechCanLookUpTheFullBotReplyFromAHistoryTimestamp()
+    {
+        var store = new ChatStore(NewProject());
+        var chat = store.ActiveId;
+        var time = DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromHours(1));
+        var text = new string('x', 12_500) + " Exact permissions: `drwxrwxrwx`.";
+        store.Save(chat, new SessionState
+        {
+            Transcript = [new("You", "Check this", null, time.AddSeconds(-1)), new("PersonaBot", text, null, time)]
+        });
+        var history = ChatStore.ReadCompanionHistory(chat, null) with { HumanSpeech = true };
+        using var wire = new MemoryStream();
+        await AndroidCompanionProtocol.WriteAsync(wire, history, AndroidCompanionProtocol.MaxReplyBytes, CancellationToken.None);
+        wire.Position = 0;
+        var received = await AndroidCompanionProtocol.ReadAsync<CompanionReply>(wire, AndroidCompanionProtocol.MaxReplyBytes, CancellationToken.None);
+        Assert.True(received.HumanSpeech);
+        Assert.Null(received.SpokenReply);
+        Assert.Equal(text, ChatStore.ReadCompanionBotReply(chat, received.Messages![1].Time));
+        Assert.Null(ChatStore.ReadCompanionBotReply(chat, received.Messages[0].Time));
+    }
+
+    [Fact]
     public void ChatsKeepCreationOrderOnSelectionAndPersistManualOrder()
     {
         var project = NewProject();

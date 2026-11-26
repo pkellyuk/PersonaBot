@@ -65,13 +65,16 @@ public sealed class TestingChat(Settings settings, GuestTools tools, IAIProvider
     /// chat's task list on the last user message (Automaton's RequestContextProviders.Attach, so the cached
     /// prefix of the conversation stays valid while the list changes).
     /// </summary>
-    private List<Message> BuildRequestMessages(string? goalId = null)
+    private List<Message> BuildRequestMessages(string? goalId = null, bool fromVoice = false)
     {
         var messages = _history.ToList();
         var verbosityInstruction = ResponseVerbosity.InstructionFor(settings.Verbosity);
         if (verbosityInstruction != null)
             messages[0] = new Message { Role = "system", Content = _history[0].Content + "\n\n" + verbosityInstruction };
         if (Guide) messages[0] = new Message { Role = "system", Content = messages[0].Content + "\n\n" + GuideRules.Prompt };
+        if (fromVoice)
+            messages[0] = new Message { Role = "system", Content = messages[0].Content +
+                "\n\nThe person's latest message includes speech PersonaBot transcribed from their microphone." };
         if (ChatProjectId != null && ChatId != null && tools.Ids.Contains(GoalDigestBuilder.TrackingToolId))
             messages[0] = new Message { Role = "system", Content = messages[0].Content +
                 "\n\nManage chat goals directly with the goal tools. Use evidence for visual or manual criteria, and goal_check for command-backed criteria. Use task_list for a short plan." };
@@ -331,7 +334,7 @@ public sealed class TestingChat(Settings settings, GuestTools tools, IAIProvider
         _history[0] = new Message { Role = "system", Content = _profile.BuildSystemPrompt(Persona, _household, tools.UsesOwnScreen(Account), Skills) };
     }
     public async Task RunAsync(string prompt, Action<string, string> emit, CancellationToken token, byte[]? image = null, IReadOnlyList<ChatAttachment>? images = null,
-        string? goalId = null)
+        string? goalId = null, bool fromVoice = false)
     {
         // A goal stays active between runs, so the run records for itself which goals it is working on and how it ended.
         lock (_runGoals) _runGoals.Clear();
@@ -339,7 +342,7 @@ public sealed class TestingChat(Settings settings, GuestTools tools, IAIProvider
         if (goalId != null) WorkOn(goalId);
         try
         {
-            await RunCoreAsync(prompt, emit, token, image, images, goalId);
+            await RunCoreAsync(prompt, emit, token, image, images, goalId, fromVoice);
             EndGoalWork(GoalRunState.Paused, _goalPauseReason ?? (goalId == null ? "The AI finished its reply with the goal still open." : null));
         }
         catch (OperationCanceledException)
@@ -404,7 +407,7 @@ public sealed class TestingChat(Settings settings, GuestTools tools, IAIProvider
     }
 
     private async Task RunCoreAsync(string prompt, Action<string, string> emit, CancellationToken token, byte[]? image, IReadOnlyList<ChatAttachment>? images,
-        string? goalId)
+        string? goalId, bool fromVoice)
     {
         Trace.WriteLine($"TestingChat.RunAsync enter: chat {ChatId}, persona {Persona.Id}, {prompt?.Length ?? 0} chars, screenshot {(image == null ? "none" : image.Length + " bytes")}, {images?.Count ?? 0} images, {_history.Count} messages, model {settings.Model}");
         var runWatch = Stopwatch.StartNew();
@@ -440,11 +443,15 @@ public sealed class TestingChat(Settings settings, GuestTools tools, IAIProvider
             goalRunEnd = GoalRunEnd();
             if (goalRunEnd != null) { emit("PersonaBot", goalRunEnd); return; }
             if (Interlocked.Exchange(ref _operatorInteractionPending, 0) != 0) _history.Add(CreateInstruction(OperatorInteractionNote));
-            while (_operatorMessages.TryDequeue(out var instruction)) _history.Add(instruction);
+            while (_operatorMessages.TryDequeue(out var instruction))
+            {
+                _history.Add(instruction);
+                fromVoice = false;
+            }
             // Re-read preferences each request, including during a multi-tool run.
             var provider = suppliedProvider ?? new ProviderFactory(_logs, _http).CreateProvider("personabot", settings.CreateProviderConfig());
             await CompactAsync(provider, emit, force: false, token);
-            var messages = BuildRequestMessages(goalId);
+            var messages = BuildRequestMessages(goalId, fromVoice && turn == 0);
             var requestWatch = Stopwatch.StartNew();
             var response = await provider.GenerateResponseAsync(messages, Schemas, settings.Model, maxTokens: settings.EffectiveOutputTokens, cancellationToken: token);
             Trace.WriteLine($"TestingChat.RunAsync: chat {ChatId} turn {turn + 1} reply in {requestWatch.ElapsedMilliseconds} ms: {response.Text?.Length ?? 0} chars, {response.ToolCalls.Count} tool call(s){(response.ToolCalls.Count > 0 ? " (" + string.Join(", ", response.ToolCalls.Select(c => c.Tool)) + ")" : "")}");

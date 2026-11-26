@@ -65,7 +65,7 @@ public sealed partial class PersonaBotView
     }
 
     /// <summary>A background bot's news: who, what about, a line to say, and how to open its chat.</summary>
-    public sealed record BotNews(Persona Persona, BotNewsKind Kind, string Line, Action Open, Action Dismiss);
+    public sealed record BotNews(Persona Persona, BotNewsKind Kind, string Line, Action Open, Action Dismiss, string? Reply = null);
 
     /// <summary>A background bot finished, needs the person, or is stuck (raised on the UI thread): it flies in to say so.</summary>
     public static event Action<PersonaBotView, BotNews>? BackgroundNews;
@@ -114,7 +114,7 @@ public sealed partial class PersonaBotView
                 run.Entries.Add(new TranscriptEntry(role, text, null, DateTimeOffset.Now));
                 return;
             }
-            if (run.Generation == _chatGeneration) AppendMessage(role, text);
+            if (run.Generation == _chatGeneration) AppendMessage(role, text, fromRun: true);
             else Trace.WriteLine($"PersonaBotView.RunEmitter: a {role} message for a chat no longer open was dropped");
         });
     }
@@ -238,7 +238,8 @@ public sealed partial class PersonaBotView
             Trace.WriteLine($"PersonaBotView.FinishBackground: news from {run.Persona.Id}: {news}");
             var persona = run.Persona;
             var chatId = run.ChatId;
-            BackgroundNews?.Invoke(this, new BotNews(persona, news, line, () => _ = OpenBotChatAsync(persona, chatId), () => DismissTimelineResult(persona.Id, chatId)));
+            BackgroundNews?.Invoke(this, new BotNews(persona, news, line, () => _ = OpenBotChatAsync(persona, chatId),
+                () => DismissTimelineResult(persona.Id, chatId), failure == null ? run.LastReply : null));
         }
         Trace.WriteLine($"PersonaBotView.FinishBackground exit: {kind?.ToString() ?? "stopped"}: {line}");
     }
@@ -306,10 +307,8 @@ public sealed partial class PersonaBotView
     /// Says a background bot's news aloud in its own voice, only when nothing else is being said (so it never talks
     /// over the bot on screen): it waits a little for quiet, else stays silent (the bubble still shows it).
     /// </summary>
-    public async Task SayNewsAsync(Persona persona, string line, Mascot.MascotActor? speaker)
+    public async Task SayNewsAsync(BotNews news, string announcement, Mascot.MascotActor? speaker)
     {
-        ArgumentNullException.ThrowIfNull(persona);
-        ArgumentException.ThrowIfNullOrWhiteSpace(line);
         if (Voice is not { CanSpeak: true } || !(VoicePreferences.SpeakGuide || _live != null))
         {
             Trace.WriteLine("PersonaBotView.SayNewsAsync: not spoken (no voice, or the bots don't speak)");
@@ -321,9 +320,16 @@ public sealed partial class PersonaBotView
             Trace.WriteLine("PersonaBotView.SayNewsAsync: still busy after 10s; not spoken, so as not to talk over it");
             return;
         }
-        Trace.WriteLine($"PersonaBotView.SayNewsAsync: {persona.Name} says {line.Length} chars");
+        var why = $"{news.Persona.Name}'s news";
+        var voice = VoiceFor(news.Persona);
         NewsBot = speaker;
-        Say(line, interrupt: false, $"{persona.Name}'s news", voice: VoiceFor(persona));
+        if (!UsesHumanSpeech)
+            Say($"{announcement} {news.Line}", interrupt: false, why, voice: voice);
+        else if (!string.IsNullOrWhiteSpace(news.Reply))
+            SayReply(news.Reply, interrupt: false, why, voice: voice,
+                pendingStop: VoicePreferences.SpeakGuide ? default : LiveSpeechCancellation);
+        else
+            Say(announcement, interrupt: false, why, voice: voice);
     }
 
     /// <summary>A background bot flying in with news: its mouth moves while its news is spoken.</summary>

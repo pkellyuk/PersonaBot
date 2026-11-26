@@ -9,10 +9,10 @@ public sealed partial class PersonaBotView
     public CompanionReply CompanionPreferences(CompanionChatKey key, string? field, string? value)
     {
         ExistingCompanionProject(key);
-        if (field == "verbosity" && value != null && ResponseVerbosity.Options.Contains(value))
+        if (field == "verbosity" && value != null && ReplyVerbosity.Options.Contains(value))
         {
-            _settings.Verbosity = ResponseVerbosity.Normalize(value);
-            _verbosity.SelectedItem = ResponseVerbosity.Display(value);
+            _settings.Verbosity = value;
+            _verbosity.SelectedItem = value;
             SaveChatPreferences();
         }
         else if (field == "effort" && (value == null || _settings.ThinkingLevels.Contains(value)))
@@ -22,8 +22,8 @@ public sealed partial class PersonaBotView
             SaveChatPreferences();
         }
         else if (field != null) return new(Error: "That setting is unavailable on the PC.");
-        return new(ChatPreferences: new(_settings.Model ?? "", ResponseVerbosity.Display(_settings.Verbosity),
-            _settings.EffectiveThinkingEffort, ResponseVerbosity.Options, _settings.ThinkingLevels));
+        return new(ChatPreferences: new(_settings.Model ?? "", ReplyVerbosity.Display(_settings.Verbosity),
+            _settings.EffectiveThinkingEffort, ReplyVerbosity.Options, _settings.ThinkingLevels));
     }
 
     public async Task<CompanionReply> ManageCompanionChatAsync(CompanionChatKey key, string action, string? value,

@@ -63,6 +63,7 @@ public sealed class BargeInDetector
     private float _referenceFrame;
     private double _played;
     private int _talking;
+    private int _strongEchoBlocks;
 
     public BargeInDetector(EchoCanceller echo, ISpeechDetector speech)
     {
@@ -114,6 +115,7 @@ public sealed class BargeInDetector
         _historySamples = 0;
         _played = 0;
         _talking = 0;
+        _strongEchoBlocks = 0;
         _referenceFrame = 0;
         BargedIn = false;
         Reason = null;
@@ -139,6 +141,18 @@ public sealed class BargeInDetector
     {
         var residual = _echo.Process(mic, time, adapt: _talking == 0 && !BargedIn);
         if (BargedIn) return residual;
+        // A stale quiet-room estimate can label a louder echo as speech and prevent the normal learning path
+        // from raising that estimate. Recalibrate when the capture itself strongly matches aligned playback.
+        _strongEchoBlocks = _learnt >= WarmFrames && _echo.CoherentEchoShare > DoubleTalkRatio * _rawShare
+            ? _strongEchoBlocks + 1 : 0;
+        if (_strongEchoBlocks >= 3)
+        {
+            _rawShare = Math.Min(_echo.CoherentEchoShare, 16f);
+            _erle = 1f;
+            _erleFrames = 0;
+            _talking = 0;
+            _recent.Clear();
+        }
         Remember(residual);
         for (var i = 0; i < residual.Length; i++)
         {

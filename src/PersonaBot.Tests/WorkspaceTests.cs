@@ -218,6 +218,149 @@ public sealed class WorkspaceTests
         Assert.Equal(3, provider.Calls);
     }
 
+    [Theory]
+    [InlineData(null, "human")]
+    [InlineData("human", "human")]
+    [InlineData("terse", "terse")]
+    [InlineData("normal", "normal")]
+    [InlineData("verbose", "verbose")]
+    public void ReplyVerbositySurvivesSettingsRoundTrip(string? saved, string expected)
+    {
+        var settings = saved == null ? JsonSerializer.Deserialize<Settings>("{}")! : new Settings { Verbosity = saved };
+        var reloaded = JsonSerializer.Deserialize<Settings>(JsonSerializer.Serialize(settings))!;
+        Assert.Equal(saved, reloaded.Verbosity);
+        Assert.Equal(expected, ReplyVerbosity.Display(reloaded.Verbosity));
+        Assert.Contains(expected, ReplyVerbosity.Options);
+    }
+
+    [Fact]
+    public async Task GreetingPromptUsesConfirmedVoiceContextOnlyForTheCurrentTurn()
+    {
+        const string greeting = "Hello, can you hear me?";
+        const string confirmation = "The person's latest message includes speech PersonaBot transcribed from their microphone.";
+        var provider = new CallbackProvider((messages, call) =>
+        {
+            var system = Assert.Single(messages, message => message.Role == "system").Content;
+            Assert.Contains("Yes, I can hear you.", system);
+            Assert.Contains("Yes, I got your message.", system);
+            Assert.Contains("request normally", system);
+            Assert.Contains("cannot directly listen to the raw audio or assess sound quality", system);
+            Assert.Equal(call == 1, system.Contains(confirmation, StringComparison.Ordinal));
+            Assert.Equal(greeting, messages[^1].Content);
+            return Task.FromResult(new AIResponse { Text = call == 1 ? "Yes, I can hear you." : "Yes, I got your message." });
+        });
+        await using var runtime = new QemuRuntime(Path.GetTempPath());
+        var tools = new GuestTools(new GuestComputer(runtime), runtime.Shell);
+        using var session = tools.Session;
+        using var chat = new TestingChat(new Settings { Model = "fixture" }, tools, provider);
+        var replies = new List<string>();
+        void Emit(string role, string text) { if (role == "PersonaBot") replies.Add(text); }
+
+        await chat.RunAsync(greeting, Emit, CancellationToken.None, fromVoice: true);
+        await chat.RunAsync(greeting, Emit, CancellationToken.None);
+
+        Assert.Equal(["Yes, I can hear you.", "Yes, I got your message."], replies);
+        var state = new SessionState();
+        chat.Capture(state);
+        Assert.All(state.History.Where(message => message.Role == "user"), message => Assert.Equal(greeting, message.Content));
+    }
+
+    [Theory]
+    [InlineData("Yes, I can hear you.")]
+    [InlineData("Hi!")]
+    [InlineData("Hi! Yes, I can hear you.")]
+    [InlineData("Yes, I got your message.")]
+    public async Task HumanSpeechPreservesABriefAcknowledgement(string acknowledgement)
+    {
+        var provider = new CallbackProvider((_, _) => throw new InvalidOperationException("The greeting needs no summary."));
+
+        Assert.Equal(acknowledgement, await ReplySpeech.SummarizeAsync(
+            new Settings { Model = "fixture" }, acknowledgement, CancellationToken.None, provider));
+        Assert.Equal(0, provider.Calls);
+    }
+
+    [Fact]
+    public async Task HumanSpeaksTheMeaningWhileTheChatKeepsTheExactReply()
+    {
+        const string written = "The directory `/srv/documents` is `drwxrwxrwx`. The exact mode is `0777`.\n\n```text\nstat: mode 0777\n```";
+        const string spoken = "Everyone can read, write and enter that directory.";
+        var provider = new CallbackProvider((messages, call) =>
+        {
+            var system = Assert.Single(messages, message => message.Role == "system");
+            if (call == 1)
+            {
+                Assert.DoesNotContain("[Reply length:", system.Content);
+                return Task.FromResult(new AIResponse { Text = written });
+            }
+            Assert.Equal(written, messages[1].Content);
+            Assert.Contains("main result, conclusion, question, or next action", system.Content);
+            Assert.Contains("one short, natural sentence", system.Content);
+            Assert.Contains("permission", system.Content);
+            return Task.FromResult(new AIResponse { Text = $"“{spoken} The exact permissions are in the chat.”" });
+        });
+        await using var runtime = new QemuRuntime(Path.GetTempPath());
+        var tools = new GuestTools(new GuestComputer(runtime), runtime.Shell);
+        using var session = tools.Session;
+        var settings = new Settings { Model = "fixture" };
+        using var chat = new TestingChat(settings, tools, provider);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var replies = new List<string>();
+        await chat.RunAsync("What do those permissions mean?", (role, text) =>
+        {
+            if (role == "PersonaBot") replies.Add(text);
+        }, timeout.Token);
+
+        Assert.Equal(spoken, await ReplySpeech.SummarizeAsync(settings, Assert.Single(replies), timeout.Token, provider));
+        Assert.Equal(written, Assert.Single(replies));
+        Assert.Equal(2, provider.Calls);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("The mode is drwxrwxrwx.")]
+    [InlineData("They have rwx permissions.")]
+    [InlineData("The mode is 0777.")]
+    [InlineData("See /srv/documents.")]
+    [InlineData("The details are in the chat.")]
+    [InlineData("See the exact commands in the chat.")]
+    [InlineData("Run ls.")]
+    public async Task UnusableHumanSummaryFallsBackToASafeSentenceOrSilence(string? modelText)
+    {
+        var provider = new CallbackProvider((_, _) => Task.FromResult(new AIResponse { Text = modelText }));
+        Assert.Null(await ReplySpeech.SummarizeAsync(
+            new Settings { Model = "fixture" }, "Run `chmod 0777 /srv/documents`.", CancellationToken.None, provider));
+        const string conclusion = "Everyone can read, write and enter that directory.";
+        var written = $"# Permissions\n\nRun `chmod 0777 /srv/documents`. **{conclusion}**\n\n```text\nstat: mode 0777\n```";
+        Assert.Equal(conclusion, await ReplySpeech.SummarizeAsync(
+            new Settings { Model = "fixture" }, written, CancellationToken.None, provider));
+    }
+
+    [Theory]
+    [InlineData("**The job finished in\n3.5 seconds**", "The job finished in 3.5 seconds.")]
+    [InlineData("- All 149 tests passed.", "All 149 tests passed.")]
+    [InlineData("The details are in the chat. The job has finished.", "The job has finished.")]
+    public async Task HumanSpeechAcceptsCommonProseFormatting(string modelText, string expected)
+    {
+        var provider = new CallbackProvider((_, _) => Task.FromResult(new AIResponse { Text = modelText }));
+        Assert.Equal(expected, await ReplySpeech.SummarizeAsync(
+            new Settings { Model = "fixture" }, "The job has finished.", CancellationToken.None, provider));
+    }
+
+    [Fact]
+    public async Task FailedHumanSummaryFallsBackAndUserCancellationPropagates()
+    {
+        var failed = new CallbackProvider((_, _) => throw new HttpRequestException("Unavailable"));
+        Assert.Equal("The directory is ready.", await ReplySpeech.SummarizeAsync(
+            new Settings { Model = "fixture" }, "The directory is ready. See `/srv/documents`.", CancellationToken.None, failed));
+
+        using var stop = new CancellationTokenSource();
+        var pending = new TaskCompletionSource<AIResponse>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var waiting = new CallbackProvider((_, _) => pending.Task);
+        var speech = ReplySpeech.SummarizeAsync(new Settings { Model = "fixture" }, "Written reply", stop.Token, waiting);
+        stop.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => speech);
+    }
+
     [Fact]
     public void ExportedImageContainsTheInkOverTheOriginalFrame()
     {

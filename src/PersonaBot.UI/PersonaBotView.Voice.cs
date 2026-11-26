@@ -30,7 +30,8 @@ public sealed partial class PersonaBotView
     private static readonly Dictionary<string, VoiceInstall> VoiceInstalls = [];
     private static event Action? VoiceModelsChanged;
 
-    private readonly Queue<(string Text, Action<string>? Answer, VoiceChoice Voice)> _sayQueue = new();
+    private readonly Queue<(string Text, Action<string>? Answer, VoiceChoice Voice, bool Summarize,
+        CancellationToken PendingStop)> _sayQueue = new();
     private CancellationTokenSource _sayStop = new();
     private bool _saying;
     private IVoice? _levelHookedTo;
@@ -72,12 +73,24 @@ public sealed partial class PersonaBotView
     /// would), unless it was only "stop" or "hang on". Live's listening lets go of the microphone while it speaks.
     /// </summary>
     public void Say(string text, bool interrupt, string why, Action<string>? answer = null, VoiceChoice? voice = null)
+        => QueueSpeech(text, interrupt, why, answer, voice, summarize: false, default);
+
+    internal bool UsesHumanSpeech => ReplyVerbosity.Display(_settings.Verbosity) == ReplyVerbosity.Human;
+
+    internal CancellationToken LiveSpeechCancellation => _live?.Stop.Token ?? default;
+
+    internal void SayReply(string text, bool interrupt, string why, Action<string>? answer = null,
+        VoiceChoice? voice = null, CancellationToken pendingStop = default)
+        => QueueSpeech(text, interrupt, why, answer, voice, UsesHumanSpeech, pendingStop);
+
+    private void QueueSpeech(string text, bool interrupt, string why, Action<string>? answer, VoiceChoice? voice,
+        bool summarize, CancellationToken pendingStop)
     {
         ArgumentNullException.ThrowIfNull(text);
         ArgumentException.ThrowIfNullOrWhiteSpace(why);
         if (!Dispatcher.UIThread.CheckAccess())
         {
-            Dispatcher.UIThread.Post(() => Say(text, interrupt, why, answer, voice));
+            Dispatcher.UIThread.Post(() => QueueSpeech(text, interrupt, why, answer, voice, summarize, pendingStop));
             return;
         }
         if (string.IsNullOrWhiteSpace(text) || Voice is not { CanSpeak: true } speaker) return;
@@ -92,7 +105,7 @@ public sealed partial class PersonaBotView
         if (interrupt) StopSaying();
         PauseLiveListening();
         // In the voice of the bot that said it, even if another bot is opened before it's spoken.
-        _sayQueue.Enqueue((text, answer, voice ?? CurrentVoice));
+        _sayQueue.Enqueue((text, answer, voice ?? CurrentVoice, summarize, pendingStop));
         _sayWhy.Enqueue(why);
         if (!_saying) _ = SayQueuedAsync(speaker);
     }
@@ -129,7 +142,18 @@ public sealed partial class PersonaBotView
                 _sayingWhy = _sayWhy.TryDequeue(out var why) ? why : "speech";
                 try
                 {
-                    await voice.SpeakAsync(item.Text, item.Voice, VoicePreferences.Speed, _sayStop.Token, listen: CanTalkOver);
+                    var playback = _sayStop.Token;
+                    string? speech = item.Text;
+                    if (item.Summarize)
+                    {
+                        using var pending = CancellationTokenSource.CreateLinkedTokenSource(playback, item.PendingStop);
+                        pending.Token.ThrowIfCancellationRequested();
+                        speech = _preview ? ReplySpeech.ExtractSentence(item.Text) :
+                            await ReplySpeech.SummarizeAsync(_settings, item.Text, pending.Token);
+                        pending.Token.ThrowIfCancellationRequested();
+                    }
+                    if (speech == null) continue;
+                    await voice.SpeakAsync(speech, item.Voice, VoicePreferences.Speed, playback, listen: CanTalkOver);
                 }
                 catch (Exception ex) when (ex is IOException or InvalidOperationException or TimeoutException or OperationCanceledException)
                 {
@@ -313,7 +337,7 @@ public sealed partial class PersonaBotView
                 OfferVoiceDownload(VoiceModels.Speech, "To read replies aloud, PersonaBot needs its voice. It runs on this computer: nothing is sent anywhere.");
                 return;
             }
-            Say(text, interrupt: true, "read aloud", InsertSpoken);
+            SayReply(text, interrupt: true, "read aloud", InsertSpoken);
         };
         return button;
     }

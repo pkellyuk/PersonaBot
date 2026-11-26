@@ -32,7 +32,7 @@ public sealed record CompanionRequest(string Action, CompanionChatKey? Chat = nu
     string? Text = null, Guid? MessageId = null, string? DeviceName = null, int? Before = null,
     string? PersonaId = null, string? QueueId = null, int? ImagePosition = null, DateTimeOffset? MessageTime = null,
     string? GoalId = null, string? Value = null, CompanionUpload? Upload = null,
-    Guid? GuideSession = null, Guid? GuideStep = null, IReadOnlyList<string>? Choices = null);
+    Guid? GuideSession = null, Guid? GuideStep = null, IReadOnlyList<string>? Choices = null, bool FromVoice = false);
 public sealed record CompanionReply(string? Error = null, string? Pc = null, string? DeviceCode = null,
     IReadOnlyList<CompanionChat>? Chats = null, IReadOnlyList<CompanionMessage>? Messages = null,
     IReadOnlyList<CompanionMachine>? Machines = null, string? RunStatus = null, int? Earlier = null,
@@ -42,7 +42,8 @@ public sealed record CompanionReply(string? Error = null, string? Pc = null, str
     bool SupportsScreenControl = false, bool SupportsChatCommands = false, string? Activity = null,
     IReadOnlyList<CompanionGoal>? Goals = null, IReadOnlyList<CompanionWorkItem>? Tasks = null, string? Notice = null,
     CompanionChatPreferences? ChatPreferences = null, bool SupportsHelper = false,
-    CompanionSuggestion? Suggestion = null, CompanionGuideState? Guide = null);
+    CompanionSuggestion? Suggestion = null, CompanionGuideState? Guide = null,
+    bool HumanSpeech = false, string? SpokenReply = null);
 
 // One request and reply per authenticated connection. A screen request then uses the preview frame format.
 internal static class AndroidCompanionProtocol

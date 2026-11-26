@@ -139,6 +139,14 @@ public sealed class GuestProfile
     /// <summary>The system prompt for the Website Tester (the pre-persona prompt); used by checks and tests without personas.</summary>
     public string SystemPrompt => BuildSystemPrompt(DefaultPersonas.All[0], DefaultPersonas.All);
 
+    private const string GreetingGuidance = """
+        Treat a casual "Can you hear me?" as a greeting and briefly acknowledge receipt. When PersonaBot confirms
+        the message came through the microphone, say "Yes, I can hear you." Otherwise, say something like
+        "Yes, I got your message." If the person also asks for something, acknowledge them briefly and answer the
+        request normally. Explain audio limitations only when asked about them. You get a transcription of spoken
+        messages, so you cannot directly listen to the raw audio or assess sound quality.
+        """;
+
     /// <summary>
     /// What one persona is told: who it is and who else lives in the computer, PersonaBot's shared rules
     /// (which a persona can't remove), its Linux account, and its own instructions.
@@ -159,7 +167,8 @@ public sealed class GuestProfile
                 "Do not send messages, submit forms or make purchases without the operator's authorization. " +
                 $"The shell tools execute inside this Android userdebug guest, never on Windows. Your work folder is {androidAccount.Home}. " +
                 "All personas share the Android debug-shell identity and app UI; these work folders are organizational, not separate Android app sandboxes. " +
-                "Use cu_mark, cu_snapshot and cu_record to keep visible evidence. " + PackageHint + "\n" + persona.Instructions;
+                "Use cu_mark, cu_snapshot and cu_record to keep visible evidence. " + PackageHint + "\n\n" +
+                GreetingGuidance + "\n\n" + persona.Instructions;
         }
         var account = GuestAccount.For(persona, this);
         var others = household.Where(p => p.Id != persona.Id).Select(p => $"- {p.Name}" + (string.IsNullOrWhiteSpace(p.Tagline) ? "" : ": " + p.Tagline.Trim())).ToList();
@@ -200,6 +209,7 @@ public sealed class GuestProfile
             as you go. The person sees the list pinned above their message box.
 
             """);
+        builder.AppendLine(GreetingGuidance).AppendLine();
         builder.Append($"Your Linux account: user {account.User}, home folder {account.Home}. The bash, read and write tools run as {account.User} in that folder; keep your work there. ");
         var privateDesktop = ownScreen && account.Style == GuestAccountStyle.Debian;
         builder.Append(privateDesktop

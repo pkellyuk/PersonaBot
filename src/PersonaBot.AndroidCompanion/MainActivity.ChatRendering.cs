@@ -33,12 +33,17 @@ public sealed partial class MainActivity
         author.SetSingleLine(true);
         author.Ellipsize = TextUtils.TruncateAt.End;
         header.AddView(author, new LinearLayout.LayoutParams(0, -2, 1));
+        header.AddView(CopyButton(message.Text, "Copy message", "Message copied"), new LinearLayout.LayoutParams(Dp(44), Dp(38)));
+        return header;
+    }
 
+    private ImageButton CopyButton(string text, string label, string confirmation)
+    {
         var copy = new ImageButton(this)
         {
-            ContentDescription = "Copy message",
-            TooltipText = "Copy message",
-            Enabled = !string.IsNullOrEmpty(message.Text),
+            ContentDescription = label,
+            TooltipText = label,
+            Enabled = !string.IsNullOrEmpty(text),
             ImageTintList = ColorStateList.ValueOf(Muted)
         };
         using var ripple = new global::Android.Util.TypedValue();
@@ -49,13 +54,12 @@ public sealed partial class MainActivity
         copy.Click += (_, _) =>
         {
             if (GetSystemService(ClipboardService) is not global::Android.Content.ClipboardManager clipboard) return;
-            using var clip = ClipData.NewPlainText("PersonaBot message", message.Text);
+            using var clip = ClipData.NewPlainText("PersonaBot", text);
             clipboard.PrimaryClip = clip;
             if (!OperatingSystem.IsAndroidVersionAtLeast(33))
-                Toast.MakeText(this, "Message copied", ToastLength.Short)?.Show();
+                Toast.MakeText(this, confirmation, ToastLength.Short)?.Show();
         };
-        header.AddView(copy, new LinearLayout.LayoutParams(Dp(44), Dp(38)));
-        return header;
+        return copy;
     }
 
     private View RenderChatText(CompanionMessage message)
@@ -96,13 +100,17 @@ public sealed partial class MainActivity
             case Table table:
                 return RenderMarkdownTable(table);
             case CodeBlock code:
-                var text = Label(code.Lines.ToString(), 13, selectable: true);
+                var source = code.Lines.ToString();
+                var text = Label(source, 13, selectable: true);
                 text.Typeface = Typeface.Monospace;
                 text.SetHorizontallyScrolling(true);
-                text.SetPadding(Dp(10), Dp(8), Dp(10), Dp(8));
-                var codeScroll = ScrollMarkdownBlock(text);
-                codeScroll.Background = Shape(Canvas, Line);
-                return codeScroll;
+                text.SetPadding(Dp(10), 0, Dp(10), Dp(8));
+                var codePanel = Column();
+                codePanel.Background = Shape(Canvas, Line);
+                codePanel.AddView(CopyButton(source, "Copy code", "Code copied"), new LinearLayout.LayoutParams(Dp(44), Dp(38))
+                { Gravity = GravityFlags.End, RightMargin = Dp(42) });
+                codePanel.AddView(ScrollMarkdownBlock(text));
+                return codePanel;
             case ListBlock list:
                 var items = Column();
                 var number = int.TryParse(list.OrderedStart, out var start) ? start : 1;

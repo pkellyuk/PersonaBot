@@ -35,7 +35,10 @@ public sealed partial class PersonaBotView
         var open = IsCompanionChatOpen(project, key.ChatId);
         var entries = run is { InBackground: true } ? run.Entries : open ? _entries : null;
         var queue = before.HasValue ? null : CompanionQueue(key.ChatId, open, run);
-        if (entries == null) return ChatStore.ReadCompanionHistory(key.ChatId, before) with { Queue = queue, SupportsChatCommands = true };
+        if (entries == null) return ChatStore.ReadCompanionHistory(key.ChatId, before) with
+        {
+            Queue = queue, SupportsChatCommands = true, HumanSpeech = UsesHumanSpeech
+        };
         var end = Math.Clamp(before ?? entries.Count, 0, entries.Count);
         var start = Math.Max(0, end - 40);
         return new(Messages: entries.Skip(start).Take(end - start)
@@ -43,7 +46,18 @@ public sealed partial class PersonaBotView
                 entry.Text.Length > 12_000 ? entry.Text[..12_000] + "…" : entry.Text, entry.Time,
                 entry.Image is { Length: > 0 and <= CompanionMessage.MaxImageBytes } ? start + index : null))
             .ToArray(), RunStatus: run == null ? null : RunStatus(run).Label, Earlier: start > 0 ? start : null, Queue: queue,
-            SupportsChatCommands: true, Activity: run?.Activity);
+            SupportsChatCommands: true, Activity: run?.Activity, HumanSpeech: UsesHumanSpeech);
+    }
+
+    public async Task<CompanionReply> CompanionSpokenReplyAsync(CompanionChatKey key, DateTimeOffset time, CancellationToken token)
+    {
+        var project = ExistingCompanionProject(key);
+        if (_preview) return new();
+        var run = CompanionRun(project, key.ChatId);
+        var entries = run is { InBackground: true } ? run.Entries : IsCompanionChatOpen(project, key.ChatId) ? _entries : null;
+        var reply = entries == null ? ChatStore.ReadCompanionBotReply(key.ChatId, time) :
+            entries.LastOrDefault(entry => entry.Role == "PersonaBot" && entry.Time == time)?.Text;
+        return new(SpokenReply: reply == null ? null : await ReplySpeech.SummarizeAsync(_settings, reply, token));
     }
 
     public CompanionChat CreateCompanionChat(string machineId, string personaId, Guid requestId)
@@ -99,7 +113,7 @@ public sealed partial class PersonaBotView
     }
 
     public async Task SendFromCompanionAsync(CompanionChatKey key, string text, Guid messageId, CancellationToken token,
-        CompanionUpload? upload = null)
+        CompanionUpload? upload = null, bool fromVoice = false)
     {
         if (_companionMessages.Contains(messageId)) return;
         ChatAttachment? attachment = null;
@@ -117,7 +131,7 @@ public sealed partial class PersonaBotView
         RememberCompanionMessage(messageId);
         var files = attachment == null ? null : new[] { attachment };
         if (_run != null) _queue.Enqueue(text, files: files);
-        else _ = StartRunAsync(text, null, files);
+        else _ = StartRunAsync(text, null, files, fromVoice: fromVoice);
     }
 
     private async Task<ChatStore> OpenCompanionChatAsync(CompanionChatKey key, CancellationToken token)

@@ -167,6 +167,18 @@ public sealed class BargeInTests
     }
 
     [Fact]
+    public void AStrongerPlaybackEchoDoesNotInterruptTheNextReply()
+    {
+        var detector = new BargeInDetector(new EchoCanceller(), new LoudIsSpeech());
+        Assert.Null(Utterance(detector, Talk(5, 4, 0.1f), 0.05f, null, 0));
+        Assert.Null(Utterance(detector, Talk(6, 3, 0.1f), 0.5f, null, 0));
+
+        var interruptedAt = Utterance(detector, Talk(8, 4, 0.1f), 0.5f, Talk(21, 2, 0.13f), 1.5);
+        Assert.NotNull(interruptedAt);
+        Assert.InRange(interruptedAt.Value, 1.5, 2.5);
+    }
+
+    [Fact]
     public void ThePersonTalkingOverTheBotInterruptsItWithinASecond()
     {
         var detector = new BargeInDetector(new EchoCanceller(), new LoudIsSpeech());

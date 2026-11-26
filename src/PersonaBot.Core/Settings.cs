@@ -19,6 +19,7 @@ public sealed class Settings
     public string ProviderType { get; set; } = "openai-compatible";
     public string BaseUrl { get; set; } = "https://api.openai.com/v1";
     public string Model { get; set; } = "";
+    /// <summary>The selected reply mode. Null means Human. Explicit Normal is written as "normal".</summary>
     public string? Verbosity { get; set; }
     public bool MultilineInput { get; set; }
 

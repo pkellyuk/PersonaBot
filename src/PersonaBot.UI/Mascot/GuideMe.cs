@@ -77,7 +77,7 @@ public sealed class GuideOverlay : Canvas
     }
 
     /// <summary>The bubble now says these words (to say them aloud).</summary>
-    public event Action<string>? BubbleShown;
+    public event Action<string, string?>? BubbleShown;
 
     private Control? _mic;
 
@@ -204,7 +204,8 @@ public sealed class GuideOverlay : Canvas
     /// Shows the bubble: <paramref name="words"/>, option buttons, a text box when <paramref name="onText"/> is given
     /// (with <paramref name="placeholder"/>), and action buttons.
     /// </summary>
-    public void ShowBubble(string words, IReadOnlyList<Choice>? options = null, Action<string>? onText = null, string? placeholder = null, IReadOnlyList<Choice>? actions = null)
+    public void ShowBubble(string words, IReadOnlyList<Choice>? options = null, Action<string>? onText = null,
+        string? placeholder = null, IReadOnlyList<Choice>? actions = null, string? chatReply = null)
     {
         ArgumentNullException.ThrowIfNull(words);
         Trace.WriteLine($"GuideOverlay.ShowBubble: {words.Length} chars, {options?.Count ?? 0} option(s), text box={onText != null}, {actions?.Count ?? 0} action(s)");
@@ -216,7 +217,7 @@ public sealed class GuideOverlay : Canvas
         _input.PlaceholderText = placeholder ?? "Type here…";
         _bubble.IsVisible = true;
         if (onText != null) Dispatcher.UIThread.Post(() => _input.Focus(), DispatcherPriority.Input);
-        BubbleShown?.Invoke(words);
+        BubbleShown?.Invoke(words, chatReply);
     }
 
     public void HideBubble()
@@ -326,12 +327,16 @@ public sealed class GuideSession : IGuide
         _ = StartAsync(request);
     }
 
-    private void OnBubbleShown(string words)
+    private void OnBubbleShown(string words, string? chatReply)
     {
         // In Live voice the guide always speaks: it's a spoken conversation.
         if (_ended || !_view.VoicePreferences.SpeakGuide && !_view.IsLive("guide")) return;
         // Talking over it is answering it, as the bubble's microphone would.
-        _view.Say(words, interrupt: true, "Guide Me", OnHeard);
+        if (chatReply != null && _view.UsesHumanSpeech)
+            _view.SayReply(chatReply, interrupt: true, "Guide Me", OnHeard,
+                pendingStop: _view.VoicePreferences.SpeakGuide ? default : _view.LiveSpeechCancellation);
+        else
+            _view.Say(words, interrupt: true, "Guide Me", OnHeard);
     }
 
     private void OnHeard(string text)
@@ -638,7 +643,8 @@ public sealed class GuideSession : IGuide
         {
             _overlay.ShowBubble("Let me have a look…", actions: CloseOnly);
             _view.ContinueGuide(more);
-        }, placeholder: "Ask something else", actions: [new("End help", () => End("finished"), ButtonKind.Primary)]);
+        }, placeholder: "Ask something else", actions: [new("End help", () => End("finished"), ButtonKind.Primary)],
+            chatReply: text);
 
     private void OnRunFinished() => Dispatcher.UIThread.Post(() =>
     {

@@ -328,6 +328,8 @@ public sealed partial class MainWindow
                 return new(new(CreatedChat: target.CreateCompanionChat(machineId!, personaId, requestId)));
             case "history" when request.Chat is { } chat:
                 return new(target.CompanionHistory(chat, request.Before));
+            case "spoken-reply" when request.Chat is { } chat && request.MessageTime is { } time:
+                return new(await target.CompanionSpokenReplyAsync(chat, time, token));
             case "chat-command" when request.Chat is { } chat && request.Text is { Length: > 0 and <= 4_000 } command &&
                     request.MessageId is { } commandId && commandId != Guid.Empty:
                 return new(await target.RunCompanionCommandAsync(chat, command, request.GoalId, commandId, token));
@@ -343,7 +345,7 @@ public sealed partial class MainWindow
                     ? new(new(MessageImage: image)) : new(new(Error: "This image is no longer available."));
             case "send" when request.Chat is { } chat && request.Text is { Length: > 0 and <= 4000 } text &&
                     !string.IsNullOrWhiteSpace(text) && request.MessageId is { } messageId && messageId != Guid.Empty:
-                await target.SendFromCompanionAsync(chat, text.Trim(), messageId, token, request.Upload);
+                await target.SendFromCompanionAsync(chat, text.Trim(), messageId, token, request.Upload, request.FromVoice);
                 return new(new());
             case "stop" when request.Chat is { } chat:
                 target.StopFromCompanion(chat);

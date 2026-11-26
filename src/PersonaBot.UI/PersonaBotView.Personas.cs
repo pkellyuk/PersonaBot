@@ -289,6 +289,33 @@ public sealed partial class PersonaBotView
         if (Voice != null) { form.Children.Add(Label(Loc.Text("Voice"))); form.Children.Add(voiceRow); }
         form.Children.Add(Label(Loc.Text("Tagline"))); form.Children.Add(tagline);
         form.Children.Add(Label(Loc.Text("Instructions"))); form.Children.Add(instructions);
+        const string handoffHeading = "Shared document handoff";
+        form.Children.Add(Button(Loc.Text("Add handoff guide"), () =>
+        {
+            var current = instructions.Text?.TrimEnd() ?? "";
+            if (!current.Contains(handoffHeading, StringComparison.Ordinal))
+            {
+                var guide = """
+                    Shared document handoff
+                    My bot name: <my-bot>. Partner bot name: <partner-bot>.
+                    Existing shared directory: <shared-directory>.
+                    Use this guide once all three values are filled in. Use the existing directory and permissions.
+
+                    Leave drafts ready for review, finished documents, or findings your partner needs to continue. Save a
+                    Markdown note named handoff--<sender>--<recipient>--<topic>--<utc-timestamp>.md. Use lowercase
+                    hyphenated names and topics, and UTC timestamps in YYYYMMDDTHHMMSSZ format. Include the task, what
+                    changed, the document filenames, and what the receiving bot should do next. Save linked documents
+                    before publishing the note. Keep credentials and unrelated logs out of the shared directory.
+
+                    Check for new notes addressed to you when you start or resume shared work, before using a shared
+                    document, and when asked for an update. Leave earlier notes in place and use a new timestamp for
+                    each update. If the directory is inaccessible, tell the user which step needs their help.
+                    """;
+                instructions.Text = current.Length == 0 ? guide : current + "\n\n" + guide;
+            }
+            instructions.Focus();
+            instructions.CaretIndex = instructions.Text?.IndexOf(handoffHeading, StringComparison.Ordinal) ?? 0;
+        }, ButtonKind.Secondary));
         if (sudoAvailable)
         {
             form.Children.Add(Label(Loc.Text("Root access"))); form.Children.Add(fullSudo); form.Children.Add(sudoNote);

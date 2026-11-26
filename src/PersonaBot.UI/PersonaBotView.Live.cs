@@ -196,7 +196,7 @@ public sealed partial class PersonaBotView
         var existing = _prompt.Text?.TrimEnd() ?? "";
         _prompt.Text = existing.Length == 0 ? text : existing + " " + text;
         Trace.WriteLine($"PersonaBotView.SendSpoken: {text.Length} characters");
-        _ = SendAsync();
+        _ = SendAsync(fromLiveVoice: true);
     }
 
     /// <summary>A plain microphone button started (true) or stopped listening: Live waits meanwhile.</summary>

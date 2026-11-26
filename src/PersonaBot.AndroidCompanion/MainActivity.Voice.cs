@@ -128,16 +128,20 @@ public sealed partial class MainActivity
                         return;
                     }
                     ShowVoiceState("Live voice · Waiting for the bot");
-                    var reply = await client.RequestAsync(new("send", chat.Key, Text: words, MessageId: Guid.NewGuid()), token);
+                    var reply = await client.RequestAsync(new("send", chat.Key, Text: words, MessageId: Guid.NewGuid(), FromVoice: true), token);
                     if (reply.Error is { } error) throw new InvalidOperationException(error);
                     var answer = await WaitForVoiceReplyAsync(client, chat.Key, words, before.Messages?.LastOrDefault()?.Time, token);
-                    if (string.IsNullOrWhiteSpace(answer))
+                    if (answer is not { } turn || string.IsNullOrWhiteSpace(turn.Message.Text))
                     {
                         final = "No spoken reply arrived. Check the chat for progress.";
                         return;
                     }
+                    var spoken = turn.HumanSpeech
+                        ? await ReadHumanSpeechAsync(client, chat.Key, turn.Message, token)
+                        : Markdown.ToPlainText(turn.Message.Text, ChatMarkdown);
+                    if (string.IsNullOrWhiteSpace(spoken)) continue;
                     ShowVoiceState("Live voice · Speaking");
-                    await speech.SpeakAsync(Markdown.ToPlainText(answer, ChatMarkdown), token);
+                    await speech.SpeakAsync(spoken, token);
                 }
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested) { }
@@ -168,13 +172,29 @@ public sealed partial class MainActivity
         return reply;
     }
 
-    private static async Task<string?> WaitForVoiceReplyAsync(CompanionClient client, CompanionChatKey chat,
+    private static async Task<string?> ReadHumanSpeechAsync(CompanionClient client, CompanionChatKey chat,
+        CompanionMessage message, CancellationToken token)
+    {
+        try
+        {
+            var reply = await client.RequestAsync(new("spoken-reply", chat, MessageTime: message.Time), token);
+            if (reply.Error == null && ReplySpeechText.FirstSafeSentence(reply.SpokenReply, modelOutput: true) is { } spoken)
+                return spoken;
+        }
+        catch (Exception ex) when (IsConnectionFailure(ex))
+        {
+            token.ThrowIfCancellationRequested();
+        }
+        return ReplySpeechText.FirstSafeSentence(message.Text);
+    }
+
+    private static async Task<(CompanionMessage Message, bool HumanSpeech)?> WaitForVoiceReplyAsync(CompanionClient client, CompanionChatKey chat,
         string text, DateTimeOffset? previous, CancellationToken token)
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
         deadline.CancelAfter(TimeSpan.FromMinutes(4));
         DateTimeOffset? sentAt = null;
-        string? answer = null;
+        CompanionMessage? answer = null;
         var failed = false;
         try
         {
@@ -189,12 +209,12 @@ public sealed partial class MainActivity
                     {
                         var turn = messages.Where(message => message.Time > sentAt).ToArray();
                         if (turn.Any(message => message.Role == "You")) return null;
-                        answer = turn.LastOrDefault(message => message.Role == "PersonaBot")?.Text ?? answer;
+                        answer = turn.LastOrDefault(message => message.Role == "PersonaBot") ?? answer;
                         failed |= turn.Any(message => message.Role == "Error");
                         if (result.RunStatus == null)
                         {
                             if (failed) throw new InvalidOperationException("The bot reported an error. See the chat.");
-                            return answer;
+                            return answer == null ? null : (answer, result.HumanSpeech);
                         }
                     }
                 }

@@ -104,7 +104,7 @@ public sealed class BotNewsFlyIn : Canvas
             _ = _actor.Say(word, 3);
         }
         _card.IsVisible = true;
-        _ = view.SayNewsAsync(news.Persona, $"{word} {news.Line}", _actor);
+        _ = view.SayNewsAsync(news, word, _actor);
     }
 
     /// <summary>Where it hovers: left of the bot on screen, else the right of the window, two-thirds up.</summary>

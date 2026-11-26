@@ -34,7 +34,7 @@ public sealed partial class PersonaBotView
     private readonly Grid _busy = new() { ColumnDefinitions = new ColumnDefinitions("Auto,*"), ColumnSpacing = 8, Margin = new Thickness(12, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center, IsVisible = false };
     private readonly ToggleButton _multiline = new() { VerticalAlignment = VerticalAlignment.Center };
     private readonly TextBlock _composerHint = new() { VerticalAlignment = VerticalAlignment.Center, FontSize = 11, Foreground = Brush("#76839D"), TextWrapping = TextWrapping.NoWrap, TextTrimming = TextTrimming.CharacterEllipsis };
-    private readonly ComboBox _verbosity = UiKit.FieldLook(new ComboBox { ItemsSource = ResponseVerbosity.Options, MinWidth = 110 });
+    private readonly ComboBox _verbosity = UiKit.FieldLook(new ComboBox { ItemsSource = ReplyVerbosity.Options, MinWidth = 110 });
     private readonly Button _thinking = UiKit.Kind(new Button { MinWidth = 104, MinHeight = 32, Padding = new Thickness(12, 5), FontSize = 12.5 }, ButtonKind.Secondary);
 
     private static Border Card(Control child, string background = "#121A2B") => new()
@@ -225,14 +225,15 @@ public sealed partial class PersonaBotView
         var verbosityLabel = new TextBlock { Text = Loc.Text("Verbosity"), FontSize = 12, Foreground = Brush("#A9B5CC"), VerticalAlignment = VerticalAlignment.Center };
         preferences.Children.Add(verbosityLabel);
         preferenceRow.SizeChanged += (_, e) => verbosityLabel.IsVisible = e.NewSize.Width >= 400;
-        _verbosity.SelectedItem = ResponseVerbosity.Display(_settings.Verbosity);
+        _verbosity.SelectedItem = ReplyVerbosity.Display(_settings.Verbosity);
         _verbosity.Margin = new Thickness(0); _thinking.Margin = new Thickness(0);
         _verbosity.MinWidth = compact ? 90 : 100; _thinking.MinWidth = compact ? 94 : 100;
-        ToolTip.SetTip(_verbosity, Loc.Text("Reply length: terse, normal or verbose. Applies to the next model request."));
+        ToolTip.SetTip(_verbosity, Loc.Text("Human keeps the detailed reply in chat and speaks a short summary. Terse, normal and verbose set the written reply length."));
         UpdateThinkingButton();
         _verbosity.SelectionChanged += (_, _) =>
         {
-            _settings.Verbosity = ResponseVerbosity.Normalize(_verbosity.SelectedItem as string);
+            if (_verbosity.SelectedItem is not string level) return;
+            _settings.Verbosity = level;
             System.Diagnostics.Trace.WriteLine($"PersonaBotView.ShowWorkspace: verbosity set to {_settings.Verbosity}");
             SaveChatPreferences();
         };
@@ -573,7 +574,7 @@ public sealed partial class PersonaBotView
         var generation = _chatGeneration;
         Dispatcher.UIThread.Post(() => { if (generation == _chatGeneration) AppendMessage(role, text); });
     }
-    private void AppendMessage(string role, string text, byte[]? image = null, DateTimeOffset? time = null)
+    private void AppendMessage(string role, string text, byte[]? image = null, DateTimeOffset? time = null, bool fromRun = false)
     {
         var timestamp = time ?? DateTimeOffset.Now;
         _entries.Add(new TranscriptEntry(role, text, image, timestamp));
@@ -608,14 +609,22 @@ public sealed partial class PersonaBotView
         if (time == null) NoteGuideSaid(role, text);
         // New replies are read aloud when that's turned on (Guide Me speaks its own).
         // In Live voice they always are: it's a spoken conversation.
-        if (time == null && role == "PersonaBot" && (VoicePreferences.ReadReplies || IsLive("chat")) && !_guiding) Say(text, interrupt: false, "a reply", InsertSpoken);
+        if (time == null && role == "PersonaBot" && !_guiding && !(fromRun && UsesHumanSpeech))
+            SpeakChatReply(text);
+    }
+
+    private void SpeakChatReply(string text)
+    {
+        if (VoicePreferences.ReadReplies) SayReply(text, interrupt: false, "a reply", InsertSpoken);
+        else if (_live is { Where: "chat" } live)
+            SayReply(text, interrupt: false, "a reply", InsertSpoken, pendingStop: live.Stop.Token);
     }
     /// <summary>
     /// The composer's Send: idle, it starts an instruction; while the AI runs it queues the message
     /// (PersonaBotView.Queue.cs); while the AI is paused it hands the message to the running
     /// instruction as guidance, with any annotated screenshot.
     /// </summary>
-    private async Task SendAsync()
+    private async Task SendAsync(bool fromLiveVoice = false)
     {
         if (ComposerCommands.Parse(_prompt.Text) is { } command)
         {
@@ -674,13 +683,13 @@ public sealed partial class PersonaBotView
             _queue.Enqueue(text, image, files);
             return;
         }
-        await StartRunAsync(text, image, files);
+        await StartRunAsync(text, image, files, fromVoice: fromLiveVoice);
         System.Diagnostics.Trace.WriteLine("PersonaBotView.SendAsync exit: instruction run finished");
     }
 
     /// <summary>Runs one instruction (typed or from the queue), then lets the queue continue.</summary>
     private async Task StartRunAsync(string text, byte[]? image, IReadOnlyList<Automaton.Core.Models.ChatAttachment>? files = null,
-        string? goalId = null, Action<BookingOutcome, string?>? ended = null)
+        string? goalId = null, Action<BookingOutcome, string?>? ended = null, bool fromVoice = false)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(text);
         if (_chat == null)
@@ -717,8 +726,18 @@ public sealed partial class PersonaBotView
             var (aiText, images) = files is not { Count: > 0 } || _vm == null ? (text, new List<Automaton.Core.Models.ChatAttachment>())
                 : await GuestAttachments.MaterializeAsync(_vm.Shell, files, text, SetStatus, run.Cancel.Token, chat.Account);
             System.Diagnostics.Trace.WriteLine($"PersonaBotView.StartRunAsync: running chat {chatId} as {run.Persona.Id}, {images.Count} attachment(s) on the guest");
-            await Task.Run(() => chat.RunAsync(aiText, emit, run.Cancel.Token, image, images, goalId));
+            await Task.Run(() => chat.RunAsync(aiText, emit, run.Cancel.Token, image, images, goalId, fromVoice));
             replied = true;
+            if (UsesHumanSpeech && !run.InBackground && !_guiding)
+            {
+                // The run's messages are posted to the dispatcher. Speak only the latest reply once they have arrived.
+                await Dispatcher.UIThread.InvokeAsync(() =>
+                {
+                    if (!run.InBackground && !_guiding && run.Generation == _chatGeneration &&
+                        !run.Cancel.IsCancellationRequested && run.LastReply is { } reply)
+                        SpeakChatReply(reply);
+                }, DispatcherPriority.Background);
+            }
         }
         catch (OperationCanceledException)
         {

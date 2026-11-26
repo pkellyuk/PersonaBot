@@ -62,6 +62,9 @@ public sealed class EchoCanceller
     /// <summary>The power of the reference (what's playing) lined up with the last processed block, its echo tail included.</summary>
     public float ReferencePower { get; private set; }
 
+    /// <summary>Echo coupling measured from the current block when most of the capture matches playback.</summary>
+    internal float CoherentEchoShare { get; private set; }
+
     /// <summary>
     /// Forgets the timeline (not what it learnt of the room): a new utterance's streams start afresh, but the
     /// filter and delay carry on.
@@ -75,6 +78,7 @@ public sealed class EchoCanceller
         _findFill = 0;
         _pendingDelay = -1_000_000;
         ReferencePower = 0;
+        CoherentEchoShare = 0;
     }
 
     /// <summary>
@@ -135,6 +139,7 @@ public sealed class EchoCanceller
     /// </summary>
     public float[] Process(ReadOnlySpan<float> mic, double time, bool adapt)
     {
+        CoherentEchoShare = 0;
         var residual = new float[mic.Length];
         if (mic.Length == 0) return residual;
         if (_origin == null)
@@ -153,6 +158,7 @@ public sealed class EchoCanceller
         var step = adapt ? Step : Step * 0.05f;
         var window = new float[Taps];
         double power = 0;
+        double micEnergy = 0, echoEnergy = 0, echoCross = 0, directEnergy = 0, directCross = 0;
         for (var n = 0; n < mic.Length; n++)
         {
             // The reference that can be in this sample's echo: from Lead after the delay back Taps samples (oldest first).
@@ -164,10 +170,27 @@ public sealed class EchoCanceller
             residual[n] = error;
             var energy = Dot(window, window);
             power += energy / Taps;
+            if (Aligned)
+            {
+                var direct = window[Taps - 1 - Lead];
+                micEnergy += mic[n] * mic[n];
+                echoEnergy += echo * echo;
+                echoCross += mic[n] * echo;
+                directEnergy += direct * direct;
+                directCross += mic[n] * direct;
+            }
             if (energy < 1e-6f) continue;
             Update(_weights, window, step * error / (energy + 1e-3f));
         }
         ReferencePower = (float)(power / mic.Length);
+        // An aligned playback signal may have the right waveform at the wrong level. Project the capture onto both
+        // the room estimate and the direct path, which still works while the adaptive filter catches up.
+        var echoProjection = echoEnergy > 0 ? echoCross * echoCross / echoEnergy : 0;
+        var directProjection = directEnergy > 0 ? directCross * directCross / directEnergy : 0;
+        var projection = Math.Max(echoProjection, directProjection);
+        var referenceEnergy = Math.Max(directEnergy, mic.Length * ReferencePower);
+        if (referenceEnergy > mic.Length * 1e-6 && micEnergy > 0 && projection >= 0.7 * micEnergy)
+            CoherentEchoShare = (float)(projection / referenceEnergy);
         Find(mic, start);
         return residual;
     }

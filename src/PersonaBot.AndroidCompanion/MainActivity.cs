@@ -631,8 +631,7 @@ public sealed partial class MainActivity : Activity
             {
                 if ((message.Role == "Thinking" && !showThinking) || ((message.Role is "Tool" or "Result") && !showTools)) continue;
                 var label = message.Role == "PersonaBot" ? chat.Persona : message.Role;
-                var card = Card(Label($"{label} · {message.Time.ToLocalTime():HH:mm}", 12, message.Role == "You" ? Ink : Muted, bold: true),
-                    RenderChatText(message));
+                var card = Card(MessageHeader(message, label), RenderChatText(message));
                 if (message.ImagePosition is { } imagePosition && !token.IsCancellationRequested)
                     AddChatImage(card, client, chat.Key, imagePosition, message.Time, images, token);
                 card.Background = message.Role switch

@@ -1,4 +1,6 @@
 using System.Globalization;
+using Android.Content;
+using Android.Content.Res;
 using Android.Graphics;
 using Android.Text;
 using Android.Text.Method;
@@ -19,6 +21,42 @@ public sealed partial class MainActivity
     private static readonly MarkdownPipeline ChatMarkdown = new MarkdownPipelineBuilder()
         .DisableHtml().UsePipeTables().UseAutoLinks().UseSoftlineBreakAsHardlineBreak()
         .UseEmphasisExtras(Markdig.Extensions.EmphasisExtras.EmphasisExtraOptions.Strikethrough).Build();
+
+    private View MessageHeader(CompanionMessage message, string sender)
+    {
+        var header = new LinearLayout(this);
+        header.SetGravity(GravityFlags.CenterVertical);
+        // Leave space for the floating transcript arrows on the right.
+        header.SetPadding(0, 0, Dp(42), 0);
+        var author = Label($"{sender} · {message.Time.ToLocalTime():HH:mm}", 12,
+            message.Role == "You" ? Ink : Muted, bold: true);
+        author.SetSingleLine(true);
+        author.Ellipsize = TextUtils.TruncateAt.End;
+        header.AddView(author, new LinearLayout.LayoutParams(0, -2, 1));
+
+        var copy = new ImageButton(this)
+        {
+            ContentDescription = "Copy message",
+            TooltipText = "Copy message",
+            Enabled = !string.IsNullOrEmpty(message.Text),
+            ImageTintList = ColorStateList.ValueOf(Muted)
+        };
+        using var ripple = new global::Android.Util.TypedValue();
+        if (Theme?.ResolveAttribute(global::Android.Resource.Attribute.SelectableItemBackgroundBorderless, ripple, true) == true)
+            copy.SetBackgroundResource(ripple.ResourceId);
+        copy.SetImageResource(AndroidCompanion.Resource.Drawable.ic_copy_message);
+        copy.SetPadding(Dp(10), Dp(7), Dp(10), Dp(7));
+        copy.Click += (_, _) =>
+        {
+            if (GetSystemService(ClipboardService) is not global::Android.Content.ClipboardManager clipboard) return;
+            using var clip = ClipData.NewPlainText("PersonaBot message", message.Text);
+            clipboard.PrimaryClip = clip;
+            if (!OperatingSystem.IsAndroidVersionAtLeast(33))
+                Toast.MakeText(this, "Message copied", ToastLength.Short)?.Show();
+        };
+        header.AddView(copy, new LinearLayout.LayoutParams(Dp(44), Dp(38)));
+        return header;
+    }
 
     private View RenderChatText(CompanionMessage message)
     {

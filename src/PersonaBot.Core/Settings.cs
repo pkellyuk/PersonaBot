@@ -6,6 +6,8 @@ namespace PersonaBot;
 
 public sealed class Settings
 {
+    public const string DefaultBaseUrl = "https://api.openai.com/v1";
+
     public Settings ForMachine(Machine machine)
     {
         var copy = (Settings)MemberwiseClone();
@@ -17,7 +19,7 @@ public sealed class Settings
     [JsonIgnore] public static IKeyStore? KeyStore { get; set; }
 
     public string ProviderType { get; set; } = "openai-compatible";
-    public string BaseUrl { get; set; } = "https://api.openai.com/v1";
+    public string BaseUrl { get; set; } = DefaultBaseUrl;
     public string Model { get; set; } = "";
     /// <summary>The selected reply mode. Null means Human. Explicit Normal is written as "normal".</summary>
     public string? Verbosity { get; set; }

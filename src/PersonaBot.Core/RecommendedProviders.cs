@@ -20,17 +20,17 @@ public sealed record RecommendedProvider(
 public static class RecommendedProviders
 {
     /// <summary>
-    /// The recommendations, best first. DeepSeek Flash, checked against DeepSeek's docs on 16 Nov 2026
+    /// DeepSeek Flash, checked against DeepSeek's docs on 16 Nov 2026
     /// (api-docs.deepseek.com, quick_start/pricing and guides/vision): model "deepseek-flash" (DeepSeek-V4.1-Flash; the
     /// older "deepseek-v4-flash" is a retired alias routed to it), OpenAI-format address https://api.deepseek.com, and
     /// it accepts images, which PersonaBot needs for screenshots (DeepSeek's Pro model doesn't).
     /// </summary>
-    public static readonly IReadOnlyList<RecommendedProvider> All =
-    [
+    public static RecommendedProvider DeepSeekFlash { get; } =
         new("DeepSeek", "DeepSeek Flash", "openai-compatible", "https://api.deepseek.com", "deepseek-flash",
             "Sees screenshots, costs very little, and it's what we use ourselves.",
-            "https://platform.deepseek.com/api_keys", "https://api-docs.deepseek.com/")
-    ];
+            "https://platform.deepseek.com/api_keys", "https://api-docs.deepseek.com/");
+
+    public static readonly IReadOnlyList<RecommendedProvider> All = [DeepSeekFlash];
 
     /// <summary>
     /// The recommendation these settings already use (same host and model, any /v1 suffix or trailing slash), or null.

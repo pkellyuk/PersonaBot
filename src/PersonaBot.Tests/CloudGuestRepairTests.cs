@@ -32,6 +32,39 @@ public sealed class CloudGuestRepairTests
         finally { Directory.Delete(folder, true); }
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void SharedGraphicsChecksTheXDesktopWithoutWaitingForFirefox(bool desktopReady)
+    {
+        if (Bash() is null) return;
+        var folder = Path.Combine(Path.GetTempPath(), "pb-gpu-startup-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(folder);
+        try
+        {
+            File.WriteAllText(Path.Combine(folder, "dpkg-query"), "#!/bin/bash\necho 'install ok installed'\n");
+            File.WriteAllText(Path.Combine(folder, "usermod"), "#!/bin/bash\nexit 0\n");
+            File.WriteAllText(Path.Combine(folder, "xdpyinfo"), $"#!/bin/bash\nexit {(desktopReady ? 0 : 1)}\n");
+            File.WriteAllText(Path.Combine(folder, "runuser"), "#!/bin/bash\necho \"Renderer command: $*\"\n");
+            File.WriteAllText(Path.Combine(folder, "sleep"), "#!/bin/bash\nexit 0\n");
+            File.WriteAllText(Path.Combine(folder, "xdotool"), "#!/bin/bash\nexit 1\n");
+
+            var result = RunBash("export PATH=\"" + PathForBash(folder.Replace('\\', '/')) + ":$PATH\"\n" + CloudRuntime.SharedGraphicsScript);
+            if (desktopReady)
+            {
+                Assert.Equal(0, result.Code);
+                Assert.Contains("env DISPLAY=:0 glxinfo -B", result.Output);
+            }
+            else
+            {
+                Assert.Equal(1, result.Code);
+                Assert.Contains("The X desktop was not ready", result.Error);
+                Assert.DoesNotContain("Renderer command:", result.Output);
+            }
+        }
+        finally { Directory.Delete(folder, true); }
+    }
+
     private static string ProvisionScript()
     {
         using var stream = typeof(CloudRuntime).Assembly.GetManifestResourceStream("PersonaBot.Guest.cloud-provision.sh")!;

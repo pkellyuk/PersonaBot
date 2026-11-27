@@ -1208,11 +1208,11 @@ public sealed class CloudRuntime : IGuestRuntime, IGuestDisplayStream, IQmpRunti
                     : "Check the Firefox installation and the desktop service log.");
                 _progress(StartupWarning);
             }
-            if (SharedGpuEnabled) await InStage("Checking graphics", 20, async ct => { await VerifyGraphicsAsync(ct); return true; });
             if (SharedGpuEnabled)
             {
                 try
                 {
+                    await InStage("Checking graphics", 20, async ct => { await VerifyGraphicsAsync(ct); return true; });
                     _framebuffer = new QemuFramebuffer();
                     await InStage("Connecting the display", 15, async ct => { await _framebuffer.ConnectAsync(framebufferPort, ct); return true; });
                     var visible = false;
@@ -1226,19 +1226,21 @@ public sealed class CloudRuntime : IGuestRuntime, IGuestDisplayStream, IQmpRunti
                         await Task.Delay(500, bootTimeout.Token);
                     }
                     Trace.WriteLine($"CloudRuntime.StartAsync: {_machine.Id} accelerated framebuffer visible={visible} after {attempts} capture(s)");
-                    if (!visible) throw new IOException("The accelerated framebuffer returned blank images after Firefox started.");
+                    if (!visible) throw new IOException("The accelerated framebuffer returned blank desktop images.");
                 }
-                catch (Exception ex) when (ex is IOException or SocketException || ex is OperationCanceledException && !bootTimeout.IsCancellationRequested)
+                catch (Exception ex) when (!token.IsCancellationRequested && (ex is IOException or SocketException))
                 {
-                    GraphicsFallback = "The accelerated desktop couldn't be captured; using basic graphics. " + ex.Message;
-                    _progress(GraphicsFallback);
-                    Trace.TraceWarning($"CloudRuntime: {_machine.Id} {GraphicsFallback} ({ex.GetType().Name})");
+                    var reason = ex is GuestStartupException { InnerException: OperationCanceledException } timeout
+                        ? $"{timeout.Stage} timed out." : ex.Message;
+                    Trace.TraceWarning($"CloudRuntime: {_machine.Id} shared GPU failed: {reason} ({ex.GetType().Name})");
                     try
                     {
                         await File.WriteAllTextAsync(Path.Combine(_machine.Folder, "qemu-gpu-failure.log"), ReadShared(Path.Combine(_machine.Folder, "qemu.log")), token);
                     }
                     catch (IOException logError) { Trace.TraceWarning($"CloudRuntime.StartAsync: couldn't save qemu-gpu-failure.log: {logError.Message}"); }
-                    if (RequireSharedGpu) throw new IOException("Required GPU readback failed: " + ex.Message, ex);
+                    if (RequireSharedGpu) throw new IOException("Required GPU verification or readback failed: " + reason, ex);
+                    GraphicsFallback = reason;
+                    _progress("Shared GPU failed; restarting with basic graphics…");
                     Trace.WriteLine($"CloudRuntime.StartAsync: {_machine.Id} restarting with basic graphics");
                     await StopProcessAsync();
                     Qmp = new QmpClient();
@@ -1302,26 +1304,12 @@ public sealed class CloudRuntime : IGuestRuntime, IGuestDisplayStream, IQmpRunti
     {
         Trace.WriteLine($"CloudRuntime.VerifyGraphicsAsync enter: {_machine.Id}");
         _progress("Checking the guest's shared GPU renderer…");
-        try
-        {
-            var output = await Shell.ExecuteAsync(SharedGraphicsScriptFor(_machine.DesktopUser), token);
-            GraphicsRenderer = output;
-            SharedGpuVerified = output.TrimEnd().EndsWith("Exit code: 0", StringComparison.Ordinal) && QemuGraphics.IsHardwareVirgl(output);
-            Trace.WriteLine($"CloudRuntime.VerifyGraphicsAsync exit: {_machine.Id} verified={SharedGpuVerified}; renderer output in guest-gpu.log");
-            if (!SharedGpuVerified)
-            {
-                Trace.TraceWarning($"CloudRuntime.VerifyGraphicsAsync: {_machine.Id} didn't confirm hardware VirGL: {output.Trim()}");
-                GraphicsFallback = "The guest did not confirm hardware VirGL rendering. See guest-gpu.log.";
-                _progress(GraphicsFallback);
-            }
-            await File.WriteAllTextAsync(Path.Combine(_machine.Folder, "guest-gpu.log"), output, token);
-        }
-        catch (IOException ex)
-        {
-            Trace.TraceWarning($"CloudRuntime.VerifyGraphicsAsync: {_machine.Id} couldn't verify the GPU: {ex.Message}");
-            GraphicsFallback = "Couldn't verify the guest GPU: " + ex.Message;
-            _progress(GraphicsFallback);
-        }
+        var output = await Shell.ExecuteAsync(SharedGraphicsScriptFor(_machine.DesktopUser), token);
+        GraphicsRenderer = output;
+        await File.WriteAllTextAsync(Path.Combine(_machine.Folder, "guest-gpu.log"), output, token);
+        SharedGpuVerified = output.TrimEnd().EndsWith("Exit code: 0", StringComparison.Ordinal) && QemuGraphics.IsHardwareVirgl(output);
+        Trace.WriteLine($"CloudRuntime.VerifyGraphicsAsync exit: {_machine.Id} verified={SharedGpuVerified}; renderer output in guest-gpu.log");
+        if (!SharedGpuVerified) throw new IOException("The guest did not confirm hardware VirGL rendering. See guest-gpu.log.");
     }
 
     /// <summary>Also upgrades existing cloud machines; never forces Firefox's driver blocklist off.</summary>
@@ -1344,13 +1332,14 @@ public sealed class CloudRuntime : IGuestRuntime, IGuestDisplayStream, IQmpRunti
             systemctl restart personabot-desktop.service
         fi
         usermod -a -G video,render {{user}}
-        for n in $(seq 1 30); do
-            if xdotool search --onlyvisible --class firefox >/dev/null 2>&1; then
-                runuser -u {{user}} -- env DISPLAY=:0 glxinfo -B
-                break
+        for n in $(seq 1 10); do
+            if DISPLAY=:0 xdpyinfo >/dev/null 2>&1; then
+                exec runuser -u {{user}} -- env DISPLAY=:0 glxinfo -B
             fi
             sleep 1
         done
+        echo 'The X desktop was not ready for the renderer check.' >&2
+        exit 1
         """;
     }
 

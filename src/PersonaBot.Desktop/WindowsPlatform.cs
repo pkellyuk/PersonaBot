@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using Avalonia;
@@ -39,6 +40,23 @@ public sealed class DpapiKeyStore : IKeyStore
 /// </summary>
 public sealed class WindowsPlatform : IPersonaBotPlatform
 {
+    private const string StorePackageFamilyName = "PersonaBot.PersonaBot_2ehhzjss5t47j";
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    private static extern int GetCurrentPackageFamilyName(ref uint length, [Out] StringBuilder packageFamilyName);
+
+    public RecommendedProvider? InitialSetupProvider
+    {
+        get
+        {
+            var familyName = new StringBuilder(65); // PACKAGE_FAMILY_NAME_MAX_LENGTH plus the null terminator.
+            var length = (uint)familyName.Capacity;
+            return GetCurrentPackageFamilyName(ref length, familyName) == 0 && familyName.ToString() == StorePackageFamilyName
+                ? RecommendedProviders.DeepSeekFlash with { BaseUrl = "https://api.deepseek.com/v1" }
+                : null;
+        }
+    }
+
     public bool SupportsHealthCheck => MachineCatalog.HostArchitecture == "x86_64";
 
     public Task<HealthCheckResult> CheckHealthAsync(Settings settings, Machine machine, Action<string> status, CancellationToken token) =>

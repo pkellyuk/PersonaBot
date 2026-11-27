@@ -19,6 +19,9 @@ public interface IPersonaBotPlatform
     /// <summary>Placeholder text for the API key field, saying how the key is protected.</summary>
     string ApiKeyHint { get; }
 
+    /// <summary>Provider to prefill in first-time setup for this distribution.</summary>
+    RecommendedProvider? InitialSetupProvider => null;
+
     /// <summary>Phone-sized screens get one pane at a time instead of the side-by-side workspace.</summary>
     bool PreferCompactLayout { get; }
 

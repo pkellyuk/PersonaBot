@@ -78,11 +78,14 @@ public sealed partial class PersonaBotView : UserControl
             System.Diagnostics.Trace.WriteLine("PersonaBotView ctor: preview mode, using placeholder settings");
             _settings = new Settings { Model = "preview-unused", SetupComplete = true };
         }
-        _url.Text = _settings.BaseUrl;
-        _model.Text = _settings.Model;
+        var initialProvider = !_settings.SetupComplete && string.IsNullOrWhiteSpace(_settings.Model)
+            && string.IsNullOrWhiteSpace(_settings.ProtectedApiKey) && _settings.BaseUrl == Settings.DefaultBaseUrl
+            && _settings.ProviderType == "openai-compatible" ? platform.InitialSetupProvider : null;
+        _url.Text = initialProvider?.BaseUrl ?? _settings.BaseUrl;
+        _model.Text = initialProvider?.Model ?? _settings.Model;
         _wizardThinkingLevels.Text = string.Join(", ", _settings.ReasoningEffortLevels ?? []);
         _turnLimit.Value = _settings.MaxModelTurns;
-        _provider.SelectedIndex = _settings.ProviderType == "openai-responses" ? 1 : 0;
+        _provider.SelectedIndex = (initialProvider?.ProviderType ?? _settings.ProviderType) == "openai-responses" ? 1 : 0;
         _send.Click += async (_, _) => await SendAsync();
         _stop.Click += (_, _) => StopCurrentRun();
         InitializeQueue();

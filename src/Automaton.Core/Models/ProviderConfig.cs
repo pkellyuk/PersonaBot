@@ -3,6 +3,14 @@ using System.Text.Json.Serialization;
 
 namespace Automaton.Core.Models;
 
+public enum ReasoningEffortFormat
+{
+    Template,
+    Standard,
+    Nested,
+    Together
+}
+
 public class ProviderConfig
 {
     [JsonPropertyName("type")]
@@ -42,6 +50,10 @@ public class ProviderConfig
     /// </summary>
     [JsonPropertyName("reasoningEffortLevels")]
     public List<string>? ReasoningEffortLevels { get; set; }
+
+    [JsonPropertyName("reasoningEffortFormat")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public ReasoningEffortFormat ReasoningEffortFormat { get; set; }
 
     [JsonPropertyName("enabled")]
     public bool Enabled { get; set; } = true;

@@ -29,5 +29,8 @@
     <AvaloniaResource Include="Assets/personabot-icon-small-512.png" />
     <!-- Persona avatars for the switcher (rendered from the website's brand/avatar-*.svg). -->
     <AvaloniaResource Include="Assets/avatars/*.png" />
+    <AvaloniaResource Include="Assets/providers/*.png" />
+    <Content Include="Assets/providers/*.txt" Link="licenses/provider-icons/%(Filename)%(Extension)"
+             CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

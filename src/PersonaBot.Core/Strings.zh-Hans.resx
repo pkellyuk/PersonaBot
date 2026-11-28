@@ -670,6 +670,9 @@
   <data name="Checking your Linux account" xml:space="preserve">
     <value>正在检查你的 Linux 账户</value>
   </data>
+  <data name="Choose Quit PersonaBot from the tray menu to exit." xml:space="preserve">
+    <value>要退出，请在系统托盘菜单中选择“退出 PersonaBot”。</value>
+  </data>
   <data name="Choose a VM" xml:space="preserve">
     <value>选择虚拟机</value>
   </data>
@@ -711,6 +714,9 @@
   </data>
   <data name="Choose a private IPv4 address." xml:space="preserve">
     <value>请选择专用 IPv4 地址。</value>
+  </data>
+  <data name="Choose a provider preset" xml:space="preserve">
+    <value>选择提供商预设</value>
   </data>
   <data name="Choose a shorter calendar range for minute-based repeats." xml:space="preserve">
     <value>对于按分钟重复的预约，请选择较短的日历范围。</value>
@@ -1444,6 +1450,9 @@
   <data name="Enter a snapshot name." xml:space="preserve">
     <value>请输入快照名称。</value>
   </data>
+  <data name="Enter an API key for the new provider address." xml:space="preserve">
+    <value>请输入新提供商地址对应的 API 密钥。</value>
+  </data>
   <data name="Enter an HTTPS directory URL." xml:space="preserve">
     <value>请输入 HTTPS 目录 URL。</value>
   </data>
@@ -2045,6 +2054,9 @@
   <data name="JWM setup failed: {0}" xml:space="preserve">
     <value>JWM 设置失败：{0}</value>
   </data>
+  <data name="Keep PersonaBot running in the system tray when the window closes" xml:space="preserve">
+    <value>关闭窗口后让 PersonaBot 在系统托盘中继续运行</value>
+  </data>
   <data name="Keep editing" xml:space="preserve">
     <value>继续编辑</value>
   </data>
@@ -2567,6 +2579,9 @@
   <data name="Open" xml:space="preserve">
     <value>打开</value>
   </data>
+  <data name="Open PersonaBot" xml:space="preserve">
+    <value>打开 PersonaBot</value>
+  </data>
   <data name="Open a VM on the PC first." xml:space="preserve">
     <value>请先在电脑上打开一台虚拟机。</value>
   </data>
@@ -2962,6 +2977,9 @@
   </data>
   <data name="Quiet" xml:space="preserve">
     <value>安静</value>
+  </data>
+  <data name="Quit PersonaBot" xml:space="preserve">
+    <value>退出 PersonaBot</value>
   </data>
   <data name="RAM and disk settings for {0}." xml:space="preserve">
     <value>{0} 的 RAM 和磁盘设置。</value>
@@ -4742,8 +4760,8 @@
   <data name="Unknown command: {0}" xml:space="preserve">
     <value>未知命令：{0}</value>
   </data>
-  <data name="Unknown thinking level '{0}'. Use none, low, medium, high, xhigh or max." xml:space="preserve">
-    <value>未知的思考级别“{0}”。请使用 none、low、medium、high、xhigh 或 max。</value>
+  <data name="Unknown thinking level '{0}'. Use none, minimal, low, medium, high, xhigh or max." xml:space="preserve">
+    <value>未知的思考级别“{0}”。请使用none、minimal、low、medium、high、xhigh、max 中的值。</value>
   </data>
   <data name="Unpacking Linux…" xml:space="preserve">
     <value>正在解压 Linux…</value>
@@ -4825,9 +4843,6 @@
   </data>
   <data name="Use this repaired disk for the next start? The original disk will be kept beside it as a backup. Filesystem repair can move damaged files into lost+found; review the rescue report first." xml:space="preserve">
     <value>下次启动时要使用这个修复后的磁盘吗？原始磁盘会作为备份保留在它旁边。文件系统修复可能会将损坏的文件移入 lost+found；请先查看救援报告。</value>
-  </data>
-  <data name="Use {0}" xml:space="preserve">
-    <value>使用 {0}</value>
   </data>
   <data name="Using {0}" xml:space="preserve">
     <value>正在使用 {0}</value>
@@ -5630,9 +5645,6 @@
   </data>
   <data name="✎ Draw" xml:space="preserve">
     <value>✎ 绘图</value>
-  </data>
-  <data name="✓ In use" xml:space="preserve">
-    <value>✓ 使用中</value>
   </data>
   <data name="⠿  Chat" xml:space="preserve">
     <value>⠿  聊天</value>

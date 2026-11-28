@@ -83,7 +83,7 @@ public sealed partial class PersonaBotView : UserControl
             && _settings.ProviderType == "openai-compatible" ? platform.InitialSetupProvider : null;
         _url.Text = initialProvider?.BaseUrl ?? _settings.BaseUrl;
         _model.Text = initialProvider?.Model ?? _settings.Model;
-        _wizardThinkingLevels.Text = string.Join(", ", _settings.ReasoningEffortLevels ?? []);
+        _wizardThinkingLevels.Text = string.Join(", ", initialProvider?.ThinkingLevels ?? _settings.ConfiguredThinkingLevels ?? []);
         _turnLimit.Value = _settings.MaxModelTurns;
         _provider.SelectedIndex = (initialProvider?.ProviderType ?? _settings.ProviderType) == "openai-responses" ? 1 : 0;
         _send.Click += async (_, _) => await SendAsync();
@@ -179,7 +179,7 @@ public sealed partial class PersonaBotView : UserControl
         if (_wizardPage == 0)
         {
             form.Children.Add(Label(Loc.Text("1 / 3 · Connect your AI provider")));
-            form.Children.Add(RecommendedProvidersPanel(_provider, _url, _model, _apiKey));
+            form.Children.Add(RecommendedProvidersPanel(_provider, _url, _model, _apiKey, _wizardThinkingLevels));
             form.Children.Add(Label(Loc.Text("Or any provider")));
             form.Children.Add(_provider); form.Children.Add(Label(Loc.Text("API base URL"))); form.Children.Add(_url);
             form.Children.Add(Label(Loc.Text("Vision-capable model"))); form.Children.Add(_model);
@@ -189,7 +189,7 @@ public sealed partial class PersonaBotView : UserControl
             form.Children.Add(new TextBlock { Text = Loc.Format("PersonaBot calls your provider from {0}. Screenshots and tool results are sent to that provider; all agent actions stay inside Linux. Provider usage is billed by your provider.", _platform.HostName), TextWrapping = TextWrapping.Wrap, Foreground = Brushes.LightGray });
             form.Children.Add(Button(Loc.Text("Continue →"), () =>
             {
-                try { _settings.SetThinkingLevels(_wizardThinkingLevels.Text); }
+                try { Settings.ParseThinkingLevels(_wizardThinkingLevels.Text); }
                 catch (ArgumentException ex) { _error.Text = ex.Message; return; }
                 _wizardPage = 1; _error.Text = ""; Content = null; ShowWizard();
             }, ButtonKind.Primary));
@@ -228,12 +228,9 @@ public sealed partial class PersonaBotView : UserControl
                 {
                     _settings.ProviderType = _provider.SelectedIndex == 1 ? "openai-responses" : "openai-compatible";
                     _settings.MaxModelTurns = (int)(_turnLimit.Value ?? 300);
-                    _settings.BaseUrl = _url.Text?.Trim() ?? "";
+                    _settings.SetProviderEndpoint(_url.Text, _apiKey.Text);
                     _settings.Model = _model.Text?.Trim() ?? "";
-                    if (!string.IsNullOrEmpty(_apiKey.Text))
-                    {
-                        _settings.ApiKey = _apiKey.Text;
-                    }
+                    _settings.SetThinkingLevels(_wizardThinkingLevels.Text);
                     _platform.ApplyMachineSettings(_settings);
                     ApplyWizardVmFolder();
                     _settings.Validate();

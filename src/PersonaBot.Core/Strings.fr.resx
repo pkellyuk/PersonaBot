@@ -670,6 +670,9 @@ La réparation n’a pas passé la vérification. Le disque d’origine a été 
   <data name="Checking your Linux account" xml:space="preserve">
     <value>Vérification de votre compte Linux</value>
   </data>
+  <data name="Choose Quit PersonaBot from the tray menu to exit." xml:space="preserve">
+    <value>Pour quitter, choisissez Quitter PersonaBot dans le menu de la zone de notification.</value>
+  </data>
   <data name="Choose a VM" xml:space="preserve">
     <value>Choisir une MV</value>
   </data>
@@ -711,6 +714,9 @@ La réparation n’a pas passé la vérification. Le disque d’origine a été 
   </data>
   <data name="Choose a private IPv4 address." xml:space="preserve">
     <value>Choisissez une adresse IPv4 privée.</value>
+  </data>
+  <data name="Choose a provider preset" xml:space="preserve">
+    <value>Choisir une configuration de fournisseur</value>
   </data>
   <data name="Choose a shorter calendar range for minute-based repeats." xml:space="preserve">
     <value>Choisissez une plage de calendrier plus courte pour les répétitions en minutes.</value>
@@ -1444,6 +1450,9 @@ La réparation n’a pas passé la vérification. Le disque d’origine a été 
   <data name="Enter a snapshot name." xml:space="preserve">
     <value>Saisissez un nom d’instantané.</value>
   </data>
+  <data name="Enter an API key for the new provider address." xml:space="preserve">
+    <value>Saisissez une clé API pour la nouvelle adresse du fournisseur.</value>
+  </data>
   <data name="Enter an HTTPS directory URL." xml:space="preserve">
     <value>Saisissez une URL d’annuaire HTTPS.</value>
   </data>
@@ -2045,6 +2054,9 @@ moi</value>
   <data name="JWM setup failed: {0}" xml:space="preserve">
     <value>Échec de la configuration de JWM : {0}</value>
   </data>
+  <data name="Keep PersonaBot running in the system tray when the window closes" xml:space="preserve">
+    <value>Garder PersonaBot actif dans la zone de notification après la fermeture de la fenêtre</value>
+  </data>
   <data name="Keep editing" xml:space="preserve">
     <value>Continuer la modification</value>
   </data>
@@ -2567,6 +2579,9 @@ moi</value>
   <data name="Open" xml:space="preserve">
     <value>Ouvrir</value>
   </data>
+  <data name="Open PersonaBot" xml:space="preserve">
+    <value>Ouvrir PersonaBot</value>
+  </data>
   <data name="Open a VM on the PC first." xml:space="preserve">
     <value>Ouvrez d’abord une MV sur le PC.</value>
   </data>
@@ -2962,6 +2977,9 @@ moi</value>
   </data>
   <data name="Quiet" xml:space="preserve">
     <value>Discret</value>
+  </data>
+  <data name="Quit PersonaBot" xml:space="preserve">
+    <value>Quitter PersonaBot</value>
   </data>
   <data name="RAM and disk settings for {0}." xml:space="preserve">
     <value>Paramètres de RAM et de disque pour {0}.</value>
@@ -4742,8 +4760,8 @@ moi</value>
   <data name="Unknown command: {0}" xml:space="preserve">
     <value>Commande inconnue : {0}</value>
   </data>
-  <data name="Unknown thinking level '{0}'. Use none, low, medium, high, xhigh or max." xml:space="preserve">
-    <value>Niveau de réflexion inconnu : '{0}'. Utilisez none, low, medium, high, xhigh ou max.</value>
+  <data name="Unknown thinking level '{0}'. Use none, minimal, low, medium, high, xhigh or max." xml:space="preserve">
+    <value>Niveau de réflexion inconnu : '{0}'. Utilisez none, minimal, low, medium, high, xhigh, max.</value>
   </data>
   <data name="Unpacking Linux…" xml:space="preserve">
     <value>Décompression de Linux…</value>
@@ -4825,9 +4843,6 @@ moi</value>
   </data>
   <data name="Use this repaired disk for the next start? The original disk will be kept beside it as a backup. Filesystem repair can move damaged files into lost+found; review the rescue report first." xml:space="preserve">
     <value>Utiliser ce disque réparé au prochain démarrage ? Le disque d’origine sera conservé à côté comme sauvegarde. La réparation du système de fichiers peut déplacer des fichiers endommagés dans lost+found ; consultez d’abord le rapport de sauvetage.</value>
-  </data>
-  <data name="Use {0}" xml:space="preserve">
-    <value>Utiliser {0}</value>
   </data>
   <data name="Using {0}" xml:space="preserve">
     <value>Utilisation de {0}</value>
@@ -5630,9 +5645,6 @@ Cliquez pour ouvrir sa discussion.</value>
   </data>
   <data name="✎ Draw" xml:space="preserve">
     <value>✎ Dessiner</value>
-  </data>
-  <data name="✓ In use" xml:space="preserve">
-    <value>✓ Utilisé</value>
   </data>
   <data name="⠿  Chat" xml:space="preserve">
     <value>⠿  Discussion</value>

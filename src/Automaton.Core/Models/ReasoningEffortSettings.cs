@@ -1,5 +1,6 @@
 ﻿using System.Text.Json;
 using Automaton.Core.Services;
+using System.Text.Json.Nodes;
 
 namespace Automaton.Core.Models;
 
@@ -19,6 +20,7 @@ namespace Automaton.Core.Models;
 public static class ReasoningEffortSettings
 {
     public const string None = "none";
+    public const string Minimal = "minimal";
     public const string Low = "low";
     public const string Medium = "medium";
     public const string High = "high";
@@ -53,7 +55,8 @@ public static class ReasoningEffortSettings
     /// button a five-position control where two of the positions quietly did nothing.
     /// </summary>
     public static IReadOnlyList<string> LevelsFor(ProviderConfig? config) =>
-        config?.ReasoningEffortLevels is { Count: > 0 } levels
+        config?.ReasoningEffortLevels is { } levels &&
+            (levels.Count > 0 || config.ReasoningEffortFormat != ReasoningEffortFormat.Template)
             ? levels
             : CycleOrder;
 
@@ -93,7 +96,7 @@ public static class ReasoningEffortSettings
         }
 
         var trimmed = effort.Trim().ToLowerInvariant();
-        if (trimmed != None && trimmed != Low && trimmed != Medium && trimmed != High && trimmed != XHigh && trimmed != Max)
+        if (trimmed is not (None or Minimal or Low or Medium or High or XHigh or Max))
         {
             AutomatonDebug.LogWarning($"[ReasoningEffortSettings] Discarding unknown reasoning effort '{effort}'");
             return null;
@@ -139,7 +142,8 @@ public static class ReasoningEffortSettings
         }
 
         var normalized = Normalize(effort);
-        if (normalized == null)
+        if (normalized == null || (config.ReasoningEffortFormat != ReasoningEffortFormat.Template &&
+            config.ReasoningEffortLevels is { } levels && !levels.Contains(normalized)))
         {
             return config;
         }
@@ -150,15 +154,27 @@ public static class ReasoningEffortSettings
             ? new Dictionary<string, JsonElement>()
             : new Dictionary<string, JsonElement>(config.RequestParameters);
 
-        parameters["reasoning_effort"] = JsonSerializer.SerializeToElement(normalized);
-        parameters["chat_template_kwargs"] = BuildChatTemplateKwargs(config, normalized);
-
-        // Only the Off level asserts a budget. Any other level leaves the server's own
-        // budget alone, because a number chosen here would silently cap a model the user
-        // deliberately started with room to think.
-        if (normalized == None)
+        switch (config.ReasoningEffortFormat)
         {
-            parameters["reasoning_budget_tokens"] = JsonSerializer.SerializeToElement(0);
+            case ReasoningEffortFormat.Nested:
+                parameters.Remove("reasoning_effort");
+                SetReasoningProperty(parameters, "effort", JsonValue.Create(normalized)!);
+                break;
+            case ReasoningEffortFormat.Together when normalized == None:
+                parameters.Remove("reasoning_effort");
+                SetReasoningProperty(parameters, "enabled", JsonValue.Create(false)!);
+                break;
+            default:
+                if (config.ReasoningEffortFormat == ReasoningEffortFormat.Together && parameters.ContainsKey("reasoning"))
+                    SetReasoningProperty(parameters, "enabled", JsonValue.Create(true)!);
+                parameters["reasoning_effort"] = JsonSerializer.SerializeToElement(normalized);
+                if (config.ReasoningEffortFormat == ReasoningEffortFormat.Template)
+                {
+                    parameters["chat_template_kwargs"] = BuildChatTemplateKwargs(config, normalized);
+                    if (normalized == None)
+                        parameters["reasoning_budget_tokens"] = JsonSerializer.SerializeToElement(0);
+                }
+                break;
         }
 
         var applied = new ProviderConfig
@@ -170,6 +186,7 @@ public static class ReasoningEffortSettings
             MaxContextTokens = config.MaxContextTokens,
             MaxOutputTokens = config.MaxOutputTokens,
             ReasoningEffortLevels = config.ReasoningEffortLevels,
+            ReasoningEffortFormat = config.ReasoningEffortFormat,
             Enabled = config.Enabled,
             SuggestReplies = config.SuggestReplies,
             IsCloud = config.IsCloud,
@@ -178,6 +195,15 @@ public static class ReasoningEffortSettings
 
         AutomatonDebug.Log($"[ReasoningEffortSettings] Exit {nameof(ApplyTo)} - parameters={parameters.Count}");
         return applied;
+    }
+
+    private static void SetReasoningProperty(Dictionary<string, JsonElement> parameters, string name, JsonNode value)
+    {
+        var reasoning = parameters.TryGetValue("reasoning", out var existing) && existing.ValueKind == JsonValueKind.Object
+            ? JsonNode.Parse(existing.GetRawText())!.AsObject()
+            : new JsonObject();
+        reasoning[name] = value;
+        parameters["reasoning"] = JsonSerializer.SerializeToElement(reasoning);
     }
 
     /// <summary>

@@ -125,6 +125,8 @@ public sealed partial class MainWindow : Window
         }
     }
     private bool _allowClose;
+    private bool _shuttingDown;
+    private TrayIcon? _trayIcon;
 
     public MainWindow(bool preview = false, bool restartVm = false)
     {
@@ -231,32 +233,68 @@ public sealed partial class MainWindow : Window
             frame.Padding = maximised ? OffScreenMargin : default;
             frame.BorderThickness = new Thickness(maximised || WindowState == WindowState.FullScreen ? 0 : 1);
         };
-        var shuttingDown = false;
         Closing += async (_, args) =>
         {
-            if (_allowClose)
-            {
-                return;
-            }
+            if (_allowClose) return;
             args.Cancel = true;
-            Trace.WriteLine($"MainWindow: close requested; saving the session first (already closing={_view.IsClosing})");
-            if (shuttingDown) return;
-            shuttingDown = true;
-            try
-            {
-                if (!await _view.ShutdownAsync()) return;
-                try { await StopAndroidCompanionAsync(save: false); }
-                catch (Exception ex) when (CompanionSetupError(ex))
-                {
-                    Trace.TraceWarning($"Android companion cleanup during shutdown failed ({ex.GetType().Name}).");
-                }
-                Trace.WriteLine("MainWindow: shutdown completed; closing the window");
-                _allowClose = true;
-                Avalonia.Threading.Dispatcher.UIThread.Post(Close);
-            }
-            finally { shuttingDown = false; }
+            if (!_shuttingDown && args.CloseReason == WindowCloseReason.WindowClosing && TryHideInTray()) return;
+            await ShutdownAsync();
         };
+        Closed += (_, _) => _trayIcon?.Dispose();
         Trace.WriteLine("MainWindow exit");
+    }
+
+    private bool TryHideInTray()
+    {
+        if (_view.SharedSettings?.KeepRunningInTray != true || Icon is not { } icon) return false;
+        if (_trayIcon == null)
+        {
+            var open = new NativeMenuItem(Loc.Text("Open PersonaBot"));
+            open.Click += (_, _) => ShowFromTray();
+            var quit = new NativeMenuItem(Loc.Text("Quit PersonaBot"));
+            quit.Click += async (_, _) =>
+            {
+                ShowFromTray();
+                await ShutdownAsync();
+            };
+            var menu = new NativeMenu();
+            menu.Items.Add(open);
+            menu.Items.Add(quit);
+            _trayIcon = new TrayIcon { Icon = icon, ToolTipText = Title, Menu = menu };
+            _trayIcon.Clicked += (_, _) => ShowFromTray();
+        }
+        _trayIcon.IsVisible = true;
+        Hide();
+        return true;
+    }
+
+    internal void ShowFromTray()
+    {
+        if (_shuttingDown) return;
+        if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
+        Show();
+        Activate();
+        if (_trayIcon != null) _trayIcon.IsVisible = false;
+    }
+
+    private async Task ShutdownAsync()
+    {
+        if (_shuttingDown) return;
+        Trace.WriteLine($"MainWindow: close requested; saving the session first (already closing={_view.IsClosing})");
+        _shuttingDown = true;
+        try
+        {
+            if (!await _view.ShutdownAsync()) return;
+            try { await StopAndroidCompanionAsync(save: false); }
+            catch (Exception ex) when (CompanionSetupError(ex))
+            {
+                Trace.TraceWarning($"Android companion cleanup during shutdown failed ({ex.GetType().Name}).");
+            }
+            Trace.WriteLine("MainWindow: shutdown completed; closing the window");
+            _allowClose = true;
+            Avalonia.Threading.Dispatcher.UIThread.Post(Close);
+        }
+        finally { _shuttingDown = false; }
     }
 
     /// <summary>Shrinks the window, and its minimum size, to fit the working area of its screen, and centres it there.</summary>

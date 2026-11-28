@@ -15,6 +15,7 @@ namespace PersonaBot;
 public sealed partial class MainWindow
 {
     private const int CompanionPort = 38145;
+    private const string DefaultCompanionDirectory = "https://personabot.uk/companion-directory/";
     private AndroidCompanionHost? _androidCompanion;
     private Window? _companionWindow;
     private CompanionRemoteSettings? _remoteSettings;
@@ -98,7 +99,7 @@ public sealed partial class MainWindow
         var list = new StackPanel { Spacing = 7 };
         var toggle = UiKit.TextButton(Loc.Text("Enable phone access"));
         var pair = UiKit.TextButton(Loc.Text("Generate pairing code"), ButtonKind.Secondary);
-        var directory = new TextBox { PlaceholderText = Loc.Text("HTTPS address directory URL"), Text = _remoteSettings?.Url };
+        var directory = new TextBox { PlaceholderText = Loc.Text("HTTPS address directory URL"), Text = _remoteSettings?.Url ?? DefaultCompanionDirectory };
         var externalPort = new NumericUpDown { Minimum = 1, Maximum = 65535, Value = _remoteSettings?.Port ?? CompanionPort, FormatString = "0" };
         var publicAddress = new TextBox { PlaceholderText = Loc.Text("Public IPv4 address (automatic if blank)"), Text = _remoteSettings?.PublicAddress };
         var upnp = new CheckBox { Content = Loc.Text("Ask my router to forward the port (UPnP)"), IsChecked = _remoteSettings?.UseUpnp ?? false };

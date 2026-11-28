@@ -146,6 +146,9 @@ public sealed class Settings
 
     /// <summary>Which sections of the Settings window are open, by name; missing ones use their default.</summary>
     public Dictionary<string, bool> SettingsSections { get; set; } = [];
+
+    /// <summary>Keep the Windows app and its companion connection running when the window is closed.</summary>
+    public bool KeepRunningInTray { get; set; }
     public int DiskGb { get; set; } = 10;
     public int MaxModelTurns { get; set; } = 300;
     /// <summary>Automaton's "Max Context Tokens": how much the model can read. Blank uses Automaton's default.</summary>
@@ -220,6 +223,24 @@ public sealed class Settings
         get => ProtectedApiKey.Length == 0 ? "" : RequireKeyStore().Unprotect(ProtectedApiKey);
         set => ProtectedApiKey = string.IsNullOrEmpty(value) ? "" : RequireKeyStore().Protect(value);
     }
+
+    public void SetProviderEndpoint(string? endpoint, string? newKey)
+    {
+        var next = endpoint?.Trim() ?? "";
+        if (string.IsNullOrWhiteSpace(newKey))
+        {
+            if (ProtectedApiKey.Length > 0 && !SameProviderOrigin(BaseUrl, next))
+                throw new ArgumentException(Loc.Text("Enter an API key for the new provider address."));
+        }
+        else
+            ApiKey = newKey.Trim();
+        BaseUrl = next;
+    }
+
+    public static bool SameProviderOrigin(string? first, string? second) =>
+        Uri.TryCreate(first, UriKind.Absolute, out var left) && Uri.TryCreate(second, UriKind.Absolute, out var right) &&
+        Uri.Compare(left, right, UriComponents.SchemeAndServer, UriFormat.UriEscaped, StringComparison.OrdinalIgnoreCase) == 0;
+
     private static IKeyStore RequireKeyStore() =>
         KeyStore ?? throw new InvalidOperationException(Loc.Text("No key store is configured on this platform, so the API key cannot be stored or read."));
     public static Settings Load()
@@ -237,10 +258,22 @@ public sealed class Settings
     }
     [JsonIgnore]
     public IReadOnlyList<string> ThinkingLevels =>
-        ConfiguredThinkingLevels ?? (IReadOnlyList<string>)ReasoningEffortSettings.CycleOrder;
+        ConfiguredThinkingLevels ?? ReasoningEffortSettings.CycleOrder;
 
-    private List<string>? ConfiguredThinkingLevels =>
-        ReasoningEffortSettings.ParseLevels(string.Join(',', ReasoningEffortLevels ?? []));
+    private RecommendedProvider? ProviderPreset => RecommendedProviders.Matching(BaseUrl, Model, ProviderType);
+
+    [JsonIgnore]
+    public IReadOnlyList<string>? ConfiguredThinkingLevels
+    {
+        get
+        {
+            var levels = ReasoningEffortSettings.ParseLevels(string.Join(',', ReasoningEffortLevels ?? []));
+            var presetLevels = ProviderPreset?.ThinkingLevels;
+            if (presetLevels == null) return levels;
+            var supported = levels?.Where(presetLevels.Contains).ToList();
+            return supported is { Count: > 0 } ? supported : presetLevels;
+        }
+    }
 
     [JsonIgnore]
     public string? EffectiveThinkingEffort
@@ -255,17 +288,25 @@ public sealed class Settings
 
     public void SetThinkingLevels(string? text)
     {
+        var levels = ParseThinkingLevels(text);
+        ReasoningEffortLevels = levels != null && ProviderPreset?.ThinkingLevels.SequenceEqual(levels) == true
+            ? null
+            : levels;
+        ReasoningEffort = EffectiveThinkingEffort;
+    }
+
+    public static List<string>? ParseThinkingLevels(string? text)
+    {
         var entries = (text ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         foreach (var entry in entries)
         {
             if (ReasoningEffortSettings.Normalize(entry) == null)
-                throw new ArgumentException(Loc.Format("Unknown thinking level '{0}'. Use none, low, medium, high, xhigh or max.", entry));
+                throw new ArgumentException(Loc.Format("Unknown thinking level '{0}'. Use none, minimal, low, medium, high, xhigh or max.", entry));
         }
         if (entries.Length == 0 && !string.IsNullOrWhiteSpace(text))
             throw new ArgumentException(Loc.Text("Enter comma-separated thinking levels or leave the field blank."));
 
-        ReasoningEffortLevels = ReasoningEffortSettings.ParseLevels(text);
-        ReasoningEffort = EffectiveThinkingEffort;
+        return ReasoningEffortSettings.ParseLevels(text);
     }
 
     public ProviderConfig CreateProviderConfig()
@@ -276,7 +317,8 @@ public sealed class Settings
         {
             Type = ProviderType, BaseUrl = BaseUrl, ApiKey = ApiKey, DefaultModel = Model,
             MaxContextTokens = MaxContextTokens, MaxOutputTokens = MaxOutputTokens,
-            ReasoningEffortLevels = ConfiguredThinkingLevels
+            ReasoningEffortLevels = ConfiguredThinkingLevels?.ToList(),
+            ReasoningEffortFormat = ProviderPreset?.ThinkingFormat ?? ReasoningEffortFormat.Template
         }, EffectiveThinkingEffort);
     }
     public void Save()

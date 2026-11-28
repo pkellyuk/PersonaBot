@@ -30,6 +30,13 @@ public sealed partial class PersonaBotView
         appearanceBody.Children.Add(Label(Loc.Text("Theme"))); appearanceBody.Children.Add(theme);
         appearanceBody.Children.Add(Label(Loc.Text("Language"))); appearanceBody.Children.Add(language);
         appearanceBody.Children.Add(UiKit.Hint(Loc.Text("Themes apply immediately, including the subtle theme symbols in panel backgrounds. A language change applies after you restart PersonaBot; the bots are then asked to write to you in that language too.")));
+        var keepInTray = new CheckBox { IsChecked = candidate.KeepRunningInTray };
+        if (_platform.SupportsSystemTray)
+        {
+            keepInTray.Content = Loc.Text("Keep PersonaBot running in the system tray when the window closes");
+            appearanceBody.Children.Add(keepInTray);
+            appearanceBody.Children.Add(UiKit.Hint(Loc.Text("Choose Quit PersonaBot from the tray menu to exit.")));
+        }
 
         // Opening or closing a section is remembered at once, whether or not the rest is saved.
         Border Section(string name, string title, Control body, bool openByDefault, string? summary = null)
@@ -62,14 +69,14 @@ public sealed partial class PersonaBotView
         var provider = new ComboBox { ItemsSource = new[] { "OpenAI-compatible", "OpenAI Responses" }, SelectedIndex = candidate.ProviderType == "openai-responses" ? 1 : 0, HorizontalAlignment = HorizontalAlignment.Stretch };
         var url = new TextBox { Text = candidate.BaseUrl };
         var model = new TextBox { Text = candidate.Model };
-        var thinkingLevels = new TextBox { Text = string.Join(", ", candidate.ReasoningEffortLevels ?? []), PlaceholderText = Loc.Text("e.g. none,high,max") };
+        var thinkingLevels = new TextBox { Text = string.Join(", ", candidate.ConfiguredThinkingLevels ?? []), PlaceholderText = Loc.Text("e.g. none,high,max") };
         var key = new TextBox { PasswordChar = '●', PlaceholderText = Loc.Text("Leave blank to keep the saved key") };
         var turns = new NumericUpDown { Minimum = 1, Maximum = 10000, Value = candidate.MaxModelTurns };
         // Automaton's per-model "Max Context Tokens" and "Max Output Tokens"; blank uses Automaton's defaults.
         var maxContext = new TextBox { Text = candidate.MaxContextTokens?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "", PlaceholderText = Loc.Format("Blank uses {0:N0}", Settings.DefaultContextTokens) };
         var maxOutput = new TextBox { Text = candidate.MaxOutputTokens?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "", PlaceholderText = Loc.Format("Blank uses {0:N0}", Settings.DefaultOutputTokens) };
         var providerBody = Fields();
-        providerBody.Children.Add(RecommendedProvidersPanel(provider, url, model, key));
+        providerBody.Children.Add(RecommendedProvidersPanel(provider, url, model, key, thinkingLevels));
         providerBody.Children.Add(Label(Loc.Text("Provider"))); providerBody.Children.Add(provider);
         providerBody.Children.Add(Label(Loc.Text("API base URL"))); providerBody.Children.Add(url);
         providerBody.Children.Add(Label(Loc.Text("Model"))); providerBody.Children.Add(model);
@@ -202,13 +209,13 @@ public sealed partial class PersonaBotView
                 candidate.ChatDockPosition = (dock.SelectedItem as UiKit.Choice)?.Id ?? "Right";
                 candidate.ChatFloating = floating.IsChecked == true; candidate.ChatOverlayOpacity = opacity.Value / 100;
                 candidate.ProviderType = provider.SelectedIndex == 1 ? "openai-responses" : "openai-compatible";
-                candidate.BaseUrl = url.Text?.Trim() ?? ""; candidate.Model = model.Text?.Trim() ?? "";
+                candidate.Model = model.Text?.Trim() ?? "";
                 candidate.ReasoningEffort = _settings.ReasoningEffort;
-                candidate.SetThinkingLevels(thinkingLevels.Text);
                 candidate.MaxModelTurns = (int)(turns.Value ?? 300);
                 candidate.SuggestReplies = suggest.IsChecked == true;
                 candidate.Theme = (theme.SelectedItem as UiAppearance.Palette)?.Id ?? "default";
                 candidate.Language = (language.SelectedItem as Loc.LanguageChoice)?.Id ?? "system";
+                if (_platform.SupportsSystemTray) candidate.KeepRunningInTray = keepInTray.IsChecked == true;
                 candidate.SharedClipboard = sharedClipboard.IsChecked == true;
                 candidate.SharedFiles = sharedFiles.IsChecked == true;
                 candidate.HelperBot = Mascot.HelperBotMode.Normalize((helperMode.SelectedItem as UiKit.Choice)?.Id);
@@ -216,7 +223,11 @@ public sealed partial class PersonaBotView
                 applyVoice(candidate);
                 candidate.MaxContextTokens = ParseOptionalTokens(maxContext.Text, Loc.Text("Max context tokens"));
                 candidate.MaxOutputTokens = ParseOptionalTokens(maxOutput.Text, Loc.Text("Max output tokens"));
-                if (!string.IsNullOrEmpty(key.Text)) candidate.ApiKey = key.Text;
+                // Reapply the original credential before validating again after a failed save.
+                candidate.BaseUrl = _settings.BaseUrl;
+                candidate.ProtectedApiKey = _settings.ProtectedApiKey;
+                candidate.SetProviderEndpoint(url.Text, key.Text);
+                candidate.SetThinkingLevels(thinkingLevels.Text);
                 candidate.Logging = new LogSettings
                 {
                     SyslogEnabled = syslog.IsChecked == true, SyslogServer = server.Text?.Trim() ?? "", SyslogPort = (int)(port.Value ?? 514),

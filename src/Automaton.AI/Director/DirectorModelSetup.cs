@@ -101,6 +101,7 @@ public sealed record DirectorModelSetup(
             MaxContextTokens = contextLimit,
             MaxOutputTokens = maxTokens,
             ReasoningEffortLevels = source.ReasoningEffortLevels?.ToList(),
+            ReasoningEffortFormat = source.ReasoningEffortFormat,
             Enabled = true,
             SuggestReplies = false,
             IsCloud = source.IsCloud,

@@ -670,6 +670,9 @@ La riparazione non ha superato la verifica. Il disco originale è stato tenuto.<
   <data name="Checking your Linux account" xml:space="preserve">
     <value>Controllare il tuo account Linux</value>
   </data>
+  <data name="Choose Quit PersonaBot from the tray menu to exit." xml:space="preserve">
+    <value>Per uscire, scegli Esci da PersonaBot dal menu dell’area di notifica.</value>
+  </data>
   <data name="Choose a VM" xml:space="preserve">
     <value>Scegli una VM</value>
   </data>
@@ -711,6 +714,9 @@ La riparazione non ha superato la verifica. Il disco originale è stato tenuto.<
   </data>
   <data name="Choose a private IPv4 address." xml:space="preserve">
     <value>Scegli un indirizzo IPv4 privato.</value>
+  </data>
+  <data name="Choose a provider preset" xml:space="preserve">
+    <value>Scegli una configurazione del fornitore</value>
   </data>
   <data name="Choose a shorter calendar range for minute-based repeats." xml:space="preserve">
     <value>Scegliere un range di calendario più breve per le ripetizioni basate sui minuti.</value>
@@ -1444,6 +1450,9 @@ La riparazione non ha superato la verifica. Il disco originale è stato tenuto.<
   <data name="Enter a snapshot name." xml:space="preserve">
     <value>Inserisci un nome istantaneo.</value>
   </data>
+  <data name="Enter an API key for the new provider address." xml:space="preserve">
+    <value>Inserisci una chiave API per il nuovo indirizzo del fornitore.</value>
+  </data>
   <data name="Enter an HTTPS directory URL." xml:space="preserve">
     <value>Inserisci un URL di directory HTTPS.</value>
   </data>
@@ -2044,6 +2053,9 @@ La riparazione non ha superato la verifica. Il disco originale è stato tenuto.<
   <data name="JWM setup failed: {0}" xml:space="preserve">
     <value>Configurazione JWM non riuscita: {0}</value>
   </data>
+  <data name="Keep PersonaBot running in the system tray when the window closes" xml:space="preserve">
+    <value>Mantieni PersonaBot attivo nell’area di notifica alla chiusura della finestra</value>
+  </data>
   <data name="Keep editing" xml:space="preserve">
     <value>Continua a modificare</value>
   </data>
@@ -2566,6 +2578,9 @@ La riparazione non ha superato la verifica. Il disco originale è stato tenuto.<
   <data name="Open" xml:space="preserve">
     <value>Aprire</value>
   </data>
+  <data name="Open PersonaBot" xml:space="preserve">
+    <value>Apri PersonaBot</value>
+  </data>
   <data name="Open a VM on the PC first." xml:space="preserve">
     <value>Aprire prima una VM sul PC.</value>
   </data>
@@ -2961,6 +2976,9 @@ La riparazione non ha superato la verifica. Il disco originale è stato tenuto.<
   </data>
   <data name="Quiet" xml:space="preserve">
     <value>Silenzioso</value>
+  </data>
+  <data name="Quit PersonaBot" xml:space="preserve">
+    <value>Esci da PersonaBot</value>
   </data>
   <data name="RAM and disk settings for {0}." xml:space="preserve">
     <value>Impostazioni RAM e disco per {0}.</value>
@@ -4741,8 +4759,8 @@ La riparazione non ha superato la verifica. Il disco originale è stato tenuto.<
   <data name="Unknown command: {0}" xml:space="preserve">
     <value>Comando sconosciuto: {0}</value>
   </data>
-  <data name="Unknown thinking level '{0}'. Use none, low, medium, high, xhigh or max." xml:space="preserve">
-    <value>Livello di pensiero sconosciuto '{0}'. Utilizzare nessuno, basso, medio, alto, xhigh o max.</value>
+  <data name="Unknown thinking level '{0}'. Use none, minimal, low, medium, high, xhigh or max." xml:space="preserve">
+    <value>Livello di pensiero sconosciuto '{0}'. Utilizzare none, minimal, low, medium, high, xhigh, max.</value>
   </data>
   <data name="Unpacking Linux…" xml:space="preserve">
     <value>Disimballare Linux...</value>
@@ -4824,9 +4842,6 @@ La riparazione non ha superato la verifica. Il disco originale è stato tenuto.<
   </data>
   <data name="Use this repaired disk for the next start? The original disk will be kept beside it as a backup. Filesystem repair can move damaged files into lost+found; review the rescue report first." xml:space="preserve">
     <value>Utilizzare questo disco riparato per il prossimo inizio? Il disco originale sarà tenuto accanto a esso come un backup. La riparazione del filesystem può spostare i file danneggiati in perso+fondato; rivedere il rapporto di salvataggio prima.</value>
-  </data>
-  <data name="Use {0}" xml:space="preserve">
-    <value>Utilizzare {0}</value>
   </data>
   <data name="Using {0}" xml:space="preserve">
     <value>Utilizzo di {0}</value>
@@ -5624,9 +5639,6 @@ La riparazione non ha superato la verifica. Il disco originale è stato tenuto.<
   </data>
   <data name="✎ Draw" xml:space="preserve">
     <value>⁇  Disegno</value>
-  </data>
-  <data name="✓ In use" xml:space="preserve">
-    <value>✓ In uso</value>
   </data>
   <data name="⠿  Chat" xml:space="preserve">
     <value>⁇  Chat</value>

@@ -185,9 +185,7 @@ public sealed class PersonaBotApp : Application
             Instance?.OnShowRequested(() => Avalonia.Threading.Dispatcher.UIThread.Post(() =>
             {
                 System.Diagnostics.Trace.WriteLine($"PersonaBotApp: showing the window for a second copy (state {window.WindowState})");
-                if (window.WindowState == Avalonia.Controls.WindowState.Minimized) window.WindowState = Avalonia.Controls.WindowState.Normal;
-                window.Show();
-                window.Activate();
+                window.ShowFromTray();
             }));
         }
         base.OnFrameworkInitializationCompleted();

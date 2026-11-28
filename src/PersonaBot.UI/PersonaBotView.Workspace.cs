@@ -488,8 +488,11 @@ public sealed partial class PersonaBotView
         content.Children.Add(new Avalonia.Controls.Shapes.Ellipse { Width = 8, Height = 8, Fill = Brush(color), VerticalAlignment = VerticalAlignment.Center });
         content.Children.Add(new TextBlock { Text = Loc.Format("Effort {0}", (effort == "none" ? Loc.TextFor("thinking effort", "off") : effort ?? Loc.TextFor("thinking effort", "auto"))), VerticalAlignment = VerticalAlignment.Center });
         _thinking.Content = content;
+        _thinking.IsEnabled = _settings.ThinkingLevels.Count > 0;
         System.Diagnostics.Trace.WriteLine($"PersonaBotView.UpdateThinkingButton: effort {effort ?? "auto"}");
-        ToolTip.SetTip(_thinking, Loc.Format("Thinking effort: {0}. Click to cycle {1}. Applies to the next model request. Right-click to reset to auto.", (effort ?? Loc.TextFor("thinking effort", "provider default")), string.Join(", ", _settings.ThinkingLevels)));
+        ToolTip.SetTip(_thinking, _thinking.IsEnabled
+            ? Loc.Format("Thinking effort: {0}. Click to cycle {1}. Applies to the next model request. Right-click to reset to auto.", (effort ?? Loc.TextFor("thinking effort", "provider default")), string.Join(", ", _settings.ThinkingLevels))
+            : Loc.TextFor("thinking effort", "provider default"));
         if (_thinking.ContextMenu == null)
         {
             var reset = UiKit.MenuEntry(Loc.Text("Use the provider's default (auto)"), UiIcons.Restart, () => { System.Diagnostics.Trace.WriteLine("PersonaBotView.UpdateThinkingButton: effort reset to auto"); _settings.ReasoningEffort = null; UpdateThinkingButton(); SaveChatPreferences(); });

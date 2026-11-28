@@ -25,6 +25,8 @@ public interface IPersonaBotPlatform
     /// <summary>Phone-sized screens get one pane at a time instead of the side-by-side workspace.</summary>
     bool PreferCompactLayout { get; }
 
+    bool SupportsSystemTray => false;
+
     /// <summary>Downloads and installs the guest the first time; quick when already prepared.</summary>
     Task PrepareAsync(Settings settings, Machine machine, Action<string> status, CancellationToken token);
 

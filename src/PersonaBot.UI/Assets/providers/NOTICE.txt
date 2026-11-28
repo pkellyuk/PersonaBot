@@ -1,0 +1,17 @@
+Model provider logos
+
+Adapted from the model provider SVGs distributed by Nod. PersonaBot rasterises the
+original shapes as PNG and gives the monochrome marks a light fill for the app UI.
+
+OpenCode, Copyright (c) 2025 opencode. MIT, see LICENSE-OPENCODE.txt.
+Source https://github.com/anomalyco/opencode
+Source commit 0471a39a0f24ba8ef89954176513b839b4b56971
+Source directory packages/ui/src/assets/icons/provider/
+Marks used: Anthropic, DeepSeek, Fireworks AI, Google, Meta, Mistral, Moonshot AI, OpenAI,
+OpenRouter, Together AI, Vercel, and xAI.
+
+Hostinger mark from Simple Icons (CC0-1.0). Source file icons/hostinger.svg.
+Source https://github.com/simple-icons/simple-icons
+License https://creativecommons.org/publicdomain/zero/1.0/
+
+Provider names and trademarks remain with their respective owners.

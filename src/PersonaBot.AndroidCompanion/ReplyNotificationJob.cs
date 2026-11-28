@@ -117,7 +117,7 @@ public sealed class ReplyNotificationJob : JobService
                 var reply = messages.Where(message => message.Role == "PersonaBot" &&
                     message.Time > lastReply && !string.IsNullOrWhiteSpace(message.Text))
                     .MaxBy(message => message.Time);
-                if (reply != null) PostReply(pc.Id, chat, tag);
+                if (reply != null) PostReply(pc.Id, chat, tag, reply.Text);
 
                 checkedChats[tag] = new ChatCheck(chat.Updated, reply?.Time ?? lastReply);
                 var retained = checkedChats.OrderByDescending(item => item.Value.Updated).Take(500)
@@ -154,7 +154,7 @@ public sealed class ReplyNotificationJob : JobService
         catch (JsonException) { return []; }
     }
 
-    private void PostReply(string pcId, CompanionChat chat, string chatTag)
+    private void PostReply(string pcId, CompanionChat chat, string chatTag, string reply)
     {
         if (GetSystemService(NotificationService) is not NotificationManager manager) return;
         var tag = $"{pcId}:{chatTag}";
@@ -171,10 +171,11 @@ public sealed class ReplyNotificationJob : JobService
         intent.PutExtra("persona", chat.Key.PersonaId);
         intent.PutExtra("chat", chat.Key.ChatId);
         using var pending = PendingIntent.GetActivity(this, 0, intent, PendingIntentFlags.Immutable | PendingIntentFlags.UpdateCurrent);
-        using var notification = new Notification.Builder(this, ChannelId)
+        using var builder = new Notification.Builder(this, ChannelId);
+        using var notification = builder
             .SetSmallIcon(AndroidCompanion.Resource.Drawable.reply_notification)!
             .SetContentTitle(Loc.Format("New reply from {0}", chat.Persona))!
-            .SetContentText(chat.Title)!
+            .SetContentText(ReplySpeechText.NotificationPreview(reply))!
             .SetContentIntent(pending)!
             .SetAutoCancel(true)!
             .SetVisibility(NotificationVisibility.Private)!

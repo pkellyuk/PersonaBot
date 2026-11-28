@@ -11,6 +11,28 @@ using Xunit;
 
 public sealed class AndroidCompanionTests
 {
+    [Theory]
+    [InlineData("Done. I **fixed the spacing** above the chat.", "I fixed the spacing above the chat.")]
+    [InlineData("## Update\n\n- Rebuilt the Android app\n- Checked the install", "Rebuilt the Android app")]
+    [InlineData("Done.", "Done.")]
+    [InlineData("```sh\ndotnet build\n```", null)]
+    public void ReplyNotificationUsesTheLatestReplyWithoutPreambleOrCode(string reply, string? expected)
+    {
+        Assert.Equal(expected, ReplySpeechText.NotificationPreview(reply));
+    }
+
+    [Fact]
+    public void ReplyNotificationKeepsLongRepliesShort()
+    {
+        const string reply = "I rebuilt the Android app and installed the updated version on your phone over the wireless connection.";
+
+        var preview = Assert.IsType<string>(ReplySpeechText.NotificationPreview(reply));
+
+        Assert.EndsWith("…", preview);
+        Assert.InRange(preview.Length, 1, 72);
+        Assert.StartsWith(preview[..^1] + " ", reply);
+    }
+
     [Fact]
     public async Task SavedPairingsCanSwitchBetweenTwoPcsAndKeepTheirCredentialsSeparate()
     {

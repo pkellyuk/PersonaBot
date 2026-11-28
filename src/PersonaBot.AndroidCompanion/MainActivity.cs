@@ -2,6 +2,7 @@ using System.Net.Sockets;
 using System.Security.Authentication;
 using System.Text.Json;
 using Android;
+using Android.Animation;
 using Android.App;
 using Android.Content;
 using Android.Graphics;
@@ -11,6 +12,7 @@ using Android.Views;
 using Android.Views.InputMethods;
 using Android.Widget;
 using AndroidHelper;
+using ColorStateList = Android.Content.Res.ColorStateList;
 
 [assembly: UsesPermission(Manifest.Permission.Internet)]
 
@@ -430,7 +432,16 @@ public sealed partial class MainActivity : Activity
                 if (chat.RunStatus is { } state)
                     titleRow.AddView(Label($"● {StateLabel(state)}", 12, state == "Working" ? Accent : Amber, bold: true),
                         new LinearLayout.LayoutParams(-2, -2) { LeftMargin = Dp(8) });
-                var card = Card(titleRow, bot);
+                var details = new LinearLayout(this);
+                details.SetGravity(GravityFlags.CenterVertical);
+                details.AddView(bot, new LinearLayout.LayoutParams(0, -2, 1));
+                if (chat.Updated != default)
+                {
+                    var updated = Label(chat.Updated.ToLocalTime().ToString("g", Loc.Culture), 11, Muted);
+                    updated.SetSingleLine(true);
+                    details.AddView(updated, new LinearLayout.LayoutParams(-2, -2) { MarginStart = Dp(8) });
+                }
+                var card = Card(titleRow, details);
                 card.Clickable = true;
                 card.Focusable = true;
                 card.Click += (_, _) => OpenChat(chat);
@@ -482,7 +493,11 @@ public sealed partial class MainActivity : Activity
         scroll.AddView(transcript);
         var transcriptLayer = new FrameLayout(this);
         transcriptLayer.AddView(scroll, new FrameLayout.LayoutParams(-1, -1));
-        _body.AddView(transcriptLayer, new LinearLayout.LayoutParams(-1, 0, 1));
+        _body.AddView(transcriptLayer, new LinearLayout.LayoutParams(-1, 0, 1)
+        {
+            TopMargin = Dp(1),
+            BottomMargin = Dp(1)
+        });
         var previousMessage = AddChatArrow(transcriptLayer, previous: true);
         var nextMessage = AddChatArrow(transcriptLayer, previous: false);
         if (!token.IsCancellationRequested) _mascotAvoid = nextMessage;
@@ -537,10 +552,29 @@ public sealed partial class MainActivity : Activity
         voiceStatus.SetMaxLines(2);
         voiceStatus.Visibility = ViewStates.Gone;
         AddSpaced(composePanel, voiceStatus, 4);
+        var busy = BuildBusyIndicator();
+        composePanel.AddView(busy, new LinearLayout.LayoutParams(-1, Dp(8)) { TopMargin = Dp(4) });
         AddSpaced(composePanel, composer, 4);
         AddSpaced(composePanel, actions, 4);
         _body.AddView(composePanel);
         UseChatVoice(client, chat, composer, mic, live, voiceStatus, token);
+        var stopBackground = stop.Background;
+        var stopGlow = BuildStopGlow();
+        var stopGlowing = false;
+        void ShowBusy(bool working)
+        {
+            var visibility = working ? ViewStates.Visible : ViewStates.Gone;
+            if (busy.Visibility != visibility) busy.Visibility = visibility;
+            SetStopGlow(working && stop.Enabled);
+        }
+        void SetStopGlow(bool glowing)
+        {
+            if (stopGlowing == glowing) return;
+            stopGlowing = glowing;
+            stop.Background = glowing ? stopGlow : stopBackground;
+            stop.SetShadowLayer(glowing ? Dp(4) : 0, 0, 0, glowing ? Danger : Color.Transparent);
+        }
+
         string? runStatus = null;
         bool commandsAvailable = false;
         bool showThinking = _preferences.GetBoolean("chat-show-thinking", false);
@@ -688,6 +722,7 @@ public sealed partial class MainActivity : Activity
             commandsAvailable = result.SupportsChatCommands;
             attach.Enabled = commandsAvailable;
             stop.Enabled = runStatus is not null and not "Stopping";
+            ShowBusy(runStatus == "Working");
             UpdateSendLabel();
             status.SetTextColor(runStatus == "Working" ? Accent : runStatus == null ? Muted : Amber);
             status.Text = runStatus == null ? Loc.Text("Ready") : string.IsNullOrWhiteSpace(result.Activity)
@@ -703,7 +738,7 @@ public sealed partial class MainActivity : Activity
             recent = messages;
             _chatPreview = (chat.Key, messages.TakeLast(12).ToArray());
             Draw(offset);
-        }, status, TimeSpan.FromSeconds(2));
+        }, status, TimeSpan.FromSeconds(2), unavailable: () => ShowBusy(false));
         more.Click += (_, _) =>
         {
             var menu = new PopupMenu(this, more);
@@ -794,6 +829,7 @@ public sealed partial class MainActivity : Activity
         stop.Click += async (_, _) =>
         {
             stop.Enabled = false;
+            SetStopGlow(false);
             try
             {
                 var response = await client.RequestAsync(new("stop", chat.Key), token);
@@ -804,6 +840,36 @@ public sealed partial class MainActivity : Activity
                 if (!token.IsCancellationRequested) status.Text = Loc.Text("Could not reach your PC.");
             }
         };
+    }
+
+    private FrameLayout BuildBusyIndicator()
+    {
+        var sweep = Mix(Accent, Ink, .22f);
+        var halo = Mix(Surface, Accent, _theme.Light ? .22f : .38f);
+        var track = new GradientDrawable(GradientDrawable.Orientation.TopBottom, [Surface, halo, Surface]);
+        track.SetCornerRadius(Dp(4));
+        var indicator = new FrameLayout(this) { Visibility = ViewStates.Gone, Background = track };
+        var progress = new ProgressBar(this, null, global::Android.Resource.Attribute.ProgressBarStyleHorizontal)
+        {
+            Indeterminate = ValueAnimator.AreAnimatorsEnabled(),
+            IndeterminateTintList = ColorStateList.ValueOf(sweep),
+            ProgressTintList = ColorStateList.ValueOf(sweep),
+            ImportantForAccessibility = ImportantForAccessibility.No,
+            Progress = 100
+        };
+        indicator.AddView(progress, new FrameLayout.LayoutParams(-1, Dp(4), GravityFlags.CenterVertical));
+        return indicator;
+    }
+
+    private LayerDrawable BuildStopGlow()
+    {
+        var halo = Shape(Mix(Raised, Danger, .36f), Mix(Raised, Danger, .65f));
+        var face = Shape(Mix(Raised, Danger, .14f), Danger);
+        face.SetCornerRadius(Dp(8));
+        var glow = new LayerDrawable([halo, face]);
+        var inset = Dp(2);
+        glow.SetLayerInset(1, inset, inset, inset, inset);
+        return glow;
     }
 
     private void ShowScreen(CompanionClient client, CancellationToken token)
@@ -952,7 +1018,7 @@ public sealed partial class MainActivity : Activity
     }
 
     private async Task RefreshAsync(CompanionClient client, CompanionRequest request, CancellationToken token,
-        Action<CompanionReply> update, TextView status, TimeSpan interval)
+        Action<CompanionReply> update, TextView status, TimeSpan interval, Action? unavailable = null)
     {
         try
         {
@@ -962,7 +1028,11 @@ public sealed partial class MainActivity : Activity
                 {
                     var result = await client.RequestAsync(request, token);
                     if (token.IsCancellationRequested) return;
-                    if (result.Error is { } error) status.Text = error;
+                    if (result.Error is { } error)
+                    {
+                        status.Text = error;
+                        unavailable?.Invoke();
+                    }
                     else
                     {
                         UpdatePcPicker(client.DirectRemote ? Loc.Text("Direct remote") : Loc.Text("Connected"));
@@ -979,6 +1049,7 @@ public sealed partial class MainActivity : Activity
                     if (token.IsCancellationRequested) return;
                     status.Text = ConnectionProblem(ex, Loc.Text("PC unavailable. Check that PersonaBot is running and phone access is enabled."));
                     UpdatePcPicker(Loc.Text("Offline"));
+                    unavailable?.Invoke();
                 }
                 await Task.Delay(interval, token);
             }

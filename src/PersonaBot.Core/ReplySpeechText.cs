@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
 using Markdig;
@@ -29,9 +30,27 @@ internal static partial class ReplySpeechText
     [GeneratedRegex(@"(?<=[.!?])\s+|(?<=[。？！])")]
     private static partial Regex SentenceBreak();
 
+    [GeneratedRegex(@"\A(?:done|all done|complete|completed|finished|okay|ok|understood)[.!]?\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex Acknowledgement();
+
     internal static string? BriefGreeting(string text) => Greeting().IsMatch(text.Trim()) ? text.Trim() : null;
 
-    internal static string? FirstSafeSentence(string? text, bool modelOutput = false)
+    internal static string? FirstSafeSentence(string? text, bool modelOutput = false) =>
+        FindSentence(text, modelOutput, forNotification: false);
+
+    internal static string? NotificationPreview(string text)
+    {
+        const int maxLength = 72;
+        if (FindSentence(text, modelOutput: false, forNotification: true) is not { } sentence) return null;
+        var boundaries = StringInfo.ParseCombiningCharacters(sentence);
+        if (boundaries.Length <= maxLength) return sentence;
+        var prefix = sentence[..boundaries[maxLength - 1]];
+        var lastSpace = prefix.LastIndexOf(' ');
+        if (lastSpace >= boundaries[maxLength * 2 / 3]) prefix = prefix[..lastSpace];
+        return prefix.TrimEnd(' ', ',', ';', ':', '.') + "…";
+    }
+
+    private static string? FindSentence(string? text, bool modelOutput, bool forNotification)
     {
         if (string.IsNullOrWhiteSpace(text)) return null;
         text = text.TrimEnd();
@@ -43,8 +62,10 @@ internal static partial class ReplySpeechText
             if (text.StartsWith("- ", StringComparison.Ordinal)) text = text[2..];
         }
 
-        string? greeting = null;
-        foreach (var paragraph in Markdown.Parse(text, MarkdownPipeline).OfType<ParagraphBlock>())
+        string? brief = null;
+        var document = Markdown.Parse(text, MarkdownPipeline);
+        var paragraphs = forNotification ? document.Descendants<ParagraphBlock>() : document.OfType<ParagraphBlock>();
+        foreach (var paragraph in paragraphs)
         {
             var plain = new StringBuilder();
             AppendInlines(paragraph.Inline, plain);
@@ -52,14 +73,19 @@ internal static partial class ReplySpeechText
             foreach (var chunk in SentenceBreak().Split(paragraphText))
             {
                 var sentence = chunk.Trim();
-                if (sentence.Length is 0 or > 240 || !Prose().IsMatch(sentence) || TechnicalLiteral().IsMatch(sentence) ||
+                if (sentence.Length == 0 || (!forNotification && sentence.Length > 240) ||
+                    !Prose().IsMatch(sentence) || TechnicalLiteral().IsMatch(sentence) ||
                     Filler().IsMatch(sentence) || !sentence.Any(char.IsLetter)) continue;
-                if (BriefGreeting(sentence) != null) { greeting ??= sentence; continue; }
-                if (Endings.Contains(sentence[^1])) return sentence;
+                if (BriefGreeting(sentence) != null || (forNotification && Acknowledgement().IsMatch(sentence)))
+                {
+                    brief ??= sentence;
+                    continue;
+                }
+                if (forNotification || Endings.Contains(sentence[^1])) return sentence;
                 if (modelOutput) return sentence + ".";
             }
         }
-        return greeting;
+        return brief;
     }
 
     private static void AppendInlines(ContainerInline? nodes, StringBuilder output)

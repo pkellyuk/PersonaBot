@@ -60,9 +60,14 @@ public sealed partial class PersonaBotView
         System.Diagnostics.Trace.WriteLine($"PersonaBotView.ShowWorkspace enter: compact={_platform.PreferCompactLayout}, preview={_preview}");
         var root = new Grid { RowDefinitions = new RowDefinitions("Auto,*"), Margin = new Thickness(18) };
         _workspaceRoot = root;
-        var header = new DockPanel { Margin = new Thickness(0, 0, 0, 16) };
-        _workspaceHeader = header;
         var compact = _platform.PreferCompactLayout;
+        var header = new Grid
+        {
+            ColumnDefinitions = new ColumnDefinitions(compact ? "*,Auto" : "*,Auto,*"),
+            RowDefinitions = new RowDefinitions(compact ? "Auto,Auto" : "Auto"),
+            ColumnSpacing = 8, RowSpacing = 6, Margin = new Thickness(0, 0, 0, 16)
+        };
+        _workspaceHeader = header;
         // Keep the board, calendar, VM and settings together in the workspace header.
         var appBar = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2 };
         foreach (var (icon, label, tip, action) in new (string, string, string, Action)[]
@@ -84,11 +89,21 @@ public sealed partial class PersonaBotView
         }
         var appBarFrame = UiKit.Bar(appBar);
         appBarFrame.VerticalAlignment = VerticalAlignment.Center;
+        appBarFrame.HorizontalAlignment = HorizontalAlignment.Right;
         UiKit.QuietButtons(appBarFrame);
-        DockPanel.SetDock(appBarFrame, Dock.Right); header.Children.Add(appBarFrame);
+        Grid.SetColumn(appBarFrame, compact ? 1 : 2);
+        header.Children.Add(appBarFrame);
         var brand = new StackPanel { Spacing = 4 };
         brand.Children.Add(BrandMarks.HeaderMark(compact));
         brand.Children.Add(_status); header.Children.Add(brand);
+        var safeMode = BuildSafeModeSwitch();
+        if (compact)
+        {
+            Grid.SetRow(safeMode, 1);
+            Grid.SetColumnSpan(safeMode, 2);
+        }
+        else Grid.SetColumn(safeMode, 1);
+        header.Children.Add(safeMode);
         // The header, then the machine tabs (VmWorkspace puts its tab bar in the open tab's slot), above the body.
         var top = new StackPanel();
         top.Children.Add(header); top.Children.Add(TabBarSlot);

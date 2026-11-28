@@ -52,7 +52,8 @@ public sealed partial class MainActivity
         details.AddView(latest);
         var compose = new LinearLayout(this);
         compose.SetGravity(GravityFlags.CenterVertical);
-        var composer = Field(Loc.Text("Message PersonaBot"), _drafts.GetValueOrDefault(chat.Key, ""));
+        var drafts = _drafts;
+        var composer = Field(Loc.Text("Message PersonaBot"), drafts.GetValueOrDefault(chat.Key, ""));
         composer.InputType = InputTypes.ClassText | InputTypes.TextFlagCapSentences;
         composer.SetSingleLine(true);
         composer.ImeOptions = ImeAction.Send | (ImeAction)ImeFlags.NoExtractUi;
@@ -83,7 +84,7 @@ public sealed partial class MainActivity
         };
         mic.Click += (_, _) => { _screenChatExpanded = true; UpdateExpanded(); };
         UseChatVoice(client, chat, composer, mic, live, voiceStatus, page);
-        composer.TextChanged += (_, _) => _drafts[chat.Key] = composer.Text ?? "";
+        composer.TextChanged += (_, _) => drafts[chat.Key] = composer.Text ?? "";
         bool sending = false;
         bool busy = chat.RunStatus != null;
         (string Text, Guid Id)? pending = null;

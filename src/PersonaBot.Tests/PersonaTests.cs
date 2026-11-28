@@ -326,9 +326,9 @@ public sealed class PersonaTests
                 Assert.Throws<ArgumentException>(() => chat.RefreshPersona(DefaultPersonas.All[0], DefaultPersonas.All));
             }
         }
-        Assert.EndsWith("Cite sources.", provider.SystemPrompts[0]);
+        Assert.Contains("Cite sources.\n\nSafe mode", provider.SystemPrompts[0]);
         Assert.StartsWith("You are Scholar", provider.SystemPrompts[1]);
-        Assert.EndsWith("Cite primary sources only.", provider.SystemPrompts[1]);
+        Assert.Contains("Cite primary sources only.\n\nSafe mode", provider.SystemPrompts[1]);
     }
 
     [Fact]

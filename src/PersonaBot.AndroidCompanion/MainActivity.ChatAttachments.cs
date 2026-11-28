@@ -6,7 +6,6 @@ namespace PersonaBot;
 public sealed partial class MainActivity
 {
     private const int ChatAttachmentPicker = 2;
-    private readonly Dictionary<CompanionChatKey, CompanionUpload> _attachments = [];
     private CompanionChatKey? _attachmentTarget;
 
     private void PickChatAttachment(CompanionChatKey key)

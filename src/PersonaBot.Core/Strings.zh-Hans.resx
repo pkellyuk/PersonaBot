@@ -178,6 +178,9 @@
   <data name="Activity" xml:space="preserve">
     <value>活动</value>
   </data>
+  <data name="Add PC" xml:space="preserve">
+    <value>添加电脑</value>
+  </data>
   <data name="Add a machine…" xml:space="preserve">
     <value>添加计算机…</value>
   </data>
@@ -192,6 +195,9 @@
   </data>
   <data name="Admin Helper" xml:space="preserve">
     <value>行政助手</value>
+  </data>
+  <data name="Agent guidance only" xml:space="preserve">
+    <value>仅向智能体提供指引</value>
   </data>
   <data name="All bots" xml:space="preserve">
     <value>所有机器人</value>
@@ -672,6 +678,9 @@
   </data>
   <data name="Choose Quit PersonaBot from the tray menu to exit." xml:space="preserve">
     <value>要退出，请在系统托盘菜单中选择“退出 PersonaBot”。</value>
+  </data>
+  <data name="Choose a PC" xml:space="preserve">
+    <value>选择电脑</value>
   </data>
   <data name="Choose a VM" xml:space="preserve">
     <value>选择虚拟机</value>
@@ -1904,6 +1913,9 @@
   <data name="Human keeps the detailed reply in chat and speaks a short summary. Terse, normal and verbose set the written reply length." xml:space="preserve">
     <value>“拟人”会在聊天中保留详细回复，并朗读简短摘要。“简洁”“标准”和“详细”用于设置文字回复的长度。</value>
   </data>
+  <data name="I agree — turn off Safe mode" xml:space="preserve">
+    <value>我同意，关闭安全模式</value>
+  </data>
   <data name="I can't guide you just now: the Linux computer isn't ready. Try again in a moment." xml:space="preserve">
     <value>我现在没法带你操作：Linux 计算机还没准备好。请稍后再试。</value>
   </data>
@@ -2057,6 +2069,9 @@
   <data name="Keep PersonaBot running in the system tray when the window closes" xml:space="preserve">
     <value>关闭窗口后让 PersonaBot 在系统托盘中继续运行</value>
   </data>
+  <data name="Keep Safe mode on" xml:space="preserve">
+    <value>保持安全模式开启</value>
+  </data>
   <data name="Keep editing" xml:space="preserve">
     <value>继续编辑</value>
   </data>
@@ -2101,6 +2116,9 @@
   </data>
   <data name="Left" xml:space="preserve">
     <value>左侧</value>
+  </data>
+  <data name="Legal Agreement" xml:space="preserve">
+    <value>法律协议</value>
   </data>
   <data name="Let me have a look…" xml:space="preserve">
     <value>让我看看…</value>
@@ -2420,9 +2438,6 @@
   <data name="Next week" xml:space="preserve">
     <value>下周</value>
   </data>
-  <data name="No PC paired" xml:space="preserve">
-    <value>未配对电脑</value>
-  </data>
   <data name="No UPnP gateway with a public IPv4 address was found." xml:space="preserve">
     <value>未找到具有公共 IPv4 地址的 UPnP 网关。</value>
   </data>
@@ -2555,6 +2570,9 @@
   <data name="Off: sudo only installs packages with apt. Takes effect on the bot's next command." xml:space="preserve">
     <value>关：sudo 只能通过 apt 安装软件包。将在机器人执行下一条命令时生效。</value>
   </data>
+  <data name="Offline" xml:space="preserve">
+    <value>离线</value>
+  </data>
   <data name="Oldest first" xml:space="preserve">
     <value>最早的在前</value>
   </data>
@@ -2677,9 +2695,6 @@
   </data>
   <data name="Paired PC" xml:space="preserve">
     <value>已配对的电脑</value>
-  </data>
-  <data name="Paired with your PC" xml:space="preserve">
-    <value>已与你的电脑配对</value>
   </data>
   <data name="Paired with {0}" xml:space="preserve">
     <value>已与 {0} 配对</value>
@@ -2989,6 +3004,9 @@
   </data>
   <data name="RAM: {0:N0} MB" xml:space="preserve">
     <value>RAM：{0:N0} MB</value>
+  </data>
+  <data name="Read PersonaBot’s Terms of Use" xml:space="preserve">
+    <value>阅读 PersonaBot 使用条款</value>
   </data>
   <data name="Read the bot's chat replies aloud" xml:space="preserve">
     <value>朗读机器人的聊天回复</value>
@@ -3313,6 +3331,15 @@
   </data>
   <data name="STOPPING [[desktop state]]" xml:space="preserve">
     <value>正在停止</value>
+  </data>
+  <data name="Safe mode changes the agent’s instructions from its next model request. An action already in progress can finish. Your statutory rights still apply." xml:space="preserve">
+    <value>安全模式从智能体下次向模型发出请求时起更改其指令。已经开始的操作仍可能完成。您的法定权利仍然适用。</value>
+  </data>
+  <data name="Safe mode: Off" xml:space="preserve">
+    <value>安全模式：关闭</value>
+  </data>
+  <data name="Safe mode: On" xml:space="preserve">
+    <value>安全模式：开启</value>
   </data>
   <data name="Same as this device" xml:space="preserve">
     <value>与此设备相同</value>
@@ -4136,6 +4163,12 @@
   <data name="The accelerated framebuffer returned blank desktop images." xml:space="preserve">
     <value>加速帧缓冲区返回了空白的桌面图像。</value>
   </data>
+  <data name="The agent can be asked to change connected data. Click to restore read-only guidance." xml:space="preserve">
+    <value>您可以要求智能体修改已连接服务中的数据。点击可恢复只读指引。</value>
+  </data>
+  <data name="The agent is instructed to treat source data and connected accounts as read-only. Tool permissions still apply." xml:space="preserve">
+    <value>智能体收到的指令是将源数据和已连接的账户视为只读。工具权限仍然适用。</value>
+  </data>
   <data name="The attachment has an invalid name or is over 3 MB." xml:space="preserve">
     <value>附件名称无效，或大小超过 3 MB。</value>
   </data>
@@ -4703,6 +4736,9 @@
   <data name="Try shared GPU acceleration (Debian and Ubuntu)" xml:space="preserve">
     <value>尝试共享 GPU 加速（Debian 和 Ubuntu）</value>
   </data>
+  <data name="Turn off Safe mode?" xml:space="preserve">
+    <value>关闭安全模式？</value>
+  </data>
   <data name="Turn off reply notifications" xml:space="preserve">
     <value>关闭回复通知</value>
   </data>
@@ -5026,6 +5062,9 @@
   </data>
   <data name="Windows audio unavailable; starting the VM without sound." xml:space="preserve">
     <value>Windows 音频不可用；正在以无声方式启动虚拟机。</value>
+  </data>
+  <data name="With Safe mode off, PersonaBot can take instructions to send messages, submit forms, or edit or delete data using your connected accounts. Changes can affect live systems and may be permanent." xml:space="preserve">
+    <value>关闭安全模式后，PersonaBot 可以按指令使用已连接的账户发送消息、提交表单，或编辑、删除数据。这些更改可能影响正在使用的系统，也可能无法撤销。</value>
   </data>
   <data name="Work on your display" xml:space="preserve">
     <value>在你的显示器上工作</value>
@@ -5529,9 +5568,6 @@
   </data>
   <data name="{0} · Linux user {1} · sudo without a password. Computers installed after you made it run their desktop as you." xml:space="preserve">
     <value>{0} · Linux 用户 {1} · sudo 无需密码。在你创建该账户之后安装的计算机，桌面会以你的身份运行。</value>
-  </data>
-  <data name="{0} · Offline" xml:space="preserve">
-    <value>{0} · 离线</value>
   </data>
   <data name="{0} · Tab: use the suggestion" xml:space="preserve">
     <value>{0} · Tab：采用建议</value>

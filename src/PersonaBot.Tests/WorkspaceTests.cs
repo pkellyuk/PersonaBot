@@ -234,6 +234,87 @@ public sealed class WorkspaceTests
     }
 
     [Fact]
+    public async Task SafeModeUpdatesAnExistingChatsNextModelRequest()
+    {
+        var settings = new Settings { Model = "fixture" };
+        var provider = new CallbackProvider((messages, call) =>
+        {
+            var system = Assert.Single(messages, message => message.Role == "system").Content;
+            if (call == 2)
+            {
+                Assert.Contains("Safe mode is OFF", system);
+                Assert.Contains("wait for their explicit approval", system);
+                Assert.DoesNotContain("Treat source data and connected accounts as read-only", system);
+            }
+            else
+            {
+                Assert.Contains("Safe mode is ON", system);
+                Assert.Contains("Treat source data and connected accounts as read-only", system);
+                Assert.Contains("install applications and change operating system or application settings inside the PersonaBot VM", system);
+                Assert.DoesNotContain("Safe mode is OFF", system);
+            }
+            return Task.FromResult(new AIResponse { Text = "Done." });
+        });
+        await using var runtime = new QemuRuntime(Path.GetTempPath());
+        var tools = new GuestTools(new GuestComputer(runtime), runtime.Shell);
+        using var session = tools.Session;
+        using var chat = new TestingChat(settings, tools, provider);
+
+        await chat.RunAsync("Read the inbox", (_, _) => { }, CancellationToken.None);
+        settings.SetSafeMode(false);
+        await chat.RunAsync("Draft a reply", (_, _) => { }, CancellationToken.None);
+        settings.SetSafeMode(true);
+        await chat.RunAsync("Summarise the inbox", (_, _) => { }, CancellationToken.None);
+
+        Assert.Equal(3, provider.Calls);
+    }
+
+    [Fact]
+    public void SafeModeStartsOnEvenWhenItWasOffInThePreviousSession()
+    {
+        var settings = new Settings();
+        Assert.True(settings.SafeModeEnabled);
+        settings.SetSafeMode(false);
+        Assert.False(settings.SafeModeEnabled);
+
+        var json = JsonSerializer.Serialize(settings);
+        Assert.DoesNotContain(nameof(Settings.SafeModeEnabled), json);
+        Assert.True(JsonSerializer.Deserialize<Settings>(json)!.SafeModeEnabled);
+    }
+
+    [Fact]
+    public async Task TurningSafeModeBackOnSkipsToolsFromAnOutstandingOffRequest()
+    {
+        var settings = new Settings { Model = "fixture" };
+        settings.SetSafeMode(false);
+        var provider = new CallbackProvider((messages, call) =>
+        {
+            var system = Assert.Single(messages, message => message.Role == "system").Content;
+            if (call == 1)
+            {
+                Assert.Contains("Safe mode is OFF", system);
+                settings.SetSafeMode(true);
+                return Task.FromResult(new AIResponse
+                {
+                    ToolCalls = [new ToolCallRequest { Id = "pending", Tool = "bash", Arguments = "{\"command\":\"echo pending\"}" }]
+                });
+            }
+
+            Assert.Contains("Safe mode is ON", system);
+            Assert.Contains(messages, message => message.Content.Contains("This pending action was skipped", StringComparison.Ordinal));
+            return Task.FromResult(new AIResponse { Text = "Done." });
+        });
+        await using var runtime = new QemuRuntime(Path.GetTempPath());
+        var tools = new GuestTools(new GuestComputer(runtime), runtime.Shell);
+        using var session = tools.Session;
+        using var chat = new TestingChat(settings, tools, provider);
+
+        await chat.RunAsync("Read the inbox", (_, _) => { }, CancellationToken.None);
+
+        Assert.Equal(2, provider.Calls);
+    }
+
+    [Fact]
     public async Task GreetingPromptUsesConfirmedVoiceContextOnlyForTheCurrentTurn()
     {
         const string greeting = "Hello, can you hear me?";

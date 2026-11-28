@@ -19,6 +19,7 @@ public sealed partial class MainActivity
 
     private void ApplyOverview(CompanionClient client, CompanionReply overview)
     {
+        if (!ReferenceEquals(client, _client)) return;
         UpdateDirectory(client, overview.Directory);
         _hasOverview = true;
         _supportsNewChat = overview.SupportsNewChat;
@@ -175,7 +176,8 @@ public sealed partial class MainActivity
     {
         if (bot == _botId) return;
         _botId = bot;
-        _preferences.Edit()!.PutString("selected-bot", bot)!.Apply();
+        if (_pairings.ActiveId is { } pc)
+            _preferences.Edit()!.PutString(SavedPcPairings.ChatPreference(pc, "selected-bot"), bot)!.Apply();
         _chatListOffset = 0;
         _saveScroll = null;
         if (bot != null && LastChat(bot) is { } previous) OpenChat(previous);
@@ -188,20 +190,21 @@ public sealed partial class MainActivity
 
     private CompanionChat? LastChat(string bot)
     {
-        if (_preferences.GetString("last-chat-" + bot, null) is not { } saved) return null;
-        try
-        {
-            var key = JsonSerializer.Deserialize<CompanionChatKey>(saved);
-            return _chats.FirstOrDefault(chat => chat.Key == key && chat.Key.PersonaId == bot);
-        }
-        catch (JsonException) { return null; }
+        var key = ReadPcChat("last-chat-" + bot);
+        return _chats.FirstOrDefault(chat => chat.Key == key && chat.Key.PersonaId == bot);
     }
 
     private void OpenChat(CompanionChat chat)
     {
         _selected = chat;
         _useMainDisplay = false;
-        _preferences.Edit()!.PutString("last-chat-" + chat.Key.PersonaId, JsonSerializer.Serialize(chat.Key))!.Apply();
+        _restorePcChat = null;
+        if (_pairings.ActiveId is { } pc)
+        {
+            var key = JsonSerializer.Serialize(chat.Key);
+            _preferences.Edit()!.PutString(SavedPcPairings.ChatPreference(pc, "last-chat-" + chat.Key.PersonaId), key)!
+                .PutString(SavedPcPairings.ChatPreference(pc, "last-open-chat"), key)!.Apply();
+        }
         Show(Tab.Chats);
     }
 }

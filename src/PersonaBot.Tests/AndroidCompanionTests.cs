@@ -3,6 +3,7 @@ using System.Net.Http;
 using System.Net.Http.Json;
 using System.Net.Sockets;
 using System.Security.Authentication;
+using System.Text.Json;
 using System.Threading.Channels;
 using Automaton.Core.Services.ComputerUse;
 using PersonaBot;
@@ -10,6 +11,54 @@ using Xunit;
 
 public sealed class AndroidCompanionTests
 {
+    [Fact]
+    public async Task SavedPairingsCanSwitchBetweenTwoPcsAndKeepTheirCredentialsSeparate()
+    {
+        var folder = Directory.CreateTempSubdirectory("personabot-multiple-pcs-");
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var token = deadline.Token;
+        var vault = new DpapiKeyStore();
+        try
+        {
+            AndroidCompanionHost Host(string name) => new(IPAddress.Loopback, 0, Path.Combine(folder.FullName, name), vault,
+                (_, _) => Task.FromResult(true), (_, _) => Task.FromResult(new AndroidCompanionHost.Response(new(Pc: name))));
+            async Task<SavedPc> PairAsync(AndroidCompanionHost host, string name, string directory)
+            {
+                var reply = await new CompanionClient(host.Offer()).RequestAsync(new("pair", DeviceName: "Test phone"), token);
+                var code = Assert.IsType<string>(reply.DeviceCode);
+                return new(SavedPc.IdFor(code), name, vault.Protect(code), vault.Protect(directory));
+            }
+
+            await using var office = Host("Office");
+            await using var home = Host("Home");
+            var officePc = await PairAsync(office, "Office", "Office directory");
+            var homePc = await PairAsync(home, "Home", "Home directory");
+            Assert.NotEqual(officePc.Id, homePc.Id);
+            Assert.NotEqual(SavedPcPairings.ChatPreference(officePc.Id, "last-open-chat"),
+                SavedPcPairings.ChatPreference(homePc.Id, "last-open-chat"));
+            var pairings = new SavedPcPairings([officePc], officePc.Id).SavePc(homePc, activate: true);
+            var reloaded = Assert.IsType<SavedPcPairings>(JsonSerializer.Deserialize<SavedPcPairings>(JsonSerializer.Serialize(pairings)));
+            Assert.Equal(2, reloaded.Pcs.Length);
+
+            foreach (var pc in new[] { homePc, officePc, homePc })
+            {
+                reloaded = reloaded with { ActiveId = pc.Id };
+                var active = Assert.IsType<SavedPc>(reloaded.Active);
+                Assert.Equal(pc.Name + " directory", vault.Unprotect(active.Directory!));
+                var reply = await new CompanionClient(vault.Unprotect(active.Device)).RequestAsync(new("overview"), token);
+                Assert.Equal(pc.Name, reply.Pc);
+            }
+
+            var refreshed = await PairAsync(office, "Office", "New directory");
+            Assert.Equal(officePc.Id, refreshed.Id);
+            reloaded = reloaded.SavePc(refreshed, activate: true);
+            Assert.Equal(2, reloaded.Pcs.Length);
+            Assert.Equal(refreshed, reloaded.Active);
+            Assert.Contains(homePc, reloaded.Pcs);
+        }
+        finally { folder.Delete(recursive: true); }
+    }
+
     [Fact]
     public async Task AiPointerStreamsOverAnIdleDisplayForClientsThatRequestIt()
     {

@@ -47,6 +47,7 @@
     <Compile Include="../PersonaBot.Desktop/CompanionPairingQr.cs" Link="CompanionPairingQr.cs" />
     <Compile Include="../PersonaBot.Android/AndroidKeyStore.cs" Link="AndroidKeyStore.cs" />
     <Compile Include="../../AndroidHelper/VpsTouchpadView.cs" Link="VpsTouchpadView.cs" />
+    <Compile Include="../Automaton.Core/BuildInfo.cs" Link="BuildInfo.cs" />
     <Compile Include="../../AndroidHelper/Protocol/AutomatonDebug.cs" Link="AutomatonDebug.cs" />
   </ItemGroup>
 </Project>

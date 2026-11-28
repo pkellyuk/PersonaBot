@@ -21,6 +21,7 @@ namespace PersonaBot;
 public sealed partial class MainActivity : Activity
 {
     private enum Tab { Chats, Screen, Calendar, Settings }
+    private const int PairingQrPicker = 1;
 
     private static string TabLabel(Tab tab) => tab switch
     {
@@ -72,8 +73,6 @@ public sealed partial class MainActivity : Activity
     private readonly Android.AndroidKeyStore _vault = new();
     private ISharedPreferences _preferences = null!;
     private CompanionClient? _client;
-    private CompanionDirectoryAccess? _savedDirectory;
-    private string? _pcName;
     private string? _pairName;
     private string? _scannedCode;
     private Tab _tab;
@@ -91,8 +90,6 @@ public sealed partial class MainActivity : Activity
     private LinearLayout _nav = null!;
     private TextView _connection = null!;
     private bool _screenControlsExpanded = true;
-    private readonly Dictionary<CompanionChatKey, string> _drafts = [];
-    private readonly Dictionary<CompanionChatKey, (string Text, Guid Id, CompanionUpload? Upload)> _pending = [];
     private readonly Dictionary<CompanionChatKey, HistoryPosition> _historyPositions = [];
     private (CompanionChatKey Key, IReadOnlyList<CompanionMessage> Messages)? _chatPreview;
     private int _chatListOffset;
@@ -113,26 +110,10 @@ public sealed partial class MainActivity : Activity
         LoadPalette(_preferences.GetString("theme", null));
         _navigation = Enum.TryParse<NavigationMode>(_preferences.GetString("navigation", null), out var mode) &&
             Enum.IsDefined(mode) ? mode : NavigationMode.Buttons;
-        _botId = _preferences.GetString("selected-bot", null);
         _screenControlsExpanded = _preferences.GetBoolean("screen-controls-expanded", true);
-        try
-        {
-            if (_preferences.GetString("device", null) is { } sealedCode)
-            {
-                if (_preferences.GetString("directory", null) is { } sealedDirectory)
-                {
-                    try { _savedDirectory = JsonSerializer.Deserialize<CompanionDirectoryAccess>(_vault.Unprotect(sealedDirectory)); }
-                    catch (Exception ex) when (ex is JsonException or FormatException or Java.Lang.Exception or InvalidOperationException) { }
-                }
-                _client = new CompanionClient(_vault.Unprotect(sealedCode), _savedDirectory);
-            }
-            _pcName = _preferences.GetString("pc", null);
-        }
-        catch (Exception ex) when (ex is ArgumentException or FormatException or Java.Lang.Exception or InvalidOperationException)
-        {
-            _client = null;
-        }
-        _tab = _client == null ? Tab.Settings : Tab.Chats;
+        LoadPairings();
+        _addingPc = savedInstanceState?.GetBoolean("adding-pc") == true;
+        _tab = _addingPc || _client == null ? Tab.Settings : Tab.Chats;
         var root = Column();
         root.SetBackgroundColor(Canvas);
         root.SetFitsSystemWindows(true);
@@ -146,10 +127,19 @@ public sealed partial class MainActivity : Activity
         var title = Label("", 22, bold: true);
         title.SetSingleLine(true);
         title.Ellipsize = TextUtils.TruncateAt.End;
-        _connection = Label("", 12, Muted);
+        var build = Label(Automaton.Core.BuildInfo.Id, 11, Muted);
+        build.SetTypeface(null, TypefaceStyle.Italic);
+        build.SetSingleLine(true);
+        build.TooltipText = Loc.Format("PersonaBot build: {0}", Automaton.Core.BuildInfo.Detail);
+        _connection = Label("", 13, Accent, bold: true);
         _connection.SetSingleLine(true);
-        _connection.Ellipsize = TextUtils.TruncateAt.Middle;
+        _connection.Ellipsize = TextUtils.TruncateAt.End;
+        _connection.SetMinHeight(Dp(28));
+        _connection.Gravity = GravityFlags.CenterVertical;
+        _connection.Clickable = _connection.Focusable = true;
+        _connection.Click += (_, _) => ShowPcPicker();
         words.AddView(title);
+        words.AddView(build);
         words.AddView(_connection);
         header.AddView(words, new LinearLayout.LayoutParams(0, -2, 1));
         _screensMenu = ActionButton("▣");
@@ -179,7 +169,8 @@ public sealed partial class MainActivity : Activity
             wordmark.SetSpan(new global::Android.Text.Style.ForegroundColorSpan(Accent), 7, 10, SpanTypes.ExclusiveExclusive);
             title.SetTextColor(Ink);
             title.SetText(wordmark, TextView.BufferType.Spannable);
-            _connection.SetTextColor(Muted);
+            build.SetTextColor(Muted);
+            _connection.SetTextColor(Accent);
             PaintButton(_screensMenu, primary: false);
             PaintButton(_settingsButton, primary: false);
             _mascotSpeech.SetFill(Raised);
@@ -221,6 +212,12 @@ public sealed partial class MainActivity : Activity
         base.OnStop();
     }
 
+    protected override void OnSaveInstanceState(global::Android.OS.Bundle outState)
+    {
+        outState.PutBoolean("adding-pc", _addingPc);
+        base.OnSaveInstanceState(outState);
+    }
+
     private void EndPage()
     {
         _botPopup?.Dismiss();
@@ -249,13 +246,13 @@ public sealed partial class MainActivity : Activity
         var token = _page.Token;
         if (tab == Tab.Settings && _tab != Tab.Settings) _settingsReturnTab = _tab;
         _tab = tab;
-        _connection.Visibility = tab == Tab.Screen && _client != null ? ViewStates.Invisible : ViewStates.Visible;
+        if (tab != Tab.Settings) _addingPc = false;
         _settingsButton.Text = tab == Tab.Settings ? "‹" : "⚙";
         _settingsButton.ContentDescription = tab == Tab.Settings ? Loc.Text("Back from settings") : Loc.Text("Settings");
         UpdateNavigationVisibility();
         _body.RemoveAllViews();
         _nav.RemoveAllViews();
-        _connection.Text = _client == null ? Loc.Text("No PC paired") : _pcName ?? Loc.Text("Paired PC");
+        UpdatePcPicker();
         foreach (var item in DisplayTabs)
         {
             var button = ActionButton(TabLabel(item), primary: tab == item);
@@ -298,13 +295,16 @@ public sealed partial class MainActivity : Activity
     private void ShowSettings(CancellationToken token)
     {
         var content = ScrollBody();
-        content.AddView(Label(Loc.Text("Settings"), 26, bold: true));
-        AddSpaced(content, AppearanceSetting());
-        AddSpaced(content, NavigationSetting());
-        AddSpaced(content, MascotSetting());
-        var status = Label(_client == null ? Loc.Text("On Windows, open Phone and generate a pairing code.") : Loc.Format("Paired with {0}", _pcName ?? "your PC"), 14, Muted);
+        content.AddView(Label(_addingPc ? Loc.Text("Add PC") : Loc.Text("Settings"), 26, bold: true));
+        if (!_addingPc)
+        {
+            AddSpaced(content, AppearanceSetting());
+            AddSpaced(content, NavigationSetting());
+            AddSpaced(content, MascotSetting());
+        }
+        var status = Label(_addingPc || _client == null ? Loc.Text("On Windows, open Phone and generate a pairing code.") : Loc.Format("Paired with {0}", PcName), 14, Muted);
         content.AddView(status);
-        if (_client is { } paired)
+        if (!_addingPc && _client is { } paired)
         {
             AddSpaced(content, ReplyNotificationSetting());
             var remote = Label(RemoteStatus(paired), 14, Muted);
@@ -312,39 +312,7 @@ public sealed partial class MainActivity : Activity
             var details = Column();
             AddSpaced(content, details);
             var forget = ActionButton(Loc.Text("Forget this PC"));
-            forget.Click += (_, _) =>
-            {
-                var dialog = Dialog();
-                dialog.SetTitle(Loc.Text("Forget this PC?"));
-                dialog.SetMessage(Loc.Text("To reconnect, pair again from PersonaBot on Windows."));
-                dialog.SetNegativeButton(Loc.Text("Cancel"), (_, _) => { });
-                dialog.SetPositiveButton(Loc.Text("Forget"), (_, _) =>
-                {
-                    ReplyNotificationJob.Disable(this, _preferences);
-                    _preferences.Edit()!.Clear()!.PutString("navigation", _navigation.ToString())!.PutString("theme", _theme.Id)!.Commit();
-                    _client = null;
-                    _savedDirectory = null;
-                    _pcName = null;
-                    _selected = null;
-                    _botId = null;
-                    _bots = [];
-                    _chats = [];
-                    _hasOverview = false;
-                    _lastScreen = null;
-                    _chatPreview = null;
-                    _companionCalendarWeek = null;
-                    _mainDisplay = null;
-                    _useMainDisplay = false;
-                    _machines = [];
-                    _drafts.Clear();
-                    _pending.Clear();
-                    _attachments.Clear();
-                    Show(Tab.Settings);
-                    _historyPositions.Clear();
-                    _chatListOffset = 0;
-                });
-                dialog.Show();
-            };
+            forget.Click += (_, _) => ConfirmForgetPc();
             AddSpaced(content, forget);
             void DrawMachines()
             {
@@ -373,9 +341,15 @@ public sealed partial class MainActivity : Activity
         {
             _pairName = name.Text;
             HideKeyboard(code);
-            StartActivityForResult(new Intent(this, typeof(PairingScannerActivity)), 1);
+            StartActivityForResult(new Intent(this, typeof(PairingScannerActivity)), PairingQrPicker);
         };
         AddSpaced(content, Card(Label(Loc.Text("Connect on the same Wi-Fi"), 16, bold: true), name, scan, code, pair));
+        if (_addingPc && _pairings.Active != null)
+        {
+            var cancel = ActionButton(Loc.Text("Cancel"));
+            cancel.Click += (_, _) => { _addingPc = false; _scannedCode = null; Show(Tab.Settings); };
+            AddSpaced(content, cancel);
+        }
         pair.Click += async (_, _) =>
         {
             if (string.IsNullOrWhiteSpace(name.Text)) { status.Text = Loc.Text("Enter a name for this phone."); return; }
@@ -388,16 +362,7 @@ public sealed partial class MainActivity : Activity
                 var result = await host.RequestAsync(new("pair", DeviceName: name.Text.Trim()), token);
                 if (token.IsCancellationRequested) return;
                 if (result.DeviceCode is not { } granted) { status.Text = result.Error ?? Loc.Text("The PC could not pair this phone."); return; }
-                var client = new CompanionClient(granted, result.Directory);
-                var edit = _preferences.Edit()!.PutString("device", _vault.Protect(granted))!.PutString("pc", result.Pc)!;
-                if (result.Directory is { } directory) edit.PutString("directory", _vault.Protect(JsonSerializer.Serialize(directory)));
-                else edit.Remove("directory");
-                if (!edit.Commit())
-                    throw new InvalidOperationException(Loc.Text("The pairing could not be saved."));
-                _client = client;
-                _savedDirectory = result.Directory;
-                _pcName = result.Pc;
-                Show(Tab.Chats);
+                SavePairing(granted, result.Pc, result.Directory);
             }
             catch (Exception ex) when (IsConnectionFailure(ex) || ex is FormatException or Java.Lang.Exception or InvalidOperationException)
             {
@@ -418,7 +383,7 @@ public sealed partial class MainActivity : Activity
             if (resultCode == Result.Ok && chat != null && data?.Data is { } uri) _ = StageChatAttachmentAsync(chat, uri);
             return;
         }
-        if (requestCode != 1 || resultCode != Result.Ok || _client != null) return;
+        if (requestCode != PairingQrPicker || resultCode != Result.Ok || (!_addingPc && _client != null)) return;
         _scannedCode = data?.GetStringExtra("pairing-code");
         if (_page != null) Show(Tab.Settings);
     }
@@ -479,7 +444,10 @@ public sealed partial class MainActivity : Activity
             scroll.Post(() => scroll.ScrollTo(0, offset));
         }
         if (_hasOverview) DrawChats();
-        _ = RefreshAsync(client, new("overview"), token, _ => DrawChats(), status, TimeSpan.FromSeconds(3));
+        _ = RefreshAsync(client, new("overview"), token, _ =>
+        {
+            if (!RestoreLastPcChat()) DrawChats();
+        }, status, TimeSpan.FromSeconds(3));
     }
 
     private void ShowChat(CompanionClient client, CompanionChat chat, CancellationToken token)
@@ -520,7 +488,8 @@ public sealed partial class MainActivity : Activity
         if (!token.IsCancellationRequested) _mascotAvoid = nextMessage;
         SetMascotAnchor(scroll, token);
         var queue = BuildChatQueue(client, chat.Key, status, token);
-        var composer = Field(Loc.Text("Message PersonaBot"), _drafts.GetValueOrDefault(chat.Key, ""));
+        var drafts = _drafts;
+        var composer = Field(Loc.Text("Message PersonaBot"), drafts.GetValueOrDefault(chat.Key, ""));
         composer.InputType = InputTypes.ClassText | InputTypes.TextFlagMultiLine | InputTypes.TextFlagCapSentences;
         composer.SetMaxLines(4);
         var actions = new LinearLayout(this);
@@ -580,7 +549,7 @@ public sealed partial class MainActivity : Activity
             ? Loc.Text("Run") : runStatus == null ? Loc.Text("Send") : Loc.Text("Queue");
         composer.TextChanged += (_, _) =>
         {
-            _drafts[chat.Key] = composer.Text ?? "";
+            drafts[chat.Key] = composer.Text ?? "";
             UpdateSendLabel();
         };
         IReadOnlyList<CompanionMessage>? recent = token.IsCancellationRequested &&
@@ -777,6 +746,7 @@ public sealed partial class MainActivity : Activity
         }
         send.Click += async (_, _) =>
         {
+            if (token.IsCancellationRequested) return;
             var text = composer.Text?.Trim();
             if (string.IsNullOrEmpty(text))
             {
@@ -943,7 +913,7 @@ public sealed partial class MainActivity : Activity
                     if (token.IsCancellationRequested) return;
                     if (overview.Error is { } error) throw new InvalidOperationException(error);
                     ApplyOverview(client, overview);
-                    _connection.Text = $"{_pcName ?? Loc.Text("Paired PC")} · {(client.DirectRemote ? Loc.Text("Direct remote") : Loc.Text("Connected"))}";
+                    UpdatePcPicker(client.DirectRemote ? Loc.Text("Direct remote") : Loc.Text("Connected"));
                     var target = _useMainDisplay ? null : _selected;
                     var machine = target?.Key.MachineId ?? _mainDisplay ?? _machines.FirstOrDefault(item => item.State == "Running")?.Id;
                     if (machine == null) throw new InvalidOperationException(Loc.Text("Open a VM on the PC first."));
@@ -972,7 +942,7 @@ public sealed partial class MainActivity : Activity
                     control.Disconnect();
                     helper?.Disconnect();
                     viewer.ClearPicture();
-                    _connection.Text = Loc.Format("{0} · Offline", _pcName ?? Loc.Text("Paired PC"));
+                    UpdatePcPicker(Loc.Text("Offline"));
                     status.Text = ConnectionProblem(ex, Loc.Text("Connection lost. Reconnecting…"));
                 }
                 await Task.Delay(TimeSpan.FromSeconds(2), token);
@@ -995,11 +965,11 @@ public sealed partial class MainActivity : Activity
                     if (result.Error is { } error) status.Text = error;
                     else
                     {
-                        _connection.Text = $"{_pcName ?? Loc.Text("Paired PC")} · {(client.DirectRemote ? Loc.Text("Direct remote") : Loc.Text("Connected"))}";
+                        UpdatePcPicker(client.DirectRemote ? Loc.Text("Direct remote") : Loc.Text("Connected"));
                         if (request.Action == "overview")
                         {
                             ApplyOverview(client, result);
-                            status.Text = _tab == Tab.Settings ? (_pcName == null ? Loc.Text("Paired with your PC") : Loc.Format("Paired with {0}", _pcName)) : "";
+                            status.Text = _tab == Tab.Settings ? Loc.Format("Paired with {0}", PcName) : "";
                         }
                         update(result);
                     }
@@ -1008,7 +978,7 @@ public sealed partial class MainActivity : Activity
                 {
                     if (token.IsCancellationRequested) return;
                     status.Text = ConnectionProblem(ex, Loc.Text("PC unavailable. Check that PersonaBot is running and phone access is enabled."));
-                    _connection.Text = Loc.Format("{0} · Offline", _pcName ?? Loc.Text("Paired PC"));
+                    UpdatePcPicker(Loc.Text("Offline"));
                 }
                 await Task.Delay(interval, token);
             }
@@ -1028,23 +998,6 @@ public sealed partial class MainActivity : Activity
 
     private static string RemoteStatus(CompanionClient client) =>
         client.DirectRemote ? Loc.Text("Direct remote connection") : client.HasDirectory ? Loc.Text("Remote address lookup enabled") : Loc.Text("Remote access is off");
-
-    private void UpdateDirectory(CompanionClient client, CompanionDirectoryAccess? directory)
-    {
-        client.SetDirectory(directory);
-        if (_savedDirectory == directory) return;
-        try
-        {
-            var edit = _preferences.Edit()!;
-            if (directory == null) edit.Remove("directory");
-            else edit.PutString("directory", _vault.Protect(JsonSerializer.Serialize(directory)));
-            if (edit.Commit()) _savedDirectory = directory;
-        }
-        catch (Exception ex) when (ex is Java.Lang.Exception or InvalidOperationException)
-        {
-            global::Android.Util.Log.Warn("PersonaBot", "Could not save remote address lookup settings.");
-        }
-    }
 
     private void HideKeyboard(View field)
     {

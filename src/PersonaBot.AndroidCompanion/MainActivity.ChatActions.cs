@@ -6,8 +6,7 @@ namespace PersonaBot;
 
 public sealed partial class MainActivity
 {
-    private readonly Dictionary<(string Machine, string Persona), Guid> _newChatRequests = [];
-    private bool _creatingChat;
+    private bool _creatingChat => _pcChatState.CreatingChat;
 
     private void ChooseNewChat(CompanionClient client, Button button, TextView status, CancellationToken token)
     {
@@ -40,10 +39,11 @@ public sealed partial class MainActivity
     private async Task CreateChatAsync(CompanionClient client, CompanionBot bot, CompanionMachine machine,
         Button button, TextView status, CancellationToken token)
     {
-        if (_creatingChat || token.IsCancellationRequested) return;
+        var state = _pcChatState;
+        if (state.CreatingChat || token.IsCancellationRequested) return;
         var target = (machine.Id, bot.Id);
-        if (!_newChatRequests.TryGetValue(target, out var id)) _newChatRequests[target] = id = Guid.NewGuid();
-        _creatingChat = true;
+        if (!state.NewChatRequests.TryGetValue(target, out var id)) state.NewChatRequests[target] = id = Guid.NewGuid();
+        state.CreatingChat = true;
         button.Enabled = false;
         button.Text = Loc.Text("Creating chat…");
         try
@@ -55,7 +55,7 @@ public sealed partial class MainActivity
                 status.Text = reply.Error ?? Loc.Text("The PC could not create the chat.");
                 return;
             }
-            _newChatRequests.Remove(target);
+            state.NewChatRequests.Remove(target);
             if (!_chats.Any(existing => existing.Key == chat.Key)) _chats = [.. _chats, chat];
             OpenChat(chat);
         }
@@ -65,7 +65,7 @@ public sealed partial class MainActivity
         }
         finally
         {
-            _creatingChat = false;
+            state.CreatingChat = false;
             if (!token.IsCancellationRequested)
             {
                 button.Text = Loc.Text("+ New chat");

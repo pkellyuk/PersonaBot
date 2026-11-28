@@ -81,6 +81,7 @@ public sealed partial class MainActivity
     private async Task OpenNotificationChatAsync(Intent? intent)
     {
         if (intent?.Action != ReplyNotificationJob.OpenReplyAction || _client is not { } client ||
+            intent.GetStringExtra("pc") is not { } pc || pc != _pairings.ActiveId ||
             _page?.Token is not { } token || intent.GetStringExtra("machine") is not { } machine ||
             intent.GetStringExtra("persona") is not { } persona || intent.GetStringExtra("chat") is not { } id)
             return;

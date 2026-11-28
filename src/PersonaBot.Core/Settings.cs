@@ -6,6 +6,20 @@ namespace PersonaBot;
 
 public sealed class Settings
 {
+    private volatile bool _safeModeEnabled = true;
+
+    /// <summary>Agent guidance for this app session. A fresh session always starts with Safe mode on.</summary>
+    [JsonIgnore] public bool SafeModeEnabled => _safeModeEnabled;
+
+    public event Action? SafeModeChanged;
+
+    public void SetSafeMode(bool enabled)
+    {
+        if (_safeModeEnabled == enabled) return;
+        _safeModeEnabled = enabled;
+        SafeModeChanged?.Invoke();
+    }
+
     public const string DefaultBaseUrl = "https://api.openai.com/v1";
 
     public Settings ForMachine(Machine machine)

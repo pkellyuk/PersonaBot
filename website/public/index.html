@@ -66,6 +66,42 @@
   #architecture { scroll-margin-top: 86px; }
   #architecture code { color: var(--text); overflow-wrap: anywhere; }
   #architecture .point a { color: #A5C4FF; text-underline-offset: .18em; }
+  .architecture-diagrams { display: grid; gap: 16px; margin-bottom: 16px; }
+  .architecture-diagram { margin: 0; padding: clamp(15px, 3vw, 24px);
+    background: radial-gradient(ellipse at top left, rgba(45, 212, 191, .1), transparent 48%),
+      radial-gradient(ellipse at bottom right, rgba(167, 139, 250, .11), transparent 50%), var(--card); }
+  .architecture-diagram figcaption { margin-bottom: 16px; }
+  .architecture-diagram figcaption h3 { font-size: clamp(19px, 2.6vw, 24px); }
+  .architecture-diagram a { color: #A5C4FF; text-underline-offset: .18em; }
+  .diagram-flow { --route: #7dd3fc; margin-top: 12px; padding: 12px;
+    border: 1px solid var(--line); border-radius: 12px; background: rgba(11, 16, 32, .66); }
+  .diagram-flow[data-path="direct"] { --route: #5eead4; }
+  .diagram-flow[data-path="display"] { --route: #c4b5fd; }
+  .diagram-flow h4 { margin: 0 0 9px; color: var(--route); font-size: 14px; }
+  .diagram-track { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) auto minmax(0, 1fr);
+    align-items: stretch; gap: 8px; }
+  .diagram-node { display: flex; flex-direction: column; justify-content: center; min-width: 0;
+    padding: 10px 12px; border: 1px solid #354661; border-radius: 9px; background: #162136; }
+  .diagram-node strong, .diagram-node span { display: block; }
+  .diagram-node strong { font-size: 14px; color: var(--text); }
+  .diagram-node span { margin-top: 3px; color: var(--muted); font-size: 13px; }
+  .diagram-arrow { align-self: center; text-align: center; color: var(--route); font-size: 21px; }
+  .architecture-diagram .diagram-note { margin-top: 10px; }
+  .diagram-users { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  .diagram-user { --route: #5eead4; min-width: 0; padding: 12px; border: 1px solid var(--line);
+    border-top: 2px solid var(--route); border-radius: 12px; background: rgba(11, 16, 32, .66); }
+  .diagram-user + .diagram-user { --route: #93baff; }
+  .diagram-persona { display: flex; align-items: center; gap: 8px; margin-bottom: 9px; }
+  .diagram-persona h4 { margin: 0; color: var(--route); font-size: 15px; }
+  .diagram-branches { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .diagram-branches .diagram-node:only-child { grid-column: 1 / -1; }
+  @media (max-width: 650px) {
+    .diagram-track, .diagram-users { grid-template-columns: minmax(0, 1fr); }
+    .diagram-arrow { transform: rotate(90deg); line-height: 1; }
+  }
+  @media (max-width: 380px) {
+    .diagram-branches { grid-template-columns: minmax(0, 1fr); }
+  }
   @media (max-width: 820px) { .points { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
   @media (max-width: 620px) { .preview-grid { grid-template-columns: 1fr; } }
   @media (max-width: 520px) { .points { grid-template-columns: 1fr; } }
@@ -307,7 +343,7 @@
       <p>Book a bot once or set it to repeat. Choose the bot, write the task and set the time, or ask the bot to book it from chat.</p>
     </div>
     <div class="calendar-overview card">
-      <p>Use the weekly view to see whatâ€™s planned. Keep PersonaBot open for on-time starts, then read the result in the assigned botâ€™s chat.</p>
+      <p>Use the weekly view to see what’s planned. Keep PersonaBot open for on-time starts, then read the result in the assigned bot’s chat.</p>
       <a href="/how-to/calendar.html">How to schedule bot work</a>
     </div>
   </section>
@@ -316,6 +352,77 @@
     <div class="head">
       <h2 id="architecture-title">How PersonaBot works</h2>
       <p>On Windows with a Debian or Ubuntu guest, your main Linux desktop and the bots’ workspaces run inside the same QEMU virtual machine on your PC.</p>
+    </div>
+    <div class="architecture-diagrams">
+      <figure class="architecture-diagram card" aria-labelledby="phone-diagram-title">
+        <figcaption>
+          <h3 id="phone-diagram-title">How your phone finds your PC</h3>
+          <p>Pair on Wi-Fi by scanning the QR code and approving the phone on Windows. On the same network, the phone connects directly to PersonaBot using the PC’s private address.</p>
+        </figcaption>
+        <div class="diagram-flow">
+          <h4>1. Find the public address when away from home</h4>
+          <div class="diagram-track">
+            <div class="diagram-node"><strong>Android app</strong><span>Looks up the paired PC</span></div>
+            <span class="diagram-arrow" aria-hidden="true">←</span>
+            <div class="diagram-node"><strong>HTTPS discovery service</strong><span>Returns the current public IPv4 address and port</span></div>
+            <span class="diagram-arrow" aria-hidden="true">←</span>
+            <div class="diagram-node"><strong>PersonaBot on Windows</strong><span>Publishes the address and port for remote access</span></div>
+          </div>
+        </div>
+        <div class="diagram-flow" data-path="direct">
+          <h4>2. Connect directly through the router</h4>
+          <div class="diagram-track">
+            <div class="diagram-node"><strong>Android app</strong><span>Checks the PC certificate learned at pairing</span></div>
+            <span class="diagram-arrow" aria-hidden="true">↔</span>
+            <div class="diagram-node"><strong>Home router</strong><span>Forwards the public TCP port using a temporary UPnP mapping or a manual rule</span></div>
+            <span class="diagram-arrow" aria-hidden="true">↔</span>
+            <div class="diagram-node"><strong>PersonaBot on Windows</strong><span>Serves chats, screen frames and controls over the encrypted connection</span></div>
+          </div>
+        </div>
+        <p class="diagram-note">The discovery service handles the address lookup. Chats and screen traffic go directly between phone and PC. Remote access needs a reachable public IPv4 address. <a href="/companion-discovery.html">See the remote connection guide</a>.</p>
+      </figure>
+      <figure class="architecture-diagram card" aria-labelledby="linux-diagram-title">
+        <figcaption>
+          <h3 id="linux-diagram-title">Linux accounts, chat desktops and your display</h3>
+          <p>Inside the Debian or Ubuntu VM, each bot persona maps to a Linux user. With private screens enabled, each chat can start its own Xvnc desktop on demand.</p>
+        </figcaption>
+        <div class="diagram-users">
+          <div class="diagram-user">
+            <div class="diagram-persona">
+              <img src="/brand/avatar-accountant.svg" width="30" height="30" alt="" loading="lazy">
+              <h4>Accountant bot</h4>
+            </div>
+            <div class="diagram-node"><strong>Linux user <code>accountant</code></strong><span>Shared home for this bot’s chats <code>/home/accountant</code></span></div>
+            <div class="diagram-arrow" aria-hidden="true">↓</div>
+            <div class="diagram-branches">
+              <div class="diagram-node"><strong>Sales report chat</strong><span>Own Xvnc server and Firefox profile</span></div>
+              <div class="diagram-node"><strong>Monthly figures chat</strong><span>Own Xvnc server and Firefox profile</span></div>
+            </div>
+          </div>
+          <div class="diagram-user">
+            <div class="diagram-persona">
+              <img src="/brand/avatar-researcher.svg" width="30" height="30" alt="" loading="lazy">
+              <h4>Researcher bot</h4>
+            </div>
+            <div class="diagram-node"><strong>Linux user <code>researcher</code></strong><span>Separate home <code>/home/researcher</code></span></div>
+            <div class="diagram-arrow" aria-hidden="true">↓</div>
+            <div class="diagram-branches">
+              <div class="diagram-node"><strong>Source review chat</strong><span>Own Xvnc server and Firefox profile</span></div>
+            </div>
+          </div>
+        </div>
+        <div class="diagram-flow" data-path="display">
+          <h4>Choose which display the selected chat uses</h4>
+          <div class="diagram-track">
+            <div class="diagram-node"><strong>Chat’s own desktop</strong><span>Background work on its Xvnc screen</span></div>
+            <span class="diagram-arrow" aria-hidden="true">↔</span>
+            <div class="diagram-node"><strong>Work on your display</strong><span>Switch the chat’s next visual actions between screens</span></div>
+            <span class="diagram-arrow" aria-hidden="true">↔</span>
+            <div class="diagram-node"><strong>Your main Linux desktop <code>:0</code></strong><span>Uses your guest login and can use VirGL on compatible PCs</span></div>
+          </div>
+        </div>
+        <p class="diagram-note">Switching screens leaves the bot’s Linux identity and home folder in place. Its clicks and screenshots follow the chosen display inside the VM.</p>
+      </figure>
     </div>
     <div class="points">
       <article class="point card">

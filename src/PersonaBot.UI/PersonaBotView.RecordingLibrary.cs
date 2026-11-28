@@ -35,7 +35,7 @@ public sealed partial class PersonaBotView
         var filters = new WrapPanel { ItemSpacing = 8, LineSpacing = 6, Children = { category, priority, kind, sort } };
         var count = GoalText("", 12, muted: true);
         var classify = UiKit.TextButton(Loc.Text("Classify uncategorized screenshots"));
-        ToolTip.SetTip(classify, Loc.Text("Send uncategorized screenshots and their notes from this chat to the configured AI model."));
+        ToolTip.SetTip(classify, Loc.Text("Send uncategorized screenshots and their capture details from this chat to the configured AI model."));
         var cancelReview = UiKit.TextButton(Loc.Text("Cancel review"));
         cancelReview.IsVisible = false;
         var reviewStatus = GoalText("", 12, muted: true);
@@ -75,6 +75,7 @@ public sealed partial class PersonaBotView
         CancellationTokenSource? activeReview = null;
         IReadOnlyDictionary<string, int> matchedFrames = new Dictionary<string, int>();
         (Recording Recording, int Frame)? previewed = null;
+        Func<bool>? hasUnsavedDetails = null;
         void Open() => ShowModal(Loc.Text("Recordings"), main, 1360, CloseModal);
 
         void PreviewSelection()
@@ -82,14 +83,16 @@ public sealed partial class PersonaBotView
             if (rows.SelectedItem is not Recording recording)
             {
                 previewed = null;
+                hasUnsavedDetails = null;
                 viewer.Content = GoalText(Loc.Text("Select a recording to preview it."), 14, muted: true);
                 return;
             }
             var selection = (recording, matchedFrames.GetValueOrDefault(recording.Id));
-            if (previewed == selection) return;
+            if (previewed == selection ||
+                (previewed?.Recording.Id == recording.Id && hasUnsavedDetails?.Invoke() == true)) return;
             try
             {
-                viewer.Content = BuildRecordingViewer(recording, selection.Item2, Open);
+                viewer.Content = BuildRecordingViewer(recording, selection.Item2, out hasUnsavedDetails, Open);
                 previewed = selection;
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
@@ -188,6 +191,7 @@ public sealed partial class PersonaBotView
             activeReview?.Cancel();
             _refreshRecordingLibrary = null;
             previewed = null;
+            hasUnsavedDetails = null;
             viewer.Content = null;
         };
         Open();
@@ -212,38 +216,70 @@ public sealed partial class PersonaBotView
         var media = recording.Kind == RecordingKind.Screenshot ? Loc.Text("Screenshot") : recording.IsLive ? Loc.Text("Recording…") : Clock(recording.Duration);
         var caption = GoalText(string.Create(Loc.Culture, $"{recording.StartedAt.ToLocalTime():dd MMM HH:mm} · {media}"), 11, muted: true);
         var text = new StackPanel { Spacing = 2, Children = { title, label, caption } };
+        if (recording.IssueStatus is { } issueStatus)
+            text.Children.Insert(2, GoalText(RecordingIssueStatusLabel(issueStatus), 11, muted: true));
         var row = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*"), ColumnSpacing = 8, Children = { thumb, text } };
         Grid.SetColumn(text, 1);
         return row;
     }
 
-    private Control BuildRecordingClassificationEditor(Recording recording)
+    private Control BuildRecordingDetailsEditor(Recording recording, out Func<bool> hasUnsavedDetails)
     {
         var category = RecordingCategoryPicker();
         var priority = RecordingPriorityPicker();
+        var issueStatus = RecordingPicker(Loc.Text("Issue status"),
+            [Loc.Text("No issue status"), .. Enum.GetValues<RecordingIssueStatus>().Select(RecordingIssueStatusLabel)]);
+        var issueNotes = UiKit.FieldLook(new TextBox
+        {
+            Text = recording.IssueNotes, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinHeight = 60, MaxHeight = 105
+        });
+        AutomationProperties.SetName(issueNotes, Loc.Text("Issue notes"));
         category.SelectedIndex = (int)recording.Classification.Category;
         priority.SelectedIndex = recording.Classification.Priority;
+        issueStatus.SelectedIndex = recording.IssueStatus is { } currentStatus ? (int)currentStatus + 1 : 0;
         var save = UiKit.TextButton(Loc.Text("Save"), ButtonKind.Secondary);
-        var status = GoalText("", 12, muted: true);
-        var edit = new WrapPanel { ItemSpacing = 8, LineSpacing = 5 };
-        edit.Children.Add(new StackPanel { Spacing = 3, Children = { GoalText(Loc.Text("Category"), 11, muted: true), category } });
-        edit.Children.Add(new StackPanel { Spacing = 3, Children = { GoalText(Loc.Text("Priority"), 11, muted: true), priority } });
-        edit.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Bottom, Children = { save, status } });
+        var feedback = GoalText("", 12, muted: true);
+        var pickers = new WrapPanel { ItemSpacing = 8, LineSpacing = 5, Children =
+        {
+            new StackPanel { Spacing = 3, Children = { GoalText(Loc.Text("Category"), 11, muted: true), category } },
+            new StackPanel { Spacing = 3, Children = { GoalText(Loc.Text("Priority"), 11, muted: true), priority } },
+            new StackPanel { Spacing = 3, Children = { GoalText(Loc.Text("Issue status"), 11, muted: true), issueStatus } }
+        }};
+        var edit = new StackPanel { Spacing = 4, Children =
+        {
+            pickers, GoalText(Loc.Text("Issue notes"), 11, muted: true), issueNotes,
+            new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Children = { save, feedback } }
+        }};
+        (RecordingClassification Classification, RecordingIssueStatus? Status, string Notes) ReadEditor() =>
+            (new RecordingClassification((RecordingCategory)category.SelectedIndex, priority.SelectedIndex),
+                issueStatus.SelectedIndex <= 0 ? null : (RecordingIssueStatus)(issueStatus.SelectedIndex - 1), issueNotes.Text ?? "");
+        var baseline = recording;
+        hasUnsavedDetails = () => ReadEditor() != (baseline.Classification, baseline.IssueStatus, baseline.IssueNotes);
         save.Click += (_, _) =>
         {
+            if (_recordings is not { } store) return;
             try
             {
-                _recordings?.SetClassification(recording.Id, new RecordingClassification((RecordingCategory)category.SelectedIndex, priority.SelectedIndex));
-                status.Text = Loc.Text("Saved");
+                var values = ReadEditor();
+                store.SaveDetails(baseline, values.Classification, values.Status, values.Notes);
+                baseline = baseline with { Classification = values.Classification, IssueStatus = values.Status, IssueNotes = values.Notes };
+                feedback.Text = Loc.Text("Saved");
                 RefreshTimeline();
             }
             catch (Exception ex) when (ex is ArgumentException or Microsoft.Data.Sqlite.SqliteException)
             {
-                status.Text = ex.Message;
+                feedback.Text = ex.Message;
             }
         };
         return edit;
     }
+
+    private static string RecordingIssueStatusLabel(RecordingIssueStatus status) => status switch
+    {
+        RecordingIssueStatus.Open => Loc.TextFor("issue status", "Open"),
+        RecordingIssueStatus.InProgress => Loc.Text("In progress"),
+        _ => Loc.Text("Closed")
+    };
 
     private static ComboBox RecordingCategoryPicker(string? any = null) => RecordingPicker(Loc.Text("Category"),
         (any == null ? Array.Empty<string>() : [any]).Concat(Enum.GetValues<RecordingCategory>().Select(RecordingClassification.DisplayLabel)).ToArray());

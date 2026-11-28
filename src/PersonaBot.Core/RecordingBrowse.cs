@@ -25,6 +25,8 @@ public static class RecordingBrowse
         var frames = RecordingTags.Search(filtered, query, token)
             .GroupBy(match => match.Recording.Id)
             .ToDictionary(group => group.Key, group => group.Last().Spans[0].Frame);
-        return ordered.Where(item => frames.ContainsKey(item.Id)).Select(item => (item, frames[item.Id])).ToArray();
+        var text = query.Trim();
+        return ordered.Where(item => frames.ContainsKey(item.Id) || item.IssueNotes.Contains(text, StringComparison.OrdinalIgnoreCase))
+            .Select(item => (item, frames.GetValueOrDefault(item.Id))).ToArray();
     }
 }

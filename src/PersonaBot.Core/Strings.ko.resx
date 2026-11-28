@@ -829,6 +829,9 @@ Tiny Core의 데스크톱 설정을 복원했습니다.</value>
   <data name="Close this machine’s tab before removing it." xml:space="preserve">
     <value>이 머신을 제거하기 전에 해당 탭을 닫으세요.</value>
   </data>
+  <data name="Closed" xml:space="preserve">
+    <value>닫힘</value>
+  </data>
   <data name="Closing" xml:space="preserve">
     <value>닫는 중</value>
   </data>
@@ -2042,6 +2045,12 @@ Tiny Core의 데스크톱 설정을 복원했습니다.</value>
   <data name="Invalid companion request." xml:space="preserve">
     <value>잘못된 컴패니언 요청입니다.</value>
   </data>
+  <data name="Issue notes" xml:space="preserve">
+    <value>문제 메모</value>
+  </data>
+  <data name="Issue status" xml:space="preserve">
+    <value>문제 상태</value>
+  </data>
   <data name="It reached the limit of {0} model turns." xml:space="preserve">
     <value>모델 턴 한도인 {0}회에 도달했습니다.</value>
   </data>
@@ -2474,6 +2483,9 @@ Tiny Core의 데스크톱 설정을 복원했습니다.</value>
   <data name="No goals yet" xml:space="preserve">
     <value>아직 목표 없음</value>
   </data>
+  <data name="No issue status" xml:space="preserve">
+    <value>상태 없음</value>
+  </data>
   <data name="No key store is configured on this platform, so the API key cannot be stored or read." xml:space="preserve">
     <value>이 플랫폼에는 키 저장소가 구성되어 있지 않아 API 키를 저장하거나 읽을 수 없습니다.</value>
   </data>
@@ -2599,6 +2611,9 @@ Tiny Core의 데스크톱 설정을 복원했습니다.</value>
   </data>
   <data name="Open PersonaBot" xml:space="preserve">
     <value>PersonaBot 열기</value>
+  </data>
+  <data name="Open [[issue status]]" xml:space="preserve">
+    <value>열림</value>
   </data>
   <data name="Open a VM on the PC first." xml:space="preserve">
     <value>먼저 PC에서 VM을 여세요.</value>
@@ -3491,8 +3506,8 @@ Tiny Core의 데스크톱 설정을 복원했습니다.</value>
   <data name="Send this next: moves it to the front and stops the current run" xml:space="preserve">
     <value>이 메시지를 다음에 보내기: 맨 앞으로 옮기고 현재 실행을 중지합니다</value>
   </data>
-  <data name="Send uncategorized screenshots and their notes from this chat to the configured AI model." xml:space="preserve">
-    <value>이 채팅의 미분류 스크린샷과 메모를 구성된 AI 모델로 보냅니다.</value>
+  <data name="Send uncategorized screenshots and their capture details from this chat to the configured AI model." xml:space="preserve">
+    <value>이 채팅의 미분류 스크린샷과 캡처 세부 정보를 설정된 AI 모델로 보냅니다.</value>
   </data>
   <data name="Sent" xml:space="preserve">
     <value>보냄</value>

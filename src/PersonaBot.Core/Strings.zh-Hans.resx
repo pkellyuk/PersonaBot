@@ -829,6 +829,9 @@
   <data name="Close this machine’s tab before removing it." xml:space="preserve">
     <value>请先关闭这台计算机的标签页，再将其移除。</value>
   </data>
+  <data name="Closed" xml:space="preserve">
+    <value>已关闭</value>
+  </data>
   <data name="Closing" xml:space="preserve">
     <value>正在关闭</value>
   </data>
@@ -2042,6 +2045,12 @@
   <data name="Invalid companion request." xml:space="preserve">
     <value>配套应用请求无效。</value>
   </data>
+  <data name="Issue notes" xml:space="preserve">
+    <value>问题备注</value>
+  </data>
+  <data name="Issue status" xml:space="preserve">
+    <value>问题状态</value>
+  </data>
   <data name="It reached the limit of {0} model turns." xml:space="preserve">
     <value>已达到 {0} 轮模型调用的上限。</value>
   </data>
@@ -2474,6 +2483,9 @@
   <data name="No goals yet" xml:space="preserve">
     <value>还没有目标</value>
   </data>
+  <data name="No issue status" xml:space="preserve">
+    <value>无状态</value>
+  </data>
   <data name="No key store is configured on this platform, so the API key cannot be stored or read." xml:space="preserve">
     <value>此平台未配置密钥存储，因此无法存储或读取 API 密钥。</value>
   </data>
@@ -2599,6 +2611,9 @@
   </data>
   <data name="Open PersonaBot" xml:space="preserve">
     <value>打开 PersonaBot</value>
+  </data>
+  <data name="Open [[issue status]]" xml:space="preserve">
+    <value>待处理</value>
   </data>
   <data name="Open a VM on the PC first." xml:space="preserve">
     <value>请先在电脑上打开一台虚拟机。</value>
@@ -3491,8 +3506,8 @@
   <data name="Send this next: moves it to the front and stops the current run" xml:space="preserve">
     <value>下一个就发送这条：将它移到最前面，并停止当前运行</value>
   </data>
-  <data name="Send uncategorized screenshots and their notes from this chat to the configured AI model." xml:space="preserve">
-    <value>将此聊天中未分类的屏幕截图及其备注发送给已配置的 AI 模型。</value>
+  <data name="Send uncategorized screenshots and their capture details from this chat to the configured AI model." xml:space="preserve">
+    <value>将此聊天中未分类的屏幕截图及其捕获详情发送给配置的 AI 模型。</value>
   </data>
   <data name="Sent" xml:space="preserve">
     <value>已发送</value>

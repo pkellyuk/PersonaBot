@@ -192,13 +192,19 @@ public static class PersonaBotDatabase
                     Folder TEXT NOT NULL,
                     FrameCount INTEGER NOT NULL DEFAULT 0,
                     Category TEXT NOT NULL DEFAULT 'Uncategorized',
-                    Priority INTEGER NOT NULL DEFAULT 0 CHECK (Priority BETWEEN 0 AND 10)
+                    Priority INTEGER NOT NULL DEFAULT 0 CHECK (Priority BETWEEN 0 AND 10),
+                    IssueStatus TEXT CHECK (IssueStatus IN ('Open', 'InProgress', 'Closed')),
+                    IssueNotes TEXT NOT NULL DEFAULT ''
                 )");
             var recordingColumns = db.Query("PRAGMA table_info(PersonaBotRecordings)").Select(column => (string?)column["name"]).ToHashSet();
             if (!recordingColumns.Contains("Category"))
                 db.Execute("ALTER TABLE PersonaBotRecordings ADD COLUMN Category TEXT NOT NULL DEFAULT 'Uncategorized'");
             if (!recordingColumns.Contains("Priority"))
                 db.Execute("ALTER TABLE PersonaBotRecordings ADD COLUMN Priority INTEGER NOT NULL DEFAULT 0 CHECK (Priority BETWEEN 0 AND 10)");
+            if (!recordingColumns.Contains("IssueStatus"))
+                db.Execute("ALTER TABLE PersonaBotRecordings ADD COLUMN IssueStatus TEXT CHECK (IssueStatus IN ('Open', 'InProgress', 'Closed'))");
+            if (!recordingColumns.Contains("IssueNotes"))
+                db.Execute("ALTER TABLE PersonaBotRecordings ADD COLUMN IssueNotes TEXT NOT NULL DEFAULT ''");
             db.Execute("CREATE INDEX IF NOT EXISTS IX_PersonaBotRecordings_Persona ON PersonaBotRecordings (PersonaId, StartedAt)");
             db.Execute(@"
                 CREATE TABLE IF NOT EXISTS PersonaBotPreferences (

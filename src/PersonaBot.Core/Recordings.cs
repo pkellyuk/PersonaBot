@@ -15,6 +15,8 @@ public enum RecordingKind
 
 public enum RecordingCategory { Uncategorized, UiIssue, FunctionalIssue, ObservedError }
 
+public enum RecordingIssueStatus { Open, InProgress, Closed }
+
 public readonly record struct RecordingClassification
 {
     private static readonly Dictionary<string, RecordingCategory> Categories =
@@ -81,6 +83,9 @@ public sealed record Recording(
     DateTimeOffset StartedAt, DateTimeOffset? EndedAt, string Folder, int FrameCount, RecordingClassification Classification = default)
 {
     public const string FramesFile = "frames.txt";
+
+    public RecordingIssueStatus? IssueStatus { get; init; }
+    public string IssueNotes { get; init; } = "";
 
     /// <summary>A video still being recorded.</summary>
     public bool IsLive => Kind == RecordingKind.Video && EndedAt == null;
@@ -181,6 +186,28 @@ public sealed class RecordingStore
         if (updated == 0) throw new ArgumentException(Loc.Text("This recording has been removed."), nameof(id));
     }
 
+    /// <summary>Saves the fields edited in the viewer, preserving changes to other fields since it opened.</summary>
+    public void SaveDetails(Recording original, RecordingClassification classification, RecordingIssueStatus? issueStatus, string issueNotes)
+    {
+        if (issueStatus is { } status && !Enum.IsDefined(status)) throw new ArgumentOutOfRangeException(nameof(issueStatus));
+        ArgumentNullException.ThrowIfNull(issueNotes);
+        var updated = _db.Execute("""
+            UPDATE PersonaBotRecordings
+            SET Category = COALESCE(@Category, Category),
+                Priority = COALESCE(@Priority, Priority),
+                IssueStatus = CASE WHEN @StatusChanged THEN @IssueStatus ELSE IssueStatus END,
+                IssueNotes = COALESCE(@IssueNotes, IssueNotes)
+            WHERE Id = @Id
+            """,
+            ChatStore.P("@Category", classification.Category != original.Classification.Category ? classification.Category.ToString() : null),
+            ChatStore.P("@Priority", classification.Priority != original.Classification.Priority ? classification.Priority : (int?)null),
+            ChatStore.P("@StatusChanged", issueStatus != original.IssueStatus),
+            ChatStore.P("@IssueStatus", issueStatus?.ToString()),
+            ChatStore.P("@IssueNotes", issueNotes != original.IssueNotes ? issueNotes : null),
+            ChatStore.P("@Id", original.Id));
+        if (updated == 0) throw new ArgumentException(Loc.Text("This recording has been removed."), nameof(original));
+    }
+
     /// <summary>Updates only a recording in the calling chat, optionally requiring the classification seen before review.</summary>
     internal bool SetClassificationForChat(string chatId, string id, RecordingClassification classification,
         RecordingClassification? expected = null) =>
@@ -247,7 +274,11 @@ public sealed class RecordingStore
         DateTimeOffset.Parse((string)row["StartedAt"]!, CultureInfo.InvariantCulture),
         row["EndedAt"] is string ended ? DateTimeOffset.Parse(ended, CultureInfo.InvariantCulture) : null,
         Path.Combine(Directory, (string)row["Folder"]!), Convert.ToInt32(row["FrameCount"], CultureInfo.InvariantCulture),
-        new RecordingClassification(Enum.Parse<RecordingCategory>((string)row["Category"]!), Convert.ToInt32(row["Priority"], CultureInfo.InvariantCulture)));
+        new RecordingClassification(Enum.Parse<RecordingCategory>((string)row["Category"]!), Convert.ToInt32(row["Priority"], CultureInfo.InvariantCulture)))
+    {
+        IssueStatus = row["IssueStatus"] is string status ? Enum.Parse<RecordingIssueStatus>(status) : null,
+        IssueNotes = (string)row["IssueNotes"]!
+    };
 }
 
 /// <summary>

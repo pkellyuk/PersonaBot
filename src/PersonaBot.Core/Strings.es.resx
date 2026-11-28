@@ -829,6 +829,9 @@ La reparación no superó la verificación. Se conservó el disco original.</val
   <data name="Close this machine’s tab before removing it." xml:space="preserve">
     <value>Cierra la pestaña de este equipo antes de eliminarlo.</value>
   </data>
+  <data name="Closed" xml:space="preserve">
+    <value>Cerrada</value>
+  </data>
   <data name="Closing" xml:space="preserve">
     <value>Cerrando</value>
   </data>
@@ -2042,6 +2045,12 @@ me</value>
   <data name="Invalid companion request." xml:space="preserve">
     <value>Solicitud no válida de la aplicación complementaria.</value>
   </data>
+  <data name="Issue notes" xml:space="preserve">
+    <value>Notas de la incidencia</value>
+  </data>
+  <data name="Issue status" xml:space="preserve">
+    <value>Estado de la incidencia</value>
+  </data>
   <data name="It reached the limit of {0} model turns." xml:space="preserve">
     <value>Alcanzó el límite de {0} turnos del modelo.</value>
   </data>
@@ -2474,6 +2483,9 @@ me</value>
   <data name="No goals yet" xml:space="preserve">
     <value>Aún no hay objetivos</value>
   </data>
+  <data name="No issue status" xml:space="preserve">
+    <value>Sin estado</value>
+  </data>
   <data name="No key store is configured on this platform, so the API key cannot be stored or read." xml:space="preserve">
     <value>No hay ningún almacén de claves configurado en esta plataforma, así que la clave de API no se puede guardar ni leer.</value>
   </data>
@@ -2599,6 +2611,9 @@ me</value>
   </data>
   <data name="Open PersonaBot" xml:space="preserve">
     <value>Abrir PersonaBot</value>
+  </data>
+  <data name="Open [[issue status]]" xml:space="preserve">
+    <value>Abierta</value>
   </data>
   <data name="Open a VM on the PC first." xml:space="preserve">
     <value>Primero abre una MV en el PC.</value>
@@ -3491,8 +3506,8 @@ me</value>
   <data name="Send this next: moves it to the front and stops the current run" xml:space="preserve">
     <value>Enviar este a continuación: lo pasa al frente y detiene la ejecución actual</value>
   </data>
-  <data name="Send uncategorized screenshots and their notes from this chat to the configured AI model." xml:space="preserve">
-    <value>Enviar las capturas sin categoría de este chat y sus notas al modelo de IA configurado.</value>
+  <data name="Send uncategorized screenshots and their capture details from this chat to the configured AI model." xml:space="preserve">
+    <value>Enviar al modelo de IA configurado las capturas sin categorizar y los datos de captura de este chat.</value>
   </data>
   <data name="Sent" xml:space="preserve">
     <value>Enviado</value>

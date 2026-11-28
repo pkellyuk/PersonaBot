@@ -829,6 +829,9 @@ O reparo não passou na verificação. O disco original foi mantido.</value>
   <data name="Close this machine’s tab before removing it." xml:space="preserve">
     <value>Feche a guia desta máquina antes de removê-la.</value>
   </data>
+  <data name="Closed" xml:space="preserve">
+    <value>Fechado</value>
+  </data>
   <data name="Closing" xml:space="preserve">
     <value>Fechando</value>
   </data>
@@ -2041,6 +2044,12 @@ O reparo não passou na verificação. O disco original foi mantido.</value>
   <data name="Invalid companion request." xml:space="preserve">
     <value>Pedido de acompanhante inválido.</value>
   </data>
+  <data name="Issue notes" xml:space="preserve">
+    <value>Notas sobre o problema</value>
+  </data>
+  <data name="Issue status" xml:space="preserve">
+    <value>Estado do problema</value>
+  </data>
   <data name="It reached the limit of {0} model turns." xml:space="preserve">
     <value>Ele alcançou o limite de voltas modelo {0}.</value>
   </data>
@@ -2473,6 +2482,9 @@ O reparo não passou na verificação. O disco original foi mantido.</value>
   <data name="No goals yet" xml:space="preserve">
     <value>Sem metas ainda.</value>
   </data>
+  <data name="No issue status" xml:space="preserve">
+    <value>Sem estado</value>
+  </data>
   <data name="No key store is configured on this platform, so the API key cannot be stored or read." xml:space="preserve">
     <value>Nenhuma loja de chaves está configurada nesta plataforma, então a chave API não pode ser armazenada ou lida.</value>
   </data>
@@ -2598,6 +2610,9 @@ O reparo não passou na verificação. O disco original foi mantido.</value>
   </data>
   <data name="Open PersonaBot" xml:space="preserve">
     <value>Abrir o PersonaBot</value>
+  </data>
+  <data name="Open [[issue status]]" xml:space="preserve">
+    <value>Aberto</value>
   </data>
   <data name="Open a VM on the PC first." xml:space="preserve">
     <value>Abra uma VM no PC primeiro.</value>
@@ -3490,8 +3505,8 @@ O reparo não passou na verificação. O disco original foi mantido.</value>
   <data name="Send this next: moves it to the front and stops the current run" xml:space="preserve">
     <value>Enviar isto a seguir: move- o para a frente e pára a execução actual</value>
   </data>
-  <data name="Send uncategorized screenshots and their notes from this chat to the configured AI model." xml:space="preserve">
-    <value>Enviar capturas de tela sem categoria e suas notas desta conversa para o modelo de IA configurado.</value>
+  <data name="Send uncategorized screenshots and their capture details from this chat to the configured AI model." xml:space="preserve">
+    <value>Enviar as capturas de ecrã não categorizadas e os detalhes de captura desta conversa para o modelo de IA configurado.</value>
   </data>
   <data name="Sent" xml:space="preserve">
     <value>Enviado</value>

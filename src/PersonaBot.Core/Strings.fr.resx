@@ -829,6 +829,9 @@ La réparation n’a pas passé la vérification. Le disque d’origine a été 
   <data name="Close this machine’s tab before removing it." xml:space="preserve">
     <value>Fermez l’onglet de cette machine avant de la supprimer.</value>
   </data>
+  <data name="Closed" xml:space="preserve">
+    <value>Fermé</value>
+  </data>
   <data name="Closing" xml:space="preserve">
     <value>Fermeture</value>
   </data>
@@ -2042,6 +2045,12 @@ moi</value>
   <data name="Invalid companion request." xml:space="preserve">
     <value>Requête du compagnon non valide.</value>
   </data>
+  <data name="Issue notes" xml:space="preserve">
+    <value>Notes sur le problème</value>
+  </data>
+  <data name="Issue status" xml:space="preserve">
+    <value>État du problème</value>
+  </data>
   <data name="It reached the limit of {0} model turns." xml:space="preserve">
     <value>La limite de {0} tours du modèle a été atteinte.</value>
   </data>
@@ -2474,6 +2483,9 @@ moi</value>
   <data name="No goals yet" xml:space="preserve">
     <value>Aucun objectif pour l’instant</value>
   </data>
+  <data name="No issue status" xml:space="preserve">
+    <value>Aucun état</value>
+  </data>
   <data name="No key store is configured on this platform, so the API key cannot be stored or read." xml:space="preserve">
     <value>Aucun magasin de clés n’est configuré sur cette plateforme ; la clé API ne peut donc être ni stockée ni lue.</value>
   </data>
@@ -2599,6 +2611,9 @@ moi</value>
   </data>
   <data name="Open PersonaBot" xml:space="preserve">
     <value>Ouvrir PersonaBot</value>
+  </data>
+  <data name="Open [[issue status]]" xml:space="preserve">
+    <value>Ouvert</value>
   </data>
   <data name="Open a VM on the PC first." xml:space="preserve">
     <value>Ouvrez d’abord une MV sur le PC.</value>
@@ -3491,8 +3506,8 @@ moi</value>
   <data name="Send this next: moves it to the front and stops the current run" xml:space="preserve">
     <value>Envoyer ce message ensuite : il passe en tête de file et l’exécution en cours s’arrête</value>
   </data>
-  <data name="Send uncategorized screenshots and their notes from this chat to the configured AI model." xml:space="preserve">
-    <value>Envoyer les captures d’écran sans catégorie de cette discussion, avec leurs notes, au modèle d’IA configuré.</value>
+  <data name="Send uncategorized screenshots and their capture details from this chat to the configured AI model." xml:space="preserve">
+    <value>Envoyer les captures d’écran non classées et leurs informations de capture de cette conversation au modèle d’IA configuré.</value>
   </data>
   <data name="Sent" xml:space="preserve">
     <value>Envoyé</value>

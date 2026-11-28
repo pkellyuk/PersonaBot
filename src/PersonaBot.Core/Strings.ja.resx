@@ -829,6 +829,9 @@ Tiny Core のデスクトップ設定を復元しました。</value>
   <data name="Close this machine’s tab before removing it." xml:space="preserve">
     <value>削除する前に、このマシンのタブを閉じてください。</value>
   </data>
+  <data name="Closed" xml:space="preserve">
+    <value>完了</value>
+  </data>
   <data name="Closing" xml:space="preserve">
     <value>終了中</value>
   </data>
@@ -2042,6 +2045,12 @@ Tiny Core のデスクトップ設定を復元しました。</value>
   <data name="Invalid companion request." xml:space="preserve">
     <value>コンパニオンからの要求が無効です。</value>
   </data>
+  <data name="Issue notes" xml:space="preserve">
+    <value>問題のメモ</value>
+  </data>
+  <data name="Issue status" xml:space="preserve">
+    <value>問題のステータス</value>
+  </data>
   <data name="It reached the limit of {0} model turns." xml:space="preserve">
     <value>モデルのターン数が上限の {0} 回に達しました。</value>
   </data>
@@ -2474,6 +2483,9 @@ Tiny Core のデスクトップ設定を復元しました。</value>
   <data name="No goals yet" xml:space="preserve">
     <value>目標はまだありません</value>
   </data>
+  <data name="No issue status" xml:space="preserve">
+    <value>ステータスなし</value>
+  </data>
   <data name="No key store is configured on this platform, so the API key cannot be stored or read." xml:space="preserve">
     <value>このプラットフォームにはキーストアが構成されていないため、API キーの保存も読み取りもできません。</value>
   </data>
@@ -2599,6 +2611,9 @@ Tiny Core のデスクトップ設定を復元しました。</value>
   </data>
   <data name="Open PersonaBot" xml:space="preserve">
     <value>PersonaBot を開く</value>
+  </data>
+  <data name="Open [[issue status]]" xml:space="preserve">
+    <value>未解決</value>
   </data>
   <data name="Open a VM on the PC first." xml:space="preserve">
     <value>先に PC で VM を開いてください。</value>
@@ -3491,8 +3506,8 @@ Tiny Core のデスクトップ設定を復元しました。</value>
   <data name="Send this next: moves it to the front and stops the current run" xml:space="preserve">
     <value>次に送信: 先頭に移動し、現在の実行を停止します</value>
   </data>
-  <data name="Send uncategorized screenshots and their notes from this chat to the configured AI model." xml:space="preserve">
-    <value>このチャットの未分類のスクリーンショットとそのメモを、構成済みの AI モデルに送信します。</value>
+  <data name="Send uncategorized screenshots and their capture details from this chat to the configured AI model." xml:space="preserve">
+    <value>このチャットの未分類のスクリーンショットと撮影情報を、設定済みの AI モデルに送信します。</value>
   </data>
   <data name="Sent" xml:space="preserve">
     <value>送信しました</value>

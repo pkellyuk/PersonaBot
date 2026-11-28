@@ -829,6 +829,9 @@ La riparazione non ha superato la verifica. Il disco originale è stato tenuto.<
   <data name="Close this machine’s tab before removing it." xml:space="preserve">
     <value>Chiudere la scheda di questa macchina prima di rimuoverlo.</value>
   </data>
+  <data name="Closed" xml:space="preserve">
+    <value>Chiuso</value>
+  </data>
   <data name="Closing" xml:space="preserve">
     <value>Chiusura</value>
   </data>
@@ -2041,6 +2044,12 @@ La riparazione non ha superato la verifica. Il disco originale è stato tenuto.<
   <data name="Invalid companion request." xml:space="preserve">
     <value>Richiesta di accompagnatore non valido.</value>
   </data>
+  <data name="Issue notes" xml:space="preserve">
+    <value>Note sul problema</value>
+  </data>
+  <data name="Issue status" xml:space="preserve">
+    <value>Stato del problema</value>
+  </data>
   <data name="It reached the limit of {0} model turns." xml:space="preserve">
     <value>Ha raggiunto il limite delle curve del modello {0}.</value>
   </data>
@@ -2473,6 +2482,9 @@ La riparazione non ha superato la verifica. Il disco originale è stato tenuto.<
   <data name="No goals yet" xml:space="preserve">
     <value>Nessun gol ancora</value>
   </data>
+  <data name="No issue status" xml:space="preserve">
+    <value>Nessuno stato</value>
+  </data>
   <data name="No key store is configured on this platform, so the API key cannot be stored or read." xml:space="preserve">
     <value>Nessun negozio di tasti è configurato su questa piattaforma, quindi la chiave API non può essere memorizzata o letta.</value>
   </data>
@@ -2598,6 +2610,9 @@ La riparazione non ha superato la verifica. Il disco originale è stato tenuto.<
   </data>
   <data name="Open PersonaBot" xml:space="preserve">
     <value>Apri PersonaBot</value>
+  </data>
+  <data name="Open [[issue status]]" xml:space="preserve">
+    <value>Aperto</value>
   </data>
   <data name="Open a VM on the PC first." xml:space="preserve">
     <value>Aprire prima una VM sul PC.</value>
@@ -3490,8 +3505,8 @@ La riparazione non ha superato la verifica. Il disco originale è stato tenuto.<
   <data name="Send this next: moves it to the front and stops the current run" xml:space="preserve">
     <value>Inviare questo successivo: spostarlo sul davanti e ferma la corrente di corsa</value>
   </data>
-  <data name="Send uncategorized screenshots and their notes from this chat to the configured AI model." xml:space="preserve">
-    <value>Invia screenshot non categorizzati e le loro note da questa chat al modello AI configurato.</value>
+  <data name="Send uncategorized screenshots and their capture details from this chat to the configured AI model." xml:space="preserve">
+    <value>Invia al modello di IA configurato le schermate non classificate e i dettagli di acquisizione di questa chat.</value>
   </data>
   <data name="Sent" xml:space="preserve">
     <value>Inviato</value>

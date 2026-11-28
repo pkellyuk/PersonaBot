@@ -364,7 +364,7 @@ public sealed partial class PersonaBotView
             RefreshTimeline();
             return;
         }
-        var content = BuildRecordingViewer(recording, startFrame);
+        var content = BuildRecordingViewer(recording, startFrame, out _);
         _recordingWindow ??= new FloatingWindow(_floatLayer, Loc.Text("Recording"), _settings.RecordingWindowWidth, _settings.RecordingWindowHeight,
             _settings.RecordingWindowX, _settings.RecordingWindowY, () =>
             {
@@ -377,7 +377,7 @@ public sealed partial class PersonaBotView
         else _recordingWindow.Show(content);
     }
 
-    private Control BuildRecordingViewer(Recording recording, int startFrame, Action? returnToLibrary = null)
+    private Control BuildRecordingViewer(Recording recording, int startFrame, out Func<bool> hasUnsavedDetails, Action? returnToLibrary = null)
     {
         var frames = recording.Frames().Where(f => File.Exists(recording.FramePath(f.Index))).ToList();
         Trace.WriteLine($"PersonaBotView.ShowRecording: {recording.Kind} by {recording.MadeBy}, {frames.Count} of {recording.FrameCount} frames on disk, live={recording.IsLive}");
@@ -390,9 +390,9 @@ public sealed partial class PersonaBotView
         });
         info.Children.Add(new SelectableTextBlock { Text = Loc.Format("Why: {0}", recording.Reason), TextWrapping = TextWrapping.Wrap, FontWeight = FontWeight.SemiBold });
         if (recording.Summary is { } summary) info.Children.Add(new SelectableTextBlock { Text = Loc.Format("What it shows: {0}", summary), TextWrapping = TextWrapping.Wrap });
-        info.Children.Add(BuildRecordingClassificationEditor(recording));
+        info.Children.Add(BuildRecordingDetailsEditor(recording, out hasUnsavedDetails));
         if (recording.IsLive) info.Children.Add(new TextBlock { Text = Loc.Text("Still recording: reopen it after it stops to see all of it."), FontSize = 12, Foreground = Brush("#FCA5A5") });
-        var details = new ScrollViewer { Content = info, MaxHeight = 200, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
+        var details = new ScrollViewer { Content = info, MaxHeight = 240, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
         DockPanel.SetDock(details, Dock.Top);
         content.Children.Add(details);
         // Open folder, Attach to message and Delete: a quiet icon bar like the rest of the app.

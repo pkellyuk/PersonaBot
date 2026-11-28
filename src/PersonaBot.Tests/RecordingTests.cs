@@ -89,6 +89,51 @@ public sealed class RecordingTests
     }
 
     [Fact]
+    public void IssueStatusAndNotesPersistIndependentlyOfClassificationAndVideoCompletion()
+    {
+        var store = new RecordingStore();
+        var chat = Guid.NewGuid().ToString("N");
+        var shot = store.AddScreenshot(Jpeg, "Checkout alignment", "Tester", null, chat);
+        var video = store.StartVideo("Reproduce the checkout issue", "Tester", null, chat);
+        var live = video.Recording;
+        var classification = new RecordingClassification(RecordingCategory.UiIssue, 5);
+        const string notes = "Recheck 'Pay now' after the fix.\nAlso verify at phone width.";
+        try
+        {
+            Assert.Null(store.Get(shot.Id)!.IssueStatus);
+            Assert.Empty(store.Get(shot.Id)!.IssueNotes);
+
+            // An AI review can classify a recording while the user is editing its notes.
+            Assert.True(store.SetClassificationForChat(chat, shot.Id, classification));
+            store.SaveDetails(shot, shot.Classification, RecordingIssueStatus.Open, notes);
+            store.SaveDetails(live, classification, RecordingIssueStatus.InProgress, "Waiting for a second run.");
+            video.Stop("The video summary is independent.");
+
+            var reloadedStore = new RecordingStore();
+            var saved = reloadedStore.Get(shot.Id)!;
+            Assert.Equal((classification, RecordingIssueStatus.Open, notes), (saved.Classification, saved.IssueStatus, saved.IssueNotes));
+            Assert.Equal((classification, RecordingIssueStatus.InProgress, "Waiting for a second run.", "The video summary is independent."),
+                reloadedStore.List(null, chatId: chat).Where(item => item.Id == live.Id)
+                    .Select(item => (item.Classification, item.IssueStatus, item.IssueNotes, item.Summary)).Single());
+            Assert.Equal(shot.Id, Assert.Single(RecordingBrowse.Find(reloadedStore.List(null, chatId: chat), "phone width",
+                null, null, null, RecordingSort.Newest, CancellationToken.None)).Recording.Id);
+
+            reloadedStore.SaveDetails(saved, classification, RecordingIssueStatus.Closed, "");
+            saved = reloadedStore.Get(shot.Id)!;
+            Assert.Equal(RecordingIssueStatus.Closed, saved.IssueStatus);
+            Assert.Empty(saved.IssueNotes);
+            reloadedStore.SaveDetails(saved, classification, null, "");
+            Assert.Null(reloadedStore.Get(shot.Id)!.IssueStatus);
+        }
+        finally
+        {
+            if (!video.IsStopped) video.Stop(null);
+            store.Delete(shot.Id);
+            store.Delete(live.Id);
+        }
+    }
+
+    [Fact]
     public void BrowsingFiltersAndSortsClassifiedRecordingsWithinOneChat()
     {
         var store = new RecordingStore();

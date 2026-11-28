@@ -48,7 +48,7 @@ public sealed class GuestShell : IGuestShell, IAsyncDisposable
                 while (true)
                 {
                     var line = await _reader!.ReadLineAsync(attempt.Token);
-                    if (line == null) throw new IOException("The guest console disconnected during startup.");
+                    if (line == null) throw new IOException(Loc.Text("The guest console disconnected during startup."));
                     var plain = System.Text.RegularExpressions.Regex.Replace(line, @"\x1B\[[0-?]*[ -/]*[@-~]", "").Trim();
                     if (plain == marker) { synced = true; break; }
                 }
@@ -86,7 +86,7 @@ public sealed class GuestShell : IGuestShell, IAsyncDisposable
                     if (response is null)
                     {
                         System.Diagnostics.Trace.TraceError($"GuestShell.ExecuteAsync: guest disconnected while transferring the script ({bytes.Length} bytes)");
-                        throw new IOException("Guest disconnected during transfer.");
+                        throw new IOException(Loc.Text("Guest disconnected during transfer."));
                     }
                     if (response.Trim() == ack) break;
                 }
@@ -106,7 +106,7 @@ public sealed class GuestShell : IGuestShell, IAsyncDisposable
                 if (output is null)
                 {
                     System.Diagnostics.Trace.TraceError($"GuestShell.ExecuteAsync: guest shell disconnected after {watch.Elapsed.TotalSeconds:0.0}s (started={started}, {result.Length} characters read)");
-                    throw new IOException("Guest serial shell disconnected.");
+                    throw new IOException(Loc.Text("Guest serial shell disconnected."));
                 }
                 if (output.Trim() == "START_" + id) { started = true; continue; }
                 if (!started) continue;
@@ -151,7 +151,7 @@ public sealed class GuestShell : IGuestShell, IAsyncDisposable
                 if (line is null)
                 {
                     System.Diagnostics.Trace.TraceError("GuestShell.SynchronizeAsync: guest disconnected while synchronising");
-                    throw new IOException("Guest disconnected while preparing its checkpoint.");
+                    throw new IOException(Loc.Text("Guest disconnected while preparing its checkpoint."));
                 }
                 if (line.Trim() == marker)
                 {

@@ -13,12 +13,12 @@ internal sealed record CompanionRemoteSettings(string Url, int Port, string? Pub
 {
     public static CompanionRemoteSettings Parse(string? url, decimal? port, string? address, bool useUpnp = false)
     {
-        var root = CompanionDirectoryProtocol.Normalize(url) ?? throw new ArgumentException("Enter an HTTPS directory URL.");
-        if (port is not (>= 1 and <= 65535)) throw new ArgumentException("Enter an external port from 1 to 65535.");
+        var root = CompanionDirectoryProtocol.Normalize(url) ?? throw new ArgumentException(Loc.Text("Enter an HTTPS directory URL."));
+        if (port is not (>= 1 and <= 65535)) throw new ArgumentException(Loc.Text("Enter an external port from 1 to 65535."));
         var external = useUpnp ? null : address?.Trim();
         if (!string.IsNullOrEmpty(external) &&
             (!IPAddress.TryParse(external, out var ip) || !CompanionDirectoryProtocol.IsPublicAddress(ip)))
-            throw new ArgumentException("Enter a public IPv4 address, or let the directory detect it.");
+            throw new ArgumentException(Loc.Text("Enter a public IPv4 address, or let the directory detect it."));
         return new(root.AbsoluteUri, (int)port.Value, string.IsNullOrEmpty(external) ? null : external, useUpnp);
     }
 }
@@ -76,8 +76,8 @@ internal sealed class AndroidCompanionDirectory(CompanionRemoteSettings settings
                     catch (Exception ex) when (NetworkFailure(ex))
                     {
                         if (token.IsCancellationRequested) return;
-                        var reason = ex is IOException ? ex.Message : "The router did not respond to UPnP.";
-                        show($"{reason} You can switch to manual forwarding.");
+                        var reason = ex is IOException ? ex.Message : Loc.Text("The router did not respond to UPnP.");
+                        show(Loc.Format("{0} You can switch to manual forwarding.", reason));
                         await changes.WaitAsync(TimeSpan.FromSeconds(45), token);
                         continue;
                     }
@@ -87,15 +87,15 @@ internal sealed class AndroidCompanionDirectory(CompanionRemoteSettings settings
                     await UpdateAsync(phone, settings.Port, address, token);
                     published[phone.KeyHash] = phone;
                 }
-                show(current.Count == 0 ? "Pair a phone to publish a remote address."
-                    : _upnp != null ? "UPnP port mapped and remote address published. Try connecting from mobile data."
-                    : "Remote address published. Try connecting from mobile data.");
+                show(current.Count == 0 ? Loc.Text("Pair a phone to publish a remote address.")
+                    : _upnp != null ? Loc.Text("UPnP port mapped and remote address published. Try connecting from mobile data.")
+                    : Loc.Text("Remote address published. Try connecting from mobile data."));
             }
             catch (Exception ex) when (NetworkFailure(ex))
             {
                 if (token.IsCancellationRequested) return;
                 Trace.WriteLine($"Companion directory publication failed ({ex.GetType().Name}).");
-                show("Directory update failed. Check the HTTPS URL and public IPv4 address.");
+                show(Loc.Text("Directory update failed. Check the HTTPS URL and public IPv4 address."));
             }
             try { await changes.WaitAsync(TimeSpan.FromSeconds(45), token); }
             catch (OperationCanceledException) when (token.IsCancellationRequested) { return; }

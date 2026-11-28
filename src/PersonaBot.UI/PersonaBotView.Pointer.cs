@@ -40,7 +40,7 @@ public sealed partial class PersonaBotView
             _chat?.NotifyOperatorInteraction();
         }
         catch (OperationCanceledException) { System.Diagnostics.Trace.WriteLine("PersonaBotView.BeginPointerAsync: gesture cancelled"); }
-        catch (Exception ex) { System.Diagnostics.Trace.TraceWarning($"PersonaBotView.BeginPointerAsync: {button} gesture failed: {ex.GetType().Name}: {ex.Message}"); SetStatus("Guest pointer: " + ex.Message); }
+        catch (Exception ex) { System.Diagnostics.Trace.TraceWarning($"PersonaBotView.BeginPointerAsync: {button} gesture failed: {ex.GetType().Name}: {ex.Message}"); SetStatus(Loc.Format("Guest pointer: {0}", ex.Message)); }
         finally
         {
             gesture.Writer.TryComplete();

@@ -50,7 +50,7 @@ public sealed partial class PersonaBotView
         public List<QueuedMessage>? Queue { get; set; }
 
         /// <summary>Its latest status line ("I'm checking the checkout total."), for the timeline.</summary>
-        public string Activity { get; set; } = "Working…";
+        public string Activity { get; set; } = Loc.Text("Working…");
 
         /// <summary>Its last reply, for the news when it finishes.</summary>
         public string? LastReply { get; set; }
@@ -80,12 +80,16 @@ public sealed partial class PersonaBotView
             if (!run.Finished.Task.IsCompleted) yield return run;
     }
 
+    /// <summary>
+    /// A run's state. The label stays English: code compares it and the Android companion receives it. Show it with
+    /// Loc.Text(label).
+    /// </summary>
     private (string Label, string Colour) RunStatus(ChatRun run)
     {
-        if (run.Cancel.IsCancellationRequested) return ("Stopping", "#FBBF24");
-        if (ReferenceEquals(run, _current) && _pausePending) return ("Pausing", "#FBBF24");
-        if (run.Chat.Control.IsPaused) return ("Paused", "#FBBF24");
-        return ("Working", "#34D399");
+        if (run.Cancel.IsCancellationRequested) return (Loc.Mark("Stopping"), "#FBBF24");
+        if (ReferenceEquals(run, _current) && _pausePending) return (Loc.Mark("Pausing"), "#FBBF24");
+        if (run.Chat.Control.IsPaused) return (Loc.Mark("Paused"), "#FBBF24");
+        return (Loc.Mark("Working"), "#34D399");
     }
 
     private void NotifyRunChanged(ChatRun? run)
@@ -184,7 +188,7 @@ public sealed partial class PersonaBotView
         if (run.GoalId != null && run.Chat.Control.IsPaused)
         {
             _pauseReady = true;
-            _desktopState.Text = "AI PAUSED · LIVE";
+            _desktopState.Text = Loc.Text("AI PAUSED · LIVE");
             _desktopState.Foreground = Brush("#FBBF24");
             UpdateToolbarLooks();
             UpdateDesktopHint();
@@ -229,8 +233,8 @@ public sealed partial class PersonaBotView
             Trace.WriteLine("PersonaBotView.FinishBackground exit: closing, no news");
             return;
         }
-        var (kind, line) = failure != null ? (BotNewsKind.Stuck, $"I got stuck: {ActivityText.Cap(failure)}")
-            : cancelled ? ((BotNewsKind?)null, "Stopped.")
+        var (kind, line) = failure != null ? (BotNewsKind.Stuck, Loc.Format("I got stuck: {0}", ActivityText.Cap(failure)))
+            : cancelled ? ((BotNewsKind?)null, Loc.Text("Stopped."))
             : BotNewsFor(run.LastReply);
         AddTimelineResult(run, kind, line);
         if (kind is { } news)
@@ -250,7 +254,7 @@ public sealed partial class PersonaBotView
     /// </summary>
     internal static (BotNewsKind? Kind, string Line) BotNewsFor(string? reply)
     {
-        if (string.IsNullOrWhiteSpace(reply)) return (BotNewsKind.Done, "I've finished.");
+        if (string.IsNullOrWhiteSpace(reply)) return (BotNewsKind.Done, Loc.Text("I've finished."));
         var flat = string.Join(' ', reply.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)).Replace("**", "", StringComparison.Ordinal);
         var tail = flat.Length > 240 ? flat[^240..] : flat;
         var asks = tail.Contains('?', StringComparison.Ordinal);

@@ -10,7 +10,7 @@ public sealed partial class PersonaBotView
 {
     private readonly SemaphoreSlim _fileTransferGate = new(1);
     private CancellationTokenSource? _fileTransferCancel;
-    private string _fileTransferStatus = "Drop files or folders on the Linux desktop to copy them to Downloads/PersonaBot.";
+    private string _fileTransferStatus = Loc.Text("Drop files or folders on the Linux desktop to copy them to Downloads/PersonaBot.");
 
     private bool CanTransferFiles => !_preview && !_platform.PreferCompactLayout && _displayActive
         && !_closing && !_booting && !_vmChanging && _vm != null && _settings.SharedFiles
@@ -56,14 +56,14 @@ public sealed partial class PersonaBotView
         _fileTransferCancel = cancel;
         try
         {
-            SetStatus(_fileTransferStatus = "Copying files into Linux…");
+            SetStatus(_fileTransferStatus = Loc.Text("Copying files into Linux…"));
             var transfer = new GuestFileTransfer(runtime.Shell, CurrentProfile);
             var destination = await transfer.ImportAsync(paths, cancel.Token);
-            SetStatus(_fileTransferStatus = "Files copied to " + destination);
+            SetStatus(_fileTransferStatus = Loc.Format("Files copied to {0}", destination));
             await ShowCopiedFolderAsync(transfer, destination, cancel.Token);
         }
-        catch (OperationCanceledException) { SetStatus(_fileTransferStatus = "File transfer cancelled."); }
-        catch (Exception ex) { SetStatus(_fileTransferStatus = "File copy failed: " + ex.Message); }
+        catch (OperationCanceledException) { SetStatus(_fileTransferStatus = Loc.Text("File transfer cancelled.")); }
+        catch (Exception ex) { SetStatus(_fileTransferStatus = Loc.Format("File copy failed: {0}", ex.Message)); }
         finally { _fileTransferCancel = null; _fileTransferGate.Release(); }
     }
 
@@ -100,7 +100,7 @@ public sealed partial class PersonaBotView
         }
         if (shown == "installing")
         {
-            SetStatus(_fileTransferStatus = "Files copied to " + destination + ". Installing a file manager (PCManFM) to show them; it opens in a moment.");
+            SetStatus(_fileTransferStatus = Loc.Format("Files copied to {0}. Installing a file manager (PCManFM) to show them; it opens in a moment.", destination));
         }
         System.Diagnostics.Trace.WriteLine($"PersonaBotView.ShowCopiedFolderAsync exit: {shown ?? "not shown"}");
     }
@@ -116,23 +116,23 @@ public sealed partial class PersonaBotView
             var storage = TopLevel.GetTopLevel(this)?.StorageProvider;
             if (clipboard == null || storage == null) return;
             var before = await ClipboardStampAsync();
-            SetStatus(_fileTransferStatus = "Copying Linux files for Windows paste…");
+            SetStatus(_fileTransferStatus = Loc.Text("Copying Linux files for Windows paste…"));
             var paths = await new GuestFileTransfer(runtime.Shell, CurrentProfile).ExportAsync(files.Paths, cancel.Token);
             if (!current() || before != await ClipboardStampAsync())
-            { SetStatus(_fileTransferStatus = "Files received, but the clipboard changed. Copy them again in Linux to paste in Windows."); return; }
+            { SetStatus(_fileTransferStatus = Loc.Text("Files received, but the clipboard changed. Copy them again in Linux to paste in Windows.")); return; }
             var data = new DataTransfer();
             foreach (var path in paths)
             {
                 IStorageItem? item = Directory.Exists(path) ? await storage.TryGetFolderFromPathAsync(path) : await storage.TryGetFileFromPathAsync(path);
-                if (item == null) throw new IOException("The received files could not be placed on the Windows clipboard.");
+                if (item == null) throw new IOException(Loc.Text("The received files could not be placed on the Windows clipboard."));
                 data.Add(DataTransferItem.Create(DataFormat.File, item));
             }
             if (!current()) return;
             await clipboard.SetDataAsync(data); // Clipboard takes ownership, including the folders.
-            SetStatus(_fileTransferStatus = "Files copied from Linux. Paste them into a Windows folder with Ctrl+V.");
+            SetStatus(_fileTransferStatus = Loc.Text("Files copied from Linux. Paste them into a Windows folder with Ctrl+V."));
         }
         catch (OperationCanceledException) when (cancel.IsCancellationRequested) { }
-        catch (Exception ex) { SetStatus(_fileTransferStatus = "File copy failed: " + ex.Message); }
+        catch (Exception ex) { SetStatus(_fileTransferStatus = Loc.Format("File copy failed: {0}", ex.Message)); }
         finally { _fileTransferCancel = null; _fileTransferGate.Release(); }
     }
 

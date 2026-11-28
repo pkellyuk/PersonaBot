@@ -37,11 +37,11 @@ public sealed class DesktopService : Service
     {
         PersonaBotLog.Info($"DesktopService.OnStartCommand: startId={startId}");
         var manager = (NotificationManager?)GetSystemService(NotificationService);
-        manager?.CreateNotificationChannel(new NotificationChannel(ChannelId, "Linux desktop", NotificationImportance.Low));
+        manager?.CreateNotificationChannel(new NotificationChannel(ChannelId, Loc.Text("Linux desktop"), NotificationImportance.Low));
         var open = PendingIntent.GetActivity(this, 0, new Intent(this, typeof(MainActivity)), PendingIntentFlags.Immutable);
         var notification = new Notification.Builder(this, ChannelId)
             .SetContentTitle("PersonaBot")
-            .SetContentText("Your Linux testing desktop is running")
+            .SetContentText(Loc.Text("Your Linux testing desktop is running"))
             .SetSmallIcon(global::Android.Resource.Drawable.IcMenuView)
             .SetContentIntent(open)
             .SetOngoing(true)

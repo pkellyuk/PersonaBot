@@ -85,7 +85,7 @@ public sealed class WindowsPlatform : IPersonaBotPlatform
 
     public GuestProfile Profile => GuestProfile.QemuTinyCore;
 
-    public string ApiKeyHint => "API key (encrypted for your Windows account)";
+    public string ApiKeyHint => Loc.Text("API key (encrypted for your Windows account)");
 
     public bool PreferCompactLayout => false;
 
@@ -161,26 +161,26 @@ public sealed class WindowsPlatform : IPersonaBotPlatform
         if (machine.IsOriginal)
         {
             if (machine.Distribution != "tinycore-17") System.Diagnostics.Trace.WriteLine($"WindowsPlatform.CannotRun: {machine.Id} is an original install of {machine.Distribution}, not tinycore-17");
-            return machine.Distribution == "tinycore-17" ? null : $"{machine.Name} isn't a Windows install.";
+            return machine.Distribution == "tinycore-17" ? null : Loc.Format("{0} isn't a Windows install.", machine.Name);
         }
         if (AndroidGuestInstaller.IsAndroid(machine.Distribution) && AndroidGuestInstaller.For(machine) == null)
         {
             System.Diagnostics.Trace.WriteLine($"WindowsPlatform.CannotRun: {machine.Id} is Android on {machine.Architecture}, not aarch64");
-            return "This Android release has no image for the selected architecture.";
+            return Loc.Text("This Android release has no image for the selected architecture.");
         }
         if (!AndroidGuestInstaller.IsAndroid(machine.Distribution) && CloudImages.For(machine) == null)
         {
             if (machine.Distribution.StartsWith("android-", StringComparison.Ordinal))
-                return "This build supports Android 16 ARM64 only. This saved Android guest needs a compatible runtime; its disk has been kept.";
+                return Loc.Text("This build supports Android 16 ARM64 only. This saved Android guest needs a compatible runtime; its disk has been kept.");
             System.Diagnostics.Trace.WriteLine($"WindowsPlatform.CannotRun: {machine.Id} has no cloud image for {machine.Distribution} {machine.Architecture}");
-            return $"{machine.Name} can't be installed on Windows.";
+            return Loc.Format("{0} can't be installed on Windows.", machine.Name);
         }
         var qemuPath = BundledQemu.ExecutablePath;
         var qemu = CloudRuntime.QemuFor(qemuPath, machine.Architecture);
         if (!File.Exists(qemu))
         {
             System.Diagnostics.Trace.WriteLine($"WindowsPlatform.CannotRun: {machine.Id} needs {qemu}, which is missing");
-            return $"PersonaBot's bundled {Path.GetFileName(qemu)} is missing. Restore the complete app folder.";
+            return Loc.Format("PersonaBot's bundled {0} is missing. Restore the complete app folder.", Path.GetFileName(qemu));
         }
         if (machine.Architecture == "aarch64")
         {
@@ -220,7 +220,7 @@ public sealed class WindowsPlatform : IPersonaBotPlatform
     public IVoice? Voice => SharedVoice.Value;
 
     public string? HypervisorAdvice => WindowsHypervisor.Failure is { } failure
-        ? $"QEMU couldn't use the {WindowsHypervisor.Name} ({failure}), so machines use software emulation until PersonaBot restarts."
+        ? Loc.Format("QEMU couldn't use the {0} ({1}), so machines use software emulation until PersonaBot restarts.", WindowsHypervisor.Name, failure)
         : WindowsHypervisor.IsPresent ? null : WindowsHypervisor.Advice;
 
     /// <summary>Debian and Ubuntu cloud images, on either architecture (ARM64 is emulated on a PC).</summary>
@@ -248,7 +248,7 @@ public sealed class WindowsPlatform : IPersonaBotPlatform
         if (runtime is AndroidGuestRuntime)
         {
             System.Diagnostics.Trace.WriteLine($"WindowsPlatform.AfterStartAsync exit: Android ready, graphics {runtime.GraphicsStatus}");
-            status("Android is ready · " + runtime.GraphicsStatus);
+            status(Loc.Format("Android is ready · {0}", runtime.GraphicsStatus));
             return;
         }
         if (runtime is CloudRuntime cloud)
@@ -263,12 +263,12 @@ public sealed class WindowsPlatform : IPersonaBotPlatform
             throw new ArgumentException("The Windows platform runs only its QEMU guests.", nameof(runtime));
         }
         _accelerators[Machine.OriginalId] = vm.Accelerator;
-        if (settings.UseSharedGpu) status("Tiny Core uses basic graphics. Shared GPU acceleration is available for Debian and Ubuntu machines.");
+        if (settings.UseSharedGpu) status(Loc.Text("Tiny Core uses basic graphics. Shared GPU acceleration is available for Debian and Ubuntu machines."));
         if (vm.AcceleratorFallback is { } fallback)
         {
             System.Diagnostics.Trace.TraceWarning($"WindowsPlatform.AfterStartAsync: Tiny Core fell back from the hypervisor: {fallback}");
             WindowsHypervisor.MarkFailed(fallback);
-            status($"The {WindowsHypervisor.Name} didn't work for this machine ({fallback}); using software emulation.");
+            status(Loc.Format("The {0} didn't work for this machine ({1}); using software emulation.", WindowsHypervisor.Name, fallback));
         }
         var asked = vm.Resolution;
         System.Diagnostics.Trace.WriteLine($"WindowsPlatform.AfterStartAsync: Tiny Core on {vm.Accelerator}, ensuring the desktop at {asked}");
@@ -280,7 +280,7 @@ public sealed class WindowsPlatform : IPersonaBotPlatform
         {
             System.Diagnostics.Trace.TraceWarning($"WindowsPlatform.AfterStartAsync: adopting {width}x{height} instead of {asked.Width}x{asked.Height}");
             vm.AdoptScreenSize(width, height);
-            status($"The desktop started at {width} × {height}: {asked} isn't available on this machine's display.");
+            status(Loc.Format("The desktop started at {0} × {1}: {2} isn't available on this machine's display.", width, height, asked));
         }
         if (!vm.Restored)
         {
@@ -297,35 +297,35 @@ public sealed class WindowsPlatform : IPersonaBotPlatform
         _cpus = new NumericUpDown { Minimum = 1, Maximum = 256 };
         _ram = new NumericUpDown { Minimum = machine?.Distribution.StartsWith("android-", StringComparison.Ordinal) == true ? 4096 : 1024, Maximum = 131072, Increment = 1024 };
         _disk = new NumericUpDown { Minimum = machine == null ? 4 : 8, Maximum = 512, IsEnabled = machine == null || MachineResources.CanGrowDisk(machine) };
-        _useHypervisor = new CheckBox { Content = $"Use the {WindowsHypervisor.Name} when it's switched on", IsChecked = settings.UseHypervisor };
-        _useSharedGpu = new CheckBox { Content = "Try shared GPU acceleration (Debian and Ubuntu)", IsChecked = settings.UseSharedGpu };
-        _playSound = new CheckBox { Content = "Play the machine's sound on this PC (Debian and Ubuntu)", IsChecked = settings.PlaySound };
+        _useHypervisor = new CheckBox { Content = Loc.Format("Use the {0} when it's switched on", WindowsHypervisor.Name), IsChecked = settings.UseHypervisor };
+        _useSharedGpu = new CheckBox { Content = Loc.Text("Try shared GPU acceleration (Debian and Ubuntu)"), IsChecked = settings.UseSharedGpu };
+        _playSound = new CheckBox { Content = Loc.Text("Play the machine's sound on this PC (Debian and Ubuntu)"), IsChecked = settings.PlaySound };
         _cpus.Value = settings.CpuCount;
         _ram.Value = settings.MemoryMb;
         _disk.Value = settings.DiskGb;
         var panel = new StackPanel { Spacing = 12 };
-        panel.Children.Add(Label("Virtual CPUs")); panel.Children.Add(_cpus);
-        panel.Children.Add(Label("RAM · MB")); panel.Children.Add(_ram);
-        panel.Children.Add(Label("Persistent disk · GB")); panel.Children.Add(_disk);
-        panel.Children.Add(Label("Speed")); panel.Children.Add(_useHypervisor);
+        panel.Children.Add(Label(Loc.Text("Virtual CPUs"))); panel.Children.Add(_cpus);
+        panel.Children.Add(Label(Loc.Text("RAM · MB"))); panel.Children.Add(_ram);
+        panel.Children.Add(Label(Loc.Text("Persistent disk · GB"))); panel.Children.Add(_disk);
+        panel.Children.Add(Label(Loc.Text("Speed"))); panel.Children.Add(_useHypervisor);
         panel.Children.Add(new TextBlock
         {
             Text = WindowsHypervisor.IsPresent
-                ? $"The {WindowsHypervisor.Name} is on: x86-64 machines run at close to full speed. ARM64 machines are always emulated on a PC."
-                : "The " + WindowsHypervisor.Name + " is off, so machines run in software emulation (slower, especially the first start). " + WindowsHypervisor.Advice,
+                ? Loc.Format("The {0} is on: x86-64 machines run at close to full speed. ARM64 machines are always emulated on a PC.", WindowsHypervisor.Name)
+                : Loc.Format("The {0} is off, so machines run in software emulation (slower, especially the first start). {1}", WindowsHypervisor.Name, WindowsHypervisor.Advice),
             TextWrapping = TextWrapping.Wrap, Foreground = WindowsHypervisor.IsPresent ? Brushes.LightGreen : Brushes.Khaki
         });
-        panel.Children.Add(new TextBlock { Text = "The screen size is set per machine in the VM window. Setup downloads Linux and Firefox. No shared Windows folders or host tools. Standard VM networking supports public and local development sites.", TextWrapping = TextWrapping.Wrap, Foreground = Brushes.LightGray });
-        panel.Children.Add(Label("Graphics")); panel.Children.Add(_useSharedGpu);
+        panel.Children.Add(new TextBlock { Text = Loc.Text("The screen size is set per machine in the VM window. Setup downloads Linux and Firefox. No shared Windows folders or host tools. Standard VM networking supports public and local development sites."), TextWrapping = TextWrapping.Wrap, Foreground = Brushes.LightGray });
+        panel.Children.Add(Label(Loc.Text("Graphics"))); panel.Children.Add(_useSharedGpu);
         panel.Children.Add(new TextBlock
         {
-            Text = "Shares your GPU with Linux while Windows keeps using it, using PersonaBot's bundled QEMU. Applies at the next boot. If the graphics driver cannot support it, uses basic graphics. Tiny Core keeps its existing display and snapshots.",
+            Text = Loc.Text("Shares your GPU with Linux while Windows keeps using it, using PersonaBot's bundled QEMU. Applies at the next boot. If the graphics driver cannot support it, uses basic graphics. Tiny Core keeps its existing display and snapshots."),
             TextWrapping = TextWrapping.Wrap, Foreground = Brushes.LightGray
         });
-        panel.Children.Add(Label("Sound")); panel.Children.Add(_playSound);
+        panel.Children.Add(Label(Loc.Text("Sound"))); panel.Children.Add(_playSound);
         panel.Children.Add(new TextBlock
         {
-            Text = "Sound from Linux, including the bots' Firefox, plays through this PC's speakers. Output only: the machine has no microphone. Applies at the next boot; machines made before sound get it then (internet access needed, and the desktop restarts once).",
+            Text = Loc.Text("Sound from Linux, including the bots' Firefox, plays through this PC's speakers. Output only: the machine has no microphone. Applies at the next boot; machines made before sound get it then (internet access needed, and the desktop restarts once)."),
             TextWrapping = TextWrapping.Wrap, Foreground = Brushes.LightGray
         });
         return panel;
@@ -351,7 +351,7 @@ public sealed class WindowsPlatform : IPersonaBotPlatform
         if (settings.CpuCount < 1 || settings.CpuCount > 256 || settings.MemoryMb < 1024 || settings.MemoryMb > 131072 || settings.DiskGb < 4 || settings.DiskGb > 512)
         {
             System.Diagnostics.Trace.TraceWarning($"WindowsPlatform.ValidateMachine: rejected cpus={settings.CpuCount}, ramMb={settings.MemoryMb}, diskGb={settings.DiskGb}");
-            throw new ArgumentException("Use 1–256 CPUs, 1024–131072 MB RAM and 4–512 GB disk.");
+            throw new ArgumentException(Loc.Text("Use 1–256 CPUs, 1024–131072 MB RAM and 4–512 GB disk."));
         }
     }
 
@@ -375,12 +375,12 @@ public sealed class WindowsPlatform : IPersonaBotPlatform
         }
         // CloudRuntime handles provisioning and reports Firefox startup separately. Some older
         // guests can have a working desktop without the current provisioning marker.
-        status("Checking the desktop…");
+        status(Loc.Text("Checking the desktop…"));
         var check = await cloud.Shell.ExecuteAsync("xdpyinfo >/dev/null", token);
         if (!check.TrimEnd().EndsWith("Exit code: 0", StringComparison.Ordinal))
         {
             System.Diagnostics.Trace.TraceError($"WindowsPlatform.AfterCloudStartAsync: {cloud.MachineId} desktop isn't ready (X display missing): {check.Trim()}");
-            throw new IOException("The desktop isn't ready: " + check.Trim());
+            throw new IOException(Loc.Format("The desktop isn't ready: {0}", check.Trim()));
         }
         System.Diagnostics.Trace.WriteLine($"WindowsPlatform.AfterCloudStartAsync: {cloud.MachineId} desktop found");
         var asked = new GuestResolution(cloud.ScreenBounds.Width, cloud.ScreenBounds.Height);
@@ -392,7 +392,7 @@ public sealed class WindowsPlatform : IPersonaBotPlatform
         {
             System.Diagnostics.Trace.TraceWarning($"WindowsPlatform.AfterCloudStartAsync: {cloud.MachineId} came up at {width}x{height}, not {mode}; adopting it");
             cloud.AdoptScreenSize(width, height);
-            status($"The desktop started at {width} × {height}: {asked} isn't available on this machine's display.");
+            status(Loc.Format("The desktop started at {0} × {1}: {2} isn't available on this machine's display.", width, height, asked));
         }
         System.Diagnostics.Trace.WriteLine($"WindowsPlatform.AfterCloudStartAsync exit: {cloud.MachineId} desktop {width}x{height}");
     }
@@ -409,8 +409,7 @@ public sealed class WindowsPlatform : IPersonaBotPlatform
         return (System.Buffers.Binary.BinaryPrimitives.ReadInt32BigEndian(png.AsSpan(16, 4)), System.Buffers.Binary.BinaryPrimitives.ReadInt32BigEndian(png.AsSpan(20, 4)));
     }
 
-    public string MachineSummary(IGuestRuntime runtime) => $"{runtime.CpuCount} CPUs · {runtime.ScreenBounds.Width} × {runtime.ScreenBounds.Height}"
-        + (runtime is CloudRuntime cloud ? $" · {cloud.GraphicsSummary}" : runtime is AndroidGuestRuntime ? " · " + runtime.GraphicsStatus : "");
+    public string MachineSummary(IGuestRuntime runtime) => Loc.Format("{0} CPUs · {1} × {2}{3}", runtime.CpuCount, runtime.ScreenBounds.Width, runtime.ScreenBounds.Height, (runtime is CloudRuntime cloud ? $" · {cloud.GraphicsSummary}" : runtime is AndroidGuestRuntime ? " · " + runtime.GraphicsStatus : ""));
 
     private static TextBlock Label(string text) => new() { Text = text, FontSize = 14, Margin = new Thickness(0, 8, 0, 3), Foreground = Brushes.LightGray };
 }

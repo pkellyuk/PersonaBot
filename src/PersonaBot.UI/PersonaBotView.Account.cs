@@ -55,17 +55,16 @@ public sealed partial class PersonaBotView
             _personUser.Text = current.LinuxUser;
         }
         _personPassword.Text = ""; _personPasswordAgain.Text = "";
-        if (current != null) _personPassword.PlaceholderText = "Leave blank to keep your password";
+        if (current != null) _personPassword.PlaceholderText = Loc.Text("Leave blank to keep your password");
         var form = new StackPanel { Spacing = 8 };
         form.Children.Add(Label(Loc.Text("Your name"))); form.Children.Add(_personName);
         form.Children.Add(Label(Loc.Text("Your Linux user name"))); form.Children.Add(_personUser);
-        form.Children.Add(Label(current == null ? "Choose a password" : "New password")); form.Children.Add(_personPassword);
+        form.Children.Add(Label(current == null ? Loc.Text("Choose a password") : Loc.Text("New password"))); form.Children.Add(_personPassword);
         form.Children.Add(Label(Loc.Text("Password again"))); form.Children.Add(_personPasswordAgain);
         form.Children.Add(new TextBlock
         {
-            Text = "Your own account on every Linux computer, with sudo: `sudo bash` never asks for your password. The password is "
-                 + "for logging in (and unlocking the screen). PersonaBot keeps only Linux's one-way hash of it, never the password itself."
-                 + (changing && current != null ? " Computers installed before you made this account keep their own desktop user; your account is added beside it." : ""),
+            Text = Loc.Format("Your own account on every Linux computer, with sudo: `sudo bash` never asks for your password. The password is for logging in (and unlocking the " +
+                "screen). PersonaBot keeps only Linux's one-way hash of it, never the password itself.{0}", (changing && current != null ? Loc.Text(" Computers installed before you made this account keep their own desktop user; your account is added beside it.") : "")),
             TextWrapping = TextWrapping.Wrap, FontSize = 12, Foreground = Brush("#A9B5CC")
         });
         Trace.WriteLine("PersonaBotView.BuildPersonAccountForm exit");
@@ -83,7 +82,7 @@ public sealed partial class PersonaBotView
         if (!keep && password != again)
         {
             Trace.TraceWarning("PersonaBotView.SavePersonAccountFromForm: the two passwords differ, not saving");
-            throw new ArgumentException("The two passwords are different.");
+            throw new ArgumentException(Loc.Text("The two passwords are different."));
         }
         var account = PersonAccounts.Save(_personName.Text ?? "", _personUser.Text ?? "", keep ? null : password, PersonaUsers);
         _personPassword.Text = ""; _personPasswordAgain.Text = "";
@@ -120,7 +119,7 @@ public sealed partial class PersonaBotView
                 error.Text = ex.Message;
             }
         }, ButtonKind.Primary));
-        buttons.Children.Add(Button(firstTime ? "Later" : "Cancel", () =>
+        buttons.Children.Add(Button(firstTime ? Loc.Text("Later") : Loc.Text("Cancel"), () =>
         {
             Trace.WriteLine($"PersonaBotView.ShowPersonAccountDialog: {(firstTime ? "Later" : "Cancel")} clicked");
             if (firstTime) PersonAccounts.MarkAsked();

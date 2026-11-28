@@ -19,6 +19,7 @@
   -->
   <application
       android:label="PersonaBot"
+      android:localeConfig="@xml/locales_config"
       android:extractNativeLibs="true"
       android:allowBackup="false">
     <service android:name="com.personabot.app.DesktopService" android:foregroundServiceType="specialUse" android:exported="false">

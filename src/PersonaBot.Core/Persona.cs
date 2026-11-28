@@ -59,13 +59,28 @@ public static class DefaultPersonas
 {
     public const string WebsiteTesterId = "website-tester";
 
+    /// <summary>
+    /// A built-in persona as it is first saved: its name and tagline in the person's language (they can rename it
+    /// afterwards). The instructions stay English: they are for the AI.
+    /// </summary>
+    public static Persona Localized(Persona persona)
+    {
+        ArgumentNullException.ThrowIfNull(persona);
+        return new Persona
+        {
+            Id = persona.Id, ProjectId = persona.ProjectId, Name = Loc.Text(persona.Name), LinuxUser = persona.LinuxUser, Uid = persona.Uid,
+            Avatar = persona.Avatar, Colour = persona.Colour, Tagline = Loc.Text(persona.Tagline), Instructions = persona.Instructions,
+            BuiltIn = persona.BuiltIn, FullSudo = persona.FullSudo, Voice = persona.Voice, Position = persona.Position
+        };
+    }
+
     public static IReadOnlyList<Persona> All { get; } =
     [
         new()
         {
-            Id = WebsiteTesterId, ProjectId = ChatStore.DefaultProjectId, Name = "Website Tester", LinuxUser = null, Uid = 0,
+            Id = WebsiteTesterId, ProjectId = ChatStore.DefaultProjectId, Name = Loc.Mark("Website Tester"), LinuxUser = null, Uid = 0,
             Avatar = "website-tester", Colour = "#F5B21B", BuiltIn = true, Position = 0,
-            Tagline = "Tests websites and reports defects with evidence.",
+            Tagline = Loc.Mark("Tests websites and reports defects with evidence."),
             Instructions = """
                 You are a focused website testing assistant. Work from the user's requested testing scope and
                 ask for missing credentials or scope in chat. Distinguish a reproducible website defect from an
@@ -76,9 +91,9 @@ public static class DefaultPersonas
         },
         new()
         {
-            Id = "researcher", ProjectId = "persona-researcher", Name = "Researcher", LinuxUser = "researcher", Uid = 2001,
+            Id = "researcher", ProjectId = "persona-researcher", Name = Loc.Mark("Researcher"), LinuxUser = "researcher", Uid = 2001,
             Avatar = "researcher", Colour = "#4F8CFF", BuiltIn = true, Position = 1,
-            Tagline = "Browses, collects sources and summarises with links.",
+            Tagline = Loc.Mark("Browses, collects sources and summarises with links."),
             Instructions = """
                 You research questions on the web. Search widely, open the sources themselves rather than
                 trusting snippets, and prefer primary and recent sources. Summarise clearly with a link for
@@ -88,9 +103,9 @@ public static class DefaultPersonas
         },
         new()
         {
-            Id = "admin-helper", ProjectId = "persona-admin-helper", Name = "Admin Helper", LinuxUser = "helper", Uid = 2002,
+            Id = "admin-helper", ProjectId = "persona-admin-helper", Name = Loc.Mark("Admin Helper"), LinuxUser = "helper", Uid = 2002,
             Avatar = "admin-helper", Colour = "#22C98F", BuiltIn = true, Position = 2,
-            Tagline = "Forms and routine web chores; asks before submitting.",
+            Tagline = Loc.Mark("Forms and routine web chores; asks before submitting."),
             Instructions = """
                 You do routine web chores: filling in forms, checking accounts, downloading statements,
                 booking and tidying. Always show the user what you are about to submit and wait for their
@@ -100,9 +115,9 @@ public static class DefaultPersonas
         },
         new()
         {
-            Id = "coder", ProjectId = "persona-coder", Name = "Coder", LinuxUser = "coder", Uid = 2003,
+            Id = "coder", ProjectId = "persona-coder", Name = Loc.Mark("Coder"), LinuxUser = "coder", Uid = 2003,
             Avatar = "coder", Colour = "#9B7BFA", BuiltIn = true, Position = 3,
-            Tagline = "Writes and runs code in the Linux computer.",
+            Tagline = Loc.Mark("Writes and runs code in the Linux computer."),
             Instructions = """
                 You write, run and debug code inside the Linux computer, mostly from the terminal with bash.
                 Keep projects under ~/projects, use git for anything worth keeping, and run the code or its
@@ -112,9 +127,9 @@ public static class DefaultPersonas
         },
         new()
         {
-            Id = "accountant", ProjectId = "persona-accountant", Name = "Accountant", LinuxUser = "accountant", Uid = 2004,
+            Id = "accountant", ProjectId = "persona-accountant", Name = Loc.Mark("Accountant"), LinuxUser = "accountant", Uid = 2004,
             Avatar = "accountant", Colour = "#14B8A6", BuiltIn = true, Position = 4,
-            Tagline = "Bookkeeping and sums, always showing the working.",
+            Tagline = Loc.Mark("Bookkeeping and sums, always showing the working."),
             Instructions = """
                 You help with bookkeeping: reading statements and receipts, categorising, reconciling and
                 building simple spreadsheets or CSV files in ~/books. Always show your working and check
@@ -166,8 +181,8 @@ public sealed class PersonaStore
                 {
                     continue;
                 }
-                Insert(persona);
-                Trace.WriteLine($"PersonaStore: seeded {persona.Id}");
+                Insert(DefaultPersonas.Localized(persona));
+                Trace.WriteLine($"PersonaStore: seeded {persona.Id} in '{Loc.Language}'");
             }
             EnsureProjects();
         });
@@ -218,7 +233,7 @@ public sealed class PersonaStore
         if (existing.Any(p => string.Equals(p.Name, cleanName, StringComparison.OrdinalIgnoreCase)))
         {
             Trace.TraceWarning($"PersonaStore.Create: refused '{cleanName}': the name is taken");
-            throw new ArgumentException($"There is already a persona called {cleanName}.");
+            throw new ArgumentException(Loc.Format("There is already a persona called {0}.", cleanName));
         }
         var user = SuggestLinuxUser(cleanName, existing, PersonAccounts.Load()?.LinuxUser);
         Trace.WriteLine($"PersonaStore.Create: '{cleanName}' gets Linux user {user}, avatar {avatar}, instructions {instructions?.Length ?? 0} chars");
@@ -249,7 +264,7 @@ public sealed class PersonaStore
         if (All.Any(p => p.Id != persona.Id && string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase)))
         {
             Trace.TraceWarning($"PersonaStore.Update: refused {persona.Id} as '{name}': the name is taken");
-            throw new ArgumentException($"There is already a persona called {name}.");
+            throw new ArgumentException(Loc.Format("There is already a persona called {0}.", name));
         }
         var colour = HexColour.IsMatch(persona.Colour ?? "") ? persona.Colour! : current.Colour;
         Trace.WriteLine($"PersonaStore.Update: {persona.Id} as '{name}', avatar {persona.Avatar}, colour {colour}{(colour == persona.Colour ? "" : " (kept: given colour invalid)")}, full sudo {current.FullSudo} -> {persona.FullSudo}, voice {current.Voice ?? "default"} -> {persona.Voice ?? "default"}, instructions {persona.Instructions?.Length ?? 0} chars");
@@ -274,7 +289,7 @@ public sealed class PersonaStore
         if (persona.BuiltIn)
         {
             Trace.TraceWarning($"PersonaStore.Delete: refused {id}: built in");
-            throw new InvalidOperationException($"{persona.Name} is built in and can't be deleted.");
+            throw new InvalidOperationException(Loc.Format("{0} is built in and can't be deleted.", persona.Name));
         }
         Trace.WriteLine($"PersonaStore.Delete enter: {id}");
         var chats = new ChatStore(persona.ProjectId, projectName: persona.Name);
@@ -325,7 +340,7 @@ public sealed class PersonaStore
         if (!LinuxName.IsMatch(candidate))
         {
             Trace.TraceWarning($"PersonaStore.SuggestLinuxUser: '{candidate}' from '{name}' is not a valid Linux name");
-            throw new ArgumentException($"Could not make a Linux user name from '{name}'.");
+            throw new ArgumentException(Loc.Format("Could not make a Linux user name from '{0}'.", name));
         }
         Trace.WriteLine($"PersonaStore.SuggestLinuxUser exit: {candidate}{(candidate == letters ? "" : $" ({letters} was taken)")}");
         return candidate;
@@ -337,12 +352,12 @@ public sealed class PersonaStore
         if (clean.Length == 0)
         {
             Trace.TraceWarning("PersonaStore.CleanName: refused an empty name");
-            throw new ArgumentException("Enter a name for the persona.");
+            throw new ArgumentException(Loc.Text("Enter a name for the persona."));
         }
         if (clean.Length > 40)
         {
             Trace.TraceWarning($"PersonaStore.CleanName: refused a {clean.Length}-char name");
-            throw new ArgumentException("Keep the persona's name to 40 characters.");
+            throw new ArgumentException(Loc.Text("Keep the persona's name to 40 characters."));
         }
         return clean;
     }

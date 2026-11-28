@@ -23,7 +23,7 @@ public sealed partial class PersonaBotView
         try { await work(limit.Token); }
         catch (OperationCanceledException ex) when (!token.IsCancellationRequested)
         {
-            throw new GuestStartupException(name, name + " stopped responding. Try again or inspect the disk with Rescue.",
+            throw new GuestStartupException(name, Loc.Format("{0} stopped responding. Try again or inspect the disk with Rescue.", name),
                 _machine == null ? "" : Path.Combine(_machine.Folder, "guest-boot.log"), ex);
         }
     }
@@ -40,41 +40,41 @@ public sealed partial class PersonaBotView
         _startupActions.Children.Clear();
         if (_booting)
         {
-            _startupActions.Children.Add(Button("Cancel startup", () => { _startupCancellation?.Cancel(); SetStatus("Stopping startup…"); }));
+            _startupActions.Children.Add(Button(Loc.Text("Cancel startup"), () => { _startupCancellation?.Cancel(); SetStatus(Loc.Text("Stopping startup…")); }));
             return;
         }
         if (_rescueBusy)
         {
-            _startupActions.Children.Add(Button("Cancel rescue", () => _rescueCancellation?.Cancel()));
+            _startupActions.Children.Add(Button(Loc.Text("Cancel rescue"), () => _rescueCancellation?.Cancel()));
             return;
         }
         if (_startupError == null || _vm != null) return;
-        _startupActions.Children.Add(Button("Try again", async () => await StartVmAsync(), ButtonKind.Primary));
+        _startupActions.Children.Add(Button(Loc.Text("Try again"), async () => await StartVmAsync(), ButtonKind.Primary));
         if (_machine != null && _platform.SupportsRescue(_machine))
         {
-            _startupActions.Children.Add(Button("Rescue: inspect disk", () => _rescueTask = RunRescueAsync(repair: false)));
-            _startupActions.Children.Add(Button("Repair filesystem on a copy", () => _rescueTask = RunRescueAsync(repair: true)));
+            _startupActions.Children.Add(Button(Loc.Text("Rescue: inspect disk"), () => _rescueTask = RunRescueAsync(repair: false)));
+            _startupActions.Children.Add(Button(Loc.Text("Repair filesystem on a copy"), () => _rescueTask = RunRescueAsync(repair: true)));
         }
         if (_rescueResult is { } result)
         {
-            _startupActions.Children.Add(Button("View rescue report", () => ShowRecoveryReport(result.ReportPath)));
+            _startupActions.Children.Add(Button(Loc.Text("View rescue report"), () => ShowRecoveryReport(result.ReportPath)));
             if (result.RepairedDisk != null)
-                _startupActions.Children.Add(Button("Review repaired disk", () => ConfirmRescueDisk(result)));
+                _startupActions.Children.Add(Button(Loc.Text("Review repaired disk"), () => ConfirmRescueDisk(result)));
         }
         if (_machine != null)
-            _startupActions.Children.Add(Button("View startup log", () => ShowRecoveryReport(Path.Combine(_machine.Folder, "guest-boot.log"))));
+            _startupActions.Children.Add(Button(Loc.Text("View startup log"), () => ShowRecoveryReport(Path.Combine(_machine.Folder, "guest-boot.log"))));
     }
 
     private void ShowRecoveryReport(string path)
     {
         string text;
-        try { text = File.Exists(path) ? File.ReadAllText(path) : "No log was written. " + path; }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { text = "The report could not be opened: " + ex.Message; }
+        try { text = File.Exists(path) ? File.ReadAllText(path) : Loc.Format("No log was written. {0}", path); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { text = Loc.Format("The report could not be opened: {0}", ex.Message); }
         var form = new StackPanel { Spacing = 12 };
         form.Children.Add(new TextBox { Text = text.Length > 60000 ? text[^60000..] : text, IsReadOnly = true,
             AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, Height = 350 });
-        form.Children.Add(Button("Close", CloseModal));
-        ShowModal("Recovery report", form, 760);
+        form.Children.Add(Button(Loc.Text("Close"), CloseModal));
+        ShowModal(Loc.Text("Recovery report"), form, 760);
     }
 
     private async Task RunRescueAsync(bool repair)
@@ -89,8 +89,8 @@ public sealed partial class PersonaBotView
             _startupError = _rescueResult.Summary;
             SetStatus(_rescueResult.Summary);
         }
-        catch (OperationCanceledException) { _startupError = "Rescue was cancelled. The original disk is unchanged."; }
-        catch (Exception ex) { _startupError = "Rescue could not complete: " + ex.Message + " The original disk is unchanged."; }
+        catch (OperationCanceledException) { _startupError = Loc.Text("Rescue was cancelled. The original disk is unchanged."); }
+        catch (Exception ex) { _startupError = Loc.Format("Rescue could not complete: {0} The original disk is unchanged.", ex.Message); }
         finally
         {
             _rescueCancellation.Dispose(); _rescueCancellation = null;
@@ -101,9 +101,9 @@ public sealed partial class PersonaBotView
     private void ConfirmRescueDisk(RescueResult result)
     {
         var form = new StackPanel { Spacing = 12 };
-        form.Children.Add(new TextBlock { Text = "Use this repaired disk for the next start? The original disk will be kept beside it as a backup. Filesystem repair can move damaged files into lost+found; review the rescue report first.", TextWrapping = TextWrapping.Wrap });
-        form.Children.Add(Button("View report", () => ShowRecoveryReport(result.ReportPath)));
-        form.Children.Add(Button("Use repaired disk", async () =>
+        form.Children.Add(new TextBlock { Text = Loc.Text("Use this repaired disk for the next start? The original disk will be kept beside it as a backup. Filesystem repair can move damaged files into lost+found; review the rescue report first."), TextWrapping = TextWrapping.Wrap });
+        form.Children.Add(Button(Loc.Text("View report"), () => ShowRecoveryReport(result.ReportPath)));
+        form.Children.Add(Button(Loc.Text("Use repaired disk"), async () =>
         {
             CloseModal();
             if (_machine == null || _vm != null || _booting || _rescueBusy || _vmChanging) return;
@@ -111,13 +111,13 @@ public sealed partial class PersonaBotView
             try
             {
                 await _platform.ApplyRescueAsync(_machine, _settings.ForMachine(_machine), result, _lifetime.Token);
-                _startupError = "The repaired disk is ready. The original disk is preserved as a backup. Choose Try again.";
+                _startupError = Loc.Text("The repaired disk is ready. The original disk is preserved as a backup. Choose Try again.");
                 _rescueResult = result with { RepairedDisk = null };
             }
-            catch (Exception ex) { _startupError = "The repaired disk could not be applied: " + ex.Message; }
+            catch (Exception ex) { _startupError = Loc.Format("The repaired disk could not be applied: {0}", ex.Message); }
             finally { _vmChanging = false; UpdateVmButtons(); }
         }, ButtonKind.Primary));
-        form.Children.Add(Button("Keep original disk", CloseModal));
-        ShowModal("Use repaired disk?", form);
+        form.Children.Add(Button(Loc.Text("Keep original disk"), CloseModal));
+        ShowModal(Loc.Text("Use repaired disk?"), form);
     }
 }

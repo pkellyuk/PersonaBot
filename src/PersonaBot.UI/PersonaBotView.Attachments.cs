@@ -82,9 +82,9 @@ public sealed partial class PersonaBotView
             Title = Loc.Text("Attach files"), AllowMultiple = true,
             FileTypeFilter =
             [
-                new FilePickerFileType("All files") { Patterns = ["*"] },
-                new FilePickerFileType("Images") { Patterns = ["*.png", "*.jpg", "*.jpeg", "*.gif", "*.bmp", "*.webp"] },
-                new FilePickerFileType("Documents") { Patterns = ["*.pdf", "*.doc", "*.docx", "*.xls", "*.xlsx", "*.ppt", "*.pptx", "*.txt", "*.md", "*.csv"] }
+                new FilePickerFileType(Loc.Text("All files")) { Patterns = ["*"] },
+                new FilePickerFileType(Loc.Text("Images")) { Patterns = ["*.png", "*.jpg", "*.jpeg", "*.gif", "*.bmp", "*.webp"] },
+                new FilePickerFileType(Loc.Text("Documents")) { Patterns = ["*.pdf", "*.doc", "*.docx", "*.xls", "*.xlsx", "*.ppt", "*.pptx", "*.txt", "*.md", "*.csv"] }
             ]
         });
         await AddFilesFromPathsAsync(LocalPaths(picked));
@@ -113,7 +113,7 @@ public sealed partial class PersonaBotView
         ArgumentNullException.ThrowIfNull(attachment);
         _files.Add(attachment);
         Trace.WriteLine($"PersonaBotView.AddFile: '{attachment.FileName}' kind={attachment.Kind} size={attachment.ByteSize} error={attachment.Error ?? "none"}");
-        SetStatus(string.IsNullOrEmpty(attachment.Error) ? $"Attached {attachment.FileName}." : $"Could not attach {attachment.FileName}: {attachment.Error}");
+        SetStatus(string.IsNullOrEmpty(attachment.Error) ? Loc.Format("Attached {0}.", attachment.FileName) : Loc.Format("Could not attach {0}: {1}", attachment.FileName, attachment.Error));
         RefreshFileChips();
     }
 
@@ -175,9 +175,9 @@ public sealed partial class PersonaBotView
 
     private static string Describe(ChatAttachment file) => file.Kind switch
     {
-        ChatAttachmentKind.Image => "Image",
-        ChatAttachmentKind.Text => "Text",
-        _ => string.IsNullOrEmpty(Path.GetExtension(file.FileName)) ? "File" : Path.GetExtension(file.FileName).TrimStart('.').ToUpperInvariant()
+        ChatAttachmentKind.Image => Loc.Text("Image"),
+        ChatAttachmentKind.Text => Loc.Text("Text"),
+        _ => string.IsNullOrEmpty(Path.GetExtension(file.FileName)) ? Loc.Text("File") : Path.GetExtension(file.FileName).TrimStart('.').ToUpperInvariant()
     };
 
     /// <summary>Takes the staged files for sending and clears the chips.</summary>

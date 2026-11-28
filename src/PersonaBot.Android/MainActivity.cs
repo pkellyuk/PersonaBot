@@ -20,7 +20,11 @@ public sealed class MainActivity : AvaloniaMainActivity
     protected override void OnCreate(Bundle? savedInstanceState)
     {
         var smoke = Intent?.GetBooleanExtra("smoke", false) == true;
-        PersonaBotLog.Info($"MainActivity.OnCreate: smoke={smoke}");
+        // The device's language, or the one chosen for this app in Android's per-app language settings. .NET does
+        // not always report it, so it is read from Android before the interface (and its Loc.Configure) is built.
+        var language = Resources?.Configuration?.Locales.Get(0)?.ToLanguageTag();
+        PersonaBotLog.Info($"MainActivity.OnCreate: smoke={smoke}, Android language '{language ?? "(unknown)"}'");
+        Loc.SetSystemLanguage(language);
         PersonaBotAndroidApp.ShowMainView(smoke);
         base.OnCreate(savedInstanceState);
         // Android 13+ hides the "desktop is running" notification until the user allows it. The

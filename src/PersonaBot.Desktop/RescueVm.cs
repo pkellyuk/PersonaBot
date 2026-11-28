@@ -96,7 +96,7 @@ public static class RescueVm
 
     public static async Task<RescueResult> RunAsync(Machine machine, Settings settings, bool repair, Action<string> status, CancellationToken token)
     {
-        if (!Supports(machine)) throw new NotSupportedException("Independent rescue currently supports Debian and Ubuntu cloud disks.");
+        if (!Supports(machine)) throw new NotSupportedException(Loc.Text("Independent rescue currently supports Debian and Ubuntu cloud disks."));
         using var lease = MachineLease.Acquire(machine.Folder);
         RecoveryDiskSwap.RecoverInterrupted(machine.Folder);
         var original = Path.GetFullPath(Path.Combine(machine.Folder, CloudInstaller.DiskName));
@@ -105,7 +105,7 @@ public static class RescueVm
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(token);
         limit.CancelAfter(TimeSpan.FromMinutes(10));
         var ct = limit.Token;
-        status("Checking the original disk before rescue…");
+        status(Loc.Text("Checking the original disk before rescue…"));
         var fingerprint = await FingerprintAsync(original, ct);
         var folder = Path.Combine(machine.Folder, "recovery", DateTime.UtcNow.ToString("yyyyMMdd-HHmmss") + "-" + Guid.NewGuid().ToString("N")[..8]);
         Directory.CreateDirectory(folder);
@@ -133,8 +133,8 @@ public static class RescueVm
         };
         foreach (var argument in BuildArguments(systemDisk, target, shellPort, repair, QemuAcceleration.Choose("x86_64", MachineCatalog.HostArchitecture, WindowsHypervisor.IsAvailable, settings.UseHypervisor), qmpPort))
             info.ArgumentList.Add(argument);
-        status("Starting the independent rescue VM (up to 2 minutes)…");
-        using var process = Process.Start(info) ?? throw new IOException("The rescue VM could not start.");
+        status(Loc.Text("Starting the independent rescue VM (up to 2 minutes)…"));
+        using var process = Process.Start(info) ?? throw new IOException(Loc.Text("The rescue VM could not start."));
         var errors = process.StandardError.ReadToEndAsync();
         var stdout = process.StandardOutput.ReadToEndAsync();
         await using var shell = new GuestShell();
@@ -145,7 +145,7 @@ public static class RescueVm
             boot.CancelAfter(TimeSpan.FromMinutes(2));
             while (true)
             {
-                if (process.HasExited) throw new IOException("Rescue VM stopped: " + await errors);
+                if (process.HasExited) throw new IOException(Loc.Format("Rescue VM stopped: {0}", await errors));
                 if (File.Exists(bootLog) && ReadShared(bootLog).Contains(ReadyMarker, StringComparison.Ordinal)) break;
                 await Task.Delay(500, boot.Token);
             }
@@ -157,14 +157,14 @@ public static class RescueVm
             await qmp.ConnectAsync(qmpPort, connect.Token);
             await qmp.ExecuteAsync("device_add", new { driver = "virtio-blk-pci", drive = "target", id = "rescue-target", bus = "rescue-port" }, connect.Token);
             await shell.ExecuteAsync("udevadm settle --timeout=10; test -b /dev/vdb", ct);
-            status(repair ? "Repairing the filesystem on a separate disk copy…" : "Inspecting the original disk in read-only mode…");
+            status(repair ? Loc.Text("Repairing the filesystem on a separate disk copy…") : Loc.Text("Inspecting the original disk in read-only mode…"));
             var output = await shell.ExecuteAsync(InspectionScript(repair), ct);
             await File.WriteAllTextAsync(reportPath, output, ct);
             var repaired = repair && output.Split('\n').Any(line => line.Trim() == RepairMarker)
                 && output.TrimEnd().EndsWith("Exit code: 0", StringComparison.Ordinal);
-            return new RescueResult(repaired ? "Filesystem repair completed on a separate copy. Review the report before using it."
-                : repair ? "The filesystem needs further recovery. The original disk is unchanged; review the rescue report."
-                : "Rescue inspection finished. The original disk is unchanged; review the report for the cause.", reportPath, repaired ? target : null, fingerprint);
+            return new RescueResult(repaired ? Loc.Text("Filesystem repair completed on a separate copy. Review the report before using it.")
+                : repair ? Loc.Text("The filesystem needs further recovery. The original disk is unchanged; review the rescue report.")
+                : Loc.Text("Rescue inspection finished. The original disk is unchanged; review the report for the cause."), reportPath, repaired ? target : null, fingerprint);
         }
         catch (Exception ex)
         {
@@ -217,11 +217,11 @@ public static class RescueVm
         var hashPath = path + ".sha512";
         if (File.Exists(path) && File.Exists(hashPath)
             && await CloudInstaller.MatchesAsync(path, (await File.ReadAllTextAsync(hashPath, token)).Trim(), image.Hash, token)) return path;
-        status("Downloading the rescue environment. It is cached for future recoveries…");
+        status(Loc.Text("Downloading the rescue environment. It is cached for future recoveries…"));
         using var client = new HttpClient { Timeout = TimeSpan.FromMinutes(5) };
         var checksum = CloudImages.ReadChecksum(await client.GetStringAsync(image.BaseUrl + image.ChecksumFile, token), image.FileName);
-        await CloudInstaller.DownloadAsync(client, image.BaseUrl + image.FileName, path, "rescue image", status, token);
-        if (!await CloudInstaller.MatchesAsync(path, checksum, image.Hash, token)) throw new IOException("The rescue image failed its published checksum check.");
+        await CloudInstaller.DownloadAsync(client, image.BaseUrl + image.FileName, path, Loc.Text("rescue image"), status, token);
+        if (!await CloudInstaller.MatchesAsync(path, checksum, image.Hash, token)) throw new IOException(Loc.Text("The rescue image failed its published checksum check."));
         await File.WriteAllTextAsync(hashPath, checksum, token);
         return path;
     }
@@ -265,7 +265,7 @@ public static class RecoveryDiskSwap
         var original = Path.Combine(folder, CloudInstaller.DiskName);
         if (!File.Exists(original))
         {
-            if (!File.Exists(backup)) throw new IOException("The interrupted rescue swap needs manual recovery: both disks are missing.");
+            if (!File.Exists(backup)) throw new IOException(Loc.Text("The interrupted rescue swap needs manual recovery: both disks are missing."));
             File.Move(backup, original);
         }
         File.Delete(journal);
@@ -282,7 +282,7 @@ public static class RecoveryDiskSwap
         var original = Path.Combine(machine.Folder, CloudInstaller.DiskName);
         using (File.Open(original, FileMode.Open, FileAccess.ReadWrite, FileShare.None)) { }
         if (result.SourceFingerprint == null || await RescueVm.FingerprintAsync(original, token) != result.SourceFingerprint)
-            throw new IOException("The original disk has changed since rescue. Run a new rescue before applying a repair.");
+            throw new IOException(Loc.Text("The original disk has changed since rescue. Run a new rescue before applying a repair."));
         var id = Guid.NewGuid().ToString("N");
         var swap = new Swap($"desktop-rescue-{id}-original.qcow2", $"desktop-rescue-{id}-candidate.qcow2");
         var candidate = Path.Combine(machine.Folder, swap.Candidate);

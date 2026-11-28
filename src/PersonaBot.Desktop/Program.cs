@@ -34,6 +34,23 @@ internal static class Program
             System.Diagnostics.Trace.WriteLine($"Program.Main: data directory {Settings.DataDirectory}");
             args = args.Where((_, i) => i != dataAt && i != dataAt + 1).ToArray();
         }
+        // "--language <tag>": the language to use where Settings says "Same as this device" (fr, de, zh-Hans… or
+        // pseudo), for trying a translation or taking screenshots without changing Windows.
+        string? languageOverride = null;
+        var languageAt = Array.IndexOf(args, "--language");
+        if (languageAt >= 0)
+        {
+            if (languageAt + 1 >= args.Length || string.IsNullOrWhiteSpace(args[languageAt + 1]))
+            {
+                System.Diagnostics.Trace.TraceWarning("Program.Main: --language without a language");
+                Console.Error.WriteLine("--language needs a language, such as fr or zh-Hans.");
+                Environment.ExitCode = 2;
+                return;
+            }
+            languageOverride = args[languageAt + 1];
+            System.Diagnostics.Trace.WriteLine($"Program.Main: language override '{languageOverride}'");
+            args = args.Where((_, i) => i != languageAt && i != languageAt + 1).ToArray();
+        }
         // One PersonaBot per data folder (smoke checks included: they start QEMU in the same machine folder). A second
         // copy brings the running one's window forward and leaves.
         using var instance = SingleInstance.TryAcquire(Settings.Root);
@@ -51,10 +68,19 @@ internal static class Program
         System.Diagnostics.Trace.WriteLine($"Program.Main: Automaton home configured; QEMU {BundledQemu.ExecutablePath}");
         Settings.KeyStore = new DpapiKeyStore();
         // Syslog, before anything else logs: everything PersonaBot and Automaton write, and the machines' logs if chosen.
-        try { PersonaBotLogging.Apply(Settings.Load().Logging ?? new LogSettings()); }
+        // The language too, before any window, message or start-up error is worded.
+        WindowsLanguages.Apply();
+        if (languageOverride != null) Loc.SetSystemLanguage(languageOverride);
+        try
+        {
+            var saved = Settings.Load();
+            PersonaBotLogging.Apply(saved.Logging ?? new LogSettings());
+            Loc.Configure(saved.Language);
+        }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
         {
-            System.Diagnostics.Trace.WriteLine("Program.Main: logging settings unreadable, syslog stays off: " + ex.Message);
+            System.Diagnostics.Trace.WriteLine("Program.Main: settings unreadable, syslog stays off and the language follows Windows: " + ex.Message);
+            Loc.Configure(null);
         }
         if (args.Length == 2 && args[0] == "--smoke-rescue")
         {

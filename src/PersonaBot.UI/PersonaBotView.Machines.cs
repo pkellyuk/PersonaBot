@@ -52,9 +52,9 @@ public sealed partial class PersonaBotView
             content.Children.Add(Heading(Loc.Text("Speed")));
             content.Children.Add(speed);
         }
-        content.Children.Add(Heading("Snapshots" + (_machine != null ? " · " + _machine.Name : "")));
+        content.Children.Add(Heading(Loc.Format("Snapshots{0}", (_machine != null ? " · " + _machine.Name : ""))));
         content.Children.Add(BuildSnapshotSection());
-        ShowInVmWindow("VM", content);
+        ShowInVmWindow(Loc.Text("VM"), content);
         Trace.WriteLine("PersonaBotView.ShowVmWindow exit");
     }
 
@@ -87,7 +87,7 @@ public sealed partial class PersonaBotView
         if (_machines == null)
         {
             Trace.WriteLine($"PersonaBotView.MachinesSection: no machine store yet (preview={_preview})");
-            list.Children.Add(new TextBlock { Text = _preview ? "Preview mode runs the original install only." : "The machines list appears once PersonaBot has started.", Foreground = Brush("#A9B5CC"), TextWrapping = TextWrapping.Wrap });
+            list.Children.Add(new TextBlock { Text = _preview ? Loc.Text("Preview mode runs the original install only.") : Loc.Text("The machines list appears once PersonaBot has started."), Foreground = Brush("#A9B5CC"), TextWrapping = TextWrapping.Wrap });
             return list;
         }
         var defaultId = _machines.DefaultId;
@@ -111,11 +111,11 @@ public sealed partial class PersonaBotView
         var mine = machine.DesktopUser == account.LinuxUser;
         line.Children.Add(new TextBlock
         {
-            Text = mine ? $"Desktop runs as you ({account.LinuxUser})" : $"Desktop runs as {machine.DesktopUser} (installed before your account)",
+            Text = mine ? Loc.Format("Desktop runs as you ({0})", account.LinuxUser) : Loc.Format("Desktop runs as {0} (installed before your account)", machine.DesktopUser),
             FontSize = 12, Foreground = Brush("#A9B5CC"), VerticalAlignment = VerticalAlignment.Center
         });
         if (mine) return line;
-        var change = Button($"Use my account ({account.LinuxUser})", () =>
+        var change = Button(Loc.Format("Use my account ({0})", account.LinuxUser), () =>
         {
             Trace.WriteLine($"PersonaBotView.DesktopUserSwitch: {machine.Id} {machine.DesktopUser} -> {account.LinuxUser} (running={running})");
             try
@@ -124,16 +124,16 @@ public sealed partial class PersonaBotView
             }
             catch (ArgumentException ex)
             {
-                SetStatus("Couldn't switch the desktop's user: " + ex.Message);
+                SetStatus(Loc.Format("Couldn't switch the desktop's user: {0}", ex.Message));
                 return;
             }
             SetStatus(running
-                ? $"{machine.Name}'s desktop will run as {account.LinuxUser} from its next start: restart it (↻) to switch now. {machine.DesktopUser}'s files stay in /home/{machine.DesktopUser}."
-                : $"{machine.Name}'s desktop will run as {account.LinuxUser} when it starts.");
+                ? Loc.Format("{0}'s desktop will run as {1} from its next start: restart it (↻) to switch now. {2}'s files stay in /home/{3}.", machine.Name, account.LinuxUser, machine.DesktopUser, machine.DesktopUser)
+                : Loc.Format("{0}'s desktop will run as {1} when it starts.", machine.Name, account.LinuxUser));
             ShowVmWindow();
         }, ButtonKind.Secondary);
-        ToolTip.SetTip(change, $"Log the desktop in as your own account ({account.LinuxUser}) instead of {machine.DesktopUser}, from this machine's next start. " +
-                               $"It starts with a fresh home and browser (sign in to sites again); {machine.DesktopUser}'s files stay where they are.");
+        ToolTip.SetTip(change, Loc.Format("Log the desktop in as your own account ({0}) instead of {1}, from this machine's next start. It starts with a fresh home and browser (sign in to " +
+            "sites again); {2}'s files stay where they are.", account.LinuxUser, machine.DesktopUser, machine.DesktopUser));
         line.Children.Add(change);
         return line;
     }
@@ -168,13 +168,13 @@ public sealed partial class PersonaBotView
         Trace.WriteLine($"PersonaBotView.MachineRow: {machine.Id} default={isDefault} running={running} tabOpen={tabOpen} installed={installed} booting={_booting} changing={_vmChanging} cannot={cannot ?? "none"}");
         if (!installed && cannot == null)
         {
-            var install = Button(_installing ? "Installing…" : "Install", async () => await PrepareMachineAsync(machine), ButtonKind.Primary);
+            var install = Button(_installing ? Loc.Text("Installing…") : Loc.Text("Install"), async () => await PrepareMachineAsync(machine), ButtonKind.Primary);
             install.IsEnabled = !_installing;
             actions.Children.Add(Spaced(install));
         }
         if (!running || _machine?.Id != machine.Id)
         {
-            var start = Button(_machineTabs ? (tabOpen ? "Show tab" : "Open in tab") : _vm != null ? "Switch to this" : "Start", async () => await SwitchMachineAsync(machine), ButtonKind.Primary);
+            var start = Button(_machineTabs ? (tabOpen ? Loc.Text("Show tab") : Loc.Text("Open in tab")) : _vm != null ? Loc.Text("Switch to this") : Loc.Text("Start"), async () => await SwitchMachineAsync(machine), ButtonKind.Primary);
             start.IsEnabled = cannot == null && !_booting && !_closing && !_vmChanging;
             if (cannot != null) ToolTip.SetTip(start, cannot);
             actions.Children.Add(Spaced(start));
@@ -192,7 +192,7 @@ public sealed partial class PersonaBotView
         {
             var sizes = new ComboBox { ItemsSource = GuestResolution.Offered.Select(r => r.ToString()).ToList(), MinWidth = 130, VerticalAlignment = VerticalAlignment.Center };
             sizes.SelectedIndex = GuestResolution.Offered.ToList().FindIndex(r => r.Width == machine.ScreenWidth && r.Height == machine.ScreenHeight);
-            ToolTip.SetTip(sizes, running ? "Screen size: applies when this machine next starts (use ↻ to restart it now)" : "Screen size");
+            ToolTip.SetTip(sizes, running ? Loc.Text("Screen size: applies when this machine next starts (use ↻ to restart it now)") : Loc.Text("Screen size"));
             sizes.SelectionChanged += (_, _) =>
             {
                 if (sizes.SelectedIndex < 0) return;
@@ -201,7 +201,7 @@ public sealed partial class PersonaBotView
                 Trace.WriteLine($"PersonaBotView.MachineRow: {machine.Id} screen size chosen {chosen} (running={running})");
                 _machines!.SetResolution(machine.Id, chosen);
                 machine.ScreenWidth = chosen.Width; machine.ScreenHeight = chosen.Height;
-                SetStatus(running ? $"{machine.Name} will use {chosen} after a restart (↻)." : $"{machine.Name} will start at {chosen}.");
+                SetStatus(running ? Loc.Format("{0} will use {1} after a restart (↻).", machine.Name, chosen) : Loc.Format("{0} will start at {1}.", machine.Name, chosen));
             };
             actions.Children.Add(Spaced(sizes));
         }
@@ -276,8 +276,8 @@ public sealed partial class PersonaBotView
                 Trace.WriteLine($"PersonaBotView.SpeedSection: UseHypervisor = {_settings.UseHypervisor}");
                 SaveChatPreferences();
                 SetStatus(_settings.UseHypervisor
-                    ? $"The {name} will be used from the next start (↻)."
-                    : "Machines will use software emulation from the next start (↻).");
+                    ? Loc.Format("The {0} will be used from the next start (↻).", name)
+                    : Loc.Text("Machines will use software emulation from the next start (↻)."));
                 ShowVmWindow();
             };
             panel.Children.Add(use);
@@ -306,7 +306,7 @@ public sealed partial class PersonaBotView
 
     private static string FormatBytes(long bytes) => bytes switch
     {
-        <= 0 => "not installed",
+        <= 0 => Loc.Text("not installed"),
         < 1024L * 1024 * 1024 => $"{bytes / (1024.0 * 1024):0} MB",
         _ => $"{bytes / (1024.0 * 1024 * 1024):0.0} GB"
     };
@@ -407,13 +407,12 @@ public sealed partial class PersonaBotView
         }
         content.Children.Add(new TextBlock
         {
-            Text = "Installing downloads the image and checks it against the distribution's published checksum while your current machine keeps running. "
-                 + "The new machine's first start then installs its desktop and Firefox; under emulation that takes a while (longer still for another architecture)."
-                 + (_platform.HypervisorAdvice is { } advice ? " " + advice : ""),
+            Text = Loc.Format("Installing downloads the image and checks it against the distribution's published checksum while your current machine keeps running. The new " +
+                "machine's first start then installs its desktop and Firefox; under emulation that takes a while (longer still for another architecture).{0}", (_platform.HypervisorAdvice is { } advice ? " " + advice : "")),
             TextWrapping = TextWrapping.Wrap, FontSize = 11, Foreground = Brush("#A9B5CC")
         });
         content.Children.Add(Button(Loc.Text("Back to machines"), ShowVmWindow));
-        ShowInVmWindow("VM · Add a machine", content);
+        ShowInVmWindow(Loc.Text("VM · Add a machine"), content);
         Trace.WriteLine("PersonaBotView.ShowAddMachine exit");
     }
 
@@ -453,7 +452,7 @@ public sealed partial class PersonaBotView
         content.Children.Add(new TextBlock { Text = Loc.Format("Installing {0}", machine.Name), FontSize = 16, FontWeight = FontWeight.SemiBold });
         content.Children.Add(new ProgressBar { IsIndeterminate = true, Height = 8, Foreground = Brush("#4F8CFF") });
         content.Children.Add(progressText);
-        ShowInVmWindow("VM · Installing", content);
+        ShowInVmWindow(Loc.Text("VM · Installing"), content);
         void Report(string text) => Avalonia.Threading.Dispatcher.UIThread.Post(() => progressText.Text = text);
         try
         {
@@ -467,12 +466,12 @@ public sealed partial class PersonaBotView
                 TextWrapping = TextWrapping.Wrap, Foreground = Brush("#A9B5CC")
             });
             var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
-            var start = Button(_vm != null ? "Switch to it now" : "Start it now", async () => await SwitchMachineAsync(machine));
+            var start = Button(_vm != null ? Loc.Text("Switch to it now") : Loc.Text("Start it now"), async () => await SwitchMachineAsync(machine));
             UiKit.Kind(start, ButtonKind.Primary);
             buttons.Children.Add(start);
             buttons.Children.Add(Button(Loc.Text("Later"), ShowVmWindow));
             done.Children.Add(buttons);
-            ShowInVmWindow("VM · Installed", done);
+            ShowInVmWindow(Loc.Text("VM · Installed"), done);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !_lifetime.IsCancellationRequested)
         {
@@ -482,7 +481,7 @@ public sealed partial class PersonaBotView
             failed.Children.Add(new TextBlock { Text = ex.Message, TextWrapping = TextWrapping.Wrap, Foreground = Brush("#F87171") });
             failed.Children.Add(new TextBlock { Text = Loc.Text("It stays in the list: use Install there to try again, or Remove it."), TextWrapping = TextWrapping.Wrap, Foreground = Brush("#A9B5CC") });
             failed.Children.Add(Button(Loc.Text("Back to machines"), ShowVmWindow));
-            ShowInVmWindow("VM · Install failed", failed);
+            ShowInVmWindow(Loc.Text("VM · Install failed"), failed);
         }
         finally
         {

@@ -63,7 +63,7 @@ public sealed class IssueReportTests
             Assert.Contains("Found 2 issues: the Pay button and a double charge.</p></div>", html);
             Assert.DoesNotContain("private reasoning", html);
             Assert.Contains("Something failed", html);
-            Assert.Contains("1 actions on the desktop", html);
+            Assert.Contains("1 action on the desktop", html);
             // Self-contained: the images are embedded and the recording plays from sampled, smaller frames.
             Assert.DoesNotContain("src=\"images/", html);
             var player = Regex.Match(html, "data-times=\"([0-9,]+)\"");

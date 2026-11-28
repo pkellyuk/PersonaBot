@@ -9,6 +9,8 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <RootNamespace>PersonaBot</RootNamespace>
+    <!-- Strings.resx holds English, the source language; Strings.[language].resx become satellite assemblies (Loc.cs). -->
+    <NeutralLanguage>en</NeutralLanguage>
     <!--
       Automaton's computer-use types still carry [SupportedOSPlatform("windows")] for their desktop
       paths. PersonaBot only uses the guest-only composition, which captures through IComputerScreen and

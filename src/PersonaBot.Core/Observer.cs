@@ -202,7 +202,7 @@ public static partial class Observer
         user.AppendLine(look.Text.Length > 2500 ? look.Text[..2500] : look.Text);
         return
         [
-            new Message { Id = Guid.NewGuid().ToString(), Role = "system", Content = system },
+            new Message { Id = Guid.NewGuid().ToString(), Role = "system", Content = Loc.AiLanguageNote is { Length: > 0 } language ? system + " " + language : system },
             new Message { Id = Guid.NewGuid().ToString(), Role = "user", Content = user.ToString() }
         ];
     }

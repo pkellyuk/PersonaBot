@@ -15,7 +15,7 @@ public static class MascotTour
     private static MascotActor? _guide;
     private static int _run;
 
-    private const string Goodbye = "Press F1 whenever you want me. You can pick me up and throw me, too.";
+    private static string Goodbye => Loc.Text("Press F1 whenever you want me. You can pick me up and throw me, too.");
 
     /// <summary>
     /// Runs the tour on <paramref name="layer"/> over the controls under <paramref name="root"/>, guided by
@@ -57,8 +57,8 @@ public static class MascotTour
         try
         {
             if (!await Do(guide.FlyTo(new Vector2(width * 0.62f, height * 0.42f)))) return;
-            var hello = guidePersona == null ? "Hi! I'm your PersonaBot." : $"Hi! I'm {guidePersona.Name}.";
-            if (!await Do(guide.Say(hello + " I've had an upgrade: I'm 3D now, and I've got a jetpack."))) return;
+            var hello = guidePersona == null ? Loc.Text("Hi! I'm your PersonaBot.") : Loc.Format("Hi! I'm {0}.", guidePersona.Name);
+            if (!await Do(guide.Say(Loc.Format("{0} I've had an upgrade: I'm 3D now, and I've got a jetpack.", hello)))) return;
             foreach (var (_, tip, bounds) in targets)
             {
                 var centre = new Vector2((float)bounds.Center.X, (float)bounds.Center.Y);
@@ -72,7 +72,7 @@ public static class MascotTour
                 if (!await Do(guide.Tap(new Vector2((float)stage.Center.X, (float)stage.Center.Y)))) return;
                 if (!await Do(guide.DanceOn(feet, 3.5f))) return;
                 if (!await Do(guide.FallOff(feet, (float)stage.Right))) return;
-                if (!await Do(guide.Say("I meant to do that.", 2))) return;
+                if (!await Do(guide.Say(Loc.Text("I meant to do that."), 2))) return;
             }
             if (!await Do(MeetTheTeamAsync(layer, guide, guidePersona, team ?? [], () => run == _run))) return;
             if (!await Do(guide.Say(Goodbye))) return;
@@ -129,7 +129,7 @@ public static class MascotTour
         }
         await Task.WhenAll(arrivals);
         if (!current()) { foreach (var bot in bots) layer.Remove(bot); return; }
-        await guide.Say("Meet the team: " + string.Join(", ", others.Select(p => p.Name)) + ". One bot for each job.");
+        await guide.Say(Loc.Format("Meet the team: {0}. One bot for each job.", string.Join(", ", others.Select(p => p.Name))));
         // A loop each, the guide too, slightly out of step.
         var loops = new List<Task> { guide.Celebrate() };
         foreach (var (bot, i) in bots.Select((b, n) => (b, n))) loops.Add(bot.Hover(0.12f * (i + 1)).ContinueWith(_ => bot.Celebrate(), TaskScheduler.FromCurrentSynchronizationContext()).Unwrap());

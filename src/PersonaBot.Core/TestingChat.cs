@@ -72,6 +72,9 @@ public sealed class TestingChat(Settings settings, GuestTools tools, IAIProvider
         if (verbosityInstruction != null)
             messages[0] = new Message { Role = "system", Content = _history[0].Content + "\n\n" + verbosityInstruction };
         if (Guide) messages[0] = new Message { Role = "system", Content = messages[0].Content + "\n\n" + GuideRules.Prompt };
+        // The instructions are English; this asks for what the person reads to be in the language they chose.
+        if (Loc.AiLanguageNote is { Length: > 0 } language)
+            messages[0] = new Message { Role = "system", Content = messages[0].Content + "\n\n" + language };
         if (fromVoice)
             messages[0] = new Message { Role = "system", Content = messages[0].Content +
                 "\n\nThe person's latest message includes speech PersonaBot transcribed from their microphone." };
@@ -253,8 +256,8 @@ public sealed class TestingChat(Settings settings, GuestTools tools, IAIProvider
         var trigger = compression.GetCompressionTriggerTokens();
         if (!force && starting <= trigger) return false;
         System.Diagnostics.Trace.WriteLine($"TestingChat.CompactAsync enter: {starting} tokens, trigger {trigger}, limit {compression.ContextLimitTokens}, force={force}");
-        emit("Context", $"Compacting the conversation: {starting:N0} tokens of {compression.ContextLimitTokens:N0}…");
-        ReportActivity("Tidying my notes to free up memory…");
+        emit("Context", Loc.Format("Compacting the conversation: {0:N0} tokens of {1:N0}…", starting, compression.ContextLimitTokens));
+        ReportActivity(Loc.Text("Tidying my notes to free up memory…"));
         var context = new ToolContext { Messages = _history };
         var applied = false;
         var previous = int.MaxValue;
@@ -282,8 +285,8 @@ public sealed class TestingChat(Settings settings, GuestTools tools, IAIProvider
         ToolImageMessages.KeepToolResultsTogether(_history);
         var final = ConversationContextCompressor.EstimateTokens(_history);
         emit("Context", applied
-            ? $"Compacted the conversation from {starting:N0} to {final:N0} tokens (limit {compression.ContextLimitTokens:N0}). Older messages are now a summary."
-            : "There was nothing to compact yet.");
+            ? Loc.Format("Compacted the conversation from {0:N0} to {1:N0} tokens (limit {2:N0}). Older messages are now a summary.", starting, final, compression.ContextLimitTokens)
+            : Loc.Text("There was nothing to compact yet."));
         ReportContextUsage();
         System.Diagnostics.Trace.WriteLine($"TestingChat.CompactAsync exit: applied={applied}, {starting} -> {final}");
         return applied;
@@ -343,17 +346,17 @@ public sealed class TestingChat(Settings settings, GuestTools tools, IAIProvider
         try
         {
             await RunCoreAsync(prompt, emit, token, image, images, goalId, fromVoice);
-            EndGoalWork(GoalRunState.Paused, _goalPauseReason ?? (goalId == null ? "The AI finished its reply with the goal still open." : null));
+            EndGoalWork(GoalRunState.Paused, _goalPauseReason ?? (goalId == null ? Loc.Text("The AI finished its reply with the goal still open.") : null));
         }
         catch (OperationCanceledException)
         {
             // Whoever cancelled knows why: the chat's view marks a run the person stopped.
-            EndGoalWork(GoalRunState.Paused, "The run was interrupted.");
+            EndGoalWork(GoalRunState.Paused, Loc.Text("The run was interrupted."));
             throw;
         }
         catch (Exception ex)
         {
-            EndGoalWork(GoalRunState.Stopped, "The run failed: " + ex.Message);
+            EndGoalWork(GoalRunState.Stopped, Loc.Format("The run failed: {0}", ex.Message));
             throw;
         }
     }
@@ -425,14 +428,14 @@ public sealed class TestingChat(Settings settings, GuestTools tools, IAIProvider
                 return goal.Status switch
                 {
                     GoalStatus.Active => null,
-                    GoalStatus.Completed => $"Goal achieved: {goal.Title}",
-                    GoalStatus.Blocked => $"Goal blocked: {goal.Title}. See Goals for the latest progress and notes.",
-                    _ => $"Goal run stopped: {goal.Title} ({goal.Status})."
+                    GoalStatus.Completed => Loc.Format("Goal achieved: {0}", goal.Title),
+                    GoalStatus.Blocked => Loc.Format("Goal blocked: {0}. See Goals for the latest progress and notes.", goal.Title),
+                    _ => Loc.Format("Goal run stopped: {0} ({1}).", goal.Title, goal.Status)
                 };
             }
-            catch (GoalNotFoundException) { return "Goal run stopped because the goal was deleted."; }
+            catch (GoalNotFoundException) { return Loc.Text("Goal run stopped because the goal was deleted."); }
         }
-        ReportActivity("Thinking…");
+        ReportActivity(Loc.Text("Thinking…"));
         var maxTurns = Math.Clamp(settings.MaxModelTurns, 1, 10000);
         var repliesWithoutTools = 0;
         string? goalRunEnd = null;
@@ -478,8 +481,8 @@ public sealed class TestingChat(Settings settings, GuestTools tools, IAIProvider
                 {
                     if (++repliesWithoutTools >= 2)
                     {
-                        _goalPauseReason = "The AI stopped taking actions.";
-                        emit("PersonaBot", "Goal paused because the AI stopped taking actions. Progress is saved in Goals.");
+                        _goalPauseReason = Loc.Text("The AI stopped taking actions.");
+                        emit("PersonaBot", Loc.Text("Goal paused because the AI stopped taking actions. Progress is saved in Goals."));
                         return;
                     }
                     _history.Add(CreateInstruction("The saved goal is still active. Take the next action, complete it if verified, or record and set its blocker."));
@@ -538,16 +541,36 @@ public sealed class TestingChat(Settings settings, GuestTools tools, IAIProvider
         Trace.WriteLine($"TestingChat.RunAsync: chat {ChatId} reached the limit of {maxTurns} turns");
         if (goalId != null)
         {
-            _goalPauseReason = $"It reached the limit of {maxTurns} model turns.";
-            emit("PersonaBot", $"Goal paused after {maxTurns} model turns. Progress is saved in Goals.");
+            _goalPauseReason = Loc.Format("It reached the limit of {0} model turns.", maxTurns);
+            emit("PersonaBot", Loc.Format("Goal paused after {0} model turns. Progress is saved in Goals.", maxTurns));
             return;
         }
         await ReportAtLimitAsync(suppliedProvider, maxTurns, emit, token);
-        emit("PersonaBot", $"Paused after {maxTurns} model turns. Review progress and send another message to continue. You can increase this limit in Setup.");
+        emit("PersonaBot", Loc.Format(TurnLimitNote, maxTurns));
         Trace.WriteLine($"TestingChat.RunAsync exit: chat {ChatId} paused at the turn limit, {runWatch.ElapsedMilliseconds} ms");
     }
 
     /// <summary>What the bot is told when it has used every model turn this message allows.</summary>
+    private static readonly string TurnLimitNote =
+        Loc.Mark("Paused after {0} model turns. Review progress and send another message to continue. You can increase this limit in Setup.");
+
+    /// <summary>
+    /// Whether a chat message is PersonaBot's own note that a run stopped at the turn limit, in English or in the
+    /// language now in use (the note is written in the language of the time).
+    /// </summary>
+    public static bool IsTurnLimitNote(string? text)
+    {
+        if (string.IsNullOrEmpty(text)) return false;
+        foreach (var format in new[] { TurnLimitNote, Loc.Text(TurnLimitNote) })
+        {
+            // Its first sentence, with any number where the turn count goes.
+            var first = format.Split(". ")[0];
+            var pattern = "^" + System.Text.RegularExpressions.Regex.Escape(first).Replace(@"\{0}", @"[\d\p{Zs}.,]+");
+            if (System.Text.RegularExpressions.Regex.IsMatch(text, pattern, System.Text.RegularExpressions.RegexOptions.CultureInvariant)) return true;
+        }
+        return false;
+    }
+
     public static string TurnLimitInstruction(int maxTurns) =>
         $"You've used the {maxTurns} steps allowed for this message, so stop working now and don't call any tools. " +
         "Report to the person: what you checked, what you found (say which screenshots or recordings on the timeline show each issue), " +
@@ -561,7 +584,7 @@ public sealed class TestingChat(Settings settings, GuestTools tools, IAIProvider
     private async Task ReportAtLimitAsync(IAIProvider? suppliedProvider, int maxTurns, Action<string, string> emit, CancellationToken token)
     {
         Trace.WriteLine($"TestingChat.ReportAtLimitAsync enter: maxTurns={maxTurns}");
-        ReportActivity("Writing up progress");
+        ReportActivity(Loc.Text("Writing up progress"));
         _history.Add(CreateInstruction(TurnLimitInstruction(maxTurns)));
         try
         {

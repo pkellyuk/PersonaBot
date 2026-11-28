@@ -23,15 +23,15 @@ internal static class VmHealthCheck
         string? backup = null;
         try
         {
-            if (!File.Exists(disk)) throw new IOException("The VM disk is missing.");
+            if (!File.Exists(disk)) throw new IOException(Loc.Text("The VM disk is missing."));
             var image = await PrepareImageAsync(status, token);
-            status("Checking the VM disk image…");
+            status(Loc.Text("Checking the VM disk image…"));
             await VmImage.RunAsync(qemuImg, work, token, "check", "--output=json", disk);
             if (diskName == "userdata.qcow2")
                 await VmImage.RunAsync(qemuImg, work, token, "check", "--output=json", Path.Combine(machine.Folder, "desktop.qcow2"));
             await VmImage.RunAsync(qemuImg, work, token, "create", "-f", "qcow2", "-F", "qcow2", "-b", disk, overlay);
 
-            status("Booting Tiny Core rescue Linux…");
+            status(Loc.Text("Booting Tiny Core rescue Linux…"));
             string summary;
             bool repaired;
             using (var rescue = StartRescue(qemu, image, work, out var port))
@@ -45,13 +45,13 @@ internal static class VmHealthCheck
                         try { await ConnectAsync(shell, rescue, port, work, startup.Token); }
                         catch (OperationCanceledException) when (!token.IsCancellationRequested)
                         {
-                            throw new IOException("The rescue terminal did not respond. See rescue-boot.log.");
+                            throw new IOException(Loc.Text("The rescue terminal did not respond. See rescue-boot.log."));
                         }
                     }
-                    status("Checking guest filesystems…");
+                    status(Loc.Text("Checking guest filesystems…"));
                     var check = await shell.ExecuteAsync(machine.IsOriginal ? CheckScript + "\n" + TinyCoreDesktopCheck : CheckScript, token);
                     await File.WriteAllTextAsync(report, check, token);
-                    if (!Succeeded(check)) throw new IOException("The rescue filesystem checks could not run.");
+                    if (!Succeeded(check)) throw new IOException(Loc.Text("The rescue filesystem checks could not run."));
                     // Keep filesystem contents, labels and filenames out of the provider request.
                     var checks = check.Split('\n').Select(line => line.TrimEnd())
                         .Where(line => line.StartsWith("PB_EXT_CHECK ", StringComparison.Ordinal)).ToArray();
@@ -65,7 +65,7 @@ internal static class VmHealthCheck
                     if (!string.IsNullOrEmpty(settings.ProtectedApiKey) ||
                         Uri.TryCreate(settings.BaseUrl, UriKind.Absolute, out var providerUri) && providerUri.IsLoopback)
                     {
-                        status("The AI is reviewing the health check…");
+                        status(Loc.Text("The AI is reviewing the health check…"));
                         try { advice = await HealthCheckAdvice.DiagnoseAsync(settings, evidence, token); }
                         catch (Exception ex) when (!token.IsCancellationRequested)
                         {
@@ -73,24 +73,26 @@ internal static class VmHealthCheck
                         }
                     }
                     summary = advice?.Summary ?? (checks.Length > 0
-                        ? $"Checked {checks.Length} ext filesystem(s). {(needsRepair ? "Filesystem inconsistencies were found. " : "")}AI diagnosis was unavailable."
-                        : "No ext filesystems were found on this disk. AI diagnosis was unavailable.");
+                        ? Loc.Format(needsRepair
+                            ? "Checked {0} ext filesystem(s). Filesystem inconsistencies were found. AI diagnosis was unavailable."
+                            : "Checked {0} ext filesystem(s). AI diagnosis was unavailable.", checks.Length)
+                        : Loc.Text("No ext filesystems were found on this disk. AI diagnosis was unavailable."));
                     repaired = needsRepair && (advice?.RepairFilesystem ?? true);
                     if (repaired)
                     {
-                        status("Repairing the filesystem on a copy…");
+                        status(Loc.Text("Repairing the filesystem on a copy…"));
                         var result = await shell.ExecuteAsync(RepairScript, token);
                         await File.AppendAllTextAsync(report, "\n" + result, token);
                         repaired = Succeeded(result);
-                        summary += repaired ? "\nFilesystem repair passed verification." : "\nThe repair did not pass verification. The original disk was kept.";
+                        summary += repaired ? Loc.Text("\nFilesystem repair passed verification.") : Loc.Text("\nThe repair did not pass verification. The original disk was kept.");
                     }
                     if ((!needsRepair || repaired) && missingDesktop && (advice?.RestoreTinyCoreDesktop ?? true))
                     {
-                        status("Restoring Tiny Core desktop settings on the copy…");
+                        status(Loc.Text("Restoring Tiny Core desktop settings on the copy…"));
                         var result = await shell.ExecuteAsync(TinyCoreDesktopRepair, token);
                         await File.AppendAllTextAsync(report, "\n" + result, token);
                         repaired = Succeeded(result);
-                        summary += repaired ? "\nRestored Tiny Core's desktop settings." : "\nDesktop settings could not be restored. The original disk was kept.";
+                        summary += repaired ? Loc.Text("\nRestored Tiny Core's desktop settings.") : Loc.Text("\nDesktop settings could not be restored. The original disk was kept.");
                     }
                 }
                 finally
@@ -101,7 +103,7 @@ internal static class VmHealthCheck
             }
             if (repaired)
             {
-                status("Saving the verified repair and keeping the original disk…");
+                status(Loc.Text("Saving the verified repair and keeping the original disk…"));
                 await VmImage.RunAsync(qemuImg, work, token, "convert", "-O", "qcow2", overlay, patched);
                 await VmImage.RunAsync(qemuImg, work, token, "check", patched);
                 token.ThrowIfCancellationRequested();
@@ -115,7 +117,7 @@ internal static class VmHealthCheck
         catch (Exception ex) when (!token.IsCancellationRequested)
         {
             await File.AppendAllTextAsync(report, "\nHealth check failed: " + ex.Message, CancellationToken.None);
-            return new HealthCheckResult("Health check failed: " + ex.Message, report, backup);
+            return new HealthCheckResult(Loc.Format("Health check failed: {0}", ex.Message), report, backup);
         }
         finally
         {
@@ -171,7 +173,7 @@ internal static class VmHealthCheck
             Directory.CreateDirectory(root);
             using var lease = MachineLease.Acquire(root);
             var iso = Path.Combine(root, "tinycore.iso");
-            await AndroidGuestInstaller.DownloadVerifiedAsync(VmImage.ImageUrl, iso, VmImage.ImageSha256, "Tiny Core rescue image", status, token);
+            await AndroidGuestInstaller.DownloadVerifiedAsync(VmImage.ImageUrl, iso, VmImage.ImageSha256, Loc.Text("Tiny Core rescue image"), status, token);
             await VmImage.RunAsync(Path.Combine(Environment.SystemDirectory, "tar.exe"), root, token, "-xf", iso, "boot/vmlinuz64", "boot/corepure64.gz");
             VmImage.BuildInitrd(Path.Combine(root, "boot", "corepure64.gz"), Path.Combine(root, "rescue.gz"), new Dictionary<string, byte[]>
             {
@@ -200,7 +202,7 @@ internal static class VmHealthCheck
             "-drive", "file=health-overlay.qcow2,format=qcow2,if=ide", "-nic", "none", "-display", "none",
             "-serial", "file:rescue-boot.log", "-serial", $"tcp:127.0.0.1:{port},server=on,wait=off", "-no-reboot"
         }) info.ArgumentList.Add(arg);
-        return Process.Start(info) ?? throw new IOException("Could not start the rescue VM.");
+        return Process.Start(info) ?? throw new IOException(Loc.Text("Could not start the rescue VM."));
     }
 
     private static async Task ConnectAsync(GuestShell shell, Process process, int port, string work, CancellationToken token)
@@ -224,7 +226,7 @@ internal static class VmHealthCheck
             catch (FileNotFoundException) { await Task.Delay(250, token); }
             catch (SocketException) when (!token.IsCancellationRequested) { await Task.Delay(250, token); }
         }
-        throw new IOException("The rescue VM exited before its terminal was ready. See rescue-boot.log.");
+        throw new IOException(Loc.Text("The rescue VM exited before its terminal was ready. See rescue-boot.log."));
     }
 
     // Probe partitions using the rescue image's tools. No guest filesystem is mounted or guest program run.

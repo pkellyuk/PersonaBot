@@ -7,7 +7,14 @@ namespace PersonaBot;
 public sealed partial class MainActivity
 {
     private enum NavigationMode { Buttons, Swipe, Both }
-    private static readonly Tab[] DisplayTabs = [Tab.Chats, Tab.Screen];
+
+    private static string NavigationLabel(NavigationMode mode) => mode switch
+    {
+        NavigationMode.Swipe => Loc.Text("Swipe"),
+        NavigationMode.Both => Loc.Text("Both"),
+        _ => Loc.Text("Buttons")
+    };
+    private static readonly Tab[] DisplayTabs = [Tab.Chats, Tab.Screen, Tab.Calendar];
 
     private NavigationMode _navigation;
     private Button _screensMenu = null!;
@@ -24,27 +31,27 @@ public sealed partial class MainActivity
 
     private View NavigationSetting()
     {
-        var button = ActionButton(_navigation.ToString());
-        button.ContentDescription = $"Navigation mode, {_navigation}";
+        var button = ActionButton(NavigationLabel(_navigation));
+        button.ContentDescription = Loc.Format("Navigation mode, {0}", NavigationLabel(_navigation));
         button.Click += (_, _) =>
         {
             var modes = Enum.GetValues<NavigationMode>();
             using var dialog = Dialog();
-            dialog.SetTitle("Navigation");
-            dialog.SetSingleChoiceItems(modes.Select(mode => mode.ToString()).ToArray(), Array.IndexOf(modes, _navigation), (sender, item) =>
+            dialog.SetTitle(Loc.Text("Navigation"));
+            dialog.SetSingleChoiceItems(modes.Select(NavigationLabel).ToArray(), Array.IndexOf(modes, _navigation), (sender, item) =>
             {
                 _navigation = modes[item.Which];
                 _preferences.Edit()!.PutString("navigation", _navigation.ToString())!.Apply();
                 (sender as AlertDialog)?.Dismiss();
                 Show(Tab.Settings);
             });
-            dialog.SetNegativeButton("Cancel", (_, _) => { });
+            dialog.SetNegativeButton(Loc.Text("Cancel"), (_, _) => { });
             dialog.Show();
         };
         var hint = _navigation == NavigationMode.Buttons
-            ? "Use the buttons below to switch screens."
-            : "Swipe left or right to switch screens. On the VM screen, swipe above the display.";
-        return Card(Label("Navigation", 16, bold: true), Label(hint, 13, Muted), button);
+            ? Loc.Text("Use the buttons below to switch screens.")
+            : Loc.Text("Swipe left or right to switch screens. On the VM screen, swipe above the display.");
+        return Card(Label(Loc.Text("Navigation"), 16, bold: true), Label(hint, 13, Muted), button);
     }
 
     private void UpdateNavigationVisibility()
@@ -59,13 +66,13 @@ public sealed partial class MainActivity
     {
         var tabs = DisplayTabs;
         using var dialog = Dialog();
-        dialog.SetTitle("Screens");
-        dialog.SetSingleChoiceItems(tabs.Select(tab => tab.ToString()).ToArray(), Array.IndexOf(tabs, _tab), (sender, item) =>
+        dialog.SetTitle(Loc.Text("Screens"));
+        dialog.SetSingleChoiceItems(tabs.Select(TabLabel).ToArray(), Array.IndexOf(tabs, _tab), (sender, item) =>
         {
             (sender as AlertDialog)?.Dismiss();
             if (tabs[item.Which] != _tab) Show(tabs[item.Which]);
         });
-        dialog.SetNegativeButton("Cancel", (_, _) => { });
+        dialog.SetNegativeButton(Loc.Text("Cancel"), (_, _) => { });
         dialog.Show();
     }
 

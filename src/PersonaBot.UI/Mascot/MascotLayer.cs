@@ -47,8 +47,8 @@ public sealed class MascotLayer : Control, ICustomHitTest
     /// <summary>Things it says when poked.</summary>
     private static readonly string[] PokeLines =
     [
-        "Hey!", "That tickles.", "Careful, I'm carrying a calculator.", "Boop.", "Need a hand?", "Wheee!",
-        "I'm on the clock, you know.", "Press F1 and I'll show you around."
+        Loc.Mark("Hey!"), Loc.Mark("That tickles."), Loc.Mark("Careful, I'm carrying a calculator."), Loc.Mark("Boop."), Loc.Mark("Need a hand?"), Loc.Mark("Wheee!"),
+        Loc.Mark("I'm on the clock, you know."), Loc.Mark("Press F1 and I'll show you around.")
     ];
 
     public MascotLayer()
@@ -424,7 +424,7 @@ public sealed class MascotLayer : Control, ICustomHitTest
         if (!_dragged)
         {
             actor.Release(Vector2.Zero);
-            var line = PokeLines[Random.Shared.Next(PokeLines.Length)];
+            var line = Loc.Text(PokeLines[Random.Shared.Next(PokeLines.Length)]);
             Trace.WriteLine($"MascotLayer.OnPointerReleased: {actor.Name} poked");
             actor.Poke(Quiet ? null : line);
             return;

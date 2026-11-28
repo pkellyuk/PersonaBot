@@ -21,7 +21,7 @@ internal sealed class AndroidScreenPreview : IAsyncDisposable
 
     public AndroidScreenPreview(IPAddress address, Func<CancellationToken, IAsyncEnumerable<byte[]>> frames)
     {
-        if (!ScreenPreviewProtocol.IsLocalAddress(address)) throw new ArgumentException("Use the PC's private IPv4 address.");
+        if (!ScreenPreviewProtocol.IsLocalAddress(address)) throw new ArgumentException(Loc.Text("Use the PC's private IPv4 address."));
         _certificate = CreateCertificate("PersonaBot Screen Preview", TimeSpan.FromDays(1));
         _listener = new TcpListener(address, 0);
         try { _listener.Start(1); }
@@ -126,30 +126,30 @@ internal sealed class AndroidScreenPreview : IAsyncDisposable
     public static void Show(Window owner, IPAddress address, Func<IGuestDisplayStream?> display)
     {
         AndroidScreenPreview? server = null;
-        var status = new TextBlock { Text = "Select a running VM, then start its read-only main display preview.", TextWrapping = TextWrapping.Wrap };
+        var status = new TextBlock { Text = Loc.Text("Select a running VM, then start its read-only main display preview."), TextWrapping = TextWrapping.Wrap };
         var code = new TextBox { IsReadOnly = true, IsVisible = false, TextWrapping = TextWrapping.Wrap };
-        var start = new Button { Content = "Start screen preview" };
+        var start = new Button { Content = Loc.Text("Start screen preview") };
         var window = new Window
         {
-            Title = "Android screen preview", Width = 490, SizeToContent = SizeToContent.Height,
+            Title = Loc.Text("Android screen preview"), Width = 490, SizeToContent = SizeToContent.Height,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
             Content = new StackPanel { Margin = new Thickness(18), Spacing = 10, Children = { status, code, start } }
         };
         start.Click += (_, _) =>
         {
             var source = display();
-            if (source == null) { status.Text = "Start an Ubuntu or Debian VM first."; return; }
+            if (source == null) { status.Text = Loc.Text("Start an Ubuntu or Debian VM first."); return; }
             try
             {
                 server = new AndroidScreenPreview(address, token => EncodeAsync(source, token));
                 code.Text = server.Code;
                 code.IsVisible = true;
-                status.Text = "Enter this code in the PersonaBot Screen Preview Android app. Close this window to stop sharing.";
+                status.Text = Loc.Text("Enter this code in the PersonaBot Screen Preview Android app. Close this window to stop sharing.");
                 start.IsVisible = false;
             }
             catch (SocketException)
             {
-                status.Text = "Could not listen on that IP address. Check it belongs to this PC’s Wi-Fi adapter.";
+                status.Text = Loc.Text("Could not listen on that IP address. Check it belongs to this PC’s Wi-Fi adapter.");
             }
         };
         window.Closed += async (_, _) => { if (server != null) await server.DisposeAsync(); };

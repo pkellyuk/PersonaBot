@@ -10,6 +10,10 @@ public sealed record CompanionMessage(string Role, string Text, DateTimeOffset T
     public const int MaxImageBytes = 3_000_000;
 }
 public sealed record CompanionQueuedMessage(string Id, string Preview, bool HasAttachments);
+public enum BookingRepeat { None, Daily, Weekdays, Weekly, Interval }
+public sealed record CompanionBooking(string Title, string? Persona, string? Colour, DateTime Start, DateTime End,
+    bool NeedsDesktop, BookingRepeat Repeat, int RepeatMinutes, string Instructions);
+public sealed record CompanionCalendarWeek(DateOnly Start, IReadOnlyList<CompanionBooking> Bookings, int? NextOffset);
 public sealed record CompanionInput(string Kind, double X = 0, double Y = 0, int Buttons = 0, int Scroll = 0,
     string? Text = null);
 public sealed record CompanionSuggestion(string Say, string? Question, IReadOnlyList<string> Options);
@@ -32,7 +36,8 @@ public sealed record CompanionRequest(string Action, CompanionChatKey? Chat = nu
     string? Text = null, Guid? MessageId = null, string? DeviceName = null, int? Before = null,
     string? PersonaId = null, string? QueueId = null, int? ImagePosition = null, DateTimeOffset? MessageTime = null,
     string? GoalId = null, string? Value = null, CompanionUpload? Upload = null,
-    Guid? GuideSession = null, Guid? GuideStep = null, IReadOnlyList<string>? Choices = null, bool FromVoice = false);
+    Guid? GuideSession = null, Guid? GuideStep = null, IReadOnlyList<string>? Choices = null, bool FromVoice = false,
+    DateOnly? CalendarWeek = null, int CalendarOffset = 0);
 public sealed record CompanionReply(string? Error = null, string? Pc = null, string? DeviceCode = null,
     IReadOnlyList<CompanionChat>? Chats = null, IReadOnlyList<CompanionMessage>? Messages = null,
     IReadOnlyList<CompanionMachine>? Machines = null, string? RunStatus = null, int? Earlier = null,
@@ -43,7 +48,8 @@ public sealed record CompanionReply(string? Error = null, string? Pc = null, str
     IReadOnlyList<CompanionGoal>? Goals = null, IReadOnlyList<CompanionWorkItem>? Tasks = null, string? Notice = null,
     CompanionChatPreferences? ChatPreferences = null, bool SupportsHelper = false,
     CompanionSuggestion? Suggestion = null, CompanionGuideState? Guide = null,
-    bool HumanSpeech = false, string? SpokenReply = null);
+    bool HumanSpeech = false, string? SpokenReply = null, bool SupportsQueueImmediate = false,
+    CompanionCalendarWeek? Calendar = null, bool SupportsCalendar = false);
 
 // One request and reply per authenticated connection. A screen request then uses the preview frame format.
 internal static class AndroidCompanionProtocol

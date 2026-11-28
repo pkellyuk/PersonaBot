@@ -8,9 +8,9 @@ public sealed partial class PersonaBotView
 
     public CompanionControl TakeCompanionControl(CompanionChatKey? key)
     {
-        if (_phoneControl != null) throw new InvalidOperationException("A phone already has control of this VM.");
+        if (_phoneControl != null) throw new InvalidOperationException(Loc.Text("A phone already has control of this VM."));
         if (_tools == null || CompanionScreen(key) is not { } screen)
-            throw new InvalidOperationException("The selected display is unavailable.");
+            throw new InvalidOperationException(Loc.Text("The selected display is unavailable."));
         var tools = _tools;
         var lease = new CancellationTokenSource();
         _phoneControl = lease;
@@ -32,7 +32,7 @@ public sealed partial class PersonaBotView
                 if (!ReferenceEquals(_phoneControl, lease)) return;
                 _phoneControl = null;
                 UpdateDesktopCursor();
-                _desktopState.Text = _frozen ? "FROZEN" : _pauseReady ? "AI PAUSED · LIVE" : "LIVE";
+                _desktopState.Text = _frozen ? Loc.Text("FROZEN") : _pauseReady ? Loc.Text("AI PAUSED · LIVE") : Loc.TextFor("desktop state", "LIVE");
                 _desktopState.Foreground = Brush(_frozen || _pauseReady ? "#FBBF24" : "#34D399");
                 ShowControlState();
                 if (BotsMustNotTouch) return;

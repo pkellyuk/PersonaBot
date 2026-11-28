@@ -32,12 +32,13 @@ public sealed class PairingScannerActivity : Activity, ISurfaceHolderCallback, C
     protected override void OnCreate(Bundle? savedInstanceState)
     {
         base.OnCreate(savedInstanceState);
-        _status = new TextView(this) { Text = "Point the camera at the QR code on your PC.", TextSize = 18 };
+        Title = Loc.Text("Scan pairing code");
+        _status = new TextView(this) { Text = Loc.Text("Point the camera at the QR code on your PC."), TextSize = 18 };
         _status.SetTextColor(Color.White);
         _status.SetPadding(24, 22, 24, 22);
         _preview = new SurfaceView(this);
         _preview.Holder!.AddCallback(this);
-        var cancel = new Button(this) { Text = "Cancel" };
+        var cancel = new Button(this) { Text = Loc.Text("Cancel") };
         cancel.Click += (_, _) => Finish();
         var root = new LinearLayout(this) { Orientation = Orientation.Vertical };
         root.SetBackgroundColor(Color.Rgb(11, 19, 32));
@@ -68,7 +69,7 @@ public sealed class PairingScannerActivity : Activity, ISurfaceHolderCallback, C
     {
         base.OnRequestPermissionsResult(requestCode, permissions, grantResults);
         if (grantResults.Length > 0 && grantResults[0] == Permission.Granted) StartCamera(_preview.Holder);
-        else _status.Text = "Camera access is off. Go back to enter the pairing code.";
+        else _status.Text = Loc.Text("Camera access is off. Go back to enter the pairing code.");
     }
 
     public void SurfaceCreated(ISurfaceHolder holder) => StartCamera(holder);
@@ -119,7 +120,7 @@ public sealed class PairingScannerActivity : Activity, ISurfaceHolderCallback, C
         catch (Exception ex) when (ex is Java.Lang.Exception or InvalidOperationException or IOException)
         {
             StopCamera();
-            _status.Text = "The camera is unavailable. Go back to enter the pairing code.";
+            _status.Text = Loc.Text("The camera is unavailable. Go back to enter the pairing code.");
         }
     }
 

@@ -12,7 +12,8 @@ public sealed partial class PersonaBotView
     public Machine? CurrentMachine => _machine;
     public string CurrentPersonaId => _persona.Id;
     public bool HasRunningMachine => _vm != null || _booting || _installing || _vmChanging;
-    public string MachineState => _closing ? "Closing" : _booting ? "Starting" : _healthCancellation != null ? "Checking health" : _vm != null ? "Running" : "Stopped";
+    /// <summary>The machine's state. It stays English: code compares it and the Android companion receives it. Show it with Loc.Text(state).</summary>
+    public string MachineState => _closing ? Loc.Mark("Closing") : _booting ? Loc.Mark("Starting") : _healthCancellation != null ? Loc.Mark("Checking health") : _vm != null ? Loc.Mark("Running") : Loc.Mark("Stopped");
     public event Action? MachineStateChanged;
 
     /// <summary>Where the machine tabs sit in this view: under the header, above the chat list and desktop.</summary>

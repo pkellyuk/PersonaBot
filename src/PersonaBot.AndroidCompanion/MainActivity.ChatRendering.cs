@@ -33,7 +33,7 @@ public sealed partial class MainActivity
         author.SetSingleLine(true);
         author.Ellipsize = TextUtils.TruncateAt.End;
         header.AddView(author, new LinearLayout.LayoutParams(0, -2, 1));
-        header.AddView(CopyButton(message.Text, "Copy message", "Message copied"), new LinearLayout.LayoutParams(Dp(44), Dp(38)));
+        header.AddView(CopyButton(message.Text, Loc.Text("Copy message"), Loc.Text("Message copied")), new LinearLayout.LayoutParams(Dp(44), Dp(38)));
         return header;
     }
 
@@ -107,7 +107,7 @@ public sealed partial class MainActivity
                 text.SetPadding(Dp(10), 0, Dp(10), Dp(8));
                 var codePanel = Column();
                 codePanel.Background = Shape(Canvas, Line);
-                codePanel.AddView(CopyButton(source, "Copy code", "Code copied"), new LinearLayout.LayoutParams(Dp(44), Dp(38))
+                codePanel.AddView(CopyButton(source, Loc.Text("Copy code"), Loc.Text("Code copied")), new LinearLayout.LayoutParams(Dp(44), Dp(38))
                 { Gravity = GravityFlags.End, RightMargin = Dp(42) });
                 codePanel.AddView(ScrollMarkdownBlock(text));
                 return codePanel;
@@ -221,7 +221,7 @@ public sealed partial class MainActivity
         void ShowImage(Bitmap bitmap, Button? button = null)
         {
             if (button != null) card.RemoveView(button);
-            var image = new ImageView(this) { ContentDescription = "Chat image" };
+            var image = new ImageView(this) { ContentDescription = Loc.Text("Chat image") };
             image.SetAdjustViewBounds(true);
             image.SetScaleType(ImageView.ScaleType.FitCenter);
             image.SetImageBitmap(bitmap);
@@ -229,31 +229,31 @@ public sealed partial class MainActivity
         }
         if (images.TryGetValue(key, out var cached)) { ShowImage(cached); return; }
 
-        var load = ActionButton("Show image");
+        var load = ActionButton(Loc.Text("Show image"));
         AddSpaced(card, load);
         load.Click += async (_, _) =>
         {
             load.Enabled = false;
-            load.Text = "Loading image…";
+            load.Text = Loc.Text("Loading image…");
             try
             {
                 var reply = await client.RequestAsync(new("message-image", chat, ImagePosition: position, MessageTime: time), token);
                 if (token.IsCancellationRequested) return;
                 if (reply.MessageImage is not { Length: > 0 and <= CompanionMessage.MaxImageBytes } bytes)
                 {
-                    load.Text = reply.Error ?? "Image unavailable";
+                    load.Text = reply.Error ?? Loc.Text("Image unavailable");
                     return;
                 }
                 var bitmap = await Task.Run(() => DecodeChatImage(bytes), token);
                 if (token.IsCancellationRequested) { bitmap?.Dispose(); return; }
-                if (bitmap == null) { load.Text = "Image unavailable"; return; }
+                if (bitmap == null) { load.Text = Loc.Text("Image unavailable"); return; }
                 if (images.Count >= 6) images.Remove(images.Keys.First());
                 images[key] = bitmap;
                 ShowImage(bitmap, load);
             }
             catch (Exception ex) when (IsConnectionFailure(ex) || ex is Java.Lang.IllegalArgumentException)
             {
-                if (!token.IsCancellationRequested) load.Text = "Retry image";
+                if (!token.IsCancellationRequested) load.Text = Loc.Text("Retry image");
             }
             finally
             {

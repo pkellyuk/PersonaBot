@@ -58,15 +58,15 @@ public sealed partial class PersonaBotView
         }
         RestoreControl();
         Trace.WriteLine($"PersonaBotView.BuildControlSwitch enter: mode={_controlMode}");
-        _controlSwitch = SwitchPill("Control", [
+        _controlSwitch = SwitchPill(Loc.Text("Control"), [
             (_controlOff, () => ChooseControl(ControlMode.Off)), (_controlOn, () => ChooseControl(ControlMode.On)), (_controlShared, () => ChooseControl(ControlMode.Shared))]);
         void ChooseControl(ControlMode mode)
         {
             Trace.WriteLine($"PersonaBotView.BuildControlSwitch: the person chose Control {mode} (was {_controlMode})");
             SetControl(mode);
         }
-        ToolTip.SetTip(_controlSwitch, "Who uses the desktop. Off: the bots, while you watch. On: you, and the bots can look but not touch until you switch back, when the bot that was working carries on. " +
-            "Shared: you and the bots at the same time.");
+        ToolTip.SetTip(_controlSwitch, Loc.Text("Who uses the desktop. Off: the bots, while you watch. On: you, and the bots can look but not touch until you switch back, when the bot that was working carries on. " +
+            "Shared: you and the bots at the same time."));
         Trace.WriteLine("PersonaBotView.BuildControlSwitch exit");
         return _controlSwitch;
     }
@@ -117,7 +117,7 @@ public sealed partial class PersonaBotView
         var segments = new List<(ToggleButton, Action)>();
         foreach (var mode in Mascot.HelperBotMode.All)
         {
-            var segment = new ToggleButton { Content = mode };
+            var segment = new ToggleButton { Content = Mascot.HelperBotMode.Label(mode) };
             _botSegments[mode] = segment;
             segments.Add((segment, () =>
             {
@@ -126,7 +126,7 @@ public sealed partial class PersonaBotView
                 ShowBotMode(Mascot.HelperBotMode.Current);
             }));
         }
-        _botSwitch = SwitchPill("Bot control", segments);
+        _botSwitch = SwitchPill(Loc.Text("Bot control"), segments);
         ToolTip.SetTip(_botSwitch, Mascot.HelperBotMode.Explained);
         ShowBotMode(Mascot.HelperBotMode.Current);
         // Follow a change made elsewhere (another tab, Settings, Shift+F1) while on screen.
@@ -166,9 +166,9 @@ public sealed partial class PersonaBotView
     /// <summary>The label over the desktop, for a running machine whose Control is On or Shared (Off shows LIVE).</summary>
     private void ShowControlState()
     {
-        if (_phoneControl != null) { _desktopState.Text = "PHONE HAS CONTROL"; _desktopState.Foreground = Brush(SwitchAccent); }
-        else if (_controlMode == ControlMode.On) { _desktopState.Text = "YOU HAVE CONTROL"; _desktopState.Foreground = Brush(SwitchAccent); }
-        else if (_controlMode == ControlMode.Shared) { _desktopState.Text = "SHARED"; _desktopState.Foreground = Brush(SwitchAccent); }
+        if (_phoneControl != null) { _desktopState.Text = Loc.Text("PHONE HAS CONTROL"); _desktopState.Foreground = Brush(SwitchAccent); }
+        else if (_controlMode == ControlMode.On) { _desktopState.Text = Loc.Text("YOU HAVE CONTROL"); _desktopState.Foreground = Brush(SwitchAccent); }
+        else if (_controlMode == ControlMode.Shared) { _desktopState.Text = Loc.TextFor("desktop state", "SHARED"); _desktopState.Foreground = Brush(SwitchAccent); }
     }
 
     /// <summary>Sets who may use the desktop, and tells the bot that is working, or was stopped, what changed.</summary>
@@ -198,16 +198,16 @@ public sealed partial class PersonaBotView
             // A bot mid-task hears at its next step, rather than finding out by being refused.
             if (_run != null) _chat?.QueueInstruction(GuestTools.PersonHasControlMessage);
             TellBackground(GuestTools.PersonHasControlMessage);
-            _desktopState.Text = "YOU HAVE CONTROL"; _desktopState.Foreground = Brush(SwitchAccent);
+            _desktopState.Text = Loc.Text("YOU HAVE CONTROL"); _desktopState.Foreground = Brush(SwitchAccent);
             UpdateDesktopHint();
             SetStatus(Loc.Text("You have the desktop: the bots can look but not touch until you give it back."));
             Trace.WriteLine($"PersonaBotView.SetControl exit: person has control, working bot told={_run != null && _chat != null}");
             return;
         }
-        if (mode == ControlMode.Shared) { _desktopState.Text = "SHARED"; _desktopState.Foreground = Brush(SwitchAccent); }
+        if (mode == ControlMode.Shared) { _desktopState.Text = Loc.TextFor("desktop state", "SHARED"); _desktopState.Foreground = Brush(SwitchAccent); }
         else
         {
-            _desktopState.Text = _frozen ? "FROZEN" : _pauseReady ? "AI PAUSED · LIVE" : "LIVE";
+            _desktopState.Text = _frozen ? Loc.Text("FROZEN") : _pauseReady ? Loc.Text("AI PAUSED · LIVE") : Loc.TextFor("desktop state", "LIVE");
             _desktopState.Foreground = Brush(_pauseReady || _frozen ? "#FBBF24" : "#34D399");
         }
         UpdateDesktopHint();
@@ -227,7 +227,7 @@ public sealed partial class PersonaBotView
             TellBackground(back);
             if (_run != null) _chat?.QueueInstruction(back);
             else if (_refusedChat != null && _refusedChat == _chatStore?.ActiveId && _chat != null) _ = StartRunAsync(back, null);
-            else SetStatus(mode == ControlMode.Shared ? "You and the bots share the desktop." : "You gave the desktop back.");
+            else SetStatus(mode == ControlMode.Shared ? Loc.Text("You and the bots share the desktop.") : Loc.Text("You gave the desktop back."));
             _refusedChat = null;
             Trace.WriteLine("PersonaBotView.SetControl exit: given back");
             return;
@@ -235,7 +235,7 @@ public sealed partial class PersonaBotView
         // Between Off and Shared the bots never stopped: a working bot just hears who else is on the desktop.
         if (_run != null) _chat?.QueueInstruction(mode == ControlMode.Shared ? GuestTools.DesktopSharedMessage : GuestTools.DesktopYoursMessage);
         TellBackground(mode == ControlMode.Shared ? GuestTools.DesktopSharedMessage : GuestTools.DesktopYoursMessage);
-        SetStatus(mode == ControlMode.Shared ? "You and the bots share the desktop: both can click and type." : "The bots have the desktop.");
+        SetStatus(mode == ControlMode.Shared ? Loc.Text("You and the bots share the desktop: both can click and type.") : Loc.Text("The bots have the desktop."));
         Trace.WriteLine($"PersonaBotView.SetControl exit: {before} -> {mode}, working bot told={_run != null && _chat != null}");
     }
 
@@ -281,7 +281,7 @@ public sealed partial class PersonaBotView
         _refusedChat = null;
         SetControl(ControlMode.Off, announce: false);
         SetStatus(Loc.Format("{0} took back control: {1}", _persona.Name, reason));
-        ShowSpeech("PersonaBot", "I've taken the desktop back: " + reason);
+        ShowSpeech("PersonaBot", Loc.Format("I've taken the desktop back: {0}", reason));
     }
 
     /// <summary>A bot's mouse or keyboard was refused while the person had control: remember which chat, to tell it on give back.</summary>

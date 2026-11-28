@@ -47,7 +47,7 @@ public sealed partial class PersonaBotView
                     Child = new TextBlock { Text = Loc.Text("✓ In use"), FontSize = 11, Foreground = Brush("#7EF0C2") }, VerticalAlignment = VerticalAlignment.Center
                 });
             words.Children.Add(title);
-            words.Children.Add(new TextBlock { Text = recommended.Why, TextWrapping = TextWrapping.Wrap, Foreground = Brush("#A9B5CC"), FontSize = 13 });
+            words.Children.Add(new TextBlock { Text = Loc.Text(recommended.Why), TextWrapping = TextWrapping.Wrap, Foreground = Brush("#A9B5CC"), FontSize = 13 });
             var buttons = new WrapPanel { Margin = new Thickness(0, 8, 0, 0) };
             if (!inUse)
             {
@@ -73,7 +73,7 @@ public sealed partial class PersonaBotView
             url.Text = recommended.BaseUrl;
             model.Text = recommended.Model;
             // The key is the one thing left: put the cursor there.
-            if (string.IsNullOrEmpty(key.Text)) key.PlaceholderText = $"Paste your {recommended.Name} API key";
+            if (string.IsNullOrEmpty(key.Text)) key.PlaceholderText = Loc.Format("Paste your {0} API key", recommended.Name);
             key.Focus();
         }
         // The wizard's fields outlive its pages: follow them only while this panel is on screen.

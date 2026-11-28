@@ -21,9 +21,9 @@ public sealed class GuideOverlay : Canvas
     private readonly Border _bubble;
     private readonly TextBlock _words = new() { TextWrapping = TextWrapping.Wrap, Foreground = Brush("#F3F7FF"), FontSize = 14, FontWeight = FontWeight.SemiBold, MaxWidth = 330 };
     private readonly WrapPanel _options = new() { Margin = new Thickness(0, 8, 0, 0) };
-    private readonly TextBox _input = new() { MinWidth = 220, MaxWidth = 290, PlaceholderText = "Type here…" };
+    private readonly TextBox _input = new() { MinWidth = 220, MaxWidth = 290, PlaceholderText = Loc.Text("Type here…") };
     private readonly Avalonia.Controls.Primitives.ToggleButton _pen = new() { Padding = new Thickness(7, 5), Margin = new Thickness(0, 0, 6, 0), VerticalAlignment = VerticalAlignment.Center };
-    private readonly Button _clear = UiKit.TextButton("Clear", ButtonKind.Quiet, small: true);
+    private readonly Button _clear = UiKit.TextButton(Loc.Text("Clear"), ButtonKind.Quiet, small: true);
     private readonly StackPanel _inputRow = new() { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 8, 0, 0) };
 
     /// <summary>The pen in the bubble was switched on (true) or off: draw on the desktop to show the guide something.</summary>
@@ -58,7 +58,7 @@ public sealed class GuideOverlay : Canvas
         if (_guidingShown == guiding) return;
         _guidingShown = guiding;
         Trace.WriteLine($"GuideOverlay.ShowGuiding: {(guiding ? "Stop" : "Guide me")}");
-        _buttonLabel.Text = guiding ? "Stop" : "Guide\nme";
+        _buttonLabel.Text = guiding ? Loc.Text("Stop") : Loc.Text("Guide\nme");
         _button.Background = guiding
             ? new LinearGradientBrush
             {
@@ -72,8 +72,8 @@ public sealed class GuideOverlay : Canvas
             };
         _button.BorderBrush = Brush(guiding ? "#FECACA" : "#E9E4FF");
         ToolTip.SetTip(_button, guiding
-            ? "Stop Guide Me: the bot stops and flies off. It remembers, so pressing Guide Me again soon carries on."
-            : "Guide Me: tell your bot what you want to do here, and it'll show you how, step by step.");
+            ? Loc.Text("Stop Guide Me: the bot stops and flies off. It remembers, so pressing Guide Me again soon carries on.")
+            : Loc.Text("Guide Me: tell your bot what you want to do here, and it'll show you how, step by step."));
     }
 
     /// <summary>The bubble now says these words (to say them aloud).</summary>
@@ -150,7 +150,7 @@ public sealed class GuideOverlay : Canvas
         {
             Data = Geometry.Parse(UiIcons.Draw), Stroke = Brush("#F3F7FF"), StrokeThickness = 1.8, Width = 18, Height = 18, Stretch = Stretch.Uniform
         };
-        ToolTip.SetTip(_pen, "Draw on the screen to show me something (circle it, underline it, point at it). Press again to use the desktop.");
+        ToolTip.SetTip(_pen, Loc.Text("Draw on the screen to show me something (circle it, underline it, point at it). Press again to use the desktop."));
         _pen.IsCheckedChanged += (_, _) =>
         {
             Trace.WriteLine($"GuideOverlay: pen {(_pen.IsChecked == true ? "on" : "off")}");
@@ -214,7 +214,7 @@ public sealed class GuideOverlay : Canvas
         Fill(_actions, actions);
         _onText = onText;
         _inputRow.IsVisible = onText != null;
-        _input.PlaceholderText = placeholder ?? "Type here…";
+        _input.PlaceholderText = placeholder ?? Loc.Text("Type here…");
         _bubble.IsVisible = true;
         if (onText != null) Dispatcher.UIThread.Post(() => _input.Focus(), DispatcherPriority.Input);
         BubbleShown?.Invoke(words, chatReply);
@@ -312,7 +312,7 @@ public sealed class GuideSession : IGuide
         {
             // The microphone (press, speak) and Live voice (a hands-free conversation) side by side.
             var mics = new StackPanel { Orientation = Avalonia.Layout.Orientation.Horizontal, Spacing = 4 };
-            mics.Children.Add(_view.MicButton(OnHeard, "Talk to me: press, speak, and I'll listen until you pause", small: true));
+            mics.Children.Add(_view.MicButton(OnHeard, Loc.Text("Talk to me: press, speak, and I'll listen until you pause"), small: true));
             mics.Children.Add(_view.LiveButton("guide", OnLiveHeard, small: true));
             _overlay.SetMic(mics);
         }
@@ -323,7 +323,7 @@ public sealed class GuideSession : IGuide
         }
         // Already asked (a reply to the helper bot's remark): straight to work.
         Trace.WriteLine($"GuideSession: starting on a request of {request.Length} chars");
-        _overlay.ShowBubble("Let me have a look…", actions: CloseOnly);
+        _overlay.ShowBubble(Loc.Text("Let me have a look…"), actions: CloseOnly);
         _ = StartAsync(request);
     }
 
@@ -375,9 +375,9 @@ public sealed class GuideSession : IGuide
         return new Vector2(button.X - _bot.Height * 0.7f, button.Y - _bot.Height * 1.1f);
     }
 
-    private IReadOnlyList<GuideOverlay.Choice> CloseOnly => [new("Close", () => End("closed by the person"), ButtonKind.Quiet)];
+    private IReadOnlyList<GuideOverlay.Choice> CloseOnly => [new(Loc.Text("Close"), () => End("closed by the person"), ButtonKind.Quiet)];
 
-    private GuideOverlay.Choice CloseChoice => new("Close", () => End("closed by the person"), ButtonKind.Quiet);
+    private GuideOverlay.Choice CloseChoice => new(Loc.Text("Close"), () => End("closed by the person"), ButtonKind.Quiet);
 
     /// <summary>
     /// The Control switch is wrong for what's next: the bot flies to it, points at it, and says <paramref name="words"/>;
@@ -409,23 +409,23 @@ public sealed class GuideSession : IGuide
     });
 
     /// <summary>Where the Control switch is, in words, for the bubble.</summary>
-    private string SwitchWhere => _view.ControlSwitchBounds(_layer) != null ? "the Control switch I'm pointing at" : "the Control switch in the toolbar";
+    private string SwitchWhere => _view.ControlSwitchBounds(_layer) != null ? Loc.Text("the Control switch I'm pointing at") : Loc.Text("the Control switch in the toolbar");
 
     private void AskHowToHelp()
     {
-        _overlay.ShowBubble("How can I help you?", onText: question =>
+        _overlay.ShowBubble(Loc.Text("How can I help you?"), onText: question =>
         {
             Trace.WriteLine($"GuideSession: asked {question.Length} chars");
-            _overlay.ShowBubble("Let me have a look…", actions: CloseOnly);
+            _overlay.ShowBubble(Loc.Text("Let me have a look…"), actions: CloseOnly);
             _ = StartAsync(question);
-        }, placeholder: "e.g. How do I check out?", actions: CloseOnly);
+        }, placeholder: Loc.Text("e.g. How do I check out?"), actions: CloseOnly);
     }
 
     private async Task StartAsync(string question)
     {
         if (!await _view.StartGuideAsync(question, this))
         {
-            _overlay.ShowBubble("I can't guide you just now: the Linux computer isn't ready. Try again in a moment.", actions: CloseOnly);
+            _overlay.ShowBubble(Loc.Text("I can't guide you just now: the Linux computer isn't ready. Try again in a moment."), actions: CloseOnly);
         }
     }
 
@@ -494,8 +494,8 @@ public sealed class GuideSession : IGuide
         _pointAt = (request.X, request.Y);
         if (!_view.PersonMayAct)
         {
-            AskForSwitch($"{request.Say}\n\nYour Control is Off, so only I can use the desktop. Switch {SwitchWhere} to On or Shared to do it yourself, or shall I do it?",
-                [new("Do it for me", () => DoItFor(request, done, GuideOutcome.DoIt), ButtonKind.Primary),
+            AskForSwitch(Loc.Format("{0}\n\nYour Control is Off, so only I can use the desktop. Switch {1} to On or Shared to do it yourself, or shall I do it?", request.Say, SwitchWhere),
+                [new(Loc.Text("Do it for me"), () => DoItFor(request, done, GuideOutcome.DoIt), ButtonKind.Primary),
                  new(Loc.Text("Complete the task"), () => DoItFor(request, done, GuideOutcome.CompleteTask)), CloseChoice],
                 () => _view.PersonMayAct, () => ShowStep(request, done));
             return;
@@ -504,9 +504,9 @@ public sealed class GuideSession : IGuide
         var options = (request.Options ?? []).Select(o => new GuideOverlay.Choice(o, () => Finish(done, new GuideReply(GuideOutcome.Said, WithDrawing(o))))).ToList();
         _overlay.ShowBubble(request.Say, options,
             onText: text => Finish(done, new GuideReply(GuideOutcome.Said, WithDrawing(text))),
-            placeholder: "Ask me, or tell me what happened",
-            actions: [new("Done", () => Finish(done, new GuideReply(GuideOutcome.Done)), ButtonKind.Primary),
-                      new("Do it for me", () => DoItFor(request, done, GuideOutcome.DoIt)),
+            placeholder: Loc.Text("Ask me, or tell me what happened"),
+            actions: [new(Loc.Text("Done"), () => Finish(done, new GuideReply(GuideOutcome.Done)), ButtonKind.Primary),
+                      new(Loc.Text("Do it for me"), () => DoItFor(request, done, GuideOutcome.DoIt)),
                       new(Loc.Text("Complete the task"), () => DoItFor(request, done, GuideOutcome.CompleteTask)),
                       CloseChoice]);
     }
@@ -522,8 +522,8 @@ public sealed class GuideSession : IGuide
             Finish(done, new GuideReply(outcome));
             return;
         }
-        AskForSwitch($"Happy to, but your Control is On, so I can't touch the desktop. Switch {SwitchWhere} to Shared and I'll do it.",
-            [new("I'll do it myself", () => ShowStep(request, done)), CloseChoice],
+        AskForSwitch(Loc.Format("Happy to, but your Control is On, so I can't touch the desktop. Switch {0} to Shared and I'll do it.", SwitchWhere),
+            [new(Loc.Text("I'll do it myself"), () => ShowStep(request, done)), CloseChoice],
             () => _view.BotMayAct, () => Finish(done, new GuideReply(outcome)));
     }
 
@@ -536,10 +536,10 @@ public sealed class GuideSession : IGuide
         _pointAt = null;
         _overlay.ShowBubble(reply.Outcome switch
         {
-            GuideOutcome.Stuck => "Let me look again…",
-            GuideOutcome.DoIt => "On it, watch me…",
+            GuideOutcome.Stuck => Loc.Text("Let me look again…"),
+            GuideOutcome.DoIt => Loc.Text("On it, watch me…"),
             GuideOutcome.CompleteTask => Loc.Text("I’ll take it from here."),
-            _ => "Got it…"
+            _ => Loc.Text("Got it…")
         }, actions: CloseOnly);
     }
 
@@ -571,7 +571,7 @@ public sealed class GuideSession : IGuide
             void Answer(string text, IReadOnlyList<string> selected)
             {
                 if (!answered.TrySetResult(new QuestionResponse { Answer = text, SelectedOptions = [.. selected] })) return;
-                _overlay.ShowBubble("Thanks…", actions: CloseOnly);
+                _overlay.ShowBubble(Loc.Text("Thanks…"), actions: CloseOnly);
             }
             var options = request.Options.Select(o => new GuideOverlay.Choice(o.Label, () =>
             {
@@ -580,8 +580,8 @@ public sealed class GuideSession : IGuide
             })).ToList();
             var actions = new List<GuideOverlay.Choice>();
             if (request.MultiSelect) actions.Add(new("OK", () => Answer(string.Join(", ", picked), picked), ButtonKind.Primary));
-            actions.Add(new("Close", () => End("closed by the person"), ButtonKind.Quiet));
-            _overlay.ShowBubble(request.Question, options, text => Answer(WithDrawing(text), []), request.Options.Count > 0 ? "Or type your answer" : "Type your answer", actions);
+            actions.Add(new(Loc.Text("Close"), () => End("closed by the person"), ButtonKind.Quiet));
+            _overlay.ShowBubble(request.Question, options, text => Answer(WithDrawing(text), []), request.Options.Count > 0 ? Loc.Text("Or type your answer") : Loc.Text("Type your answer"), actions);
         });
         return Wait(answered, token, QuestionRequest.AnswerTimeout, QuestionResponse.Unanswered());
     }
@@ -603,23 +603,23 @@ public sealed class GuideSession : IGuide
                 StopAskingForSwitch();
                 _overlay.ShowBubble(outcome switch
                 {
-                    GuideOfferOutcome.DoStep => "On it, watch me…",
+                    GuideOfferOutcome.DoStep => Loc.Text("On it, watch me…"),
                     GuideOfferOutcome.CompleteTask => Loc.Text("I’ll take it from here."),
-                    _ => "OK, I'll show you…"
+                    _ => Loc.Text("OK, I'll show you…")
                 }, actions: CloseOnly);
             }
             void No() => Answer(GuideOfferOutcome.Declined);
             void Accept(GuideOfferOutcome outcome)
             {
                 if (_view.BotMayAct) { Answer(outcome); return; }
-                AskForSwitch($"Happy to, but your Control is On, so I can't touch the desktop. Switch {SwitchWhere} to Shared and I'll do it.",
-                    [new("I'll do it myself", No), CloseChoice], () => _view.BotMayAct, () => Answer(outcome));
+                AskForSwitch(Loc.Format("Happy to, but your Control is On, so I can't touch the desktop. Switch {0} to Shared and I'll do it.", SwitchWhere),
+                    [new(Loc.Text("I'll do it myself"), No), CloseChoice], () => _view.BotMayAct, () => Answer(outcome));
             }
-            _overlay.ShowBubble($"Shall I {step} for you, or will you?", actions:
+            _overlay.ShowBubble(Loc.Format("Shall I {0} for you, or will you?", step), actions:
             [
-                new("You do it", () => Accept(GuideOfferOutcome.DoStep), ButtonKind.Primary),
+                new(Loc.Text("You do it"), () => Accept(GuideOfferOutcome.DoStep), ButtonKind.Primary),
                 new(Loc.Text("Complete the task"), () => Accept(GuideOfferOutcome.CompleteTask)),
-                new("I'll do it", No),
+                new(Loc.Text("I'll do it"), No),
                 CloseChoice
             ]);
         });
@@ -641,9 +641,9 @@ public sealed class GuideSession : IGuide
     private void ShowReply(string text) =>
         _overlay.ShowBubble(text.Length > 400 ? text[..399] + "…" : text, onText: more =>
         {
-            _overlay.ShowBubble("Let me have a look…", actions: CloseOnly);
+            _overlay.ShowBubble(Loc.Text("Let me have a look…"), actions: CloseOnly);
             _view.ContinueGuide(more);
-        }, placeholder: "Ask something else", actions: [new("End help", () => End("finished"), ButtonKind.Primary)],
+        }, placeholder: Loc.Text("Ask something else"), actions: [new(Loc.Text("End help"), () => End("finished"), ButtonKind.Primary)],
             chatReply: text);
 
     private void OnRunFinished() => Dispatcher.UIThread.Post(() =>

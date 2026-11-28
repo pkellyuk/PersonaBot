@@ -14,6 +14,16 @@ namespace PersonaBot;
 /// </summary>
 public sealed class VoiceClient : IVoice, IAsyncDisposable
 {
+    /// <summary>
+    /// The helper is a separate program without the translations, so the fixed error messages it sends are listed
+    /// here as keys and translated when they arrive (Loc.Text(result.Error)); anything else it says is passed on as it is.
+    /// </summary>
+    internal static readonly string[] HelperErrors =
+    [
+        Loc.Mark("No voice model is installed."), Loc.Mark("No speech recognition model is installed."),
+        Loc.Mark("There's no microphone to listen with."), Loc.Mark("There's no speaker or headphones to play speech on.")
+    ];
+
     private readonly string _helper;
     private readonly SemaphoreSlim _startGate = new(1);
     private readonly object _writeLock = new();
@@ -106,9 +116,9 @@ public sealed class VoiceClient : IVoice, IAsyncDisposable
     public async Task<string> ListenAsync(IProgress<float>? level, CancellationToken token)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        if (!CanHear) throw new InvalidOperationException("Speech recognition isn't installed yet.");
+        if (!CanHear) throw new InvalidOperationException(Loc.Text("Speech recognition isn't installed yet."));
         await EnsureStartedAsync(null, token);
-        if (!_canHearNow) throw new IOException("There's no microphone to listen with (or it couldn't be opened).");
+        if (!_canHearNow) throw new IOException(Loc.Text("There's no microphone to listen with (or it couldn't be opened)."));
         var id = Interlocked.Increment(ref _nextId);
         var done = Pending(id);
         _listenLevel = level;
@@ -121,7 +131,7 @@ public sealed class VoiceClient : IVoice, IAsyncDisposable
             var result = await done.Task;
             Trace.WriteLine($"VoiceClient.ListenAsync exit: #{id} cancelled={result.Cancelled}, {result.Text?.Length ?? 0} characters, error={result.Error ?? "none"}, {result.Ms:0} ms");
             if (result.Cancelled) throw new OperationCanceledException(token);
-            if (result.Error != null) throw new IOException(result.Error);
+            if (result.Error != null) throw new IOException(Loc.Text(result.Error));
             return result.Text ?? "";
         }
         finally
@@ -227,7 +237,7 @@ public sealed class VoiceClient : IVoice, IAsyncDisposable
                 info.ArgumentList.Add("--vad");
                 info.ArgumentList.Add(VoiceModels.DetectorFile);
             }
-            var process = Process.Start(info) ?? throw new IOException("The voice helper couldn't start.");
+            var process = Process.Start(info) ?? throw new IOException(Loc.Text("The voice helper couldn't start."));
             _process = process;
             Trace.WriteLine($"VoiceClient.EnsureStartedAsync: helper pid {process.Id} started");
             var log = Path.Combine(Settings.Root, "voice.log");
@@ -288,7 +298,7 @@ public sealed class VoiceClient : IVoice, IAsyncDisposable
         Trace.WriteLine("VoiceClient.ReadEventsAsync: the helper closed its output; failing anything still waiting");
         foreach (var id in _pending.Keys.ToList())
         {
-            if (_pending.TryRemove(id, out var waiting)) waiting.TrySetResult(new VoiceEvent("gone", id, Error: "The voice helper stopped (see voice.log)."));
+            if (_pending.TryRemove(id, out var waiting)) waiting.TrySetResult(new VoiceEvent("gone", id, Error: Loc.Text("The voice helper stopped (see voice.log).")));
         }
     }
 
@@ -333,8 +343,8 @@ public sealed class VoiceClient : IVoice, IAsyncDisposable
             _talkedOver = null;
             var result = task.Result;
             Trace.WriteLine($"VoiceClient.OnBarge: #{listenId} heard {result.Text?.Length ?? 0} characters, cancelled={result.Cancelled}, error={result.Error ?? "none"}, {result.Ms:0} ms");
-            if (result.Cancelled) throw new OperationCanceledException("Listening was cancelled.");
-            if (result.Error != null) throw new IOException(result.Error);
+            if (result.Cancelled) throw new OperationCanceledException(Loc.Text("Listening was cancelled."));
+            if (result.Error != null) throw new IOException(Loc.Text(result.Error));
             return result.Text ?? "";
         }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
         var talkedOver = new TalkedOver(words);

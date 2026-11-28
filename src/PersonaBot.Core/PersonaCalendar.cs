@@ -5,16 +5,6 @@ using Automaton.Core.Services;
 
 namespace PersonaBot;
 
-/// <summary>How often a booking repeats.</summary>
-public enum BookingRepeat
-{
-    None,
-    Daily,
-    Weekdays,
-    Weekly,
-    Interval
-}
-
 /// <summary>
 /// One persona's calendar entry (PERSONAS.md §4): when it works and on what. <see cref="Start"/> is local
 /// time. A recurring entry appears once per occurrence, each with the same <see cref="TaskId"/>.
@@ -48,7 +38,7 @@ public sealed record Booking
 
 /// <summary>A refused booking: it would share the desktop with <see cref="Clash"/>. <see cref="FreeSlots"/> are the next times that fit.</summary>
 public sealed class BookingClashException(Booking clash, string holder, IReadOnlyList<DateTime> freeSlots)
-    : InvalidOperationException($"{holder} has the desktop for “{clash.Title}” from {clash.Start:ddd d MMM HH:mm} to {clash.End:HH:mm}.")
+    : InvalidOperationException(Loc.Format("{0} has the desktop for “{1}” from {2:ddd d MMM HH:mm} to {3:HH:mm}.", holder, clash.Title, clash.Start, clash.End))
 {
     public Booking Clash { get; } = clash;
     public string Holder { get; } = holder;
@@ -88,7 +78,7 @@ public sealed class PersonaCalendar
         if (to <= from)
         {
             Trace.TraceWarning($"PersonaCalendar.ListAsync: refused range {from:yyyy-MM-dd HH:mm} to {to:yyyy-MM-dd HH:mm}");
-            throw new ArgumentException("The end of the range must be after its start.");
+            throw new ArgumentException(Loc.Text("The end of the range must be after its start."));
         }
         Trace.WriteLine($"PersonaCalendar.ListAsync enter: {from:yyyy-MM-dd HH:mm} to {to:yyyy-MM-dd HH:mm}");
         var extras = _db.Query("SELECT TaskId, PersonaId, DurationMinutes, NeedsDesktop FROM PersonaBotBookings")
@@ -118,7 +108,7 @@ public sealed class PersonaCalendar
                 foreach (var occurrence in Occurrences(first, to))
                 {
                     if (occurrence.End > from && occurrence.Start < to) result.Add(occurrence);
-                    if (result.Count > 100000) throw new ArgumentException("Choose a shorter calendar range for minute-based repeats.");
+                    if (result.Count > 100000) throw new ArgumentException(Loc.Text("Choose a shorter calendar range for minute-based repeats."));
                 }
             }
             else if (booking.End > from && booking.Start < to) result.Add(booking);
@@ -178,7 +168,7 @@ public sealed class PersonaCalendar
         if (existing == null)
         {
             Trace.TraceWarning($"PersonaCalendar.UpdateAsync: {booking.TaskId} no longer exists");
-            throw new ArgumentException("That calendar entry no longer exists.");
+            throw new ArgumentException(Loc.Text("That calendar entry no longer exists."));
         }
         await RefuseClashAsync(booking, ignoreTaskId: booking.TaskId);
         var task = ToTask(booking, persona, existing);
@@ -203,7 +193,7 @@ public sealed class PersonaCalendar
         if (minutes <= 0)
         {
             Trace.TraceWarning($"PersonaCalendar.FreeSlotsAsync: refused {minutes} minutes");
-            throw new ArgumentException("The duration must be positive.");
+            throw new ArgumentException(Loc.Text("The duration must be positive."));
         }
         Trace.WriteLine($"PersonaCalendar.FreeSlotsAsync enter: after {after:yyyy-MM-dd HH:mm}, {minutes}m, {count} wanted, ignoring {ignoreTaskId ?? "none"}");
         var start = RoundUpToQuarter(after);
@@ -241,7 +231,7 @@ public sealed class PersonaCalendar
             while (index < others.Count && others[index].End <= occurrence.Start) index++;
             var clash = others.Skip(index).TakeWhile(b => b.Start < occurrence.End).FirstOrDefault(occurrence.Overlaps);
             if (clash == null) continue;
-            var holder = _personas.All.FirstOrDefault(p => p.Id == clash.PersonaId)?.Name ?? "Another bot";
+            var holder = _personas.All.FirstOrDefault(p => p.Id == clash.PersonaId)?.Name ?? Loc.Text("Another bot");
             var free = await FreeSlotsAsync(occurrence.Start, booking.DurationMinutes, 3, ignoreTaskId);
             Trace.WriteLine($"PersonaCalendar: refused, clashes with {clash.TaskId} ({holder})");
             throw new BookingClashException(clash, holder, free);
@@ -258,7 +248,7 @@ public sealed class PersonaCalendar
             yield return booking;
             yield break;
         }
-        if (booking.Repeat == BookingRepeat.Interval && booking.RepeatMinutes is < 1 or > 10080) throw new ArgumentException("Repeat every 1 to 10,080 minutes.");
+        if (booking.Repeat == BookingRepeat.Interval && booking.RepeatMinutes is < 1 or > 10080) throw new ArgumentException(Loc.Text("Repeat every 1 to 10,080 minutes."));
         for (var start = booking.Start; start < until; start = booking.Repeat == BookingRepeat.Interval ? start.AddMinutes(booking.RepeatMinutes) : start.AddDays(booking.Repeat == BookingRepeat.Weekly ? 7 : 1))
         {
             if (booking.Repeat == BookingRepeat.Weekdays && start.DayOfWeek is DayOfWeek.Saturday or DayOfWeek.Sunday) continue;
@@ -268,32 +258,32 @@ public sealed class PersonaCalendar
 
     private Persona Validate(Booking booking)
     {
-        if (!Enum.IsDefined(booking.Repeat)) throw new ArgumentException("Choose a valid recurrence.");
+        if (!Enum.IsDefined(booking.Repeat)) throw new ArgumentException(Loc.Text("Choose a valid recurrence."));
         if (booking.Repeat == BookingRepeat.Interval)
         {
-            if (booking.RepeatMinutes is < 1 or > 10080) throw new ArgumentException("Repeat every 1 to 10,080 minutes.");
+            if (booking.RepeatMinutes is < 1 or > 10080) throw new ArgumentException(Loc.Text("Repeat every 1 to 10,080 minutes."));
             if (booking.NeedsDesktop && booking.DurationMinutes > booking.RepeatMinutes)
-                throw new ArgumentException("The desktop booking's duration cannot exceed its repeat interval.");
+                throw new ArgumentException(Loc.Text("The desktop booking's duration cannot exceed its repeat interval."));
         }
         if (string.IsNullOrWhiteSpace(booking.Title))
         {
             Trace.TraceWarning($"PersonaCalendar.Validate: refused {booking.PersonaId}'s booking: no title");
-            throw new ArgumentException("Enter what the booking is for.");
+            throw new ArgumentException(Loc.Text("Enter what the booking is for."));
         }
         if (string.IsNullOrWhiteSpace(booking.Instructions))
         {
             Trace.TraceWarning($"PersonaCalendar.Validate: refused {booking.PersonaId}'s booking: no instructions");
-            throw new ArgumentException("Enter what the bot should do.");
+            throw new ArgumentException(Loc.Text("Enter what the bot should do."));
         }
         if (booking.DurationMinutes is < 5 or > 24 * 60)
         {
             Trace.TraceWarning($"PersonaCalendar.Validate: refused {booking.PersonaId}'s booking: {booking.DurationMinutes} minutes");
-            throw new ArgumentException("A booking lasts from 5 minutes to 24 hours.");
+            throw new ArgumentException(Loc.Text("A booking lasts from 5 minutes to 24 hours."));
         }
         if (booking.Start.Second != 0 || booking.Start.Millisecond != 0)
         {
             Trace.TraceWarning($"PersonaCalendar.Validate: refused {booking.PersonaId}'s booking: start {booking.Start:HH:mm:ss.fff} isn't on the minute");
-            throw new ArgumentException("Bookings start on the minute.");
+            throw new ArgumentException(Loc.Text("Bookings start on the minute."));
         }
         return _personas.Get(booking.PersonaId);
     }

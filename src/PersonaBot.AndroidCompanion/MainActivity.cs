@@ -20,7 +20,55 @@ namespace PersonaBot;
     Theme = "@style/PersonaBotTheme", WindowSoftInputMode = SoftInput.AdjustResize)]
 public sealed partial class MainActivity : Activity
 {
-    private enum Tab { Chats, Screen, Settings }
+    private enum Tab { Chats, Screen, Calendar, Settings }
+
+    private static string TabLabel(Tab tab) => tab switch
+    {
+        Tab.Screen => Loc.Text("Screen"),
+        Tab.Calendar => Loc.Text("Calendar"),
+        Tab.Settings => Loc.Text("Settings"),
+        _ => Loc.Text("Chats")
+    };
+
+    /// <summary>A chat role as the person reads it. The PC sends roles in English: they are saved in its transcripts.</summary>
+    private static string RoleLabel(string role, string persona) => role switch
+    {
+        "PersonaBot" => persona,
+        "You" => Loc.Text("You"),
+        "Error" => Loc.Text("Error"),
+        "Tool" => Loc.Text("Tool"),
+        "Result" => Loc.Text("Result"),
+        "Thinking" => Loc.Text("Thinking"),
+        "Context" => Loc.Text("Context"),
+        "Setup" => Loc.Text("Setup"),
+        "Startup needs attention" => Loc.Text("Startup needs attention"),
+        _ => role
+    };
+
+    /// <summary>A reply length as the person reads it. The PC sends and expects the English names.</summary>
+    private static string VerbosityLabel(string? option) => option switch
+    {
+        "terse" => Loc.TextFor("reply length", "terse"),
+        "normal" => Loc.TextFor("reply length", "normal"),
+        "verbose" => Loc.TextFor("reply length", "verbose"),
+        "human" => Loc.TextFor("reply length", "human"),
+        _ => option ?? ""
+    };
+
+    /// <summary>
+    /// A run, goal, task or machine state as the person reads it. The PC sends these in English ("Working",
+    /// "AwaitingReview", "Running"…) and the code here compares them, so only the text on screen is translated.
+    /// </summary>
+    private static string StateLabel(string? state) => state switch
+    {
+        null or "" => "",
+        "AwaitingReview" => Loc.Text("Awaiting review"),
+        "Completed" => Loc.Text("Achieved"),
+        "Active" => Loc.Text("Active"),
+        "Todo" => Loc.Text("To do"),
+        "Doing" => Loc.Text("In progress"),
+        _ => Loc.Text(state.Replace('_', ' '))
+    };
     private readonly Android.AndroidKeyStore _vault = new();
     private ISharedPreferences _preferences = null!;
     private CompanionClient? _client;
@@ -55,6 +103,12 @@ public sealed partial class MainActivity : Activity
     protected override void OnCreate(global::Android.OS.Bundle? savedInstanceState)
     {
         base.OnCreate(savedInstanceState);
+        // The phone's language, or the one chosen for this app in Android's per-app language settings (Android
+        // recreates the activity when either changes). .NET does not always report it, so it is read from Android.
+        var language = Resources?.Configuration?.Locales.Get(0)?.ToLanguageTag();
+        global::Android.Util.Log.Info("PersonaBot", $"MainActivity.OnCreate: Android language '{language ?? "(unknown)"}'");
+        Loc.SetSystemLanguage(language);
+        Loc.Configure(null);
         _preferences = GetSharedPreferences("companion", FileCreationMode.Private)!;
         LoadPalette(_preferences.GetString("theme", null));
         _navigation = Enum.TryParse<NavigationMode>(_preferences.GetString("navigation", null), out var mode) &&
@@ -99,7 +153,7 @@ public sealed partial class MainActivity : Activity
         words.AddView(_connection);
         header.AddView(words, new LinearLayout.LayoutParams(0, -2, 1));
         _screensMenu = ActionButton("▣");
-        _screensMenu.ContentDescription = "Screens";
+        _screensMenu.ContentDescription = Loc.Text("Screens");
         _screensMenu.SetPadding(0, 0, 0, 0);
         _screensMenu.Click += (_, _) => ChooseScreen();
         header.AddView(_screensMenu, new LinearLayout.LayoutParams(Dp(44), Dp(44)) { LeftMargin = Dp(8) });
@@ -154,6 +208,7 @@ public sealed partial class MainActivity : Activity
         base.OnStart();
         _mascotForeground = true;
         Show(_tab);
+        _ = OpenNotificationChatAsync(Intent);
     }
 
     protected override void OnStop()
@@ -196,14 +251,14 @@ public sealed partial class MainActivity : Activity
         _tab = tab;
         _connection.Visibility = tab == Tab.Screen && _client != null ? ViewStates.Invisible : ViewStates.Visible;
         _settingsButton.Text = tab == Tab.Settings ? "‹" : "⚙";
-        _settingsButton.ContentDescription = tab == Tab.Settings ? "Back from settings" : "Settings";
+        _settingsButton.ContentDescription = tab == Tab.Settings ? Loc.Text("Back from settings") : Loc.Text("Settings");
         UpdateNavigationVisibility();
         _body.RemoveAllViews();
         _nav.RemoveAllViews();
-        _connection.Text = _client == null ? "No PC paired" : _pcName ?? "Paired PC";
+        _connection.Text = _client == null ? Loc.Text("No PC paired") : _pcName ?? Loc.Text("Paired PC");
         foreach (var item in DisplayTabs)
         {
-            var button = ActionButton(item.ToString(), primary: tab == item);
+            var button = ActionButton(TabLabel(item), primary: tab == item);
             var slot = new LinearLayout.LayoutParams(0, Dp(46), 1) { LeftMargin = Dp(3), RightMargin = Dp(3) };
             _nav.AddView(button, slot);
             button.Click += (_, _) => Show(item);
@@ -228,13 +283,14 @@ public sealed partial class MainActivity : Activity
         if (tab == Tab.Settings) ShowSettings(token);
         else if (_client == null)
         {
-            _body.AddView(Label(tab == Tab.Chats ? "Chats" : "Screen", 26, bold: true));
-            _body.AddView(Label("Pair with PersonaBot on your PC to get started.", 15, Muted));
-            var pair = ActionButton("Open settings", primary: true);
+            _body.AddView(Label(TabLabel(tab), 26, bold: true));
+            _body.AddView(Label(Loc.Text("Pair with PersonaBot on your PC to get started."), 15, Muted));
+            var pair = ActionButton(Loc.Text("Open settings"), primary: true);
             pair.Click += (_, _) => Show(Tab.Settings);
             _body.AddView(pair);
         }
         else if (tab == Tab.Screen) ShowScreen(_client, token);
+        else if (tab == Tab.Calendar) ShowCalendar(_client, token);
         else if (_selected == null) ShowChats(_client, token);
         else ShowChat(_client, _selected, token);
     }
@@ -242,27 +298,29 @@ public sealed partial class MainActivity : Activity
     private void ShowSettings(CancellationToken token)
     {
         var content = ScrollBody();
-        content.AddView(Label("Settings", 26, bold: true));
+        content.AddView(Label(Loc.Text("Settings"), 26, bold: true));
         AddSpaced(content, AppearanceSetting());
         AddSpaced(content, NavigationSetting());
         AddSpaced(content, MascotSetting());
-        var status = Label(_client == null ? "On Windows, open Phone and generate a pairing code." : $"Paired with {_pcName ?? "your PC"}", 14, Muted);
+        var status = Label(_client == null ? Loc.Text("On Windows, open Phone and generate a pairing code.") : Loc.Format("Paired with {0}", _pcName ?? "your PC"), 14, Muted);
         content.AddView(status);
         if (_client is { } paired)
         {
+            AddSpaced(content, ReplyNotificationSetting());
             var remote = Label(RemoteStatus(paired), 14, Muted);
-            AddSpaced(content, Card(Label("Connection", 16, bold: true), Label($"Local · {paired.Address}", 14, Muted), remote));
+            AddSpaced(content, Card(Label(Loc.Text("Connection"), 16, bold: true), Label(Loc.Format("Local · {0}", paired.Address), 14, Muted), remote));
             var details = Column();
             AddSpaced(content, details);
-            var forget = ActionButton("Forget this PC");
+            var forget = ActionButton(Loc.Text("Forget this PC"));
             forget.Click += (_, _) =>
             {
                 var dialog = Dialog();
-                dialog.SetTitle("Forget this PC?");
-                dialog.SetMessage("To reconnect, pair again from PersonaBot on Windows.");
-                dialog.SetNegativeButton("Cancel", (_, _) => { });
-                dialog.SetPositiveButton("Forget", (_, _) =>
+                dialog.SetTitle(Loc.Text("Forget this PC?"));
+                dialog.SetMessage(Loc.Text("To reconnect, pair again from PersonaBot on Windows."));
+                dialog.SetNegativeButton(Loc.Text("Cancel"), (_, _) => { });
+                dialog.SetPositiveButton(Loc.Text("Forget"), (_, _) =>
                 {
+                    ReplyNotificationJob.Disable(this, _preferences);
                     _preferences.Edit()!.Clear()!.PutString("navigation", _navigation.ToString())!.PutString("theme", _theme.Id)!.Commit();
                     _client = null;
                     _savedDirectory = null;
@@ -274,6 +332,7 @@ public sealed partial class MainActivity : Activity
                     _hasOverview = false;
                     _lastScreen = null;
                     _chatPreview = null;
+                    _companionCalendarWeek = null;
                     _mainDisplay = null;
                     _useMainDisplay = false;
                     _machines = [];
@@ -293,22 +352,22 @@ public sealed partial class MainActivity : Activity
                 details.RemoveAllViews();
                 foreach (var vm in _machines)
                 {
-                    var info = $"{vm.State}" + (vm.Cpus is { } cpus && vm.MemoryMb is { } ram ? $" · {cpus} CPUs · {ram:N0} MB RAM" : "");
+                    var info = StateLabel(vm.State) + (vm.Cpus is { } cpus && vm.MemoryMb is { } ram ? Loc.Format(" · {0} CPUs · {1:N0} MB RAM", cpus, ram) : "");
                     AddSpaced(details, Card(Label(vm.Name, 16, bold: true), Label(info, 14, Muted),
-                        Label(vm.Display ?? "Display unavailable", 13, Muted)));
+                        Label(vm.Display ?? Loc.Text("Display unavailable"), 13, Muted)));
                 }
             }
             if (_hasOverview) DrawMachines();
             _ = RefreshAsync(paired, new("overview"), token, _ => DrawMachines(), status, TimeSpan.FromSeconds(5));
             return;
         }
-        var name = Field("Phone name", _pairName ?? global::Android.OS.Build.Model ?? "Android phone");
-        var code = Field("Pairing code", _scannedCode ?? "");
+        var name = Field(Loc.Text("Phone name"), _pairName ?? global::Android.OS.Build.Model ?? Loc.Text("Android phone"));
+        var code = Field(Loc.Text("Pairing code"), _scannedCode ?? "");
         if (!token.IsCancellationRequested) _scannedCode = null;
         code.InputType = InputTypes.ClassText | InputTypes.TextVariationPassword;
         code.ImportantForAutofill = ImportantForAutofill.No;
-        var pair = ActionButton("Request pairing", primary: true);
-        var scan = ActionButton("Scan QR code");
+        var pair = ActionButton(Loc.Text("Request pairing"), primary: true);
+        var scan = ActionButton(Loc.Text("Scan QR code"));
         scan.Visibility = PackageManager?.HasSystemFeature("android.hardware.camera") == true ? ViewStates.Visible : ViewStates.Gone;
         scan.Click += (_, _) =>
         {
@@ -316,25 +375,25 @@ public sealed partial class MainActivity : Activity
             HideKeyboard(code);
             StartActivityForResult(new Intent(this, typeof(PairingScannerActivity)), 1);
         };
-        AddSpaced(content, Card(Label("Connect on the same Wi-Fi", 16, bold: true), name, scan, code, pair));
+        AddSpaced(content, Card(Label(Loc.Text("Connect on the same Wi-Fi"), 16, bold: true), name, scan, code, pair));
         pair.Click += async (_, _) =>
         {
-            if (string.IsNullOrWhiteSpace(name.Text)) { status.Text = "Enter a name for this phone."; return; }
+            if (string.IsNullOrWhiteSpace(name.Text)) { status.Text = Loc.Text("Enter a name for this phone."); return; }
             pair.Enabled = false;
             try
             {
                 var host = new CompanionClient(code.Text ?? "");
                 HideKeyboard(code);
-                status.Text = "Waiting for approval on the PC…";
+                status.Text = Loc.Text("Waiting for approval on the PC…");
                 var result = await host.RequestAsync(new("pair", DeviceName: name.Text.Trim()), token);
                 if (token.IsCancellationRequested) return;
-                if (result.DeviceCode is not { } granted) { status.Text = result.Error ?? "The PC could not pair this phone."; return; }
+                if (result.DeviceCode is not { } granted) { status.Text = result.Error ?? Loc.Text("The PC could not pair this phone."); return; }
                 var client = new CompanionClient(granted, result.Directory);
                 var edit = _preferences.Edit()!.PutString("device", _vault.Protect(granted))!.PutString("pc", result.Pc)!;
                 if (result.Directory is { } directory) edit.PutString("directory", _vault.Protect(JsonSerializer.Serialize(directory)));
                 else edit.Remove("directory");
                 if (!edit.Commit())
-                    throw new InvalidOperationException("The pairing could not be saved.");
+                    throw new InvalidOperationException(Loc.Text("The pairing could not be saved."));
                 _client = client;
                 _savedDirectory = result.Directory;
                 _pcName = result.Pc;
@@ -342,8 +401,8 @@ public sealed partial class MainActivity : Activity
             }
             catch (Exception ex) when (IsConnectionFailure(ex) || ex is FormatException or Java.Lang.Exception or InvalidOperationException)
             {
-                if (!token.IsCancellationRequested) status.Text = ex is FormatException ? "Enter the full code shown on the PC."
-                    : "Pairing failed. Check the PC, then generate a new code.";
+                if (!token.IsCancellationRequested) status.Text = ex is FormatException ? Loc.Text("Enter the full code shown on the PC.")
+                    : Loc.Text("Pairing failed. Check the PC, then generate a new code.");
             }
             finally { pair.Enabled = true; }
         };
@@ -370,12 +429,12 @@ public sealed partial class MainActivity : Activity
         heading.SetGravity(GravityFlags.CenterVertical);
         var picker = BotPicker();
         heading.AddView(picker, new LinearLayout.LayoutParams(Dp(46), Dp(46)) { RightMargin = Dp(8) });
-        heading.AddView(Label("Chats", 26, bold: true), new LinearLayout.LayoutParams(0, -2, 1));
-        var create = ActionButton("+ New chat", primary: true);
+        heading.AddView(Label(Loc.Text("Chats"), 26, bold: true), new LinearLayout.LayoutParams(0, -2, 1));
+        var create = ActionButton(Loc.Text("+ New chat"), primary: true);
         create.Enabled = false;
         heading.AddView(create, new LinearLayout.LayoutParams(-2, Dp(42)));
         _body.AddView(heading);
-        var status = Label("Connecting to your PC…", 13, Muted);
+        var status = Label(Loc.Text("Connecting to your PC…"), 13, Muted);
         _body.AddView(status);
         create.Click += (_, _) => ChooseNewChat(client, create, status, token);
         var scroll = new ScrollView(this);
@@ -394,8 +453,8 @@ public sealed partial class MainActivity : Activity
             current = chats;
             var offset = rows.ChildCount == 0 ? _chatListOffset : scroll.ScrollY;
             rows.RemoveAllViews();
-            if (chats.Count == 0) AddSpaced(rows, Label(_supportsNewChat ? "No chats yet."
-                : "Open a chat on the PC to see it here.", 15, Muted));
+            if (chats.Count == 0) AddSpaced(rows, Label(_supportsNewChat ? Loc.Text("No chats yet.")
+                : Loc.Text("Open a chat on the PC to see it here."), 15, Muted));
             foreach (var chat in chats)
             {
                 var title = Label(chat.Title, 16, bold: true);
@@ -404,7 +463,7 @@ public sealed partial class MainActivity : Activity
                 titleRow.SetGravity(GravityFlags.CenterVertical);
                 titleRow.AddView(title, new LinearLayout.LayoutParams(0, -2, 1));
                 if (chat.RunStatus is { } state)
-                    titleRow.AddView(Label($"● {state}", 12, state == "Working" ? Accent : Amber, bold: true),
+                    titleRow.AddView(Label($"● {StateLabel(state)}", 12, state == "Working" ? Accent : Amber, bold: true),
                         new LinearLayout.LayoutParams(-2, -2) { LeftMargin = Dp(8) });
                 var card = Card(titleRow, bot);
                 card.Clickable = true;
@@ -426,7 +485,7 @@ public sealed partial class MainActivity : Activity
     private void ShowChat(CompanionClient client, CompanionChat chat, CancellationToken token)
     {
         var back = ActionButton("‹");
-        back.ContentDescription = "Back to chats";
+        back.ContentDescription = Loc.Text("Back to chats");
         back.Click += (_, _) => { _selected = null; Show(Tab.Chats); };
         var toolbar = new LinearLayout(this);
         toolbar.SetGravity(GravityFlags.CenterVertical);
@@ -443,10 +502,10 @@ public sealed partial class MainActivity : Activity
         identity.AddView(chatContext);
         toolbar.AddView(identity, new LinearLayout.LayoutParams(0, -2, 1));
         var more = ActionButton("⋯");
-        more.ContentDescription = "Chat actions";
+        more.ContentDescription = Loc.Text("Chat actions");
         toolbar.AddView(more, new LinearLayout.LayoutParams(Dp(44), Dp(44)) { LeftMargin = Dp(6) });
         _body.AddView(toolbar);
-        var status = Label("Loading chat…", 13, Muted);
+        var status = Label(Loc.Text("Loading chat…"), 13, Muted);
         status.SetMaxLines(2);
         var activity = Card(status);
         AddSpaced(_body, activity);
@@ -461,25 +520,25 @@ public sealed partial class MainActivity : Activity
         if (!token.IsCancellationRequested) _mascotAvoid = nextMessage;
         SetMascotAnchor(scroll, token);
         var queue = BuildChatQueue(client, chat.Key, status, token);
-        var composer = Field("Message PersonaBot", _drafts.GetValueOrDefault(chat.Key, ""));
+        var composer = Field(Loc.Text("Message PersonaBot"), _drafts.GetValueOrDefault(chat.Key, ""));
         composer.InputType = InputTypes.ClassText | InputTypes.TextFlagMultiLine | InputTypes.TextFlagCapSentences;
         composer.SetMaxLines(4);
         var actions = new LinearLayout(this);
         var attach = ActionButton("+");
-        attach.ContentDescription = "Attach file";
+        attach.ContentDescription = Loc.Text("Attach file");
         attach.Enabled = false;
         attach.Click += (_, _) => { HideKeyboard(composer); PickChatAttachment(chat.Key); };
         var mic = ActionButton("🎙");
         mic.SetPadding(0, 0, 0, 0);
-        mic.ContentDescription = "Dictate one message";
-        var live = ActionButton("Live");
+        mic.ContentDescription = Loc.Text("Dictate one message");
+        var live = ActionButton(Loc.Text("Live"));
         live.SetPadding(0, 0, 0, 0);
-        live.ContentDescription = "Start live voice";
+        live.ContentDescription = Loc.Text("Start live voice");
         var stop = ActionButton("■");
-        stop.ContentDescription = "Stop bot";
+        stop.ContentDescription = Loc.Text("Stop bot");
         stop.SetPadding(0, 0, 0, 0);
         stop.Enabled = false;
-        var send = ActionButton("Send", primary: true);
+        var send = ActionButton(Loc.Text("Send"), primary: true);
         stop.SetTextColor(Danger);
         attach.SetPadding(0, 0, 0, 0);
         actions.AddView(attach, new LinearLayout.LayoutParams(Dp(36), Dp(44)));
@@ -494,7 +553,7 @@ public sealed partial class MainActivity : Activity
         composePanel.AddView(suggestions);
         var staged = _attachments.GetValueOrDefault(chat.Key);
         var chip = ActionButton(staged == null ? "" : $"{staged.Name}  ×");
-        chip.ContentDescription = staged == null ? "" : $"Remove attachment {staged.Name}";
+        chip.ContentDescription = staged == null ? "" : Loc.Format("Remove attachment {0}", staged.Name);
         chip.SetSingleLine(true);
         chip.Ellipsize = TextUtils.TruncateAt.End;
         chip.Visibility = staged == null ? ViewStates.Gone : ViewStates.Visible;
@@ -518,7 +577,7 @@ public sealed partial class MainActivity : Activity
         bool showThinking = _preferences.GetBoolean("chat-show-thinking", false);
         bool showTools = _preferences.GetBoolean("chat-show-tools", false);
         void UpdateSendLabel() => send.Text = ComposerCommands.Parse(composer.Text) != null
-            ? "Run" : runStatus == null ? "Send" : "Queue";
+            ? Loc.Text("Run") : runStatus == null ? Loc.Text("Send") : Loc.Text("Queue");
         composer.TextChanged += (_, _) =>
         {
             _drafts[chat.Key] = composer.Text ?? "";
@@ -580,7 +639,7 @@ public sealed partial class MainActivity : Activity
             }
             catch (Exception ex) when (IsConnectionFailure(ex))
             {
-                if (!token.IsCancellationRequested && version == historyVersion) status.Text = "Could not load earlier messages.";
+                if (!token.IsCancellationRequested && version == historyVersion) status.Text = Loc.Text("Could not load earlier messages.");
             }
             finally
             {
@@ -621,7 +680,7 @@ public sealed partial class MainActivity : Activity
             loadEarlier = null;
             if (earlier.HasValue)
             {
-                var load = ActionButton("Load earlier messages");
+                var load = ActionButton(Loc.Text("Load earlier messages"));
                 load.Enabled = !loadingOlder;
                 loadEarlier = load;
                 load.Click += (_, _) => _ = LoadEarlierAsync();
@@ -630,7 +689,7 @@ public sealed partial class MainActivity : Activity
             foreach (var message in older.Concat(recent ?? []).Distinct())
             {
                 if ((message.Role == "Thinking" && !showThinking) || ((message.Role is "Tool" or "Result") && !showTools)) continue;
-                var label = message.Role == "PersonaBot" ? chat.Persona : message.Role;
+                var label = RoleLabel(message.Role, chat.Persona);
                 var card = Card(MessageHeader(message, label), RenderChatText(message));
                 if (message.ImagePosition is { } imagePosition && !token.IsCancellationRequested)
                     AddChatImage(card, client, chat.Key, imagePosition, message.Time, images, token);
@@ -662,9 +721,9 @@ public sealed partial class MainActivity : Activity
             stop.Enabled = runStatus is not null and not "Stopping";
             UpdateSendLabel();
             status.SetTextColor(runStatus == "Working" ? Accent : runStatus == null ? Muted : Amber);
-            status.Text = runStatus == null ? "Ready" : string.IsNullOrWhiteSpace(result.Activity)
-                ? $"● {runStatus}" : $"● {runStatus} · {result.Activity}";
-            queue(result.Queue);
+            status.Text = runStatus == null ? Loc.Text("Ready") : string.IsNullOrWhiteSpace(result.Activity)
+                ? $"● {StateLabel(runStatus)}" : $"● {StateLabel(runStatus)} · {result.Activity}";
+            queue(result.Queue, result.SupportsQueueImmediate);
             var messages = result.Messages ?? [];
             if (recent != null && recent.SequenceEqual(messages)) return;
             var offset = recent == null ? savedPosition?.Offset :
@@ -680,12 +739,12 @@ public sealed partial class MainActivity : Activity
         {
             var menu = new PopupMenu(this, more);
             var items = menu.Menu!;
-            items.Add(0, 1, 0, "Goals and tasks")!.SetEnabled(commandsAvailable);
-            items.Add(0, 2, 1, showThinking ? "Hide thinking" : "Show thinking");
-            items.Add(0, 3, 2, showTools ? "Hide tool calls" : "Show tool calls");
-            items.Add(0, 4, 3, "Slash commands");
-            items.Add(0, 5, 4, "Response settings")!.SetEnabled(commandsAvailable);
-            items.Add(0, 6, 5, "Manage chat")!.SetEnabled(commandsAvailable);
+            items.Add(0, 1, 0, Loc.Text("Goals and tasks"))!.SetEnabled(commandsAvailable);
+            items.Add(0, 2, 1, showThinking ? Loc.Text("Hide thinking") : Loc.Text("Show thinking"));
+            items.Add(0, 3, 2, showTools ? Loc.Text("Hide tool calls") : Loc.Text("Show tool calls"));
+            items.Add(0, 4, 3, Loc.Text("Slash commands"));
+            items.Add(0, 5, 4, Loc.Text("Response settings"))!.SetEnabled(commandsAvailable);
+            items.Add(0, 6, 5, Loc.Text("Manage chat"))!.SetEnabled(commandsAvailable);
             menu.MenuItemClick += (_, item) =>
             {
                 switch (item.Item!.ItemId)
@@ -722,9 +781,9 @@ public sealed partial class MainActivity : Activity
             if (string.IsNullOrEmpty(text))
             {
                 if (staged == null) return;
-                text = "Please review the attachment.";
+                text = Loc.Text("Please review the attachment.");
             }
-            if (text.Length > 4000) { status.Text = "Keep the message under 4,000 characters."; return; }
+            if (text.Length > 4000) { status.Text = Loc.Text("Keep the message under 4,000 characters."); return; }
             var upload = staged;
             var id = _pending.TryGetValue(chat.Key, out var existing) && existing.Text == text && ReferenceEquals(existing.Upload, upload)
                 ? existing.Id : Guid.NewGuid();
@@ -733,7 +792,7 @@ public sealed partial class MainActivity : Activity
             {
                 if (!commandsAvailable && command.Command is not (ComposerCommand.Help or ComposerCommand.Unknown or ComposerCommand.New))
                 {
-                    status.Text = "Connect to the updated PC to run this command.";
+                    status.Text = Loc.Text("Connect to the updated PC to run this command.");
                     return;
                 }
                 await SubmitChatCommandAsync(client, chat, text, composer, id, send, status, token, ResetHistory);
@@ -754,11 +813,11 @@ public sealed partial class MainActivity : Activity
                     _attachments.Remove(chat.Key);
                     chip.Visibility = ViewStates.Gone;
                 }
-                status.Text = "Sent to your PC";
+                status.Text = Loc.Text("Sent to your PC");
             }
             catch (Exception ex) when (IsConnectionFailure(ex))
             {
-                if (!token.IsCancellationRequested) status.Text = "Could not confirm delivery. Tap Send again to retry.";
+                if (!token.IsCancellationRequested) status.Text = Loc.Text("Could not confirm delivery. Tap Send again to retry.");
             }
             finally { send.Enabled = true; }
         };
@@ -768,11 +827,11 @@ public sealed partial class MainActivity : Activity
             try
             {
                 var response = await client.RequestAsync(new("stop", chat.Key), token);
-                if (!token.IsCancellationRequested) status.Text = response.Error ?? "Stop requested";
+                if (!token.IsCancellationRequested) status.Text = response.Error ?? Loc.Text("Stop requested");
             }
             catch (Exception ex) when (IsConnectionFailure(ex))
             {
-                if (!token.IsCancellationRequested) status.Text = "Could not reach your PC.";
+                if (!token.IsCancellationRequested) status.Text = Loc.Text("Could not reach your PC.");
             }
         };
     }
@@ -784,21 +843,21 @@ public sealed partial class MainActivity : Activity
         var content = Column();
         layer.AddView(content, new FrameLayout.LayoutParams(-1, -1));
         _body.AddView(layer, new LinearLayout.LayoutParams(-1, 0, 1));
-        var status = Label("Connecting to the display…", 13, Muted);
+        var status = Label(Loc.Text("Connecting to the display…"), 13, Muted);
         status.SetPadding(Dp(12), Dp(2), Dp(12), Dp(4));
         status.TextChanged += (_, _) => status.Visibility = string.IsNullOrEmpty(status.Text) ? ViewStates.Gone : ViewStates.Visible;
-        var select = ActionButton("Display ▾");
-        select.ContentDescription = "Choose display";
+        var select = ActionButton(Loc.Text("Display ▾"));
+        select.ContentDescription = Loc.Text("Choose display");
         select.Click += (_, _) =>
         {
-            if (_phoneGuide != null) { status.Text = "End Guide Me before switching displays."; return; }
+            if (_phoneGuide != null) { status.Text = Loc.Text("End Guide Me before switching displays."); return; }
             var machines = _machines.ToArray();
-            if (machines.Length == 0) { status.Text = "Open a VM on the PC first."; return; }
+            if (machines.Length == 0) { status.Text = Loc.Text("Open a VM on the PC first."); return; }
             var dialog = Dialog();
-            dialog.SetTitle("Choose display");
+            dialog.SetTitle(Loc.Text("Choose display"));
             var showChat = _selected != null;
             var options = machines.Select(machine => machine.Name).ToList();
-            if (showChat) options.Add("Selected chat’s display");
+            if (showChat) options.Add(Loc.Text("Selected chat’s display"));
             var displayedMachine = _lastScreen?.Machine ?? _mainDisplay;
             var selectedDisplay = !_useMainDisplay && showChat ? machines.Length : Array.FindIndex(machines, machine => machine.Id == displayedMachine);
             dialog.SetSingleChoiceItems(options.ToArray(), selectedDisplay, (sender, item) =>
@@ -824,7 +883,7 @@ public sealed partial class MainActivity : Activity
         var barLayout = new FrameLayout.LayoutParams(-1, -2, GravityFlags.Top | GravityFlags.Right);
         layer.AddView(bar, barLayout);
         content.AddView(status);
-        var viewer = new VpsTouchpadView(this) { InControl = false, ContentDescription = "VM desktop, read only" };
+        var viewer = new VpsTouchpadView(this) { InControl = false, ContentDescription = Loc.Text("VM desktop, read only") };
         var control = new ScreenControl(this, client, viewer, status, actions, token);
         _screen = viewer;
         SetMascotAnchor(viewer, token);
@@ -867,7 +926,7 @@ public sealed partial class MainActivity : Activity
             bar.LayoutParameters = barLayout;
             status.SetPadding(Dp(12), Dp(2), Dp(expanded ? 12 : 60), Dp(4));
             fold.Text = expanded ? "⌃" : "⌄";
-            fold.ContentDescription = expanded ? "Collapse VM controls" : "Expand VM controls";
+            fold.ContentDescription = expanded ? Loc.Text("Collapse VM controls") : Loc.Text("Expand VM controls");
         }
     }
 
@@ -884,10 +943,10 @@ public sealed partial class MainActivity : Activity
                     if (token.IsCancellationRequested) return;
                     if (overview.Error is { } error) throw new InvalidOperationException(error);
                     ApplyOverview(client, overview);
-                    _connection.Text = $"{_pcName ?? "Paired PC"} · {(client.DirectRemote ? "Direct remote" : "Connected")}";
+                    _connection.Text = $"{_pcName ?? Loc.Text("Paired PC")} · {(client.DirectRemote ? Loc.Text("Direct remote") : Loc.Text("Connected"))}";
                     var target = _useMainDisplay ? null : _selected;
                     var machine = target?.Key.MachineId ?? _mainDisplay ?? _machines.FirstOrDefault(item => item.State == "Running")?.Id;
-                    if (machine == null) throw new InvalidOperationException("Open a VM on the PC first.");
+                    if (machine == null) throw new InvalidOperationException(Loc.Text("Open a VM on the PC first."));
                     await foreach (var jpeg in client.FramesAsync(new("screen", target?.Key, machine, Value: CompanionPointer.Mode), token))
                     {
                         if (CompanionPointer.IsPacket(jpeg))
@@ -898,7 +957,7 @@ public sealed partial class MainActivity : Activity
                         }
                         var bitmap = await Task.Run(() => BitmapFactory.DecodeByteArray(jpeg, 0, jpeg.Length), token);
                         if (token.IsCancellationRequested) { bitmap?.Dispose(); return; }
-                        if (bitmap == null) throw new InvalidDataException("The VM returned an unreadable frame.");
+                        if (bitmap == null) throw new InvalidDataException(Loc.Text("The VM returned an unreadable frame."));
                         _lastScreen = (target?.Key, machine, jpeg);
                         control.Width = bitmap.Width;
                         control.Height = bitmap.Height;
@@ -913,8 +972,8 @@ public sealed partial class MainActivity : Activity
                     control.Disconnect();
                     helper?.Disconnect();
                     viewer.ClearPicture();
-                    _connection.Text = $"{_pcName ?? "Paired PC"} · Offline";
-                    status.Text = ConnectionProblem(ex, "Connection lost. Reconnecting…");
+                    _connection.Text = Loc.Format("{0} · Offline", _pcName ?? Loc.Text("Paired PC"));
+                    status.Text = ConnectionProblem(ex, Loc.Text("Connection lost. Reconnecting…"));
                 }
                 await Task.Delay(TimeSpan.FromSeconds(2), token);
             }
@@ -936,11 +995,11 @@ public sealed partial class MainActivity : Activity
                     if (result.Error is { } error) status.Text = error;
                     else
                     {
-                        _connection.Text = $"{_pcName ?? "Paired PC"} · {(client.DirectRemote ? "Direct remote" : "Connected")}";
+                        _connection.Text = $"{_pcName ?? Loc.Text("Paired PC")} · {(client.DirectRemote ? Loc.Text("Direct remote") : Loc.Text("Connected"))}";
                         if (request.Action == "overview")
                         {
                             ApplyOverview(client, result);
-                            status.Text = _tab == Tab.Settings ? $"Paired with {_pcName ?? "your PC"}" : "";
+                            status.Text = _tab == Tab.Settings ? (_pcName == null ? Loc.Text("Paired with your PC") : Loc.Format("Paired with {0}", _pcName)) : "";
                         }
                         update(result);
                     }
@@ -948,8 +1007,8 @@ public sealed partial class MainActivity : Activity
                 catch (Exception ex) when (IsConnectionFailure(ex))
                 {
                     if (token.IsCancellationRequested) return;
-                    status.Text = ConnectionProblem(ex, "PC unavailable. Check that PersonaBot is running and phone access is enabled.");
-                    _connection.Text = $"{_pcName ?? "Paired PC"} · Offline";
+                    status.Text = ConnectionProblem(ex, Loc.Text("PC unavailable. Check that PersonaBot is running and phone access is enabled."));
+                    _connection.Text = Loc.Format("{0} · Offline", _pcName ?? Loc.Text("Paired PC"));
                 }
                 await Task.Delay(interval, token);
             }
@@ -963,12 +1022,12 @@ public sealed partial class MainActivity : Activity
     private static string ConnectionProblem(Exception ex, string fallback) => ex switch
     {
         CompanionConnectionException or InvalidOperationException => ex.Message,
-        AuthenticationException => "The connection did not match the paired PC’s identity.",
+        AuthenticationException => Loc.Text("The connection did not match the paired PC’s identity."),
         _ => fallback
     };
 
     private static string RemoteStatus(CompanionClient client) =>
-        client.DirectRemote ? "Direct remote connection" : client.HasDirectory ? "Remote address lookup enabled" : "Remote access is off";
+        client.DirectRemote ? Loc.Text("Direct remote connection") : client.HasDirectory ? Loc.Text("Remote address lookup enabled") : Loc.Text("Remote access is off");
 
     private void UpdateDirectory(CompanionClient client, CompanionDirectoryAccess? directory)
     {
@@ -1034,8 +1093,9 @@ public sealed partial class MainActivity : Activity
     private Button AddChatArrow(FrameLayout transcript, bool previous)
     {
         var button = ActionButton(previous ? "⌃" : "⌄");
-        var description = previous ? "Previous message you sent" : "Next message you sent or latest reply";
-        button.ContentDescription = $"{description}. Hold to jump to the {(previous ? "start" : "end")}.";
+        button.ContentDescription = previous
+            ? Loc.Text("Previous message you sent. Hold to jump to the start.")
+            : Loc.Text("Next message you sent or latest reply. Hold to jump to the end.");
         button.TooltipText = button.ContentDescription;
         button.SetPadding(0, 0, 0, 0);
         button.TextSize = 20;

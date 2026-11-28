@@ -53,7 +53,7 @@ public sealed partial class MainActivity
             _viewer = viewer;
             _page = page;
             var row = new LinearLayout(activity);
-            _guideButton = activity.ActionButton("Guide Me");
+            _guideButton = activity.ActionButton(Loc.Text("Guide Me"));
             _guideButton.Enabled = false;
             row.AddView(_guideButton, new LinearLayout.LayoutParams(0, activity.Dp(42), 1));
             _guideButton.Click += (_, _) =>
@@ -67,7 +67,7 @@ public sealed partial class MainActivity
             };
             if (activity._helperMode == HelperMode.Helpful)
             {
-                _lookButton = activity.ActionButton("Look at screen");
+                _lookButton = activity.ActionButton(Loc.Text("Look at screen"));
                 _lookButton.Enabled = false;
                 row.AddView(_lookButton, new LinearLayout.LayoutParams(0, activity.Dp(42), 1) { LeftMargin = activity.Dp(6) });
                 _lookButton.Click += (_, _) => _ = LookAsync(requested: true);
@@ -93,7 +93,7 @@ public sealed partial class MainActivity
             _displayRevision++;
             _display = (chat, machine);
             _supported = supportsHelper;
-            Notice(supportsHelper ? null : "Update PersonaBot on the PC to use the helper.");
+            Notice(supportsHelper ? null : Loc.Text("Update PersonaBot on the PC to use the helper."));
             UpdateButtons();
             if (_activity._phoneGuide is { } guide) DrawGuide(guide);
             if (supportsHelper && !_startedLoop) { _startedLoop = true; _ = RunAsync(); }
@@ -118,7 +118,7 @@ public sealed partial class MainActivity
         private void UpdateButtons()
         {
             var guiding = _activity._phoneGuide != null;
-            _guideButton.Text = guiding ? "End Guide Me" : "Guide Me";
+            _guideButton.Text = guiding ? Loc.Text("End Guide Me") : Loc.Text("Guide Me");
             _guideButton.Enabled = guiding || (_supported && _display != null && !_asking);
             if (_lookButton != null)
             {
@@ -149,12 +149,12 @@ public sealed partial class MainActivity
                             {
                                 _activity._phoneGuide = null;
                                 DrawGuide(null);
-                                Notice(result.Error ?? "Guide Me ended.");
+                                Notice(result.Error ?? Loc.Text("Guide Me ended."));
                             }
                         }
                         catch (Exception error) when (IsConnectionFailure(error))
                         {
-                            if (!_page.IsCancellationRequested) Notice("Guide Me is reconnecting…");
+                            if (!_page.IsCancellationRequested) Notice(Loc.Text("Guide Me is reconnecting…"));
                         }
                         await Task.Delay(1_300, _page);
                         continue;
@@ -179,7 +179,7 @@ public sealed partial class MainActivity
             var revision = _displayRevision;
             _nextLook = DateTimeOffset.UtcNow.AddSeconds(20);
             UpdateButtons();
-            if (requested) Notice("Looking at the VM screen…");
+            if (requested) Notice(Loc.Text("Looking at the VM screen…"));
             try
             {
                 var result = await _client.RequestAsync(new("helper-look", display.Chat, display.Machine,
@@ -196,8 +196,8 @@ public sealed partial class MainActivity
                         _activity.AddSpaced(_panel, _activity.Label(suggestion.Question, 13, _activity.Muted));
                     foreach (var option in suggestion.Options.Take(4))
                         AddAction(option, () => AskForGoal($"{suggestion.Question ?? suggestion.Say} {option}"));
-                    AddAction("Guide Me", () => AskForGoal(suggestion.Question ?? suggestion.Say));
-                    AddAction("Not now", DismissSuggestion);
+                    AddAction(Loc.Text("Guide Me"), () => AskForGoal(suggestion.Question ?? suggestion.Say));
+                    AddAction(Loc.Text("Not now"), DismissSuggestion);
                     _bubble.Visibility = ViewStates.Visible;
                     _bubble.ScrollTo(0, 0);
                     _activity.SayOnScreen(suggestion.Say, _page);
@@ -206,7 +206,7 @@ public sealed partial class MainActivity
             }
             catch (Exception error) when (IsConnectionFailure(error))
             {
-                if (requested && !_page.IsCancellationRequested) Notice("Couldn’t ask the PC for a suggestion.");
+                if (requested && !_page.IsCancellationRequested) Notice(Loc.Text("Couldn’t ask the PC for a suggestion."));
             }
             finally
             {
@@ -226,17 +226,17 @@ public sealed partial class MainActivity
         private void AskForGoal(string? initial)
         {
             if (_page.IsCancellationRequested || !_supported || _display == null || _activity._phoneGuide != null) return;
-            var input = _activity.Field("What would you like to do?", initial ?? "");
+            var input = _activity.Field(Loc.Text("What would you like to do?"), initial ?? "");
             using var dialog = _activity.Dialog();
-            dialog.SetTitle("Guide Me");
-            dialog.SetMessage("The helper will show you the steps on the VM’s main display.");
+            dialog.SetTitle(Loc.Text("Guide Me"));
+            dialog.SetMessage(Loc.Text("The helper will show you the steps on the VM’s main display."));
             dialog.SetView(input);
-            dialog.SetNegativeButton("Cancel", (_, _) => { });
-            dialog.SetPositiveButton("Start", (_, _) =>
+            dialog.SetNegativeButton(Loc.Text("Cancel"), (_, _) => { });
+            dialog.SetPositiveButton(Loc.Text("Start"), (_, _) =>
             {
                 var text = input.Text?.Trim();
                 if (text is { Length: > 0 and <= 2_000 }) _ = StartAsync(text);
-                else Notice("Enter what you’d like help with, up to 2,000 characters.");
+                else Notice(Loc.Text("Enter what you’d like help with, up to 2,000 characters."));
             });
             dialog.Show();
         }
@@ -246,13 +246,13 @@ public sealed partial class MainActivity
             if (_page.IsCancellationRequested || _display is not { } display || _asking || _activity._phoneGuide != null) return;
             DismissSuggestion();
             _asking = true;
-            Notice("Starting Guide Me…");
+            Notice(Loc.Text("Starting Guide Me…"));
             UpdateButtons();
             try
             {
                 var reply = await _client.RequestAsync(new("guide-start", display.Chat, display.Machine, Text: text), _page);
                 if (_page.IsCancellationRequested) return;
-                if (reply.Guide is not { } guide) { Notice(reply.Error ?? "The guide couldn’t start."); return; }
+                if (reply.Guide is not { } guide) { Notice(reply.Error ?? Loc.Text("The guide couldn’t start.")); return; }
                 _activity._phoneGuide = guide;
                 _activity._useMainDisplay = true;
                 _activity._mainDisplay = guide.Chat.MachineId;
@@ -260,7 +260,7 @@ public sealed partial class MainActivity
             }
             catch (Exception error) when (IsConnectionFailure(error))
             {
-                if (!_page.IsCancellationRequested) Notice("Couldn’t start Guide Me. Check the PC connection.");
+                if (!_page.IsCancellationRequested) Notice(Loc.Text("Couldn’t start Guide Me. Check the PC connection."));
             }
             finally
             {
@@ -289,22 +289,22 @@ public sealed partial class MainActivity
                 _activity.SayOnScreen(step?.Text ?? guide.Reply, _page);
             _viewer.SetGuideMarker(step?.X, step?.Y);
             _panel.RemoveAllViews();
-            _panel.AddView(_activity.Label(step?.Text ?? guide.Reply ?? (guide.Working ? "The helper is looking…" : "Ask me what to do next."),
+            _panel.AddView(_activity.Label(step?.Text ?? guide.Reply ?? (guide.Working ? Loc.Text("The helper is looking…") : Loc.Text("Ask me what to do next.")),
                 15, _activity.Ink, bold: true));
             if (step?.Kind == "point-click")
-                _activity.AddSpaced(_panel, _activity.Label("Use Take control to click the marked spot, or tap Done.", 13, _activity.Muted));
+                _activity.AddSpaced(_panel, _activity.Label(Loc.Text("Use Take control to click the marked spot, or tap Done."), 13, _activity.Muted));
             if (step is { Options.Count: > 0, Multiple: true })
             {
                 var options = step.Options.Take(8).ToArray();
                 var checkedOptions = new bool[options.Length];
-                AddAction("Choose answers", () =>
+                AddAction(Loc.Text("Choose answers"), () =>
                 {
                     using var chooser = _activity.Dialog();
                     chooser.SetTitle(step.Text);
                     chooser.SetMultiChoiceItems(options, checkedOptions, (_, entry) => checkedOptions[entry.Which] = entry.IsChecked);
-                    chooser.SetPositiveButton("Send", (_, _) => _ = ReplyAsync(guide.Id, step.Id, "answer", choices:
+                    chooser.SetPositiveButton(Loc.Text("Send"), (_, _) => _ = ReplyAsync(guide.Id, step.Id, "answer", choices:
                         options.Where((_, index) => checkedOptions[index]).ToArray()));
-                    chooser.SetNegativeButton("Cancel", (_, _) => { });
+                    chooser.SetNegativeButton(Loc.Text("Cancel"), (_, _) => { });
                     chooser.Show();
                 });
             }
@@ -315,22 +315,22 @@ public sealed partial class MainActivity
             }
             if (step?.Kind is "point" or "point-click")
             {
-                AddAction("Done", () => _ = ReplyAsync(guide.Id, step.Id, "done"));
-                AddAction("I’m stuck", () => _ = ReplyAsync(guide.Id, step.Id, "stuck"));
+                AddAction(Loc.Text("Done"), () => _ = ReplyAsync(guide.Id, step.Id, "done"));
+                AddAction(Loc.Text("I’m stuck"), () => _ = ReplyAsync(guide.Id, step.Id, "stuck"));
             }
             else if (step?.Kind == "offer")
             {
                 if (!step.CanDelegate)
-                    _activity.AddSpaced(_panel, _activity.Label("Give back control to let the helper do this step.", 13, _activity.Muted));
-                AddAction("I’ll do it", () => _ = ReplyAsync(guide.Id, step.Id, "decline"));
+                    _activity.AddSpaced(_panel, _activity.Label(Loc.Text("Give back control to let the helper do this step."), 13, _activity.Muted));
+                AddAction(Loc.Text("I’ll do it"), () => _ = ReplyAsync(guide.Id, step.Id, "decline"));
             }
             if (step?.CanDelegate == true && step.Kind != "question")
             {
-                AddAction("Do this step for me", () => _ = ReplyAsync(guide.Id, step.Id, "do-step"));
-                AddAction("Complete the task", () => _ = ReplyAsync(guide.Id, step.Id, "complete"));
+                AddAction(Loc.Text("Do this step for me"), () => _ = ReplyAsync(guide.Id, step.Id, "do-step"));
+                AddAction(Loc.Text("Complete the task"), () => _ = ReplyAsync(guide.Id, step.Id, "complete"));
             }
             if (step?.Kind != "offer" && (step != null || !guide.Working))
-                AddAction("Reply", () => AskForReply(guide.Id, step?.Id));
+                AddAction(Loc.Text("Reply"), () => AskForReply(guide.Id, step?.Id));
             _bubble.Visibility = ViewStates.Visible;
             _bubble.ScrollTo(0, 0);
             if (offerChanged && step != null) _activity.FlyMascotToDisplay(_viewer, _page, step.X, step.Y);
@@ -338,15 +338,15 @@ public sealed partial class MainActivity
 
         private void AskForReply(Guid guide, Guid? step)
         {
-            var input = _activity.Field("Reply to the helper", "");
+            var input = _activity.Field(Loc.Text("Reply to the helper"), "");
             using var dialog = _activity.Dialog();
-            dialog.SetTitle("Reply");
+            dialog.SetTitle(Loc.Text("Reply"));
             dialog.SetView(input);
-            dialog.SetPositiveButton("Send", (_, _) =>
+            dialog.SetPositiveButton(Loc.Text("Send"), (_, _) =>
             {
                 if (input.Text?.Trim() is { Length: > 0 and <= 2_000 } text) _ = ReplyAsync(guide, step, "answer", text);
             });
-            dialog.SetNegativeButton("Cancel", (_, _) => { });
+            dialog.SetNegativeButton(Loc.Text("Cancel"), (_, _) => { });
             dialog.Show();
         }
 
@@ -367,7 +367,7 @@ public sealed partial class MainActivity
             }
             catch (Exception error) when (IsConnectionFailure(error))
             {
-                if (!_page.IsCancellationRequested) Notice("Couldn’t send the guide reply.");
+                if (!_page.IsCancellationRequested) Notice(Loc.Text("Couldn’t send the guide reply."));
             }
             finally { _replying = false; }
         }

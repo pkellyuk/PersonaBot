@@ -71,7 +71,7 @@ public sealed partial class PersonaBotView : UserControl
         catch (Exception ex)
         {
             System.Diagnostics.Trace.TraceWarning($"PersonaBotView ctor: settings could not be read: {ex.Message}");
-            _error.Text = "Settings could not be read: " + ex.Message;
+            _error.Text = Loc.Format("Settings could not be read: {0}", ex.Message);
         }
         if (preview)
         {
@@ -136,7 +136,7 @@ public sealed partial class PersonaBotView : UserControl
     public bool IsClosing => _closing;
 
     private static SolidColorBrush Brush(string color) => UiAppearance.Brush(color);
-    private static TextBlock Label(string text) => new() { Text = Loc.Text(text), FontSize = 14, Margin = new Thickness(0, 8, 0, 3), Foreground = Brush(UiKit.Text) };
+    private static TextBlock Label(string text) => new() { Text = text, FontSize = 14, Margin = new Thickness(0, 8, 0, 3), Foreground = Brush(UiKit.Text) };
     /// <summary>A text button in one of the app's looks (Secondary unless said), running <paramref name="action"/> when clicked.</summary>
     private static Button Button(string text, Action action, ButtonKind kind = ButtonKind.Secondary, string? icon = null)
     {
@@ -175,7 +175,7 @@ public sealed partial class PersonaBotView : UserControl
         build.HorizontalAlignment = HorizontalAlignment.Right;
         build.Margin = new Thickness(0, -10, 0, 0);
         form.Children.Add(build);
-        form.Children.Add(new TextBlock { Text = _wizardPage switch { 0 => Brand.Tagline + ".", 1 => "Your own account on its Linux computers.", _ => "Your own separate Linux computer." }, FontSize = 22, TextWrapping = TextWrapping.Wrap });
+        form.Children.Add(new TextBlock { Text = _wizardPage switch { 0 => Loc.Format("{0}.", Brand.Tagline), 1 => Loc.Text("Your own account on its Linux computers."), _ => Loc.Text("Your own separate Linux computer.") }, FontSize = 22, TextWrapping = TextWrapping.Wrap });
         if (_wizardPage == 0)
         {
             form.Children.Add(Label(Loc.Text("1 / 3 · Connect your AI provider")));
@@ -319,7 +319,7 @@ public sealed partial class PersonaBotView : UserControl
             }
             System.Diagnostics.Trace.WriteLine("PersonaBotView.BootAsync: preparing the platform");
             var machineSettings = _preview ? _settings : _settings.ForMachine(_machine);
-            await StartupStageAsync("Preparing this computer", TimeSpan.FromMinutes(10),
+            await StartupStageAsync(Loc.Text("Preparing this computer"), TimeSpan.FromMinutes(10),
                 ct => _platform.PrepareAsync(machineSettings, _machine, SetStatus, ct), startupToken);
             _vm = _platform.CreateRuntime(machineSettings, _machine);
             System.Diagnostics.Trace.WriteLine($"PersonaBotView.BootAsync: runtime created, screen {_vm.ScreenBounds.Width}x{_vm.ScreenBounds.Height}, checkpoints={_vm.SupportsCheckpoints}");
@@ -328,15 +328,15 @@ public sealed partial class PersonaBotView : UserControl
             var started = _vm;
             started.Stopped += why => Dispatcher.UIThread.Post(() => _ = MachineStoppedAsync(started, why));
             SetStatus(_savedSession?.SnapshotTag != null && _vm.SupportsCheckpoints
-                ? "Restoring your saved desktop… loading its memory can take a few minutes."
-                : "Booting your Linux testing computer…");
+                ? Loc.Text("Restoring your saved desktop… loading its memory can take a few minutes.")
+                : Loc.Text("Booting your Linux testing computer…"));
             System.Diagnostics.Trace.WriteLine($"PersonaBotView.BootAsync: starting the guest, restoring snapshot={_savedSession?.SnapshotTag != null && _vm.SupportsCheckpoints}");
             await _vm.StartAsync(machineSettings, startupToken, _savedSession);
             System.Diagnostics.Trace.WriteLine($"PersonaBotView.BootAsync: guest started, restored={_vm.Restored}; running after-start steps");
-            await StartupStageAsync("Checking the desktop", TimeSpan.FromMinutes(2),
+            await StartupStageAsync(Loc.Text("Checking the desktop"), TimeSpan.FromMinutes(2),
                 ct => _platform.AfterStartAsync(_vm, machineSettings, SetStatus, ct), startupToken);
             System.Diagnostics.Trace.WriteLine("PersonaBotView.BootAsync: applying the person's account");
-            await StartupStageAsync("Checking your Linux account", TimeSpan.FromSeconds(30), ApplyPersonAccountAsync, startupToken);
+            await StartupStageAsync(Loc.Text("Checking your Linux account"), TimeSpan.FromSeconds(30), ApplyPersonAccountAsync, startupToken);
             // The desktop may have come up at another size than asked (a mode the guest's display lacks).
             _screen.GuestSize = new Avalonia.Size(_vm.ScreenBounds.Width, _vm.ScreenBounds.Height);
             _computer = new GuestComputer(_vm);
@@ -400,17 +400,17 @@ public sealed partial class PersonaBotView : UserControl
                 _settings.Save();
             }
             UpdateSendEnabled();
-            SetStatus("Ready · " + _machine.Name + " · " + _platform.MachineSummary(_vm) + (_preview ? " · Preview (AI disabled)" : ""));
-            AddMessage("PersonaBot", _preview ? "Desktop preview: no provider calls are made. Close and reopen normally to configure your AI provider." : _savedSession != null ? (_vm.Restored
-                ? "Your desktop and chat are restored. Send a message when you're ready to continue."
+            SetStatus(Loc.Format("Ready · {0} · {1}{2}", _machine.Name, _platform.MachineSummary(_vm), (_preview ? Loc.Text(" · Preview (AI disabled)") : "")));
+            AddMessage("PersonaBot", _preview ? Loc.Text("Desktop preview: no provider calls are made. Close and reopen normally to configure your AI provider.") : _savedSession != null ? (_vm.Restored
+                ? Loc.Text("Your desktop and chat are restored. Send a message when you're ready to continue.")
                 : CurrentProfile.AccountStyle == GuestAccountStyle.Android
-                    ? "Your chat is restored. Android started afresh; installed apps and files remain on this computer's disk. Send a message when you're ready to continue."
-                    : "Your chat is restored. The Linux desktop started afresh, so earlier browser tabs are closed; files in the guest's home folder remain. Send a message when you're ready to continue.") : Greeting());
+                    ? Loc.Text("Your chat is restored. Android started afresh; installed apps and files remain on this computer's disk. Send a message when you're ready to continue.")
+                    : Loc.Text("Your chat is restored. The Linux desktop started afresh, so earlier browser tabs are closed; files in the guest's home folder remain. Send a message when you're ready to continue.")) : Greeting());
             System.Diagnostics.Trace.WriteLine($"PersonaBotView.BootAsync: ready on {_machine.Id}, restored={_vm.Restored}, savedSession={_savedSession != null}");
             if (_vm.StartupWarning is { } warning)
             {
                 AddMessage("Startup needs attention", warning);
-                SetStatus("Desktop ready: " + warning);
+                SetStatus(Loc.Format("Desktop ready: {0}", warning));
             }
             StartClipboard();
             InitializeBookings();
@@ -421,9 +421,9 @@ public sealed partial class PersonaBotView : UserControl
         }
         catch (Exception ex)
         {
-            _startupError = ex is OperationCanceledException ? "Startup was cancelled. You can retry or inspect the disk with Rescue." : ex.Message;
+            _startupError = ex is OperationCanceledException ? Loc.Text("Startup was cancelled. You can retry or inspect the disk with Rescue.") : ex.Message;
             System.Diagnostics.Trace.TraceError($"PersonaBotView.BootAsync: boot failed on {_machine?.Id}: {ex}");
-            SetStatus("Startup needs attention: " + _startupError);
+            SetStatus(Loc.Format("Startup needs attention: {0}", _startupError));
             AddMessage("Setup", ex.Message);
             var failedVm = _vm;
             _vm = null; _computer = null; _humanComputer = null;
@@ -436,7 +436,7 @@ public sealed partial class PersonaBotView : UserControl
             catch (Exception cleanupError)
             {
                 System.Diagnostics.Trace.TraceError("Startup cleanup failed: " + cleanupError);
-                _startupError += " Cleanup could not complete: " + cleanupError.Message;
+                _startupError += Loc.Format(" Cleanup could not complete: {0}", cleanupError.Message);
             }
             finally { _machineLease?.Dispose(); _machineLease = null; }
         }
@@ -532,7 +532,7 @@ public sealed partial class PersonaBotView : UserControl
             System.Diagnostics.Trace.TraceWarning($"PersonaBotView.RefreshScreenAsync: feed failed, current={Current()}: {ex}");
             if (Current())
             {
-                SetStatus("Desktop feed stopped: " + ex.Message);
+                SetStatus(Loc.Format("Desktop feed stopped: {0}", ex.Message));
             }
         }
     }
@@ -573,7 +573,7 @@ public sealed partial class PersonaBotView : UserControl
             if (_booting)
             {
                 System.Diagnostics.Trace.WriteLine("PersonaBotView.ShutdownAsync: cancelling the boot under way");
-                ShowShutdownStep("Stopping this computer's start-up…");
+                ShowShutdownStep(Loc.Text("Stopping this computer's start-up…"));
                 _lifetime.Cancel();
                 if (_bootTask != null)
                 {
@@ -584,7 +584,7 @@ public sealed partial class PersonaBotView : UserControl
             else
             {
                 System.Diagnostics.Trace.WriteLine("PersonaBotView.ShutdownAsync: saving the session");
-                ShowShutdownStep(_run != null ? "Stopping the current task and saving your chats…" : "Saving your chats…");
+                ShowShutdownStep(_run != null ? Loc.Text("Stopping the current task and saving your chats…") : Loc.Text("Saving your chats…"));
                 await SaveSessionAsync();
                 System.Diagnostics.Trace.WriteLine("PersonaBotView.ShutdownAsync: session saved");
             }
@@ -594,22 +594,22 @@ public sealed partial class PersonaBotView : UserControl
             System.Diagnostics.Trace.TraceError($"PersonaBotView.ShutdownAsync exit: session could not be saved, staying open: {ex}");
             HideShutdownDialog();
             _closing = false; _hoverTimer.Start();
-            _status.Text = "Session could not be saved: " + ex.Message + ". PersonaBot stayed open; close again to retry.";
+            _status.Text = Loc.Format("Session could not be saved: {0}. PersonaBot stayed open; close again to retry.", ex.Message);
             return false;
         }
         _rescueCancellation?.Cancel();
         if (_rescueTask != null) await _rescueTask;
-        StopRecordingFor("PersonaBot closed.");
+        StopRecordingFor(Loc.Text("PersonaBot closed."));
         await StopClipboardAsync();
         _run?.Cancel(); _lifetime.Cancel(); _send.IsEnabled = false;
         if (_vm != null)
         {
             System.Diagnostics.Trace.WriteLine($"PersonaBotView.ShutdownAsync: powering off {_machine?.Id}");
-            ShowShutdownStep("Powering off this computer…");
+            ShowShutdownStep(Loc.Text("Powering off this computer…"));
             await _vm.DisposeAsync();
         }
         _machineLease?.Dispose(); _machineLease = null;
-        ShowShutdownStep("Closing…");
+        ShowShutdownStep(Loc.Text("Closing…"));
         _tools?.Dispose(); _chat?.Dispose();
         _screen.Dispose();
         System.Diagnostics.Trace.WriteLine($"PersonaBotView.ShutdownAsync exit: shut down, host listening={ShutdownCompleted != null}");
@@ -641,7 +641,7 @@ public sealed partial class PersonaBotView : UserControl
         catch (Exception ex)
         {
             System.Diagnostics.Trace.TraceWarning($"PersonaBotView.CheckpointChatAsync exit: save failed: {ex}");
-            SetStatus("Chat could not be saved in the background: " + ex.Message);
+            SetStatus(Loc.Format("Chat could not be saved in the background: {0}", ex.Message));
         }
     }
 }

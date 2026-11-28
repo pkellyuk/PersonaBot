@@ -53,12 +53,12 @@ public static class PersonAccounts
         if (cleanName.Length == 0)
         {
             Trace.TraceWarning("PersonAccounts.Save: refused: no name");
-            throw new ArgumentException("Type your name.");
+            throw new ArgumentException(Loc.Text("Type your name."));
         }
         if (cleanName.Length > 60)
         {
             Trace.TraceWarning($"PersonAccounts.Save: refused: name of {cleanName.Length} chars");
-            throw new ArgumentException("Your name is too long (60 characters at most).");
+            throw new ArgumentException(Loc.Text("Your name is too long (60 characters at most)."));
         }
         var user = linuxUser.Trim();
         if (ValidateUser(user, personaUsers) is { } problem)
@@ -73,7 +73,7 @@ public static class PersonAccounts
             if (current == null)
             {
                 Trace.TraceWarning("PersonAccounts.Save: refused: no password and no account yet");
-                throw new ArgumentException("Choose a password.");
+                throw new ArgumentException(Loc.Text("Choose a password."));
             }
             Trace.WriteLine("PersonAccounts.Save: keeping the current password");
             hash = current.PasswordHash;
@@ -106,9 +106,9 @@ public static class PersonAccounts
     {
         ArgumentNullException.ThrowIfNull(user);
         ArgumentNullException.ThrowIfNull(personaUsers);
-        if (!LinuxName.IsMatch(user)) return "The Linux user name must be 2 to 24 small letters or digits, starting with a letter.";
-        if (PersonaStore.ReservedUsers.Contains(user)) return $"'{user}' is kept for the system; choose another user name.";
-        if (personaUsers.Any(u => string.Equals(u, user, StringComparison.Ordinal))) return $"A bot already uses the Linux user '{user}'; choose another.";
+        if (!LinuxName.IsMatch(user)) return Loc.Text("The Linux user name must be 2 to 24 small letters or digits, starting with a letter.");
+        if (PersonaStore.ReservedUsers.Contains(user)) return Loc.Format("'{0}' is kept for the system; choose another user name.", user);
+        if (personaUsers.Any(u => string.Equals(u, user, StringComparison.Ordinal))) return Loc.Format("A bot already uses the Linux user '{0}'; choose another.", user);
         return null;
     }
 
@@ -116,8 +116,8 @@ public static class PersonAccounts
     public static string? ValidatePassword(string password)
     {
         ArgumentNullException.ThrowIfNull(password);
-        if (password.Length < MinimumPasswordLength) return $"Choose a password of at least {MinimumPasswordLength} characters.";
-        if (password.Any(char.IsControl)) return "The password can't contain control characters.";
+        if (password.Length < MinimumPasswordLength) return Loc.Format("Choose a password of at least {0} characters.", MinimumPasswordLength);
+        if (password.Any(char.IsControl)) return Loc.Text("The password can't contain control characters.");
         return null;
     }
 

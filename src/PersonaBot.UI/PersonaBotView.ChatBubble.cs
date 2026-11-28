@@ -64,7 +64,7 @@ public sealed partial class PersonaBotView
     private readonly StackPanel _speech = new() { Spacing = 6 };
     private readonly Border _workingSpeech = new() { IsVisible = false };
     private Border? _quickInput;
-    private readonly TextBox _quickPrompt = new() { Watermark = "Message the bot…", MinWidth = 220, MaxWidth = 300, FontSize = 13, AcceptsReturn = false };
+    private readonly TextBox _quickPrompt = new() { Watermark = Loc.Text("Message the bot…"), MinWidth = 220, MaxWidth = 300, FontSize = 13, AcceptsReturn = false };
     private Control? _botFace;
     private Point? _botPress;
     private Rect _botPressBounds;
@@ -254,7 +254,7 @@ public sealed partial class PersonaBotView
             // Not taken (the desktop is starting, or another chat is opening): keep it in the bubble.
             Trace.WriteLine("PersonaBotView.SendQuickAsync: composer did not take the message, kept in the bubble");
             _prompt.Text = draft;
-            ShowSpeech("You", "Not sent yet: wait a moment and try again.");
+            ShowSpeech("You", Loc.Text("Not sent yet: wait a moment and try again."));
             await sending;
             Trace.WriteLine("PersonaBotView.SendQuickAsync exit: not sent");
             return;
@@ -282,7 +282,7 @@ public sealed partial class PersonaBotView
         var words = new TextBlock { Text = ChatBubbleLayout.Excerpt(text), TextWrapping = TextWrapping.Wrap, FontSize = 13, Foreground = Brush(role == "Error" ? "#FECACA" : "#F3F7FF") };
         var bubble = SpeechShape(words, mine ? "#2C5EE8" : role == "Error" ? "#4A1F28" : "#1B263B", mine ? null : "#2A3853");
         bubble.Cursor = new Cursor(StandardCursorType.Hand);
-        ToolTip.SetTip(bubble, mine ? "Your message" : "Click to open the chat");
+        ToolTip.SetTip(bubble, mine ? Loc.Text("Your message") : Loc.Text("Click to open the chat"));
         bubble.PointerPressed += (_, e) =>
         {
             if (!mine)

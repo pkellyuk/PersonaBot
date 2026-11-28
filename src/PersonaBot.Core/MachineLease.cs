@@ -21,7 +21,7 @@ public sealed class MachineLease : IDisposable
         catch (IOException ex)
         {
             System.Diagnostics.Trace.TraceWarning($"MachineLease.Acquire: {folder} is already leased: {ex.Message}");
-            throw new IOException("This virtual machine is already in use by another tab or PersonaBot instance.", ex);
+            throw new IOException(Loc.Text("This virtual machine is already in use by another tab or PersonaBot instance."), ex);
         }
     }
 

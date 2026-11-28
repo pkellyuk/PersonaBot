@@ -221,7 +221,7 @@ public sealed class Settings
         set => ProtectedApiKey = string.IsNullOrEmpty(value) ? "" : RequireKeyStore().Protect(value);
     }
     private static IKeyStore RequireKeyStore() =>
-        KeyStore ?? throw new InvalidOperationException("No key store is configured on this platform, so the API key cannot be stored or read.");
+        KeyStore ?? throw new InvalidOperationException(Loc.Text("No key store is configured on this platform, so the API key cannot be stored or read."));
     public static Settings Load()
     {
         var path = Path.Combine(Root, "settings.json");
@@ -259,10 +259,10 @@ public sealed class Settings
         foreach (var entry in entries)
         {
             if (ReasoningEffortSettings.Normalize(entry) == null)
-                throw new ArgumentException($"Unknown thinking level '{entry}'. Use none, low, medium, high, xhigh or max.");
+                throw new ArgumentException(Loc.Format("Unknown thinking level '{0}'. Use none, low, medium, high, xhigh or max.", entry));
         }
         if (entries.Length == 0 && !string.IsNullOrWhiteSpace(text))
-            throw new ArgumentException("Enter comma-separated thinking levels or leave the field blank.");
+            throw new ArgumentException(Loc.Text("Enter comma-separated thinking levels or leave the field blank."));
 
         ReasoningEffortLevels = ReasoningEffortSettings.ParseLevels(text);
         ReasoningEffort = EffectiveThinkingEffort;
@@ -303,32 +303,32 @@ public sealed class Settings
         if (MaxModelTurns is < 1 or > 10000)
         {
             System.Diagnostics.Trace.TraceWarning($"Settings.Validate: refused {MaxModelTurns} model turns");
-            throw new ArgumentException("Use 1–10000 model turns per instruction.");
+            throw new ArgumentException(Loc.Text("Use 1–10000 model turns per instruction."));
         }
         if (MaxContextTokens is < 4096 or > 10_000_000)
         {
             System.Diagnostics.Trace.TraceWarning($"Settings.Validate: refused {MaxContextTokens} context tokens");
-            throw new ArgumentException("Use 4,096–10,000,000 max context tokens, or leave it blank.");
+            throw new ArgumentException(Loc.Text("Use 4,096–10,000,000 max context tokens, or leave it blank."));
         }
         if (MaxOutputTokens is < 64 or > 1_000_000)
         {
             System.Diagnostics.Trace.TraceWarning($"Settings.Validate: refused {MaxOutputTokens} output tokens");
-            throw new ArgumentException("Use 64–1,000,000 max output tokens, or leave it blank.");
+            throw new ArgumentException(Loc.Text("Use 64–1,000,000 max output tokens, or leave it blank."));
         }
         if (MaxOutputTokens >= EffectiveContextTokens)
         {
             System.Diagnostics.Trace.TraceWarning($"Settings.Validate: refused {MaxOutputTokens} output tokens with {EffectiveContextTokens} context tokens");
-            throw new ArgumentException("Max output tokens must be smaller than max context tokens.");
+            throw new ArgumentException(Loc.Text("Max output tokens must be smaller than max context tokens."));
         }
         if (!Uri.TryCreate(BaseUrl, UriKind.Absolute, out var uri) || (uri.Scheme != "https" && !(uri.Scheme == "http" && uri.IsLoopback)))
         {
             System.Diagnostics.Trace.TraceWarning($"Settings.Validate: refused provider URL {BaseUrl}");
-            throw new ArgumentException("Use an HTTPS provider URL, or HTTP for a loopback provider.");
+            throw new ArgumentException(Loc.Text("Use an HTTPS provider URL, or HTTP for a loopback provider."));
         }
         if (string.IsNullOrWhiteSpace(Model))
         {
             System.Diagnostics.Trace.TraceWarning("Settings.Validate: refused: no model");
-            throw new ArgumentException("Enter your provider's vision-capable model ID.");
+            throw new ArgumentException(Loc.Text("Enter your provider's vision-capable model ID."));
         }
         System.Diagnostics.Trace.WriteLine("Settings.Validate exit: valid");
     }

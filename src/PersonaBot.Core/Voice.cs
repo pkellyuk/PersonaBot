@@ -9,7 +9,13 @@ namespace PersonaBot;
 public sealed record VoiceChoice(string Id, string Name, string Accent, int Speaker, string Gender)
 {
     /// <summary>"Emma · British woman", for the voice picker.</summary>
-    public string Label => $"{Name} · {(Accent == "gb" ? "British" : "American")} {(Gender == "f" ? "woman" : "man")}";
+    public string Label => (Accent == "gb", Gender == "f") switch
+    {
+        (true, true) => Loc.Format("{0} · British woman", Name),
+        (true, false) => Loc.Format("{0} · British man", Name),
+        (false, true) => Loc.Format("{0} · American woman", Name),
+        _ => Loc.Format("{0} · American man", Name)
+    };
 
     public override string ToString() => Label;
 }
@@ -192,14 +198,14 @@ public sealed record VoiceModel(string Kind, string Title, string Folder, string
 public static class VoiceModels
 {
     public static VoiceModel Speech { get; } = new(
-        "speech", "Voice (Kokoro)", "kokoro-multi-lang-v1_0",
+        "speech", Loc.Mark("Voice (Kokoro)"), "kokoro-multi-lang-v1_0",
         "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-multi-lang-v1_0.tar.bz2",
         366_000_000L,
         ["model.onnx", "voices.bin", "tokens.txt", "lexicon-gb-en.txt", "lexicon-us-en.txt", "LICENSE", "README.md"],
         "Apache-2.0");
 
     public static VoiceModel Hearing { get; } = new(
-        "hearing", "Speech recognition (Moonshine)", "sherpa-onnx-moonshine-base-en-quantized-2026-02-27",
+        "hearing", Loc.Mark("Speech recognition (Moonshine)"), "sherpa-onnx-moonshine-base-en-quantized-2026-02-27",
         "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-moonshine-base-en-quantized-2026-02-27.tar.bz2",
         111_300_000L,
         ["encoder_model.ort", "decoder_model_merged.ort", "tokens.txt", "LICENSE"],
@@ -210,7 +216,7 @@ public static class VoiceModels
     /// from a cough or the keyboard.
     /// </summary>
     public static VoiceModel Detector { get; } = new(
-        "detector", "Talking over the bot (Silero speech detector)", "silero-vad",
+        "detector", Loc.Mark("Talking over the bot (Silero speech detector)"), "silero-vad",
         "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx",
         643_854L,
         ["silero_vad.onnx"],
@@ -257,14 +263,14 @@ public static class VoiceModels
         Directory.CreateDirectory(partial);
         try
         {
-            progress?.Report((0, $"Connecting to download {model.Title}…"));
+            progress?.Report((0, Loc.Format("Connecting to download {0}…", Loc.Text(model.Title))));
             using var response = await client.GetAsync(model.Url, HttpCompletionOption.ResponseHeadersRead, token);
             response.EnsureSuccessStatusCode();
             var total = response.Content.Headers.ContentLength ?? model.DownloadBytes;
             Trace.WriteLine($"VoiceModels.InstallAsync: HTTP {(int)response.StatusCode}, {total} bytes");
             await using var network = await response.Content.ReadAsStreamAsync(token);
             await using var counted = new CountingStream(network, read =>
-                progress?.Report((Math.Clamp(read / (double)total, 0, 1), $"Downloading {model.Title}: {Size(read)} of {Size(total)}")));
+                progress?.Report((Math.Clamp(read / (double)total, 0, 1), Loc.Format("Downloading {0}: {1} of {2}", Loc.Text(model.Title), Size(read), Size(total)))));
             HashSet<string> kept;
             if (!model.Url.EndsWith(".tar.bz2", StringComparison.OrdinalIgnoreCase))
             {
@@ -279,10 +285,10 @@ public static class VoiceModels
                 kept = await Task.Run(() => Unpack(counted, partial, model.Keep, token), token);
             }
             var missing = model.Keep.Where(f => f != "README.md" && !kept.Contains(f)).ToList();
-            if (missing.Count > 0) throw new InvalidDataException($"The download was missing {string.Join(", ", missing)}.");
+            if (missing.Count > 0) throw new InvalidDataException(Loc.Format("The download was missing {0}.", string.Join(", ", missing)));
             if (Directory.Exists(folder)) Directory.Delete(folder, recursive: true);
             Directory.Move(partial, folder);
-            progress?.Report((1, $"{model.Title} installed"));
+            progress?.Report((1, Loc.Format("{0} installed", Loc.Text(model.Title))));
             Trace.WriteLine($"VoiceModels.InstallAsync exit: {model.Kind} installed in {folder} ({kept.Count} files) in {watch.Elapsed.TotalSeconds:0}s");
         }
         catch

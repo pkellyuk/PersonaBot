@@ -27,7 +27,7 @@ public sealed partial class PersonaBotView
         {
             Trace.WriteLine($"PersonaBotView.Tags: overlay {(_tagsButton.IsChecked == true ? "on" : "off")}");
             if (_tagsButton.IsChecked != true) _screen.ClearTags();
-            else { _taggedSince = 0; _tagClock.Restart(); _screen.ShowTags([], "Tags · starting the vision model…"); }
+            else { _taggedSince = 0; _tagClock.Restart(); _screen.ShowTags([], Loc.Text("Tags · starting the vision model…")); }
         };
         UpdateTagsButton();
         Trace.WriteLine($"PersonaBotView.InitializeTags exit: button enabled={_tagsButton.IsEnabled}");
@@ -63,7 +63,7 @@ public sealed partial class PersonaBotView
             catch (Exception ex) when (ex is IOException or OperationCanceledException or ArgumentException)
             {
                 Trace.WriteLine($"PersonaBotView.TagLiveFrame: {ex.Message}");
-                Dispatcher.UIThread.Post(() => { if (_tagsButton.IsChecked == true) _screen.ShowTags([], "Tags · " + ex.Message); });
+                Dispatcher.UIThread.Post(() => { if (_tagsButton.IsChecked == true) _screen.ShowTags([], Loc.Format("Tags · {0}", ex.Message)); });
             }
             finally
             {
@@ -107,6 +107,6 @@ public sealed partial class PersonaBotView
         }
         var controls = result.Tags.Count(t => t.Kind == "ui");
         var objects = result.Tags.Count - controls;
-        _screen.ShowTags(result.Tags, $"Tags · {result.Milliseconds:F0} ms · {_tagRate:F0}/s · {controls} controls · {objects} objects · {tagger.Description}");
+        _screen.ShowTags(result.Tags, Loc.Format("Tags · {0:F0} ms · {1:F0}/s · {2} controls · {3} objects · {4}", result.Milliseconds, _tagRate, controls, objects, tagger.Description));
     }
 }

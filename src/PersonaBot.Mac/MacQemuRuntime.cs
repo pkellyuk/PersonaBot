@@ -84,7 +84,7 @@ public sealed class MacQemuRuntime : IGuestRuntime
         }
         if (resume?.SnapshotTag != null)
         {
-            throw new IOException("Mac RAM checkpoints are not supported. Use a Mac chat-only session.");
+            throw new IOException(Loc.Text("Mac RAM checkpoints are not supported. Use a Mac chat-only session."));
         }
         MacLog.Write("MacQemuRuntime.StartAsync enter");
         Directory.CreateDirectory(_directory);
@@ -108,7 +108,7 @@ public sealed class MacQemuRuntime : IGuestRuntime
         await File.WriteAllTextAsync(Path.Combine(_directory, "guest-boot.log"), "", token);
         try
         {
-            _process = Process.Start(info) ?? throw new IOException("QEMU could not start.");
+            _process = Process.Start(info) ?? throw new IOException(Loc.Text("QEMU could not start."));
             _errorPump = RecordErrorsAsync(_process);
             // The listener appears before Linux boots, but only after QEMU initializes HVF.
             await Task.Delay(1000, token);
@@ -136,7 +136,7 @@ public sealed class MacQemuRuntime : IGuestRuntime
                 var bootOutput = ReadBootLog(bootLog);
                 if (GuestNames.SaysProvisionFailed(bootOutput))
                 {
-                    throw new IOException($"Debian desktop provisioning failed. Check Vm/guest-boot.log for {GuestNames.ProvisionFailed} and the preceding package error.");
+                    throw new IOException(Loc.Format("Debian desktop provisioning failed. Check Vm/guest-boot.log for {0} and the preceding package error.", GuestNames.ProvisionFailed));
                 }
                 if (GuestNames.SaysBootReady(bootOutput))
                 {
@@ -151,7 +151,7 @@ public sealed class MacQemuRuntime : IGuestRuntime
         catch (OperationCanceledException ex) when (!token.IsCancellationRequested)
         {
             await DisposeAsync();
-            throw new TimeoutException("Debian setup did not become ready within 25 minutes. Check Vm/guest-boot.log for cloud-init or desktop errors.", ex);
+            throw new TimeoutException(Loc.Text("Debian setup did not become ready within 25 minutes. Check Vm/guest-boot.log for cloud-init or desktop errors."), ex);
         }
         catch
         {
@@ -173,7 +173,7 @@ public sealed class MacQemuRuntime : IGuestRuntime
     {
         if (_process is { HasExited: true })
         {
-            throw new IOException($"QEMU stopped with code {_process.ExitCode}. See Vm/qemu.log; HVF must be available to this process.");
+            throw new IOException(Loc.Format("QEMU stopped with code {0}. See Vm/qemu.log; HVF must be available to this process.", _process.ExitCode));
         }
     }
 
@@ -210,11 +210,11 @@ public sealed class MacQemuRuntime : IGuestRuntime
         return new MacQemuInput(this);
     }
 
-    public Task SuspendAsync(string tag, CancellationToken token) => throw new NotSupportedException("HVF RAM checkpoints have not been verified.");
-    public Task ResumeAsync() => throw new NotSupportedException("HVF RAM checkpoints have not been verified.");
-    public Task DeleteCheckpointAsync(string tag) => throw new NotSupportedException("HVF RAM checkpoints have not been verified.");
+    public Task SuspendAsync(string tag, CancellationToken token) => throw new NotSupportedException(Loc.Text("HVF RAM checkpoints have not been verified."));
+    public Task ResumeAsync() => throw new NotSupportedException(Loc.Text("HVF RAM checkpoints have not been verified."));
+    public Task DeleteCheckpointAsync(string tag) => throw new NotSupportedException(Loc.Text("HVF RAM checkpoints have not been verified."));
     public Task<IReadOnlyList<GuestCheckpoint>> ListCheckpointsAsync(CancellationToken token) => Task.FromResult<IReadOnlyList<GuestCheckpoint>>([]);
-    public Task RestoreCheckpointAsync(string tag, CancellationToken token) => throw new NotSupportedException("HVF RAM checkpoints have not been verified.");
+    public Task RestoreCheckpointAsync(string tag, CancellationToken token) => throw new NotSupportedException(Loc.Text("HVF RAM checkpoints have not been verified."));
 
     public async ValueTask DisposeAsync()
     {

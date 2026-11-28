@@ -82,7 +82,7 @@ internal sealed class CompanionClient(string code, CompanionDirectoryAccess? dir
         {
             await completed;
             token.ThrowIfCancellationRequested();
-            throw new CompanionConnectionException("The PC released screen control.");
+            throw new CompanionConnectionException(Loc.Text("The PC released screen control."));
         }
         finally
         {
@@ -147,19 +147,19 @@ internal sealed class CompanionClient(string code, CompanionDirectoryAccess? dir
             {
                 using var response = await (directoryTransport ?? DirectoryClient).SendAsync(lookup, handshake.Token);
                 if (response.StatusCode == HttpStatusCode.NotFound)
-                    throw new CompanionConnectionException("No current remote address. Check that the PC is running and remote access is enabled.");
+                    throw new CompanionConnectionException(Loc.Text("No current remote address. Check that the PC is running and remote access is enabled."));
                 response.EnsureSuccessStatusCode();
                 record = await response.Content.ReadFromJsonAsync<CompanionDirectoryRecord>(cancellationToken: handshake.Token);
             }
             catch (Exception lookupError) when (!token.IsCancellationRequested &&
                 lookupError is HttpRequestException or OperationCanceledException or System.Text.Json.JsonException)
             {
-                throw new CompanionConnectionException("Could not look up the PC’s remote address.", lookupError);
+                throw new CompanionConnectionException(Loc.Text("Could not look up the PC’s remote address."), lookupError);
             }
             if (record == null || !IPAddress.TryParse(record.Address, out var address) ||
                 !CompanionDirectoryProtocol.IsPublicAddress(address) || record.Port is < 1 or > 65535 ||
                 record.Expires <= DateTimeOffset.UtcNow)
-                throw new CompanionConnectionException("The PC’s remote address is invalid or has expired.");
+                throw new CompanionConnectionException(Loc.Text("The PC’s remote address is invalid or has expired."));
             var retryLocal = DateTimeOffset.UtcNow.AddSeconds(30);
             var found = new RemoteRoute(address, record.Port, record.Expires < retryLocal ? record.Expires : retryLocal);
             Session session;
@@ -167,7 +167,7 @@ internal sealed class CompanionClient(string code, CompanionDirectoryAccess? dir
             catch (Exception connectionError) when (CanRetry(connectionError, token) &&
                 connectionError is not (AuthenticationException or EndOfStreamException))
             {
-                throw new CompanionConnectionException("The PC’s remote address is listed but unreachable.", connectionError);
+                throw new CompanionConnectionException(Loc.Text("The PC’s remote address is listed but unreachable."), connectionError);
             }
             if (_directory == directory) _route = found;
             return session;

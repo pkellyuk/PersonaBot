@@ -25,7 +25,7 @@ public static class VmImage
         if (!File.Exists(iso))
         {
             Trace.WriteLine($"VmImage.PrepareAsync: downloading {ImageUrl}");
-            progress("Downloading the 42 MB Linux desktop…");
+            progress(Loc.Text("Downloading the 42 MB Linux desktop…"));
             using var http = new HttpClient { Timeout = TimeSpan.FromMinutes(5) };
             await using var source = await http.GetStreamAsync(ImageUrl, token);
             await using (var target = File.Create(iso + ".download")) await source.CopyToAsync(target, token);
@@ -42,11 +42,11 @@ public static class VmImage
             if (!hash.Equals(ImageSha256, StringComparison.OrdinalIgnoreCase))
             {
                 Trace.TraceError($"VmImage.PrepareAsync: tinycore.iso checksum {hash} doesn't match the expected one");
-                throw new IOException("The Linux download checksum did not match. Remove tinycore.iso and retry.");
+                throw new IOException(Loc.Text("The Linux download checksum did not match. Remove tinycore.iso and retry."));
             }
         }
         Trace.WriteLine("VmImage.PrepareAsync: ISO verified; extracting and building the initrds");
-        progress("Preparing the guest boot image…");
+        progress(Loc.Text("Preparing the guest boot image…"));
         var extracted = Path.Combine(root, "system");
         Directory.CreateDirectory(extracted);
         await RunAsync(Path.Combine(Environment.SystemDirectory, "tar.exe"), root, token, "-xf", iso, "-C", extracted);
@@ -63,13 +63,13 @@ public static class VmImage
         if (File.Exists(disk))
         {
             Trace.TraceError($"VmImage.PrepareAsync: an unfinished {disk} already exists; refusing to overwrite it");
-            throw new IOException("An unfinished desktop disk already exists. Keep it for recovery; move it aside before retrying initial setup.");
+            throw new IOException(Loc.Text("An unfinished desktop disk already exists. Keep it for recovery; move it aside before retrying initial setup."));
         }
         await RunAsync(Path.Combine(Path.GetDirectoryName(settings.QemuPath)!, "qemu-img.exe"), root, token, "create", "-f", "qcow2", disk, settings.DiskGb + "G");
-        progress("Formatting the new guest disk and installing the desktop…");
+        progress(Loc.Text("Formatting the new guest disk and installing the desktop…"));
         var info = new ProcessStartInfo(settings.QemuPath) { WorkingDirectory = root, UseShellExecute = false, CreateNoWindow = true };
         foreach (var arg in new[] { "-accel", "tcg,thread=multi", "-cpu", "max", "-smp", "2", "-m", "1024", "-drive", "file=desktop.qcow2,format=qcow2,if=ide", "-kernel", "system/boot/vmlinuz64", "-initrd", "provision.gz", "-append", "text base norestore loglevel=3 console=ttyS0", "-cdrom", "tinycore.iso", "-nic", "none", "-display", "none", "-serial", "file:provision.log", "-no-reboot" }) info.ArgumentList.Add(arg);
-        using var process = Process.Start(info) ?? throw new IOException("QEMU could not start.");
+        using var process = Process.Start(info) ?? throw new IOException(Loc.Text("QEMU could not start."));
         Trace.WriteLine($"VmImage.PrepareAsync: provisioning QEMU started, pid {process.Id}");
         var provisionWatch = Stopwatch.StartNew();
         using var provisionTimeout = CancellationTokenSource.CreateLinkedTokenSource(token);
@@ -84,7 +84,7 @@ public static class VmImage
         if (process.ExitCode != 0 || !File.ReadAllText(Path.Combine(root, "provision.log")).Contains(GuestNames.ProvisionSucceeded))
         {
             Trace.TraceError($"VmImage.PrepareAsync: provisioning failed, QEMU exit code {process.ExitCode} after {provisionWatch.Elapsed.TotalSeconds:0}s; see provision.log");
-            throw new IOException("Linux disk setup failed. See Vm/provision.log.");
+            throw new IOException(Loc.Text("Linux disk setup failed. See Vm/provision.log."));
         }
         await File.WriteAllTextAsync(Path.Combine(root, "ready.txt"), "Tiny Core 17.1; PersonaBot guest disk v1", token);
         Trace.WriteLine($"VmImage.PrepareAsync exit: prepared after {watch.Elapsed.TotalSeconds:0}s");
@@ -96,7 +96,7 @@ public static class VmImage
         foreach (var arg in args) info.ArgumentList.Add(arg);
         Trace.WriteLine($"VmImage.RunAsync enter: {Path.GetFileName(executable)} {string.Join(' ', args)} in {directory}");
         var watch = Stopwatch.StartNew();
-        using var process = Process.Start(info) ?? throw new IOException("Could not start " + Path.GetFileName(executable));
+        using var process = Process.Start(info) ?? throw new IOException(Loc.Format("Could not start {0}", Path.GetFileName(executable)));
         var stderr = process.StandardError.ReadToEndAsync(token);
         var stdout = process.StandardOutput.ReadToEndAsync(token);
         try { await process.WaitForExitAsync(token); }

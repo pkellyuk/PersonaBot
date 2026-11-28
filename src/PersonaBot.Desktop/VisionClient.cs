@@ -52,7 +52,7 @@ public sealed class VisionClient : IScreenTagger
         return present ? new VisionClient(helper, models, folder) : null;
     }
 
-    public string Description { get; private set; } = "local vision model (starting)";
+    public string Description { get; private set; } = Loc.Text("local vision model (starting)");
 
     public async Task<ScreenTagResult> TagAsync(ReadOnlyMemory<byte> bgra, int width, int height, ScreenTagRequest request, CancellationToken token)
     {
@@ -90,7 +90,7 @@ public sealed class VisionClient : IScreenTagger
             if (reply.Error != null)
             {
                 Trace.TraceWarning($"VisionClient.TagAsync: helper error for frame {id} ({width}x{height}): {reply.Error}");
-                throw new IOException("The vision helper couldn't tag the frame: " + reply.Error);
+                throw new IOException(Loc.Format("The vision helper couldn't tag the frame: {0}", reply.Error));
             }
             var number = 0;
             var tags = (reply.Tags ?? []).Select(t => new ScreenTag(++number, t.Kind, t.Label, t.Score, t.X, t.Y, t.W, t.H)).ToList();
@@ -100,7 +100,7 @@ public sealed class VisionClient : IScreenTagger
         {
             Trace.TraceWarning($"VisionClient.TagAsync: {ex.GetType().Name}: {ex.Message} after {total.ElapsedMilliseconds}ms; the helper will be restarted");
             StopHelper();
-            throw new IOException("Tagging failed: " + ex.Message, ex);
+            throw new IOException(Loc.Format("Tagging failed: {0}", ex.Message), ex);
         }
         catch (OperationCanceledException)
         {
@@ -128,7 +128,7 @@ public sealed class VisionClient : IScreenTagger
         info.ArgumentList.Add("--serve");
         info.ArgumentList.Add(_models);
         var watch = Stopwatch.StartNew();
-        _process = Process.Start(info) ?? throw new IOException("The vision helper couldn't start.");
+        _process = Process.Start(info) ?? throw new IOException(Loc.Text("The vision helper couldn't start."));
         Trace.WriteLine($"VisionClient.EnsureStartedAsync: helper pid {_process.Id} started; waiting up to 60s for ready");
         _process.StandardInput.AutoFlush = false;
         var log = Path.Combine(Settings.Root, "vision.log");
@@ -147,9 +147,9 @@ public sealed class VisionClient : IScreenTagger
         if (!reply.Ready)
         {
             Trace.TraceError($"VisionClient.EnsureStartedAsync: the helper's first reply wasn't 'ready' (id {reply.Id}, error {reply.Error ?? "none"})");
-            throw new IOException("The vision helper didn't say it was ready.");
+            throw new IOException(Loc.Text("The vision helper didn't say it was ready."));
         }
-        Description = $"{reply.Provider ?? "?"} · local vision model";
+        Description = Loc.Format("{0} · local vision model", reply.Provider ?? "?");
         Trace.WriteLine($"VisionClient.EnsureStartedAsync exit: ready on {reply.Provider} after {watch.ElapsedMilliseconds}ms");
     }
 
@@ -159,13 +159,13 @@ public sealed class VisionClient : IScreenTagger
         if (line is null)
         {
             Trace.TraceError($"VisionClient.ReadReplyAsync: the helper closed its output (exited={_process.HasExited}); see vision.log");
-            throw new IOException("The vision helper stopped (see vision.log).");
+            throw new IOException(Loc.Text("The vision helper stopped (see vision.log)."));
         }
         var reply = JsonSerializer.Deserialize(line, VisionJson.Default.VisionReply);
         if (reply is null)
         {
             Trace.TraceWarning("VisionClient.ReadReplyAsync: the helper sent an empty reply");
-            throw new IOException("The vision helper sent an empty reply.");
+            throw new IOException(Loc.Text("The vision helper sent an empty reply."));
         }
         return reply;
     }

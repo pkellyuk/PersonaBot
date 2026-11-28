@@ -29,20 +29,20 @@ public sealed partial class PersonaBotView
         var defaultId = store.IsEmpty ? null : store.DefaultId;
         foreach (var machine in store.All.OrderByDescending(m => m.Id == defaultId))
         {
-            options.Add(new WizardMachineOption(null, machine, false, $"Keep {machine.Name}",
-                $"Already set up on this computer · {MachineStore.DiskBytes(machine) / (1024 * 1024)} MB on disk · {SpeedHint(machine.Architecture)}", false));
+            options.Add(new WizardMachineOption(null, machine, false, Loc.Format("Keep {0}", machine.Name),
+                Loc.Format("Already set up on this computer · {0} MB on disk · {1}", MachineStore.DiskBytes(machine) / (1024 * 1024), SpeedHint(machine.Architecture)), false));
         }
         var originalCandidate = new Machine { Id = Machine.OriginalId, Name = original.Name, Distribution = original.Distribution, Architecture = original.Architecture, Folder = Settings.VmDirectory };
         if (store.IsEmpty && _platform.IsInstalled(originalCandidate))
         {
-            options.Add(new WizardMachineOption(null, null, true, $"Keep {original.Name}", "Already installed on this computer · " + SpeedHint(original.Architecture), false));
+            options.Add(new WizardMachineOption(null, null, true, Loc.Format("Keep {0}", original.Name), Loc.Format("Already installed on this computer · {0}", SpeedHint(original.Architecture)), false));
         }
         var installable = MachineCatalog.Entries.Where(e => e.Offered && _platform.CanInstall(e)).ToList();
         var recommended = MachineCatalog.Recommended(installable, MachineCatalog.HostArchitecture);
         foreach (var entry in installable.OrderByDescending(e => e == recommended))
         {
             options.Add(new WizardMachineOption(entry, null, false, $"{entry.Name} · {MachineCatalog.ArchitectureName(entry.Architecture)}",
-                $"{entry.PackageManager} · about {entry.DownloadMb} MB to download · {SpeedHint(entry.Architecture)}", entry == recommended && options.Count == 0));
+                Loc.Format("{0} · about {1} MB to download · {2}", entry.PackageManager, entry.DownloadMb, SpeedHint(entry.Architecture)), entry == recommended && options.Count == 0));
         }
         Trace.WriteLine($"PersonaBotView.WizardMachineOptions exit: {options.Count} options, recommended {recommended?.Distribution}/{recommended?.Architecture}");
         return options;
@@ -60,7 +60,7 @@ public sealed partial class PersonaBotView
         }
         catch (Exception ex) when (ex is IOException or InvalidOperationException or UnauthorizedAccessException or Microsoft.Data.Sqlite.SqliteException)
         {
-            panel.Children.Add(new TextBlock { Text = "PersonaBot's database couldn't be opened: " + ex.Message, TextWrapping = TextWrapping.Wrap, Foreground = Brushes.Salmon });
+            panel.Children.Add(new TextBlock { Text = Loc.Format("PersonaBot's database couldn't be opened: {0}", ex.Message), TextWrapping = TextWrapping.Wrap, Foreground = Brushes.Salmon });
             Trace.TraceError($"PersonaBotView.LinuxComputerChoice: machine store could not be opened, {ex.GetType().Name}");
             Trace.WriteLine($"PersonaBotView.LinuxComputerChoice exit: database failed: {ex.Message}");
             return panel;
@@ -72,7 +72,7 @@ public sealed partial class PersonaBotView
         {
             // Nothing to choose: the platform's own built-in machine.
             _wizardMachine = null;
-            panel.Children.Add(OptionCard(_platform.OriginalMachine.Name, "Built into PersonaBot on this device · " + SpeedHint(_platform.OriginalMachine.Architecture), recommended: false, radio: null));
+            panel.Children.Add(OptionCard(_platform.OriginalMachine.Name, Loc.Format("Built into PersonaBot on this device · {0}", SpeedHint(_platform.OriginalMachine.Architecture)), recommended: false, radio: null));
             if (_platform.CanChooseVmFolder) panel.Children.Add(WizardVmFolderSection(folderEditable));
             Trace.WriteLine("PersonaBotView.LinuxComputerChoice exit: fixed choice");
             return panel;

@@ -39,6 +39,15 @@ public readonly record struct RecordingClassification
         _ => "Uncategorized"
     };
 
+    /// <summary>The category as the person reads it. <see cref="Label"/> stays English: it is what the bots' tools accept and report.</summary>
+    public static string DisplayLabel(RecordingCategory category) => category switch
+    {
+        RecordingCategory.UiIssue => Loc.Text("UI Issue"),
+        RecordingCategory.FunctionalIssue => Loc.Text("Functional Issue"),
+        RecordingCategory.ObservedError => Loc.Text("Observed Error"),
+        _ => Loc.Text("Uncategorized")
+    };
+
     internal static RecordingClassification Parse(JsonElement args)
     {
         var category = RecordingCategory.Uncategorized;
@@ -169,7 +178,7 @@ public sealed class RecordingStore
     {
         var updated = _db.Execute("UPDATE PersonaBotRecordings SET Category = @Category, Priority = @Priority WHERE Id = @Id",
             ChatStore.P("@Category", classification.Category.ToString()), ChatStore.P("@Priority", classification.Priority), ChatStore.P("@Id", id));
-        if (updated == 0) throw new ArgumentException("This recording has been removed.", nameof(id));
+        if (updated == 0) throw new ArgumentException(Loc.Text("This recording has been removed."), nameof(id));
     }
 
     /// <summary>Updates only a recording in the calling chat, optionally requiring the classification seen before review.</summary>
@@ -282,7 +291,7 @@ public sealed class ScreenRecording
             File.WriteAllBytes(_recording.FramePath(index), jpeg);
             File.AppendAllText(Path.Combine(_recording.Folder, Recording.FramesFile), $"{index} {(long)_clock.Elapsed.TotalMilliseconds}\n");
             _recording = _recording with { FrameCount = index };
-            if (_clock.Elapsed >= MaxDuration) finishedNow = FinishLocked($"Stopped at the {MaxDuration.TotalMinutes:0}-minute limit.");
+            if (_clock.Elapsed >= MaxDuration) finishedNow = FinishLocked(Loc.Format("Stopped at the {0:0}-minute limit.", MaxDuration.TotalMinutes));
         }
         if (finishedNow != null) Stopped?.Invoke(finishedNow);
         return true;

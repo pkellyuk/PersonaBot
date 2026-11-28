@@ -10,13 +10,13 @@ public sealed partial class PersonaBotView
     private CancellationTokenSource? _clipboardCancel;
     private Task? _clipboardTask;
     private int _clipboardEpoch;
-    private string _clipboardStatus = "Waiting for the computer to start.";
+    private string _clipboardStatus = Loc.Text("Waiting for the computer to start.");
 
     private void StartClipboard()
     {
         if (_preview || _platform.PreferCompactLayout || _vm == null) return;
         if (CurrentProfile.AccountStyle == GuestAccountStyle.Android)
-        { _clipboardStatus = "Android clipboard sharing is not supported yet."; return; }
+        { _clipboardStatus = Loc.Text("Android clipboard sharing is not supported yet."); return; }
         _clipboardCancel = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
         _clipboardTask = RunClipboardAsync(_vm, _clipboardCancel.Token);
     }
@@ -52,7 +52,7 @@ public sealed partial class PersonaBotView
                 {
                     if (!ready)
                     {
-                        _clipboardStatus = "Preparing the Linux clipboard helper…";
+                        _clipboardStatus = Loc.Text("Preparing the Linux clipboard helper…");
                         await guest.EnsureAsync(token); ready = true;
                     }
                     if (epoch != _clipboardEpoch) { epoch = _clipboardEpoch; sync = null; filesInitialized = false; }
@@ -82,7 +82,7 @@ public sealed partial class PersonaBotView
                         await sync.TickAsync(ReadHost, () => files != null ? Task.FromResult<string?>(null) : guest.ReadAsync(token),
                             async text => { if (Current()) await clipboard.SetTextAsync(text); },
                             async text => { if (Current()) await guest.WriteAsync(text, token); }, Current);
-                        _clipboardStatus = "Sharing text with the selected Linux computer (both directions).";
+                        _clipboardStatus = Loc.Text("Sharing text with the selected Linux computer (both directions).");
                     }
                 }
                 catch (OperationCanceledException) when (token.IsCancellationRequested) { break; }
@@ -90,7 +90,7 @@ public sealed partial class PersonaBotView
                 {
                     // Never log clipboard contents, helper output, or exception messages carrying data.
                     System.Diagnostics.Trace.TraceWarning("Clipboard sharing failed: " + ex.GetType().Name);
-                    _clipboardStatus = "Clipboard unavailable. Check the guest's X11 desktop and internet access for xclip installation.";
+                    _clipboardStatus = Loc.Text("Clipboard unavailable. Check the guest's X11 desktop and internet access for xclip installation.");
                     ready = false; sync = null;
                     await Task.Delay(15000, token);
                 }

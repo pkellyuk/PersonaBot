@@ -24,15 +24,14 @@ public sealed partial class PersonaBotView
         ArgumentNullException.ThrowIfNull(recording);
         ArgumentNullException.ThrowIfNull(framePath);
         MenuItem Item(string header, string icon, Action action, bool danger = false) => UiKit.MenuEntry(header, icon, action, danger);
-        var kind = recording.Kind == RecordingKind.Screenshot ? "screenshot" : "recording";
         var items = new List<Control>
         {
-            Item(recording.Kind == RecordingKind.Screenshot ? "Open" : "Play", recording.Kind == RecordingKind.Screenshot ? UiIcons.Camera : UiIcons.Play, () => ShowRecording(recording.Id, frame)),
-            Item("Open folder", UiIcons.Folder, () => _ = OpenRecordingFolderAsync(recording))
+            Item(recording.Kind == RecordingKind.Screenshot ? Loc.Text("Open") : Loc.Text("Play"), recording.Kind == RecordingKind.Screenshot ? UiIcons.Camera : UiIcons.Play, () => ShowRecording(recording.Id, frame)),
+            Item(Loc.Text("Open folder"), UiIcons.Folder, () => _ = OpenRecordingFolderAsync(recording))
         };
-        if (File.Exists(framePath)) items.Add(Item("Attach to message", UiIcons.Attach, () => AttachRecordingFrame(framePath)));
+        if (File.Exists(framePath)) items.Add(Item(Loc.Text("Attach to message"), UiIcons.Attach, () => AttachRecordingFrame(framePath)));
         items.Add(new Separator());
-        items.Add(Item($"Delete {kind}…", UiIcons.Delete, () => ConfirmDeleteRecording(recording), danger: true));
+        items.Add(Item(recording.Kind == RecordingKind.Screenshot ? Loc.Text("Delete screenshot…") : Loc.Text("Delete recording…"), UiIcons.Delete, () => ConfirmDeleteRecording(recording), danger: true));
         return new ContextMenu { ItemsSource = items };
     }
 
@@ -60,7 +59,7 @@ public sealed partial class PersonaBotView
         catch (IOException ex)
         {
             Trace.TraceWarning($"PersonaBotView.AttachRecordingFrame: {framePath} - {ex.Message}");
-            SetStatus("Couldn't attach it: " + ex.Message);
+            SetStatus(Loc.Format("Couldn't attach it: {0}", ex.Message));
         }
     }
 

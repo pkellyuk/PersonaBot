@@ -46,10 +46,9 @@ public sealed partial class PersonaBotView
     /// <summary>"120 GB free on D:\ · each machine needs about 5–10 GB"; or why the path isn't usable.</summary>
     private static string FolderNote(string? path)
     {
-        if (string.IsNullOrWhiteSpace(path) || !Path.IsPathFullyQualified(path)) return "Use a full path, such as D:\\PersonaBot VMs.";
+        if (string.IsNullOrWhiteSpace(path) || !Path.IsPathFullyQualified(path)) return Loc.Text("Use a full path, such as D:\\PersonaBot VMs.");
         var free = MachineFiles.FreeBytes(path);
-        return (free is { } bytes ? $"{MachineFiles.Gb(bytes)} free on {Path.GetPathRoot(path)}" : "Free space unknown")
-            + " · each machine's disk grows to the size set below (10 GB by default), plus snapshots.";
+        return Loc.Format("{0} · each machine's disk grows to the size set below (10 GB by default), plus snapshots.", (free is { } bytes ? Loc.Format("{0} free on {1}", MachineFiles.Gb(bytes), Path.GetPathRoot(path)) : Loc.Text("Free space unknown")));
     }
 
     /// <summary>A path box with a Browse… button that opens the system folder picker.</summary>
@@ -111,7 +110,7 @@ public sealed partial class PersonaBotView
         if (MachineFiles.Problem(current, text) is { } problem)
         {
             Trace.TraceWarning($"PersonaBotView.ApplyWizardVmFolder: '{text}' can't be used, {problem}");
-            throw new ArgumentException("Virtual machine folder: " + problem);
+            throw new ArgumentException(Loc.Format("Virtual machine folder: {0}", problem));
         }
         var full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(text));
         try
@@ -121,7 +120,7 @@ public sealed partial class PersonaBotView
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             Trace.TraceWarning($"PersonaBotView.ApplyWizardVmFolder: {full} can't be created, {ex.Message}");
-            throw new ArgumentException($"Virtual machine folder: {full} can't be created ({ex.Message}).", ex);
+            throw new ArgumentException(Loc.Format("Virtual machine folder: {0} can't be created ({1}).", full, ex.Message), ex);
         }
         _settings.VmFolder = string.Equals(full, Path.TrimEndingDirectorySeparator(Path.GetFullPath(Settings.DefaultVmDirectory)), StringComparison.OrdinalIgnoreCase) ? null : full;
         Trace.WriteLine($"PersonaBotView.ApplyWizardVmFolder exit: {_settings.VmFolder ?? "default"}");
@@ -140,7 +139,7 @@ public sealed partial class PersonaBotView
         panel.Children.Add(new SelectableTextBlock { Text = folder, TextWrapping = TextWrapping.Wrap });
         panel.Children.Add(new TextBlock
         {
-            Text = $"{MachineFiles.Gb(MachineFiles.SizeOf(folder))} used · " + (MachineFiles.FreeBytes(folder) is { } free ? $"{MachineFiles.Gb(free)} free on {Path.GetPathRoot(folder)}" : "free space unknown"),
+            Text = Loc.Format("{0} used · {1}", MachineFiles.Gb(MachineFiles.SizeOf(folder)), (MachineFiles.FreeBytes(folder) is { } free ? Loc.Format("{0} free on {1}", MachineFiles.Gb(free), Path.GetPathRoot(folder)) : Loc.TextFor("after other text", "free space unknown"))),
             FontSize = 12, Foreground = Brush("#A9B5CC")
         });
         var buttons = new WrapPanel();
@@ -228,7 +227,7 @@ public sealed partial class PersonaBotView
         content.Children.Add(new TextBlock { Text = Loc.Text("Moving the virtual machines"), FontSize = 16, FontWeight = FontWeight.SemiBold });
         content.Children.Add(new ProgressBar { IsIndeterminate = true, Height = 8, Foreground = Brush("#4F8CFF") });
         content.Children.Add(progressText);
-        ShowInVmWindow("VM · Moving", content);
+        ShowInVmWindow(Loc.Text("VM · Moving"), content);
         void Report(string text) => Avalonia.Threading.Dispatcher.UIThread.Post(() => progressText.Text = text);
         var result = new StackPanel { Spacing = 12 };
         try
@@ -236,7 +235,7 @@ public sealed partial class PersonaBotView
             await Task.Run(() => MachineFiles.MoveAsync(to, _machines, _settings, Report, _lifetime.Token));
             Trace.WriteLine($"PersonaBotView.MoveVmFolderAsync: moved, machines now in {Settings.VmDirectory}");
             result.Children.Add(new TextBlock { Text = Loc.Text("The machines have moved."), FontSize = 16, FontWeight = FontWeight.SemiBold });
-            result.Children.Add(new TextBlock { Text = $"They are now kept in {Settings.VmDirectory}. " + progressText.Text, TextWrapping = TextWrapping.Wrap, Foreground = Brush("#A9B5CC") });
+            result.Children.Add(new TextBlock { Text = Loc.Format("They are now kept in {0}. {1}", Settings.VmDirectory, progressText.Text), TextWrapping = TextWrapping.Wrap, Foreground = Brush("#A9B5CC") });
             SetStatus(Loc.Format("The virtual machines are now in {0}. Press ▶ to start yours.", Settings.VmDirectory));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException || (ex is OperationCanceledException && !_lifetime.IsCancellationRequested))
@@ -253,7 +252,7 @@ public sealed partial class PersonaBotView
         }
         if (_machine != null) _machine = _machines.All.FirstOrDefault(m => m.Id == _machine.Id) ?? _machine;
         result.Children.Add(Button(Loc.Text("Back to machines"), ShowVmWindow));
-        ShowInVmWindow("VM · Files", result);
+        ShowInVmWindow(Loc.Text("VM · Files"), result);
         Trace.WriteLine("PersonaBotView.MoveVmFolderAsync exit");
     }
 }

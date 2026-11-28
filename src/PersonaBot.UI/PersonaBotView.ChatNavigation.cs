@@ -14,8 +14,8 @@ namespace PersonaBot;
 /// </summary>
 public sealed partial class PersonaBotView
 {
-    private readonly Button _previousMine = NavigationButton(UiIcons.ChevronUp, "Previous message you sent");
-    private readonly Button _nextMine = NavigationButton(UiIcons.ChevronDown, "Next message you sent, or the latest reply");
+    private readonly Button _previousMine = NavigationButton(UiIcons.ChevronUp, Loc.Text("Previous message you sent"));
+    private readonly Button _nextMine = NavigationButton(UiIcons.ChevronDown, Loc.Text("Next message you sent, or the latest reply"));
     private readonly ToggleButton _showThinking = new();
     private readonly ToggleButton _showToolCalls = new();
 
@@ -85,8 +85,8 @@ public sealed partial class PersonaBotView
         Trace.WriteLine($"PersonaBotView.BuildChatVisibilityToggles: thinking={_settings.ShowThinking}, tools={_settings.ShowToolCalls}");
         _showThinking.IsChecked = _settings.ShowThinking;
         _showToolCalls.IsChecked = _settings.ShowToolCalls;
-        AddChatHeaderLook(_showThinking, UiIcons.Thinking, "Thinking", "Show the model's thinking in the chat");
-        AddChatHeaderLook(_showToolCalls, UiIcons.ToolCalls, "Tool calls", "Show tool calls and their results in the chat");
+        AddChatHeaderLook(_showThinking, UiIcons.Thinking, Loc.Text("Thinking"), Loc.Text("Show the model's thinking in the chat"));
+        AddChatHeaderLook(_showToolCalls, UiIcons.ToolCalls, Loc.Text("Tool calls"), Loc.Text("Show tool calls and their results in the chat"));
         _showThinking.IsCheckedChanged += (_, _) =>
         {
             Trace.WriteLine($"PersonaBotView.BuildChatVisibilityToggles: Thinking toggled to {_showThinking.IsChecked == true}");

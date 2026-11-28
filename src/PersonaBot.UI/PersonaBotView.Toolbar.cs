@@ -47,7 +47,7 @@ public sealed partial class PersonaBotView
         Trace.WriteLine($"PersonaBotView.ApplyBottomPanel: {(collapsed ? "collapsed" : "expanded")} (setting={_settings.BottomPanelCollapsed}, compact={_compactToolbar})");
         if (_timelinePanel != null) _timelinePanel.IsVisible = !collapsed && !_desktopFullscreen;
         if (_bottomControls != null) _bottomControls.Margin = new Thickness(12, collapsed ? 6 : 12, 12, collapsed ? 6 : 12);
-        UiKit.Look(_bottomPanelToggle, collapsed ? UiIcons.ChevronUp : UiIcons.ChevronDown, collapsed ? "Show the recordings and toolbar" : "Collapse the recordings and toolbar",
+        UiKit.Look(_bottomPanelToggle, collapsed ? UiIcons.ChevronUp : UiIcons.ChevronDown, collapsed ? Loc.Text("Show the recordings and toolbar") : Loc.Text("Collapse the recordings and toolbar"),
             iconOnly: true, UiKit.Muted);
         _toolbarToggle.IsVisible = !collapsed && !_compactToolbar;
         UpdateToolbarLooks();
@@ -126,18 +126,18 @@ public sealed partial class PersonaBotView
         UpdateMainDisplayButton(icons);
         if (_pauseReady) UiKit.Look(_pause, UiIcons.Play, Loc.Text("Resume AI"), icons, "#34D399", filled: true, tip: Loc.Text("Let the AI carry on"));
         else UiKit.Look(_pause, UiIcons.Pause, Loc.Text("Pause AI"), icons, tip: Loc.Text("Pause the AI after its current action; the desktop stays live for you"));
-        UiKit.Look(_freeze, UiIcons.Freeze, _frozen ? "Unfreeze" : "Freeze", icons, _frozen ? "#7DD3FC" : null,
-            tip: _frozen ? "Back to the live desktop" : "Freeze the screen (pausing the AI) to draw on it and attach it");
+        UiKit.Look(_freeze, UiIcons.Freeze, _frozen ? Loc.Text("Unfreeze") : Loc.Text("Freeze"), icons, _frozen ? "#7DD3FC" : null,
+            tip: _frozen ? Loc.Text("Back to the live desktop") : Loc.Text("Freeze the screen (pausing the AI) to draw on it and attach it"));
         UiKit.Look(_draw, UiIcons.Draw, Loc.Text("Draw"), icons, tip: Loc.Text("Draw on the screen to show the bot something (circle it, point at it). It goes with your next message."));
         UiKit.Look(_undoDrawing, UiIcons.Undo, Loc.Text("Undo"), icons, tip: Loc.Text("Undo your last stroke"));
         UiKit.Look(_clearDrawing, UiIcons.Erase, Loc.Text("Clear"), icons, tip: Loc.Text("Clear your drawing"));
         UiKit.Look(_attach, UiIcons.Attach, Loc.Text("Attach"), icons, tip: Loc.Text("Attach the frozen, annotated screen to your message"));
         UiKit.Look(_snapshotButton, UiIcons.Camera, Loc.Text("Snapshot"), icons, tip: Loc.Text("Save a screenshot to the timeline (with the bots' marks and your drawing)"));
         if (_recording is { IsStopped: false } recording)
-            UiKit.Look(_recordButton, UiIcons.Stop, "Stop " + Clock(recording.Elapsed), icons, "#F87171", filled: true, tip: Loc.Text("Stop recording"));
+            UiKit.Look(_recordButton, UiIcons.Stop, Loc.Format("Stop {0}", Clock(recording.Elapsed)), icons, "#F87171", filled: true, tip: Loc.Text("Stop recording"));
         else UiKit.Look(_recordButton, UiIcons.Record, Loc.Text("Record"), icons, "#F87171", filled: true, tip: Loc.Text("Record the desktop to the timeline"));
         UiKit.Look(_tagsButton, UiIcons.Tags, Loc.Text("Tags"), icons, "#22D3EE",
-            tip: _platform.ScreenTagger == null ? "No local vision model is installed with this copy of PersonaBot" : "Tag controls and everyday objects on the desktop live, with a local vision model on this PC's GPU");
-        UiKit.Look(_toolbarToggle, icons ? UiIcons.ChevronRight : UiIcons.ChevronLeft, icons ? "Show labels" : "Icons only", iconOnly: true, UiKit.Muted);
+            tip: _platform.ScreenTagger == null ? Loc.Text("No local vision model is installed with this copy of PersonaBot") : Loc.Text("Tag controls and everyday objects on the desktop live, with a local vision model on this PC's GPU"));
+        UiKit.Look(_toolbarToggle, icons ? UiIcons.ChevronRight : UiIcons.ChevronLeft, icons ? Loc.Text("Show labels") : Loc.Text("Icons only"), iconOnly: true, UiKit.Muted);
     }
 }

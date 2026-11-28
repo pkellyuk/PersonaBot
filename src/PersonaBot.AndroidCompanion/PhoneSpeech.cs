@@ -22,13 +22,13 @@ internal sealed class PhoneSpeech(Context context) : IDisposable
         }
         if (SpeechRecognizer.IsRecognitionAvailable(context))
             return await ListenAsync(SpeechRecognizer.CreateSpeechRecognizer(context), token);
-        throw new InvalidOperationException("Android speech recognition isn’t available on this phone.");
+        throw new InvalidOperationException(Loc.Text("Android speech recognition isn’t available on this phone."));
     }
 
     private static async Task<string> ListenAsync(SpeechRecognizer? service, CancellationToken token)
     {
         using var recognizer = service;
-        if (recognizer == null) throw new InvalidOperationException("Android couldn’t open its speech recognizer.");
+        if (recognizer == null) throw new InvalidOperationException(Loc.Text("Android couldn’t open its speech recognizer."));
         using var listener = new Recognition();
         using var request = new Intent(RecognizerIntent.ActionRecognizeSpeech);
         request.PutExtra(RecognizerIntent.ExtraLanguageModel, RecognizerIntent.LanguageModelFreeForm);
@@ -48,8 +48,8 @@ internal sealed class PhoneSpeech(Context context) : IDisposable
     private sealed class RecognitionError(SpeechRecognizerError code)
         : InvalidOperationException(OperatingSystem.IsAndroidVersionAtLeast(31) &&
             code is SpeechRecognizerError.LanguageUnavailable or SpeechRecognizerError.LanguageNotSupported
-            ? "Android speech recognition is unavailable for your current language."
-            : $"Android couldn’t recognize speech ({code}).")
+            ? Loc.Text("Android speech recognition is unavailable for your current language.")
+            : Loc.Format("Android couldn’t recognize speech ({0}).", code))
     {
         public SpeechRecognizerError Code { get; } = code;
     }
@@ -68,7 +68,7 @@ internal sealed class PhoneSpeech(Context context) : IDisposable
         try
         {
             if (await speaker.Initialized.Task.WaitAsync(deadline.Token) != OperationResult.Success)
-                throw new InvalidOperationException("Android text-to-speech isn’t available on this phone.");
+                throw new InvalidOperationException(Loc.Text("Android text-to-speech isn’t available on this phone."));
             engine.SetOnUtteranceProgressListener(speaker);
             // Avoid engine-dependent limits and split on word boundaries where possible.
             var remaining = text.Trim();
@@ -83,7 +83,7 @@ internal sealed class PhoneSpeech(Context context) : IDisposable
                 var speech = speaker.Begin(id);
                 if (engine.Speak(part, QueueMode.Flush, null, id) != OperationResult.Success ||
                     !await speech.WaitAsync(deadline.Token))
-                    throw new InvalidOperationException("Android couldn’t read the reply aloud.");
+                    throw new InvalidOperationException(Loc.Text("Android couldn’t read the reply aloud."));
             }
         }
         finally

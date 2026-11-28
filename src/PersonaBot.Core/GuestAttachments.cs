@@ -77,7 +77,7 @@ public static class GuestAttachments
             Require(await new AccountShell(shell, account).ExecuteAsync("true", token), file);
         }
         Trace.WriteLine($"GuestAttachments.StageInGuestAsync enter: '{file.FileName}' ({bytes.Length} bytes) -> {target}");
-        status($"Copying {file.FileName} ({AttachmentPreparer.FormatSize(bytes.LongLength)}) into the testing computer…");
+        status(Loc.Format("Copying {0} ({1}) into the testing computer…", file.FileName, AttachmentPreparer.FormatSize(bytes.LongLength)));
         var quoted = GuestShellText.Quote(target);
         Require(await shell.ExecuteAsync($"mkdir -p {GuestShellText.Quote(folder)} && chmod 755 {GuestShellText.Quote(folder)} && : > {quoted}.part", token), file);
         var useBase64 = (await shell.ExecuteAsync("command -v base64 >/dev/null 2>&1 && echo HAS_BASE64", token)).Contains("HAS_BASE64", StringComparison.Ordinal);
@@ -115,7 +115,7 @@ public static class GuestAttachments
         if (!output.TrimEnd().EndsWith("Exit code: 0", StringComparison.Ordinal))
         {
             Trace.TraceWarning($"GuestAttachments.Require: a step copying '{file.FileName}' failed: {(output.Length > 300 ? "…" + output[^300..] : output).Trim()}");
-            throw new IOException($"Copying '{file.FileName}' into the testing computer failed.");
+            throw new IOException(Loc.Format("Copying '{0}' into the testing computer failed.", file.FileName));
         }
     }
 

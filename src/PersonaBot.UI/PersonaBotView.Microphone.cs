@@ -16,7 +16,7 @@ namespace PersonaBot;
 /// </summary>
 public sealed partial class PersonaBotView
 {
-    private const string DefaultMicrophone = "System default";
+    private static string DefaultMicrophone => Loc.Text("System default");
 
     private TextBlock? _micName;
     private StackPanel? _micList;
@@ -104,12 +104,12 @@ public sealed partial class PersonaBotView
             list.Children.Add(MicRow(label, name == systemDefault?.Name ? "default" : null, chosen == name, name));
         }
         // A picked microphone that's unplugged stays listed, so the choice isn't lost (the default is used meanwhile).
-        if (chosen != null && names != null && names.All(m => m.Name != chosen)) list.Children.Add(MicRow(chosen, "not connected", true, chosen));
+        if (chosen != null && names != null && names.All(m => m.Name != chosen)) list.Children.Add(MicRow(chosen, Loc.Text("not connected"), true, chosen));
         if (loading || problem != null)
         {
             list.Children.Add(new TextBlock
             {
-                Text = problem ?? "Looking for microphones…", FontSize = 11, Foreground = Brush(problem == null ? "#7D8BA6" : "#FCA5A5"),
+                Text = problem ?? Loc.Text("Looking for microphones…"), FontSize = 11, Foreground = Brush(problem == null ? "#7D8BA6" : "#FCA5A5"),
                 Margin = new Thickness(10, 6, 10, 4), TextWrapping = TextWrapping.Wrap
             });
         }
@@ -159,7 +159,7 @@ public sealed partial class PersonaBotView
         if (_micName != null) _micName.Text = name ?? DefaultMicrophone;
         // Live voice picks it up straight away: its listening restarts on the new microphone.
         PauseLiveListening();
-        SetStatus(Loc.Format("Listening with {0}.", name ?? "the system's default microphone"));
+        SetStatus(Loc.Format("Listening with {0}.", name ?? Loc.Text("the system's default microphone")));
     }
 
     /// <summary>Reads the microphones connected now (Live's listening lets go briefly, so the list can be re-read).</summary>
@@ -180,12 +180,12 @@ public sealed partial class PersonaBotView
             catch (Exception ex) when (ex is IOException or InvalidOperationException or TimeoutException or OperationCanceledException)
             {
                 Trace.TraceWarning($"PersonaBotView.LoadMicrophonesAsync: couldn't list them: {ex.Message}");
-                await Dispatcher.UIThread.InvokeAsync(() => ShowMicrophones(null, loading: false, "Couldn't list the microphones: " + ex.Message));
+                await Dispatcher.UIThread.InvokeAsync(() => ShowMicrophones(null, loading: false, Loc.Format("Couldn't list the microphones: {0}", ex.Message)));
                 return;
             }
             await Dispatcher.UIThread.InvokeAsync(() =>
             {
-                ShowMicrophones(names, loading: false, names.Count == 0 ? "No microphones found." : null);
+                ShowMicrophones(names, loading: false, names.Count == 0 ? Loc.Text("No microphones found.") : null);
                 // The pill shows the full name of the one in use.
                 if (_micName != null && VoicePreferences.Microphone is { } chosen && names.FirstOrDefault(m => m.Name == chosen) is { Label: { Length: > 0 } label }) _micName.Text = label;
             });

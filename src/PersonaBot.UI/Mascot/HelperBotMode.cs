@@ -14,8 +14,16 @@ public static class HelperBotMode
     public static readonly IReadOnlyList<string> All = [Helpful, Quiet, Off];
 
     /// <summary>What each does, for the switch's tooltip and Settings.</summary>
-    public const string Explained = "Your helper bot. Helpful: it keeps you company by the pointer and tells you what things do as you go near them. " +
-        "Quiet: it stays in its corner, watching, and says nothing. Off: no bot. (Shift+F1 switches between them; F1 gives the tour.)";
+    public static string Explained => Loc.Text("Your helper bot. Helpful: it keeps you company by the pointer and tells you what things do as you go near them. " +
+        "Quiet: it stays in its corner, watching, and says nothing. Off: no bot. (Shift+F1 switches between them; F1 gives the tour.)");
+
+    /// <summary>A mode's name as the person sees it. The modes themselves stay English: they are saved in Settings.</summary>
+    public static string Label(string mode) => mode switch
+    {
+        Quiet => Loc.Text("Quiet"),
+        Off => Loc.Text("Off"),
+        _ => Loc.Text("Helpful")
+    };
 
     /// <summary>The current mode.</summary>
     public static string Current { get; private set; } = Helpful;

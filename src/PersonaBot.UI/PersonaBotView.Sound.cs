@@ -93,7 +93,7 @@ public sealed partial class PersonaBotView
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Trace.TraceWarning($"PersonaBotView.SetSound: couldn't save: {ex.Message}"); }
         }
         SoundChanged?.Invoke(muted, volume);
-        SetStatus(muted ? "Sound muted: the bots won't speak, and the computers are silent." : $"Sound at {volume:P0}.");
+        SetStatus(muted ? Loc.Text("Sound muted: the bots won't speak, and the computers are silent.") : Loc.Format("Sound at {0:P0}.", volume));
     }
 
     /// <summary>Takes a sound setting: the pill, the bots' voices (at once), and this tab's machine (shortly, once the slider settles).</summary>
@@ -122,7 +122,7 @@ public sealed partial class PersonaBotView
         try
         {
             UiKit.SetIcon(_muteButton, SoundMuted ? UiIcons.SpeakerOff : UiIcons.Speaker, small: true, colour: SoundMuted ? "#F87171" : SwitchAccent);
-            ToolTip.SetTip(_muteButton, SoundMuted ? "Sound is muted. Click to turn it back on" : "Mute everything: the bots' voices and the computers' sound");
+            ToolTip.SetTip(_muteButton, SoundMuted ? Loc.Text("Sound is muted. Click to turn it back on") : Loc.Text("Mute everything: the bots' voices and the computers' sound"));
             _volumeSlider.Value = SoundVolume * 100;
             _volumeSlider.Opacity = SoundMuted ? 0.45 : 1;
             ToolTip.SetTip(_volumeSlider, Loc.Format("Volume {0}: the bots' voices and the computers' sound", SoundVolume.ToString("P0", CultureInfo.CurrentCulture)));

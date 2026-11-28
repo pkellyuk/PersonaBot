@@ -41,7 +41,7 @@ public sealed class QmpClient : IAsyncDisposable
         greetingTimeout.CancelAfter(readyTimeout ?? TimeSpan.FromSeconds(15));
         var greeting = await _reader.ReadLineAsync(greetingTimeout.Token);
         if (greeting is null || !greeting.Contains("QMP")) System.Diagnostics.Trace.TraceError($"QmpClient.ConnectAsync: port {port} sent no QMP greeting (got {(greeting is null ? "end of stream" : greeting.Length + " chars")})");
-        if (greeting is null || !greeting.Contains("QMP")) throw new IOException("QEMU did not send a QMP greeting.");
+        if (greeting is null || !greeting.Contains("QMP")) throw new IOException(Loc.Text("QEMU did not send a QMP greeting."));
         System.Diagnostics.Trace.WriteLine($"QmpClient.ConnectAsync: greeting received after {watch.ElapsedMilliseconds}ms; entering command mode");
         await ExecuteAsync("qmp_capabilities", null, token, readyTimeout);
         System.Diagnostics.Trace.WriteLine($"QmpClient.ConnectAsync exit: QMP ready on port {port} after {watch.ElapsedMilliseconds}ms");
@@ -69,7 +69,7 @@ public sealed class QmpClient : IAsyncDisposable
                 if (line is null)
                 {
                     System.Diagnostics.Trace.TraceError($"QmpClient.ExecuteAsync: QEMU disconnected while waiting for '{operation}'");
-                    throw new IOException("QEMU disconnected.");
+                    throw new IOException(Loc.Text("QEMU disconnected."));
                 }
                 using var doc = JsonDocument.Parse(line);
                 var root = doc.RootElement;

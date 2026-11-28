@@ -35,10 +35,10 @@ public sealed class LogSettings
     public string? Problem()
     {
         if (!SyslogEnabled) return null;
-        if (string.IsNullOrWhiteSpace(SyslogServer)) return "Type the syslog server's address, or switch syslog off.";
-        if (SyslogServer.Trim().Any(char.IsWhiteSpace)) return "The syslog server's address can't contain spaces.";
-        if (SyslogPort is < 1 or > 65535) return "The syslog port must be between 1 and 65535.";
-        if (!Severities.Contains(MinimumSeverity, StringComparer.OrdinalIgnoreCase)) return "Choose a minimum severity from the list.";
+        if (string.IsNullOrWhiteSpace(SyslogServer)) return Loc.Text("Type the syslog server's address, or switch syslog off.");
+        if (SyslogServer.Trim().Any(char.IsWhiteSpace)) return Loc.Text("The syslog server's address can't contain spaces.");
+        if (SyslogPort is < 1 or > 65535) return Loc.Text("The syslog port must be between 1 and 65535.");
+        if (!Severities.Contains(MinimumSeverity, StringComparer.OrdinalIgnoreCase)) return Loc.Text("Choose a minimum severity from the list.");
         return null;
     }
 }

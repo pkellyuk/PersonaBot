@@ -135,7 +135,7 @@ internal sealed class NativeKeychain : IKeychainBackend
     {
         if (status != 0)
         {
-            throw new IOException($"Keychain {operation} failed (OSStatus {status}). Check app/session permissions and that your login Keychain is unlocked. The key was not saved to settings.");
+            throw new IOException(Loc.Format("Keychain {0} failed (OSStatus {1}). Check app/session permissions and that your login Keychain is unlocked. The key was not saved to settings.", operation, status));
         }
     }
 

@@ -47,29 +47,29 @@ public static class ActivityText
         }
         var text = tool switch
         {
-            "bash" => "Running: " + FirstLine(Arg("command")),
-            "read" => "Reading " + FileName(Arg("path")),
-            "write" => "Writing " + FileName(Arg("path")),
-            "cu_begin" => Arg("reason") is { Length: > 0 } reason ? reason : "Taking the desktop",
-            "cu_end" => "Handing back the desktop",
-            "cu_type" => "Typing on the desktop",
-            "cu_key" => "Pressing " + (Arg("keys") ?? Arg("key") ?? "keys"),
-            "cu_scroll" => "Scrolling",
-            "cu_mark" => "Pointing something out on the screen",
-            "cu_snapshot" => "Taking a screenshot for the timeline",
-            "cu_record" => Arg("action") == "stop" ? "Saving the screen recording" : "Recording the screen",
-            "cu_drag" => "Dragging on the screen",
-            "set_goals" => "Creating a goal for this chat",
-            "goal_check" => "Checking the goal's success criteria",
-            "goal_complete" => "Checking whether the goal is ready to complete",
-            "get_goals" or "goal_status" or "goal_journal" => "Reading this chat's goals",
-            "update_goals" or "delete_goals" => "Updating this chat's goals",
-            _ when tool.StartsWith("goal_", StringComparison.Ordinal) => "Updating goal progress",
-            "cu_move" => "Moving the pointer",
-            "cu_find" or "cu_find_text" => Arg("text") is { Length: > 0 } find ? $"Looking for “{find}”" : "Looking for text on screen",
-            _ when tool.Contains("click", StringComparison.Ordinal) => "Clicking on the screen",
-            _ when tool.StartsWith("cu_", StringComparison.Ordinal) => "Looking at the screen",
-            _ => "Using " + tool
+            "bash" => Loc.Format("Running: {0}", FirstLine(Arg("command"))),
+            "read" => Loc.Format("Reading {0}", FileName(Arg("path"))),
+            "write" => Loc.Format("Writing {0}", FileName(Arg("path"))),
+            "cu_begin" => Arg("reason") is { Length: > 0 } reason ? reason : Loc.Text("Taking the desktop"),
+            "cu_end" => Loc.Text("Handing back the desktop"),
+            "cu_type" => Loc.Text("Typing on the desktop"),
+            "cu_key" => Loc.Format("Pressing {0}", (Arg("keys") ?? Arg("key") ?? Loc.TextFor("pressing some keys", "keys"))),
+            "cu_scroll" => Loc.Text("Scrolling"),
+            "cu_mark" => Loc.Text("Pointing something out on the screen"),
+            "cu_snapshot" => Loc.Text("Taking a screenshot for the timeline"),
+            "cu_record" => Arg("action") == "stop" ? Loc.Text("Saving the screen recording") : Loc.Text("Recording the screen"),
+            "cu_drag" => Loc.Text("Dragging on the screen"),
+            "set_goals" => Loc.Text("Creating a goal for this chat"),
+            "goal_check" => Loc.Text("Checking the goal's success criteria"),
+            "goal_complete" => Loc.Text("Checking whether the goal is ready to complete"),
+            "get_goals" or "goal_status" or "goal_journal" => Loc.Text("Reading this chat's goals"),
+            "update_goals" or "delete_goals" => Loc.Text("Updating this chat's goals"),
+            _ when tool.StartsWith("goal_", StringComparison.Ordinal) => Loc.Text("Updating goal progress"),
+            "cu_move" => Loc.Text("Moving the pointer"),
+            "cu_find" or "cu_find_text" => Arg("text") is { Length: > 0 } find ? Loc.Format("Looking for “{0}”", find) : Loc.Text("Looking for text on screen"),
+            _ when tool.Contains("click", StringComparison.Ordinal) => Loc.Text("Clicking on the screen"),
+            _ when tool.StartsWith("cu_", StringComparison.Ordinal) => Loc.Text("Looking at the screen"),
+            _ => Loc.Format("Using {0}", tool)
         };
         return Cap(text);
     }
@@ -85,7 +85,7 @@ public static class ActivityText
         return capped;
     }
 
-    private static string FirstLine(string? text) => (text ?? "").Trim().Split('\n')[0].Trim() is { Length: > 0 } line ? line : "a command";
+    private static string FirstLine(string? text) => (text ?? "").Trim().Split('\n')[0].Trim() is { Length: > 0 } line ? line : Loc.Text("a command");
 
-    private static string FileName(string? path) => string.IsNullOrWhiteSpace(path) ? "a file" : Path.GetFileName(path.TrimEnd('/')) is { Length: > 0 } name ? name : path;
+    private static string FileName(string? path) => string.IsNullOrWhiteSpace(path) ? Loc.Text("a file") : Path.GetFileName(path.TrimEnd('/')) is { Length: > 0 } name ? name : path;
 }

@@ -12,9 +12,9 @@ public static class WindowsHypervisor
 {
     public const string Name = "Windows Hypervisor Platform";
 
-    public const string Advice =
+    public static string Advice => Loc.Text(
         "For full speed on this PC's own (x86-64) machines, turn on \"Windows Hypervisor Platform\" in Turn Windows features on or off (optionalfeatures.exe), then restart Windows. "
-        + "PersonaBot doesn't change Windows settings itself.";
+        + "PersonaBot doesn't change Windows settings itself.");
 
     private static readonly Lazy<bool> Present = new(Detect);
     private static string? _failure;

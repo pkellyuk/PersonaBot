@@ -15,6 +15,9 @@ public static class SnapshotStore
     /// <summary>What a snapshot without a name is called: the ones the app took on close before that stopped.</summary>
     public const string UnnamedLabel = "Saved when PersonaBot closed";
 
+    /// <summary>A snapshot's name as the person reads it: the unnamed label is stored in English and shown translated.</summary>
+    public static string DisplayName(string name) => name == UnnamedLabel ? Loc.Text("Saved when PersonaBot closed") : name;
+
     /// <summary>Joins the VM's checkpoints with their names, newest first. Names for checkpoints that no longer exist are dropped.</summary>
     public static IReadOnlyList<DesktopSnapshot> Describe(IReadOnlyList<GuestCheckpoint> checkpoints)
     {
@@ -48,7 +51,7 @@ public static class SnapshotStore
         if (string.IsNullOrWhiteSpace(name))
         {
             Trace.TraceWarning($"SnapshotStore.Name: refused an empty name for {tag}");
-            throw new ArgumentException("Enter a snapshot name.", nameof(name));
+            throw new ArgumentException(Loc.Text("Enter a snapshot name."), nameof(name));
         }
         ArgumentNullException.ThrowIfNull(note);
         PersonaBotDatabase.EnsureReady().Execute(@"INSERT INTO PersonaBotSnapshots (Tag, Name, Note, CreatedAt) VALUES (@Tag, @Name, @Note, @Now)

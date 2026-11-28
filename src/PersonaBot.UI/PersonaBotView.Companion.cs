@@ -37,7 +37,7 @@ public sealed partial class PersonaBotView
         var queue = before.HasValue ? null : CompanionQueue(key.ChatId, open, run);
         if (entries == null) return ChatStore.ReadCompanionHistory(key.ChatId, before) with
         {
-            Queue = queue, SupportsChatCommands = true, HumanSpeech = UsesHumanSpeech
+            Queue = queue, SupportsChatCommands = true, HumanSpeech = UsesHumanSpeech, SupportsQueueImmediate = true
         };
         var end = Math.Clamp(before ?? entries.Count, 0, entries.Count);
         var start = Math.Max(0, end - 40);
@@ -46,7 +46,7 @@ public sealed partial class PersonaBotView
                 entry.Text.Length > 12_000 ? entry.Text[..12_000] + "…" : entry.Text, entry.Time,
                 entry.Image is { Length: > 0 and <= CompanionMessage.MaxImageBytes } ? start + index : null))
             .ToArray(), RunStatus: run == null ? null : RunStatus(run).Label, Earlier: start > 0 ? start : null, Queue: queue,
-            SupportsChatCommands: true, Activity: run?.Activity, HumanSpeech: UsesHumanSpeech);
+            SupportsChatCommands: true, Activity: run?.Activity, HumanSpeech: UsesHumanSpeech, SupportsQueueImmediate: true);
     }
 
     public async Task<CompanionReply> CompanionSpokenReplyAsync(CompanionChatKey key, DateTimeOffset time, CancellationToken token)
@@ -63,8 +63,8 @@ public sealed partial class PersonaBotView
     public CompanionChat CreateCompanionChat(string machineId, string personaId, Guid requestId)
     {
         if (_closing || _vmChanging || _switchingChat)
-            throw new InvalidOperationException("This VM is busy changing state.");
-        var machine = _machine ?? throw new InvalidOperationException("Open this VM on the PC first.");
+            throw new InvalidOperationException(Loc.Text("This VM is busy changing state."));
+        var machine = _machine ?? throw new InvalidOperationException(Loc.Text("Open this VM on the PC first."));
         var key = new CompanionChatKey(machineId, personaId, requestId.ToString("N"));
         var persona = CompanionPersona(key);
         var project = CompanionProjectId(persona);
@@ -78,7 +78,7 @@ public sealed partial class PersonaBotView
     public CompanionReply CancelCompanionQueueItem(CompanionChatKey key, string id)
     {
         if (_switchingChat || _vmChanging || _closing)
-            throw new InvalidOperationException("The PC is switching chats or VMs. Try again.");
+            throw new InvalidOperationException(Loc.Text("The PC is switching chats or VMs. Try again."));
         var project = ExistingCompanionProject(key);
         var run = CompanionRun(project, key.ChatId);
         var open = IsCompanionChatOpen(project, key.ChatId);
@@ -91,8 +91,22 @@ public sealed partial class PersonaBotView
             if (removed) SaveQueueQuietly();
         }
         else removed = ChatStore.CancelCompanionQueueItem(key.ChatId, id);
-        return new(Error: removed ? null : "That message is no longer waiting in the queue.",
+        return new(Error: removed ? null : Loc.Text("That message is no longer waiting in the queue."),
             Queue: CompanionQueue(key.ChatId, open, run));
+    }
+
+    public async Task<CompanionReply> MakeCompanionQueueItemImmediateAsync(CompanionChatKey key, string id,
+        CancellationToken token)
+    {
+        var project = ExistingCompanionProject(key);
+        if (!CompanionQueue(key.ChatId, IsCompanionChatOpen(project, key.ChatId), CompanionRun(project, key.ChatId))
+            .Any(item => item.Id == id))
+            return new(Error: Loc.Text("That message is no longer waiting in the queue."));
+
+        await OpenCompanionChatAsync(key, token);
+        var started = StartQueuedImmediately(id);
+        return new(Error: started == null ? Loc.Text("That message is no longer waiting in the queue.") : null,
+            Queue: CompanionQueue(key.ChatId, open: true, CompanionRun(project, key.ChatId)));
     }
 
     private IReadOnlyList<CompanionQueuedMessage> CompanionQueue(string chatId, bool open, ChatRun? run)
@@ -122,7 +136,7 @@ public sealed partial class PersonaBotView
             if (upload.Name is not { Length: > 0 and <= 160 } name || string.IsNullOrWhiteSpace(name) ||
                 name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || name.Contains('/') || name.Contains('\\') ||
                 name is "." or ".." || upload.Data is not { Length: > 0 and <= CompanionUpload.MaximumBytes })
-                throw new InvalidOperationException("The attachment has an invalid name or is over 3 MB.");
+                throw new InvalidOperationException(Loc.Text("The attachment has an invalid name or is over 3 MB."));
             attachment = await Task.Run(() => AttachmentPreparer.Prepare(name, upload.Data), token);
             if (attachment.Error is { Length: > 0 } error) throw new InvalidOperationException(error);
         }
@@ -137,17 +151,17 @@ public sealed partial class PersonaBotView
     private async Task<ChatStore> OpenCompanionChatAsync(CompanionChatKey key, CancellationToken token)
     {
         var persona = CompanionPersona(key);
-        if (!ComposerReady || _vmChanging || _pausePending) throw new InvalidOperationException("This VM is busy changing state.");
+        if (!ComposerReady || _vmChanging || _pausePending) throw new InvalidOperationException(Loc.Text("This VM is busy changing state."));
         var project = ExistingCompanionProject(key);
         if (!IsCompanionChatOpen(project, key.ChatId))
         {
             if (_current is { } current && !CanRunInBackground(current, null, false))
-                throw new InvalidOperationException("The open chat must finish or resume before the PC can switch chats.");
+                throw new InvalidOperationException(Loc.Text("The open chat must finish or resume before the PC can switch chats."));
             await OpenBotChatAsync(persona, key.ChatId);
         }
         token.ThrowIfCancellationRequested();
         if (!IsCompanionChatOpen(project, key.ChatId) || !ComposerReady || _chatStore == null)
-            throw new InvalidOperationException("The requested chat could not be opened.");
+            throw new InvalidOperationException(Loc.Text("The requested chat could not be opened."));
         return _chatStore;
     }
 
@@ -172,7 +186,7 @@ public sealed partial class PersonaBotView
         if (key == null) return _vm;
         var persona = CompanionPersona(key);
         if (!ChatStore.ExistingChat(CompanionProjectId(persona), key.ChatId))
-            throw new InvalidOperationException("This chat is no longer available.");
+            throw new InvalidOperationException(Loc.Text("This chat is no longer available."));
         var account = GuestAccount.For(persona, CurrentProfile).ForChat(key.ChatId);
         if (_vm is IBotDisplayHost host && _tools?.UsesOwnScreen(account) == true) return host.FindBotDisplay(account);
         return _vm;
@@ -180,7 +194,7 @@ public sealed partial class PersonaBotView
 
     private Persona CompanionPersona(CompanionChatKey key) =>
         _machine?.Id == key.MachineId && Household.FirstOrDefault(persona => persona.Id == key.PersonaId) is { } persona
-            ? persona : throw new InvalidOperationException("This persona is no longer available.");
+            ? persona : throw new InvalidOperationException(Loc.Text("This persona is no longer available."));
 
     private string CompanionProjectId(Persona persona) =>
         _machineTabs && _machine != null ? MachineSessions.ProjectId(_machine.Id, persona) : persona.ProjectId;
@@ -189,7 +203,7 @@ public sealed partial class PersonaBotView
     {
         var project = CompanionProjectId(CompanionPersona(key));
         if (!ChatStore.ExistingChat(project, key.ChatId))
-            throw new InvalidOperationException("This chat is no longer available.");
+            throw new InvalidOperationException(Loc.Text("This chat is no longer available."));
         return project;
     }
 

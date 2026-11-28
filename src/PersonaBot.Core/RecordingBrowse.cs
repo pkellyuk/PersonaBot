@@ -17,7 +17,7 @@ public static class RecordingBrowse
             RecordingSort.Oldest => filtered.OrderBy(item => item.StartedAt),
             RecordingSort.HighestPriority => newest.OrderByDescending(item => item.Classification.Priority),
             RecordingSort.LowestPriority => newest.OrderBy(item => item.Classification.Priority),
-            RecordingSort.Category => newest.OrderBy(item => RecordingClassification.Label(item.Classification.Category), StringComparer.CurrentCultureIgnoreCase),
+            RecordingSort.Category => newest.OrderBy(item => RecordingClassification.DisplayLabel(item.Classification.Category), StringComparer.CurrentCultureIgnoreCase),
             _ => newest
         };
         if (string.IsNullOrWhiteSpace(query)) return ordered.Select(item => (item, 0)).ToArray();

@@ -51,13 +51,52 @@ public sealed partial class PersonaBotView
 
     private PersonaCalendar? Calendar => _calendar ??= _personas == null ? null : new PersonaCalendar(_personas);
 
+    public async Task<CompanionReply> ReadCompanionCalendarAsync(DateOnly? week, int offset, CancellationToken token)
+    {
+        const int pageSize = 60;
+        var current = StartOfWeek(DateTime.Today);
+        if (week is { } date && (date < DateOnly.MinValue.AddDays(7) || date > DateOnly.MaxValue.AddDays(-8)) ||
+            offset is < 0 or > 100_000)
+            return new(Error: Loc.Text("Invalid companion request."));
+
+        var start = week is { } requested ? StartOfWeek(requested.ToDateTime(TimeOnly.MinValue)) : current;
+        try
+        {
+            if (Calendar is not { } calendar)
+                return new(Error: Loc.Text("The calendar opens once PersonaBot has started."));
+
+            var bookings = await calendar.ListAsync(start, start.AddDays(7));
+            token.ThrowIfCancellationRequested();
+            var people = Household.ToDictionary(persona => persona.Id);
+            var page = bookings.Skip(offset).Take(pageSize).Select(booking =>
+            {
+                people.TryGetValue(booking.PersonaId, out var persona);
+                return new CompanionBooking(CalendarPreview(booking.Title, 200),
+                    persona == null ? null : CalendarPreview(persona.Name, 120), persona?.Colour,
+                    DateTime.SpecifyKind(booking.Start, DateTimeKind.Unspecified),
+                    DateTime.SpecifyKind(booking.End, DateTimeKind.Unspecified),
+                    booking.NeedsDesktop, booking.Repeat, booking.RepeatMinutes,
+                    CalendarPreview(booking.Instructions, 4_000));
+            }).ToArray();
+            int? next = offset + page.Length < bookings.Count ? offset + page.Length : null;
+            return new(Calendar: new(DateOnly.FromDateTime(start), page, next));
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or ArgumentException or Microsoft.Data.Sqlite.SqliteException)
+        {
+            return new(Error: Loc.Format("The calendar could not be read: {0}", ex.Message));
+        }
+    }
+
+    private static string CalendarPreview(string text, int maximum) =>
+        text.Length > maximum ? text[..maximum] + "…" : text;
+
     private async void ShowCalendarPanel()
     {
         Trace.WriteLine($"PersonaBotView.ShowCalendarPanel enter: week of {_calendarWeek:yyyy-MM-dd}");
         if (Calendar == null)
         {
             Trace.WriteLine("PersonaBotView.ShowCalendarPanel exit: no calendar yet (personas not loaded)");
-            ShowInCalendarWindow("Calendar", new TextBlock { Text = Loc.Text("The calendar opens once PersonaBot has started."), TextWrapping = TextWrapping.Wrap });
+            ShowInCalendarWindow(Loc.Text("Calendar"), new TextBlock { Text = Loc.Text("The calendar opens once PersonaBot has started."), TextWrapping = TextWrapping.Wrap });
             return;
         }
         IReadOnlyList<Booking> bookings;
@@ -68,7 +107,7 @@ public sealed partial class PersonaBotView
         catch (Exception ex) when (ex is IOException or InvalidOperationException or ArgumentException or Microsoft.Data.Sqlite.SqliteException)
         {
             Trace.TraceWarning($"PersonaBotView.ShowCalendarPanel: calendar could not be read, {ex.GetType().Name}: {ex.Message}");
-            ShowInCalendarWindow("Calendar", new TextBlock { Text = "The calendar could not be read: " + ex.Message, TextWrapping = TextWrapping.Wrap });
+            ShowInCalendarWindow(Loc.Text("Calendar"), new TextBlock { Text = Loc.Format("The calendar could not be read: {0}", ex.Message), TextWrapping = TextWrapping.Wrap });
             return;
         }
         var content = new StackPanel { Spacing = 12 };
@@ -81,7 +120,7 @@ public sealed partial class PersonaBotView
             Text = Loc.Text("Bookings that need the desktop can't overlap, as with a meeting room. A booking starts in its bot's chat when its time comes, while PersonaBot is open; if a bot is still working, it waits and starts when the bots have finished."),
             TextWrapping = TextWrapping.Wrap, FontSize = 11, Foreground = Brush("#8E9AB3")
         });
-        ShowInCalendarWindow("Calendar", content);
+        ShowInCalendarWindow(Loc.Text("Calendar"), content);
         Trace.WriteLine($"PersonaBotView.ShowCalendarPanel exit: {bookings.Count} bookings");
     }
 
@@ -109,7 +148,10 @@ public sealed partial class PersonaBotView
         var end = _calendarWeek.AddDays(6);
         nav.Children.Add(new TextBlock
         {
-            Text = _calendarWeek.Month == end.Month ? $"{_calendarWeek:d} – {end:d MMMM yyyy}" : $"{_calendarWeek:d MMM} – {end:d MMM yyyy}",
+            // Month names follow the language on show, not Windows' regional format.
+            Text = _calendarWeek.Month == end.Month
+                ? string.Create(Loc.Culture, $"{_calendarWeek:d} – {end:d MMMM yyyy}")
+                : string.Create(Loc.Culture, $"{_calendarWeek:d MMM} – {end:d MMM yyyy}"),
             FontSize = 16, FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 0, 0)
         });
         bar.Children.Add(nav);
@@ -142,7 +184,7 @@ public sealed partial class PersonaBotView
             var date = _calendarWeek.AddDays(day);
             var heading = new TextBlock
             {
-                Text = date.ToString("ddd d", CultureInfo.CurrentCulture), HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 0, 0, 6),
+                Text = date.ToString("ddd d", Loc.Culture), HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 0, 0, 6),
                 FontWeight = date == DateTime.Today ? FontWeight.Bold : FontWeight.Normal, Foreground = Brush(date == DateTime.Today ? "#4F8CFF" : "#D7E0F0")
             };
             Grid.SetColumn(heading, day + 1); grid.Children.Add(heading);
@@ -220,7 +262,7 @@ public sealed partial class PersonaBotView
             Background = new SolidColorBrush(Color.Parse(colour), booking.NeedsDesktop ? 0.85 : 0.35),
             BorderBrush = Brush(colour), BorderThickness = new Thickness(booking.NeedsDesktop ? 0 : 1)
         };
-        ToolTip.SetTip(block, Loc.Format("{0}: {1}\n{2:ddd d MMM HH:mm}–{3:HH:mm}{4}{5}\n{6}", persona?.Name, booking.Title, booking.Start, booking.End, (booking.NeedsDesktop ? " · uses the desktop" : " · no desktop"), RepeatText(booking.Repeat, booking.RepeatMinutes), booking.Instructions));
+        ToolTip.SetTip(block, Loc.Format("{0}: {1}\n{2:ddd d MMM HH:mm}–{3:HH:mm}{4}{5}\n{6}", persona?.Name, booking.Title, booking.Start, booking.End, (booking.NeedsDesktop ? Loc.Text(" · uses the desktop") : Loc.Text(" · no desktop")), RepeatText(booking.Repeat, booking.RepeatMinutes), booking.Instructions));
         block.PointerPressed += (_, e) => { e.Handled = true; ShowBookingEditor(booking, booking.Start); };
         return block;
     }
@@ -242,7 +284,7 @@ public sealed partial class PersonaBotView
             var avatar = AvatarImage(persona?.Avatar ?? "your-own", 22); DockPanel.SetDock(avatar, Dock.Left); row.Children.Add(avatar);
             row.Children.Add(new TextBlock
             {
-                Text = Loc.Format("{0:ddd d MMM HH:mm}–{1:HH:mm}   {2}: {3}{4}{5}", booking.Start, booking.End, persona?.Name, booking.Title, (booking.NeedsDesktop ? "" : "  (no desktop)"), RepeatText(booking.Repeat, booking.RepeatMinutes)),
+                Text = Loc.Format("{0:ddd d MMM HH:mm}–{1:HH:mm}   {2}: {3}{4}{5}", booking.Start, booking.End, persona?.Name, booking.Title, (booking.NeedsDesktop ? "" : Loc.Text("  (no desktop)")), RepeatText(booking.Repeat, booking.RepeatMinutes)),
                 Margin = new Thickness(8, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis
             });
             var button = new Button { Content = row, HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Left, Padding = new Thickness(6, 4), Background = Brush("#162136") };
@@ -256,9 +298,9 @@ public sealed partial class PersonaBotView
     private static string RepeatText(BookingRepeat repeat, int repeatMinutes = 30) => repeat switch
     {
         BookingRepeat.Interval => Loc.Format(" · every {0} minutes", repeatMinutes),
-        BookingRepeat.Daily => " · every day",
-        BookingRepeat.Weekdays => " · weekdays",
-        BookingRepeat.Weekly => " · every week",
+        BookingRepeat.Daily => Loc.Text(" · every day"),
+        BookingRepeat.Weekdays => Loc.Text(" · weekdays"),
+        BookingRepeat.Weekly => Loc.Text(" · every week"),
         _ => ""
     };
 
@@ -294,7 +336,7 @@ public sealed partial class PersonaBotView
         duration.SelectedIndex = Array.IndexOf(durations, currentMinutes) is var index and >= 0 ? index : 1;
         var desktop = new CheckBox { Content = Loc.Text("Needs the desktop (no other bot can book it at the same time)"), IsChecked = existing?.NeedsDesktop ?? true };
         var repeats = new[] { BookingRepeat.None, BookingRepeat.Daily, BookingRepeat.Weekdays, BookingRepeat.Weekly, BookingRepeat.Interval };
-        var repeat = new ComboBox { ItemsSource = new[] { "Doesn't repeat", "Every day", "Weekdays", "Every week", "Every N minutes" }.Select(Loc.Text).ToArray(), MinWidth = 160 };
+        var repeat = new ComboBox { ItemsSource = new[] { Loc.Mark("Doesn't repeat"), Loc.Mark("Every day"), Loc.Mark("Weekdays"), Loc.Mark("Every week"), Loc.Mark("Every N minutes") }.Select(Loc.Text).ToArray(), MinWidth = 160 };
         repeat.SelectedIndex = Array.IndexOf(repeats, existing?.Repeat ?? BookingRepeat.None);
         var interval = new NumericUpDown { Minimum = 1, Maximum = 10080, Value = existing?.RepeatMinutes ?? 30, Increment = 5, Width = 100, IsVisible = repeat.SelectedIndex == 4 };
         ToolTip.SetTip(interval, Loc.Text("Repeat interval in minutes"));
@@ -319,8 +361,8 @@ public sealed partial class PersonaBotView
         Booking Read()
         {
             if (!TimeSpan.TryParseExact((time.Text ?? "").Trim(), @"h\:mm", CultureInfo.InvariantCulture, out var at) || at >= TimeSpan.FromDays(1))
-                throw new ArgumentException("Enter the start time as HH:mm, for example 14:30.");
-            if (date.SelectedDate is not { } day) throw new ArgumentException("Choose a date.");
+                throw new ArgumentException(Loc.Text("Enter the start time as HH:mm, for example 14:30."));
+            if (date.SelectedDate is not { } day) throw new ArgumentException(Loc.Text("Choose a date."));
             return new Booking
             {
                 TaskId = existing?.TaskId ?? "", PersonaId = personas[Math.Max(0, persona.SelectedIndex)].Id, Title = title.Text ?? "", Instructions = instructions.Text ?? "",
@@ -330,7 +372,7 @@ public sealed partial class PersonaBotView
         }
 
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, Margin = new Thickness(0, 8, 0, 0) };
-        buttons.Children.Add(Button(existing == null ? "Book" : "Save booking", async () =>
+        buttons.Children.Add(Button(existing == null ? Loc.Text("Book") : Loc.Text("Save booking"), async () =>
         {
             Trace.WriteLine($"PersonaBotView.ShowBookingEditor: {(existing == null ? "Book" : "Save booking")} clicked ({existing?.TaskId ?? "new"})");
             error.IsVisible = false; suggestions.Children.Clear();
@@ -346,12 +388,12 @@ public sealed partial class PersonaBotView
             catch (BookingClashException clash)
             {
                 Trace.TraceWarning($"PersonaBotView.ShowBookingEditor: booking clashes, {clash.FreeSlots.Count} free slot(s) offered");
-                error.Text = clash.Message + (clash.FreeSlots.Count > 0 ? " The desktop is free at:" : " There's no free time in the next two weeks.");
+                error.Text = clash.Message + (clash.FreeSlots.Count > 0 ? Loc.Text(" The desktop is free at:") : Loc.Text(" There's no free time in the next two weeks."));
                 error.IsVisible = true;
                 foreach (var free in clash.FreeSlots)
                 {
                     var slot = free;
-                    var pick = Button(slot.ToString("ddd d MMM HH:mm", CultureInfo.CurrentCulture), () =>
+                    var pick = Button(slot.ToString("ddd d MMM HH:mm", Loc.Culture), () =>
                     {
                         Trace.WriteLine($"PersonaBotView.ShowBookingEditor: free slot {slot:yyyy-MM-dd HH:mm} picked");
                         date.SelectedDate = slot.Date; time.Text = slot.ToString("HH:mm", CultureInfo.InvariantCulture);
@@ -369,7 +411,7 @@ public sealed partial class PersonaBotView
         }, ButtonKind.Primary));
         if (existing != null)
         {
-            buttons.Children.Add(Button(existing.Repeat == BookingRepeat.None ? "Delete" : "Delete all repeats", async () =>
+            buttons.Children.Add(Button(existing.Repeat == BookingRepeat.None ? Loc.Text("Delete") : Loc.Text("Delete all repeats"), async () =>
             {
                 Trace.WriteLine($"PersonaBotView.ShowBookingEditor: delete clicked for {existing.TaskId} (repeat={existing.Repeat})");
                 try
@@ -387,7 +429,7 @@ public sealed partial class PersonaBotView
         }
         buttons.Children.Add(Button(Loc.Text("Back to calendar"), ShowCalendarPanel));
         form.Children.Add(buttons);
-        ShowInCalendarWindow(existing == null ? "Calendar · Book time" : "Calendar · Booking", form);
+        ShowInCalendarWindow(existing == null ? Loc.Text("Calendar · Book time") : Loc.Text("Calendar · Booking"), form);
         title.Focus();
         Trace.WriteLine("PersonaBotView.ShowBookingEditor exit: editor shown");
     }

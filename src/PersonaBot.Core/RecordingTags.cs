@@ -126,7 +126,8 @@ public static class RecordingTags
         foreach (var recording in recordings.OrderByDescending(r => r.StartedAt))
         {
             token.ThrowIfCancellationRequested();
-            if (new[] { recording.Reason, recording.Summary, recording.MadeBy, RecordingClassification.Label(recording.Classification.Category) }
+            if (new[] { recording.Reason, recording.Summary, recording.MadeBy, RecordingClassification.Label(recording.Classification.Category),
+                    RecordingClassification.DisplayLabel(recording.Classification.Category) }
                 .Any(text => text?.Contains(query.Trim(), StringComparison.OrdinalIgnoreCase) == true))
                 matches.Add(new RecordingMatch(recording, recording.Reason, [(TimeSpan.Zero, TimeSpan.Zero, 1, 1)]));
             searched++;

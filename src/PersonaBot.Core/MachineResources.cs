@@ -30,10 +30,10 @@ public sealed record MachineResources(int MemoryMb, int DiskGb)
     public void Save(Machine machine)
     {
         var minimumMemory = machine.Distribution.StartsWith("android-", StringComparison.Ordinal) ? 4096 : 1024;
-        if (MemoryMb < minimumMemory || MemoryMb > 131072 || DiskGb is < 8 or > 512) throw new ArgumentException("Choose a supported memory and disk size.");
-        if (DiskGb * (1024L * 1024 * 1024) < VirtualDiskBytes(machine)) throw new ArgumentException("Disks can grow, but cannot be shrunk.");
+        if (MemoryMb < minimumMemory || MemoryMb > 131072 || DiskGb is < 8 or > 512) throw new ArgumentException(Loc.Text("Choose a supported memory and disk size."));
+        if (DiskGb * (1024L * 1024 * 1024) < VirtualDiskBytes(machine)) throw new ArgumentException(Loc.Text("Disks can grow, but cannot be shrunk."));
         if (!CanGrowDisk(machine) && DiskGb != Math.Max(8, (int)Math.Ceiling(VirtualDiskBytes(machine) / (1024d * 1024 * 1024))))
-            throw new NotSupportedException("Disk resizing is currently supported for Ubuntu and Debian. RAM can still be changed for this VM.");
+            throw new NotSupportedException(Loc.Text("Disk resizing is currently supported for Ubuntu and Debian. RAM can still be changed for this VM."));
         PersonaBotDatabase.EnsureReady().Execute("INSERT INTO PersonaBotPreferences (Key, Value) VALUES (@Key, @Value) ON CONFLICT(Key) DO UPDATE SET Value = excluded.Value",
             ChatStore.P("@Key", "MachineResources:" + machine.Id), ChatStore.P("@Value", JsonSerializer.Serialize(this)));
     }

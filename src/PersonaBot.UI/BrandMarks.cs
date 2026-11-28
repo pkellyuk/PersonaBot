@@ -89,7 +89,7 @@ public static class BrandMarks
             Text = id, FontSize = fontSize, FontStyle = FontStyle.Italic, Foreground = UiAppearance.Brush("#8C9AB3"),
             VerticalAlignment = VerticalAlignment.Center
         };
-        ToolTip.SetTip(label, "PersonaBot build: " + Automaton.Core.BuildInfo.Detail);
+        ToolTip.SetTip(label, Loc.Format("PersonaBot build: {0}", Automaton.Core.BuildInfo.Detail));
         return label;
     }
 

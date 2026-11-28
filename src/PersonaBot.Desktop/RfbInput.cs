@@ -129,7 +129,7 @@ internal sealed class RfbInput : IGuestInput, IAsyncDisposable
         if (_connector == null)
         {
             System.Diagnostics.Trace.TraceError("RfbInput.Reconnect: the connection was lost and this input can't reconnect");
-            throw new IOException("The connection to the display was lost.");
+            throw new IOException(Loc.Text("The connection to the display was lost."));
         }
         System.Diagnostics.Trace.WriteLine($"RfbInput.Reconnect enter: waiting up to {ReconnectWait.TotalSeconds:0}s");
         var watch = System.Diagnostics.Stopwatch.StartNew();

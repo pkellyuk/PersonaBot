@@ -228,7 +228,7 @@ public sealed partial class PersonaBotView
         catch (Exception ex) when (ex is IOException or InvalidOperationException)
         {
             Trace.TraceWarning($"PersonaBotView.OnTalkedOver: {ex.Message}");
-            SetStatus("Couldn't hear you: " + ex.Message);
+            SetStatus(Loc.Format("Couldn't hear you: {0}", ex.Message));
         }
         finally
         {
@@ -265,7 +265,7 @@ public sealed partial class PersonaBotView
         {
             UiKit.SetIcon(button, UiIcons.Microphone, small, colour: on ? "#FCA5A5" : null);
             button.Background = on ? new SolidColorBrush(Color.FromArgb((byte)(50 + Math.Clamp(level, 0, 1) * 170), 220, 38, 38)) : null;
-            ToolTip.SetTip(button, on ? "Listening… it stops when you pause, or press again when you've finished" : tip);
+            ToolTip.SetTip(button, on ? Loc.Text("Listening… it stops when you pause, or press again when you've finished") : tip);
         }
         button.Click += async (_, _) =>
         {
@@ -282,7 +282,7 @@ public sealed partial class PersonaBotView
             }
             if (!voice.CanHear)
             {
-                OfferVoiceDownload(VoiceModels.Hearing, "To talk to your bot instead of typing, PersonaBot needs its speech recognition. It runs on this computer: nothing you say is sent anywhere.");
+                OfferVoiceDownload(VoiceModels.Hearing, Loc.Text("To talk to your bot instead of typing, PersonaBot needs its speech recognition. It runs on this computer: nothing you say is sent anywhere."));
                 return;
             }
             Trace.WriteLine("PersonaBotView.MicButton: listening");
@@ -310,7 +310,7 @@ public sealed partial class PersonaBotView
             catch (Exception ex) when (ex is IOException or InvalidOperationException or TimeoutException)
             {
                 Trace.TraceWarning($"PersonaBotView.MicButton: listening failed: {ex.Message}");
-                SetStatus("Couldn't listen: " + ex.Message);
+                SetStatus(Loc.Format("Couldn't listen: {0}", ex.Message));
             }
             finally
             {
@@ -334,7 +334,7 @@ public sealed partial class PersonaBotView
             if (Voice is not { } voice) return;
             if (!voice.CanSpeak)
             {
-                OfferVoiceDownload(VoiceModels.Speech, "To read replies aloud, PersonaBot needs its voice. It runs on this computer: nothing is sent anywhere.");
+                OfferVoiceDownload(VoiceModels.Speech, Loc.Text("To read replies aloud, PersonaBot needs its voice. It runs on this computer: nothing is sent anywhere."));
                 return;
             }
             SayReply(text, interrupt: true, "read aloud", InsertSpoken);
@@ -361,7 +361,7 @@ public sealed partial class PersonaBotView
         body.Children.Add(VoiceModelRow(model, installed: () =>
         {
             CloseModal();
-            SetStatus(Loc.Format("{0} installed", model.Title));
+            SetStatus(Loc.Format("{0} installed", Loc.Text(model.Title)));
         }));
         ShowModal(Loc.Text("Turn on voice"), body, maxWidth: 560);
     }
@@ -373,7 +373,7 @@ public sealed partial class PersonaBotView
     private Control VoiceModelRow(VoiceModel model, Action? installed = null)
     {
         ArgumentNullException.ThrowIfNull(model);
-        var title = new TextBlock { Text = model.Title, FontWeight = FontWeight.SemiBold, Foreground = Brush("#F3F7FF") };
+        var title = new TextBlock { Text = Loc.Text(model.Title), FontWeight = FontWeight.SemiBold, Foreground = Brush("#F3F7FF") };
         var status = new TextBlock { FontSize = 12, Foreground = Brush("#A9B5CC"), TextWrapping = TextWrapping.Wrap };
         var bar = new ProgressBar { Minimum = 0, Maximum = 1, Height = 6, IsVisible = false, Margin = new Thickness(0, 4, 0, 0) };
         var action = UiKit.TextButton(Loc.Text("Download"), ButtonKind.Primary, small: true);
@@ -402,15 +402,15 @@ public sealed partial class PersonaBotView
                 status.Text = install.Status;
                 bar.IsVisible = true;
                 bar.Value = install.Fraction;
-                action.Content = "Cancel";
+                action.Content = Loc.Text("Cancel");
                 return;
             }
             bar.IsVisible = false;
             var isInstalled = VoiceModels.IsInstalled(model);
             status.Text = isInstalled
-                ? $"Installed · runs on this computer · {model.Licence}"
-                : $"Not installed · {VoiceModels.Size(model.DownloadBytes)} download · runs on this computer · {model.Licence}";
-            action.Content = isInstalled ? "Remove" : "Download";
+                ? Loc.Format("Installed · runs on this computer · {0}", model.Licence)
+                : Loc.Format("Not installed · {0} download · runs on this computer · {1}", VoiceModels.Size(model.DownloadBytes), model.Licence);
+            action.Content = isInstalled ? Loc.Text("Remove") : Loc.Text("Download");
         }
 
         void OnChanged() => Dispatcher.UIThread.Post(Refresh);
@@ -446,7 +446,7 @@ public sealed partial class PersonaBotView
     /// <summary>Downloads a voice model (once, however many rows ask), then restarts the voice with it.</summary>
     private async Task<bool> InstallVoiceModelAsync(VoiceModel model)
     {
-        var install = new VoiceInstall { Status = "Starting…" };
+        var install = new VoiceInstall { Status = Loc.Text("Starting…") };
         VoiceInstalls[model.Kind] = install;
         VoiceModelsChanged?.Invoke();
         var progress = new Progress<(double Fraction, string Status)>(p =>
@@ -459,19 +459,19 @@ public sealed partial class PersonaBotView
         {
             await VoiceModels.InstallAsync(model, VoiceDownloads, progress, install.Cancel.Token);
             if (Voice != null) await Voice.ReloadAsync();
-            SetStatus(Loc.Format("{0} installed", model.Title));
+            SetStatus(Loc.Format("{0} installed", Loc.Text(model.Title)));
             return true;
         }
         catch (OperationCanceledException)
         {
             Trace.WriteLine($"PersonaBotView.InstallVoiceModelAsync: {model.Kind} cancelled");
-            SetStatus(Loc.Format("{0}: download cancelled", model.Title));
+            SetStatus(Loc.Format("{0}: download cancelled", Loc.Text(model.Title)));
             return false;
         }
         catch (Exception ex) when (ex is IOException or HttpRequestException or InvalidDataException or UnauthorizedAccessException or ICSharpCode.SharpZipLib.SharpZipBaseException)
         {
             Trace.TraceWarning($"PersonaBotView.InstallVoiceModelAsync: {model.Kind} failed: {ex}");
-            SetStatus(Loc.Format("{0} couldn't be downloaded: {1}", model.Title, ex.Message));
+            SetStatus(Loc.Format("{0} couldn't be downloaded: {1}", Loc.Text(model.Title), ex.Message));
             return false;
         }
         finally
@@ -490,7 +490,7 @@ public sealed partial class PersonaBotView
         if (Voice is not { } voice)
         {
             body.Children.Add(UiKit.Hint(Loc.Text("Voice isn't available on this computer.")));
-            return (body, "Not available", _ => { });
+            return (body, Loc.Text("Not available"), _ => { });
         }
         var preferences = candidate.Voice ??= new VoiceSettings();
         body.Children.Add(UiKit.Hint(Loc.Text("Your bots can talk, and listen. Both run on this computer, so nothing you say is sent anywhere. Each needs a one-off download.")));
@@ -501,7 +501,7 @@ public sealed partial class PersonaBotView
         var choice = UiKit.FieldLook(new ComboBox { ItemsSource = VoiceCatalog.All, SelectedItem = VoiceCatalog.Find(preferences.Name), HorizontalAlignment = HorizontalAlignment.Stretch });
         var speed = new Slider { Minimum = 70, Maximum = 140, Value = Math.Clamp(preferences.Speed, 0.7, 1.4) * 100, TickFrequency = 5, IsSnapToTickEnabled = true };
         var speedLabel = Label(Loc.Format("Speed · {0:0}%", speed.Value));
-        speed.PropertyChanged += (_, e) => { if (e.Property == RangeBase.ValueProperty) speedLabel.Text = $"Speed · {speed.Value:0}%"; };
+        speed.PropertyChanged += (_, e) => { if (e.Property == RangeBase.ValueProperty) speedLabel.Text = Loc.Format("Speed · {0:0}%", speed.Value); };
         var tryIt = UiKit.TextButton(Loc.Text("Try it"), ButtonKind.Secondary, UiIcons.Speaker, small: true);
         tryIt.Click += async (_, _) =>
         {
@@ -519,7 +519,7 @@ public sealed partial class PersonaBotView
             }
             catch (Exception ex) when (ex is IOException or InvalidOperationException or TimeoutException)
             {
-                SetStatus("Couldn't speak: " + ex.Message);
+                SetStatus(Loc.Format("Couldn't speak: {0}", ex.Message));
             }
         };
         var choiceRow = new Grid { ColumnDefinitions = new ColumnDefinitions("*,8,Auto") };
@@ -534,19 +534,19 @@ public sealed partial class PersonaBotView
         var readReplies = new CheckBox { Content = Loc.Text("Read the bot's chat replies aloud"), IsChecked = preferences.ReadReplies };
         var sendHeard = new CheckBox { Content = Loc.Text("In Guide Me, send what you say straight away"), IsChecked = preferences.SendWhatIsHeard };
         var talkOver = new CheckBox { Content = Loc.Text("In Live voice, talk over the bot to interrupt it"), IsChecked = preferences.TalkOver };
-        ToolTip.SetTip(talkOver, "In Live voice the microphone also listens while a bot speaks: start talking and it stops and hears you out. " +
+        ToolTip.SetTip(talkOver, Loc.Text("In Live voice the microphone also listens while a bot speaks: start talking and it stops and hears you out. " +
                                  "It takes its own voice out of what the microphone hears, so it works on speakers as well as headphones. " +
-                                 "Needs the speech recognition and the speech detector above.");
+                                 "Needs the speech recognition and the speech detector above."));
         body.Children.Add(speakGuide);
         body.Children.Add(readReplies);
         body.Children.Add(sendHeard);
         body.Children.Add(talkOver);
-        body.Children.Add(UiKit.Hint("To talk instead of typing, press the microphone beside Send (or in Guide Me's bubble) and speak; it stops when you pause. Every reply has a read-aloud button too. " +
+        body.Children.Add(UiKit.Hint(Loc.Text("To talk instead of typing, press the microphone beside Send (or in Guide Me's bubble) and speak; it stops when you pause. Every reply has a read-aloud button too. " +
                                      "For a hands-free conversation, press the Live button beside a microphone: it listens whenever the bot isn't speaking, sends what you say and speaks its answers. " +
-                                     "In Live you can talk over the bot to interrupt it; saying only \"stop\" or \"hang on\" just stops it. Pick the microphone in the toolbar, right of Control."));
+                                     "In Live you can talk over the bot to interrupt it; saying only \"stop\" or \"hang on\" just stops it. Pick the microphone in the toolbar, right of Control.")));
 
-        var summary = !voice.CanSpeak && !voice.CanHear ? "Off · not downloaded"
-            : $"{DefaultVoice.Name}{(voice.CanHear ? " · listening on" : "")}";
+        var summary = !voice.CanSpeak && !voice.CanHear ? Loc.Text("Off · not downloaded")
+            : voice.CanHear ? Loc.Format("{0} · listening on", DefaultVoice.Name) : DefaultVoice.Name;
         return (body, summary, settings =>
         {
             settings.Voice = new VoiceSettings

@@ -27,13 +27,13 @@ public static class MacVmImage
             if (!File.Exists(disk))
             {
                 using var client = new HttpClient { Timeout = TimeSpan.FromMinutes(30) };
-                status("Downloading Debian's SHA-512 manifest…");
+                status(Loc.Text("Downloading Debian's SHA-512 manifest…"));
                 var manifest = await client.GetStringAsync(ImageBaseUrl + "SHA512SUMS", token);
                 var checksum = ReadChecksum(manifest, ImageName);
                 var source = Path.Combine(Settings.VmDirectory, ImageName);
                 if (!File.Exists(source) || !await VerifyChecksumAsync(source, checksum, token))
                 {
-                    status("Downloading ARM64 Debian 13 (about 330 MB)…");
+                    status(Loc.Text("Downloading ARM64 Debian 13 (about 330 MB)…"));
                     var partial = source + ".partial";
                     using (var response = await client.GetAsync(ImageBaseUrl + ImageName, HttpCompletionOption.ResponseHeadersRead, token))
                     {
@@ -44,11 +44,11 @@ public static class MacVmImage
                     if (!await VerifyChecksumAsync(partial, checksum, token))
                     {
                         File.Delete(partial);
-                        throw new IOException("Debian image SHA-512 mismatch. No VM disk was created; retry setup.");
+                        throw new IOException(Loc.Text("Debian image SHA-512 mismatch. No VM disk was created; retry setup."));
                     }
                     File.Move(partial, source, true);
                 }
-                status("Creating your persistent Debian disk…");
+                status(Loc.Text("Creating your persistent Debian disk…"));
                 var qemuImg = Path.Combine(Path.GetDirectoryName(settings.QemuPath)!, "qemu-img");
                 var temporaryDisk = disk + ".partial";
                 await MacProcess.RunAsync(qemuImg, ["convert", "-f", "qcow2", "-O", "qcow2", source, temporaryDisk], token);
@@ -70,7 +70,7 @@ public static class MacVmImage
             var revisionFile = Path.Combine(Settings.VmDirectory, "seed.revision");
             if (!File.Exists(seed) || !File.Exists(revisionFile) || (await File.ReadAllTextAsync(revisionFile, token)).Trim() != revision)
             {
-                status("Preparing first-boot desktop installation…");
+                status(Loc.Text("Preparing first-boot desktop installation…"));
                 var folder = Path.Combine(Settings.VmDirectory, "seed");
                 Directory.CreateDirectory(folder);
                 await File.WriteAllTextAsync(Path.Combine(folder, "meta-data"), "instance-id: personabot-mac-" + revision + "\nlocal-hostname: personabot\n", token);
@@ -85,7 +85,7 @@ public static class MacVmImage
                 await File.WriteAllTextAsync(revisionFile + ".tmp", revision + "\n", token);
                 File.Move(revisionFile + ".tmp", revisionFile, true);
             }
-            status("Debian disk ready. First boot installs Firefox and may restart once…");
+            status(Loc.Text("Debian disk ready. First boot installs Firefox and may restart once…"));
             MacLog.Write("MacVmImage.PrepareAsync exit");
         }
         finally
@@ -107,7 +107,7 @@ public static class MacVmImage
         var directory = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(qemuPath)!, "..", "share", "qemu"));
         if (!File.Exists(Path.Combine(directory, "edk2-aarch64-code.fd")))
         {
-            throw new FileNotFoundException("QEMU's edk2-aarch64-code.fd firmware is missing under " + directory);
+            throw new FileNotFoundException(Loc.Format("QEMU's edk2-aarch64-code.fd firmware is missing under {0}", directory));
         }
         return directory;
     }
@@ -126,7 +126,7 @@ public static class MacVmImage
                 return fields[0];
             }
         }
-        throw new IOException("Debian's SHA512SUMS does not contain " + fileName + ". Retry later; the published image set may be updating.");
+        throw new IOException(Loc.Format("Debian's SHA512SUMS does not contain {0}. Retry later; the published image set may be updating.", fileName));
     }
 
     public static async Task<bool> VerifyChecksumAsync(string path, string expected, CancellationToken token)
@@ -145,7 +145,7 @@ public static class MacVmImage
     {
         MacLog.Write("MacVmImage.BuildCloudConfig enter");
         using var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("PersonaBot.Mac.Guest.provision.sh")
-            ?? throw new IOException("The macOS guest provisioning script is missing.");
+            ?? throw new IOException(Loc.Text("The macOS guest provisioning script is missing."));
         using var reader = new StreamReader(stream);
         var encoded = Convert.ToBase64String(Encoding.UTF8.GetBytes(reader.ReadToEnd()));
         var result = """

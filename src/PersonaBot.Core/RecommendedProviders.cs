@@ -27,7 +27,7 @@ public static class RecommendedProviders
     /// </summary>
     public static RecommendedProvider DeepSeekFlash { get; } =
         new("DeepSeek", "DeepSeek Flash", "openai-compatible", "https://api.deepseek.com", "deepseek-flash",
-            "Sees screenshots, costs very little, and it's what we use ourselves.",
+            Loc.Mark("Sees screenshots, costs very little, and it's what we use ourselves."),
             "https://platform.deepseek.com/api_keys", "https://api-docs.deepseek.com/");
 
     public static readonly IReadOnlyList<RecommendedProvider> All = [DeepSeekFlash];

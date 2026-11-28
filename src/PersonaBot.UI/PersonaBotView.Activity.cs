@@ -20,7 +20,7 @@ public sealed partial class PersonaBotView
         ArgumentNullException.ThrowIfNull(chat);
         Trace.WriteLine($"PersonaBotView.TrackActivity: following {_persona.Id}'s chat activity (run active={_run != null})");
         chat.ActivityChanged += text => Dispatcher.UIThread.Post(() => { if (ReferenceEquals(chat, _chat)) ShowActivity(text); });
-        ShowActivity(_run == null ? "Ready when you are." : "Working…");
+        ShowActivity(_run == null ? Loc.Text("Ready when you are.") : Loc.Text("Working…"));
     }
 
     /// <summary>Shows "Persona: text" in the persona's colour; the text is capped to about ten words.</summary>

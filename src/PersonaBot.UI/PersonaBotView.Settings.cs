@@ -24,11 +24,12 @@ public sealed partial class PersonaBotView
         candidate.SettingsSections ??= [];
         var error = new TextBlock { Foreground = Brushes.Salmon, TextWrapping = TextWrapping.Wrap };
         var theme = UiKit.FieldLook(new ComboBox { ItemsSource = UiAppearance.Themes, SelectedItem = UiAppearance.Themes.FirstOrDefault(t => t.Id == candidate.Theme) ?? UiAppearance.Themes[0], HorizontalAlignment = HorizontalAlignment.Stretch });
-        var language = UiKit.FieldLook(new ComboBox { ItemsSource = Loc.Languages, SelectedItem = Loc.Languages.FirstOrDefault(l => l.Id == candidate.Language) ?? Loc.Languages[0], HorizontalAlignment = HorizontalAlignment.Stretch });
+        var languages = Loc.Languages;
+        var language = UiKit.FieldLook(new ComboBox { ItemsSource = languages, SelectedItem = languages.FirstOrDefault(l => l.Id == candidate.Language) ?? languages[0], HorizontalAlignment = HorizontalAlignment.Stretch });
         var appearanceBody = Fields();
         appearanceBody.Children.Add(Label(Loc.Text("Theme"))); appearanceBody.Children.Add(theme);
         appearanceBody.Children.Add(Label(Loc.Text("Language"))); appearanceBody.Children.Add(language);
-        appearanceBody.Children.Add(UiKit.Hint(Loc.Text("Themes apply immediately, including the subtle theme symbols in panel backgrounds. Language changes apply after restarting PersonaBot. Navigation and Settings are translated; missing detailed messages fall back to English.")));
+        appearanceBody.Children.Add(UiKit.Hint(Loc.Text("Themes apply immediately, including the subtle theme symbols in panel backgrounds. A language change applies after you restart PersonaBot; the bots are then asked to write to you in that language too.")));
 
         // Opening or closing a section is remembered at once, whether or not the rest is saved.
         Border Section(string name, string title, Control body, bool openByDefault, string? summary = null)
@@ -51,9 +52,9 @@ public sealed partial class PersonaBotView
         Trace.WriteLine($"PersonaBotView.ShowSettingsPanel: account={account?.LinuxUser ?? "none"}, provider={candidate.ProviderType}, model={candidate.Model}, vm running={_vm != null}, syslog={candidate.Logging?.SyslogEnabled}");
         var accountBody = Fields();
         accountBody.Children.Add(UiKit.Hint(account == null
-            ? "Your own user, with sudo that never asks for your password, on every Linux computer."
-            : $"{account.Name} · Linux user {account.LinuxUser} · sudo without a password. Computers installed after you made it run their desktop as you."));
-        var accountButton = UiKit.TextButton(account == null ? "Make your account…" : "Change your account…");
+            ? Loc.Text("Your own user, with sudo that never asks for your password, on every Linux computer.")
+            : Loc.Format("{0} · Linux user {1} · sudo without a password. Computers installed after you made it run their desktop as you.", account.Name, account.LinuxUser)));
+        var accountButton = UiKit.TextButton(account == null ? Loc.Text("Make your account…") : Loc.Text("Change your account…"));
         accountButton.HorizontalAlignment = HorizontalAlignment.Left;
         accountBody.Children.Add(accountButton);
 
@@ -82,7 +83,9 @@ public sealed partial class PersonaBotView
         providerBody.Children.Add(UiKit.Hint(Loc.Text("The longest reply the model may write in one go. Raise it for reasoning models that think before answering. Provider changes apply to the next instruction.")));
 
         // 3 Chat.
-        var dock = new ComboBox { ItemsSource = ChatLayout.Positions, SelectedItem = ChatLayout.NormalizePosition(candidate.ChatDockPosition), HorizontalAlignment = HorizontalAlignment.Stretch };
+        // The positions and helper modes are saved as their English names; the lists show them translated.
+        var dockChoices = ChatLayout.Positions.Select(position => new UiKit.Choice(position, Loc.Text(position))).ToList();
+        var dock = new ComboBox { ItemsSource = dockChoices, SelectedItem = dockChoices.First(c => c.Id == ChatLayout.NormalizePosition(candidate.ChatDockPosition)), HorizontalAlignment = HorizontalAlignment.Stretch };
         var floating = new CheckBox { Content = Loc.Text("Float the chat over the desktop"), IsChecked = candidate.ChatFloating };
         var opacity = new Slider { Minimum = 40, Maximum = 100, Value = candidate.ChatOverlayOpacity * 100 };
         var suggest = new CheckBox { Content = Loc.Text("Suggest my next reply after the bot answers (Tab takes it)"), IsChecked = candidate.SuggestReplies };
@@ -93,8 +96,9 @@ public sealed partial class PersonaBotView
         {
             chatBody.Children.Add(sharedClipboard);
             chatBody.Children.Add(sharedFiles);
-            chatBody.Children.Add(UiKit.Hint("Drop onto the guest desktop, or paste Windows files there, to copy into Downloads/PersonaBot. Copy in the Linux file manager, then paste in Windows Explorer. Up to 1 GiB and 10,000 entries; links and Android guests are not supported. " + _fileTransferStatus));
-            chatBody.Children.Add(UiKit.Hint("Copy and paste in either direction. Text up to 16 KiB; images and files stay on their original computer. Android guests are not supported. " + _clipboardStatus));
+            chatBody.Children.Add(UiKit.Hint(Loc.Format("Drop onto the guest desktop, or paste Windows files there, to copy into Downloads/PersonaBot. Copy in the Linux file manager, then paste in Windows " +
+                "Explorer. Up to 1 GiB and 10,000 entries; links and Android guests are not supported. {0}", _fileTransferStatus)));
+            chatBody.Children.Add(UiKit.Hint(Loc.Format("Copy and paste in either direction. Text up to 16 KiB; images and files stay on their original computer. Android guests are not supported. {0}", _clipboardStatus)));
         }
         if (!_platform.PreferCompactLayout)
         {
@@ -104,7 +108,8 @@ public sealed partial class PersonaBotView
         chatBody.Children.Add(suggest);
 
         // 3b The helper bot.
-        var helperMode = UiKit.FieldLook(new ComboBox { ItemsSource = Mascot.HelperBotMode.All, SelectedItem = Mascot.HelperBotMode.Normalize(candidate.HelperBot), HorizontalAlignment = HorizontalAlignment.Stretch });
+        var helperChoices = Mascot.HelperBotMode.All.Select(mode => new UiKit.Choice(mode, Mascot.HelperBotMode.Label(mode))).ToList();
+        var helperMode = UiKit.FieldLook(new ComboBox { ItemsSource = helperChoices, SelectedItem = helperChoices.First(c => c.Id == Mascot.HelperBotMode.Normalize(candidate.HelperBot)), HorizontalAlignment = HorizontalAlignment.Stretch });
         var helperWatches = new CheckBox { Content = Loc.Text("In Helpful mode, it glances at what you're doing now and then and offers help (it remembers places you've been)"), IsChecked = candidate.HelperWatches };
         var helperBody = Fields();
         helperBody.Children.Add(Label(Loc.Text("Bot control"))); helperBody.Children.Add(helperMode);
@@ -121,7 +126,7 @@ public sealed partial class PersonaBotView
         var machineSettings = editedMachine == null ? candidate : candidate.ForMachine(editedMachine);
         var savedResources = new MachineResources(machineSettings.MemoryMb, machineSettings.DiskGb);
         var machineBody = Fields();
-        machineBody.Children.Add(new TextBlock { Text = _vm == null ? "The Linux computer isn't running." : $"Running: {_vm.CpuCount} cores · {_vm.MemoryMb} MB RAM", TextWrapping = TextWrapping.Wrap });
+        machineBody.Children.Add(new TextBlock { Text = _vm == null ? Loc.Text("The Linux computer isn't running.") : Loc.Format("Running: {0} cores · {1} MB RAM", _vm.CpuCount, _vm.MemoryMb), TextWrapping = TextWrapping.Wrap });
         if (editedMachine != null)
             machineBody.Children.Add(UiKit.Hint(Loc.Format("RAM and disk settings for {0}.", editedMachine.Name)));
         machineBody.Children.Add(_platform.CreateMachineSettings(machineSettings, editedMachine));
@@ -169,14 +174,20 @@ public sealed partial class PersonaBotView
         var sections = new StackPanel();
         sections.Children.Add(Section("appearance", Loc.Text("Appearance and language"), appearanceBody, openByDefault: false, UiAppearance.Current.ToString()));
         sections.Children.Add(Section("account", Loc.Text("Your account"), accountBody, openByDefault: false,
-            account == null ? "Not made yet" : $"{account.Name} · {account.LinuxUser}"));
+            account == null ? Loc.Text("Not made yet") : $"{account.Name} · {account.LinuxUser}"));
         sections.Children.Add(Section("provider", Loc.Text("AI provider"), providerBody, openByDefault: true, $"{candidate.Model} · {(candidate.ProviderType == "openai-responses" ? "OpenAI Responses" : "OpenAI-compatible")}"));
-        sections.Children.Add(Section("chat", Loc.Text("Chat"), chatBody, openByDefault: false, candidate.ChatFloating ? "Floating" : $"Docked {ChatLayout.NormalizePosition(candidate.ChatDockPosition).ToLowerInvariant()}"));
-        sections.Children.Add(Section("helper", Loc.Text("Helper bot"), helperBody, openByDefault: false, Mascot.HelperBotMode.Normalize(candidate.HelperBot)));
+        sections.Children.Add(Section("chat", Loc.Text("Chat"), chatBody, openByDefault: false, candidate.ChatFloating ? Loc.Text("Floating") : ChatLayout.NormalizePosition(candidate.ChatDockPosition) switch
+            {
+                "Left" => Loc.Text("Docked left"),
+                "Top" => Loc.Text("Docked top"),
+                "Bottom" => Loc.Text("Docked bottom"),
+                _ => Loc.Text("Docked right")
+            }));
+        sections.Children.Add(Section("helper", Loc.Text("Helper bot"), helperBody, openByDefault: false, Mascot.HelperBotMode.Label(Mascot.HelperBotMode.Normalize(candidate.HelperBot))));
         sections.Children.Add(Section("voice", Loc.Text("Voice"), voiceBody, openByDefault: false, voiceSummary));
-        sections.Children.Add(Section("machine", Loc.Text("Linux computer"), machineBody, openByDefault: false, _vm == null ? "Not running" : $"{_vm.CpuCount} cores · {_vm.MemoryMb} MB"));
+        sections.Children.Add(Section("machine", Loc.Text("Linux computer"), machineBody, openByDefault: false, _vm == null ? Loc.Text("Not running") : Loc.Format("{0} cores · {1} MB", _vm.CpuCount, _vm.MemoryMb)));
         sections.Children.Add(Section("logging", Loc.Text("Logging"), loggingBody, openByDefault: false,
-            log.SyslogEnabled ? $"Syslog to {log.SyslogServer}:{log.SyslogPort}{(log.MachineLogs ? ", with the machines' logs" : "")}" : "Syslog off"));
+            log.SyslogEnabled ? Loc.Format(log.MachineLogs ? "Syslog to {0}:{1}, with the machines' logs" : "Syslog to {0}:{1}", log.SyslogServer, log.SyslogPort) : Loc.Text("Syslog off")));
 
         bool Save()
         {
@@ -186,9 +197,9 @@ public sealed partial class PersonaBotView
                 if (_run != null)
                 {
                     Trace.WriteLine("PersonaBotView.ShowSettingsPanel: not saved, a run is active");
-                    error.Text = "Stop the current AI instruction before saving provider settings."; return false;
+                    error.Text = Loc.Text("Stop the current AI instruction before saving provider settings."); return false;
                 }
-                candidate.ChatDockPosition = dock.SelectedItem as string ?? "Right";
+                candidate.ChatDockPosition = (dock.SelectedItem as UiKit.Choice)?.Id ?? "Right";
                 candidate.ChatFloating = floating.IsChecked == true; candidate.ChatOverlayOpacity = opacity.Value / 100;
                 candidate.ProviderType = provider.SelectedIndex == 1 ? "openai-responses" : "openai-compatible";
                 candidate.BaseUrl = url.Text?.Trim() ?? ""; candidate.Model = model.Text?.Trim() ?? "";
@@ -200,11 +211,11 @@ public sealed partial class PersonaBotView
                 candidate.Language = (language.SelectedItem as Loc.LanguageChoice)?.Id ?? "system";
                 candidate.SharedClipboard = sharedClipboard.IsChecked == true;
                 candidate.SharedFiles = sharedFiles.IsChecked == true;
-                candidate.HelperBot = Mascot.HelperBotMode.Normalize(helperMode.SelectedItem as string);
+                candidate.HelperBot = Mascot.HelperBotMode.Normalize((helperMode.SelectedItem as UiKit.Choice)?.Id);
                 candidate.HelperWatches = helperWatches.IsChecked == true;
                 applyVoice(candidate);
-                candidate.MaxContextTokens = ParseOptionalTokens(maxContext.Text, "Max context tokens");
-                candidate.MaxOutputTokens = ParseOptionalTokens(maxOutput.Text, "Max output tokens");
+                candidate.MaxContextTokens = ParseOptionalTokens(maxContext.Text, Loc.Text("Max context tokens"));
+                candidate.MaxOutputTokens = ParseOptionalTokens(maxOutput.Text, Loc.Text("Max output tokens"));
                 if (!string.IsNullOrEmpty(key.Text)) candidate.ApiKey = key.Text;
                 candidate.Logging = new LogSettings
                 {
@@ -351,6 +362,6 @@ public sealed partial class PersonaBotView
         var cleaned = (text ?? "").Replace(",", "").Replace(" ", "").Replace("_", "").Trim();
         if (cleaned.Length == 0) return null;
         return int.TryParse(cleaned, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var value)
-            ? value : throw new ArgumentException($"{label} must be a whole number of tokens, or blank.");
+            ? value : throw new ArgumentException(Loc.Format("{0} must be a whole number of tokens, or blank.", label));
     }
 }

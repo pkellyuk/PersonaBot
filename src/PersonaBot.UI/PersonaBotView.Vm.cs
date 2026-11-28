@@ -14,9 +14,9 @@ namespace PersonaBot;
 /// </summary>
 public sealed partial class PersonaBotView
 {
-    private readonly Button _vmStart = VmButton(UiIcons.Play, "Start this computer", filled: true);
-    private readonly Button _vmStop = VmButton(UiIcons.Stop, "Shut this computer down (your chats are saved)", filled: true);
-    private readonly Button _vmRestart = VmButton(UiIcons.Restart, "Restart this computer");
+    private readonly Button _vmStart = VmButton(UiIcons.Play, Loc.Text("Start this computer"), filled: true);
+    private readonly Button _vmStop = VmButton(UiIcons.Stop, Loc.Text("Shut this computer down (your chats are saved)"), filled: true);
+    private readonly Button _vmRestart = VmButton(UiIcons.Restart, Loc.Text("Restart this computer"));
     private bool _vmChanging;
 
     /// <summary>One of the start, shut down and restart icons at the right of the desktop's header (disabled until the machine allows it).</summary>
@@ -70,15 +70,22 @@ public sealed partial class PersonaBotView
     private void ConfirmVmChange(bool restart)
     {
         Trace.WriteLine($"PersonaBotView.ConfirmVmChange: restart={restart}, working={_run != null}");
-        var action = restart ? "Restarting" : "Shutting down";
-        var text = _run != null
-            ? $"{_persona.Name} is working. {action} the Linux computer stops its task. Your chats are saved, and you can send another message afterwards."
-            : $"{action} the Linux computer closes its open windows and anything not saved inside it. Your chats are saved and files in the home folders stay."
-              + (restart ? " It takes about a minute and a half to come back." : " Press ▶ to start it again.");
+        // Whole sentences for each case, so each can be translated naturally.
+        string text;
+        if (_run != null)
+            text = restart
+                ? Loc.Format("{0} is working. Restarting the Linux computer stops its task. Your chats are saved, and you can send another message afterwards.", _persona.Name)
+                : Loc.Format("{0} is working. Shutting down the Linux computer stops its task. Your chats are saved, and you can send another message afterwards.", _persona.Name);
+        else
+            text = restart
+                ? Loc.Text("Restarting the Linux computer closes its open windows and anything not saved inside it. Your chats are saved and files in the home folders stay. " +
+                    "It takes about a minute and a half to come back.")
+                : Loc.Text("Shutting down the Linux computer closes its open windows and anything not saved inside it. Your chats are saved and files in the home folders stay. " +
+                    "Press ▶ to start it again.");
         var form = new StackPanel { Spacing = 12 };
         form.Children.Add(new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap });
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
-        var confirm = Button(_run != null ? (restart ? "Stop the task and restart" : "Stop the task and shut down") : (restart ? "Restart" : "Shut down"), () =>
+        var confirm = Button(_run != null ? (restart ? Loc.Text("Stop the task and restart") : Loc.Text("Stop the task and shut down")) : (restart ? Loc.Text("Restart") : Loc.Text("Shut down")), () =>
         {
             Trace.WriteLine($"PersonaBotView.ConfirmVmChange: confirmed, restart={restart}, working={_run != null}");
             CloseModal();
@@ -88,7 +95,7 @@ public sealed partial class PersonaBotView
         buttons.Children.Add(confirm);
         buttons.Children.Add(Button(Loc.Text("Cancel"), () => { Trace.WriteLine($"PersonaBotView.ConfirmVmChange: cancelled, restart={restart}"); CloseModal(); }));
         form.Children.Add(buttons);
-        ShowModal(restart ? "Restart the Linux computer?" : "Shut down the Linux computer?", form);
+        ShowModal(restart ? Loc.Text("Restart the Linux computer?") : Loc.Text("Shut down the Linux computer?"), form);
     }
 
     private async Task RestartVmAsync()
@@ -143,7 +150,7 @@ public sealed partial class PersonaBotView
         }
         var form = new StackPanel { Spacing = 12 };
         form.Children.Add(new TextBlock { Text = Loc.Format("The Linux computer stopped by itself: {0}. Your chats are saved.", why), TextWrapping = TextWrapping.Wrap });
-        form.Children.Add(new TextBlock { Text = (log.EndsWith(".log", StringComparison.OrdinalIgnoreCase) ? "What it said last is in " : "What happened (its last words, the PC's view and Windows' logs) is in ") + log, TextWrapping = TextWrapping.Wrap, FontSize = 12, Foreground = Brush("#A9B5CC") });
+        form.Children.Add(new TextBlock { Text = (log.EndsWith(".log", StringComparison.OrdinalIgnoreCase) ? Loc.Text("What it said last is in ") : Loc.Text("What happened (its last words, the PC's view and Windows' logs) is in ")) + log, TextWrapping = TextWrapping.Wrap, FontSize = 12, Foreground = Brush("#A9B5CC") });
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
         buttons.Children.Add(Button(Loc.Text("Start it again"), () => { Trace.WriteLine("PersonaBotView.MachineStoppedAsync: Start it again clicked"); CloseModal(); _ = StartVmAsync(); }, ButtonKind.Primary));
         buttons.Children.Add(Button(Loc.Text("Not now"), () => { Trace.WriteLine("PersonaBotView.MachineStoppedAsync: Not now clicked"); CloseModal(); }));
@@ -188,17 +195,17 @@ public sealed partial class PersonaBotView
             catch (Exception ex) when (ex is IOException or InvalidOperationException or ArgumentException or Microsoft.Data.Sqlite.SqliteException)
             {
                 Trace.TraceError($"PersonaBotView.StopVmAsync exit: chat could not be saved, machine left running: {ex}");
-                SetStatus("The chat could not be saved, so the Linux computer was left running: " + ex.Message);
+                SetStatus(Loc.Format("The chat could not be saved, so the Linux computer was left running: {0}", ex.Message));
                 return false;
             }
-            SetStatus(unexpected != null ? "The Linux computer stopped by itself; tidying up…" : "Shutting down the Linux computer…");
-            _desktopState.Text = "STOPPING"; _desktopState.Foreground = Brush("#FBBF24");
+            SetStatus(unexpected != null ? Loc.Text("The Linux computer stopped by itself; tidying up…") : Loc.Text("Shutting down the Linux computer…"));
+            _desktopState.Text = Loc.TextFor("desktop state", "STOPPING"); _desktopState.Foreground = Brush("#FBBF24");
             _send.IsEnabled = false; _pause.IsEnabled = _freeze.IsEnabled = false;
             var vm = _vm;
             await StopClipboardAsync();
             ForgetBotScreen();
             _vm = null; _computer = null; _humanComputer = null;
-            StopRecordingFor("the Linux computer was stopped.");
+            StopRecordingFor(Loc.Text("the Linux computer was stopped."));
             _tools?.Dispose(); _tools = null;
             _screen.ClearAiMarks();
             _chat?.Dispose(); _chat = null;
@@ -207,11 +214,11 @@ public sealed partial class PersonaBotView
             _machineLease?.Dispose(); _machineLease = null;
             // ▶ and ↻ bring back the machine that was running, unless a switch chose another.
             _nextMachineId ??= _machine?.Id;
-            _desktopState.Text = "STOPPED"; _desktopState.Foreground = Brush("#F87171");
-            ShowActivity(unexpected != null ? "The Linux computer stopped by itself." : "The Linux computer is off.");
+            _desktopState.Text = Loc.TextFor("desktop state", "STOPPED"); _desktopState.Foreground = Brush("#F87171");
+            ShowActivity(unexpected != null ? Loc.Text("The Linux computer stopped by itself.") : Loc.Text("The Linux computer is off."));
             SetStatus(unexpected != null
-                ? $"The Linux computer stopped by itself: {unexpected}. Your chats are saved; press ▶ to start it again."
-                : "The Linux computer is off. Your chats are saved; press ▶ to start it again.");
+                ? Loc.Format("The Linux computer stopped by itself: {0}. Your chats are saved; press ▶ to start it again.", unexpected)
+                : Loc.Text("The Linux computer is off. Your chats are saved; press ▶ to start it again."));
             Trace.WriteLine("PersonaBotView.StopVmAsync exit: stopped");
             return true;
         }
@@ -233,13 +240,13 @@ public sealed partial class PersonaBotView
         _vmChanging = true; UpdateVmButtons();
         try
         {
-            _desktopState.Text = "STARTING"; _desktopState.Foreground = Brush("#FBBF24");
+            _desktopState.Text = Loc.TextFor("desktop state", "STARTING"); _desktopState.Foreground = Brush("#FBBF24");
             ShowActivity(Loc.Text("Starting the Linux computer…"));
             _bootTask = BootAsync();
             await _bootTask;
             if (_vm != null)
             {
-                _desktopState.Text = "LIVE"; _desktopState.Foreground = Brush("#34D399");
+                _desktopState.Text = Loc.TextFor("desktop state", "LIVE"); _desktopState.Foreground = Brush("#34D399");
                 // Control as it was left (On or Shared) shows instead.
                 ShowControlState();
                 // The machine plays at the app's volume (and is silent when muted).
@@ -247,7 +254,7 @@ public sealed partial class PersonaBotView
             }
             else
             {
-                _desktopState.Text = "STOPPED"; _desktopState.Foreground = Brush("#F87171");
+                _desktopState.Text = Loc.TextFor("desktop state", "STOPPED"); _desktopState.Foreground = Brush("#F87171");
             }
         }
         finally

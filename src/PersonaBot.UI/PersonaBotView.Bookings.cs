@@ -41,8 +41,8 @@ public sealed partial class PersonaBotView
         ArgumentNullException.ThrowIfNull(start);
         var persona = Household.FirstOrDefault(p => p.Id == start.PersonaId);
         if (_closing || _booting || _personas == null || _vm == null || _chatStore == null)
-            throw new CalendarTurnBusyException("The Linux computer is not running yet.");
-        if (persona == null) throw new InvalidOperationException("The bot this booking was for no longer exists.");
+            throw new CalendarTurnBusyException(Loc.Text("The Linux computer is not running yet."));
+        if (persona == null) throw new InvalidOperationException(Loc.Text("The bot this booking was for no longer exists."));
         if (_run != null || _background.Count > 0 || !ComposerReady || _pausePending || _guiding)
         {
             if (_bookingWaitNoted != start.TaskId)
@@ -51,7 +51,7 @@ public sealed partial class PersonaBotView
                 Trace.WriteLine($"PersonaBotView.RunBookingAsync: {start.TaskId} ({start.Title}) is due but waits (run on screen={_run != null}, in the background={_background.Count}, composer ready={ComposerReady}, guiding={_guiding})");
                 SetStatus(Loc.Format("{0}'s booking “{1}” is due and starts when the bots have finished.", persona.Name, start.Title));
             }
-            throw new CalendarTurnBusyException("A bot is working.");
+            throw new CalendarTurnBusyException(Loc.Text("A bot is working."));
         }
         _bookingWaitNoted = null;
         Trace.WriteLine($"PersonaBotView.RunBookingAsync enter: {start.TaskId} ({start.Title}) for {persona.Id} (open now: {_persona.Id}, chat {_chatStore.ActiveId})");
@@ -62,17 +62,17 @@ public sealed partial class PersonaBotView
         if (_persona.Id != persona.Id || _chat == null || _run != null || !ComposerReady)
         {
             Trace.TraceWarning($"PersonaBotView.RunBookingAsync: {persona.Id}'s chat could not be opened for {start.TaskId}; it stays due");
-            throw new CalendarTurnBusyException("The bot's chat could not be opened.");
+            throw new CalendarTurnBusyException(Loc.Text("The bot's chat could not be opened."));
         }
         var outcome = BookingOutcome.Failed;
-        string? said = "The run did not finish.";
+        string? said = Loc.Text("The run did not finish.");
         await StartRunAsync(start.Prompt, null, ended: (how, text) => { outcome = how; said = text; });
         Trace.WriteLine($"PersonaBotView.RunBookingAsync exit: {start.TaskId} {outcome}");
         return outcome switch
         {
             BookingOutcome.Succeeded => said,
-            BookingOutcome.Stopped => throw new InvalidOperationException("The run was stopped."),
-            _ => throw new InvalidOperationException(string.IsNullOrWhiteSpace(said) ? "The run failed." : said)
+            BookingOutcome.Stopped => throw new InvalidOperationException(Loc.Text("The run was stopped.")),
+            _ => throw new InvalidOperationException(string.IsNullOrWhiteSpace(said) ? Loc.Text("The run failed.") : said)
         };
     }
 }

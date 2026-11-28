@@ -62,8 +62,8 @@ public sealed class VmWorkspace : UserControl
         var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
         if (!preview)
         {
-            var phone = UiKit.TextButton("Phone", small: true);
-            ToolTip.SetTip(phone, "Pair and manage Android phones");
+            var phone = UiKit.TextButton(Loc.Text("Phone"), small: true);
+            ToolTip.SetTip(phone, Loc.Text("Pair and manage Android phones"));
             phone.Click += (_, _) => ShowAndroidCompanion?.Invoke();
             actions.Children.Add(phone);
         }
@@ -180,7 +180,7 @@ public sealed class VmWorkspace : UserControl
         var dot = new Border { Width = 8, Height = 8, CornerRadius = new CornerRadius(4), Background = UiAppearance.Brush("#76839D"), VerticalAlignment = VerticalAlignment.Center };
         var label = new TextBlock
         {
-            Text = machineId == null ? (_preview ? "Preview" : "Setup") : machineId, FontSize = 13, MaxWidth = 300,
+            Text = machineId == null ? (_preview ? Loc.Text("Preview") : Loc.Text("Setup")) : machineId, FontSize = 13, MaxWidth = 300,
             TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center
         };
         var header = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
@@ -217,7 +217,7 @@ public sealed class VmWorkspace : UserControl
             var state = tab.View.MachineState;
             tab.Label.Text = machine.Name;
             tab.Dot.Background = UiAppearance.Brush(state switch { "Running" => "#34D399", "Starting" or "Closing" or "Checking health" => "#FBBF24", _ => "#76839D" });
-            ToolTip.SetTip(tab.Item, Loc.Format("{0} · {1}", machine.Name, state));
+            ToolTip.SetTip(tab.Item, Loc.Format("{0} · {1}", machine.Name, Loc.Text(state)));
         }
     }
 
@@ -303,7 +303,7 @@ public sealed class VmWorkspace : UserControl
             SelectTab();
             Trace.WriteLine($"VmWorkspace.CloseTabAsync exit: closed, {_open.Count} tabs left");
         }
-        catch (Exception ex) { Trace.TraceError($"VmWorkspace.CloseTabAsync: the tab could not close: {ex}"); ShowNotice("This tab could not close: " + ex.Message); }
+        catch (Exception ex) { Trace.TraceError($"VmWorkspace.CloseTabAsync: the tab could not close: {ex}"); ShowNotice(Loc.Format("This tab could not close: {0}", ex.Message)); }
     }
 
     public void ToggleFullscreen()
@@ -350,7 +350,7 @@ public sealed class VmWorkspace : UserControl
             ShutdownCompleted?.Invoke();
             return true;
         }
-        catch (Exception ex) { Trace.TraceError($"VmWorkspace.ShutdownAsync: a computer could not shut down: {ex}"); ShowNotice("A computer could not shut down: " + ex.Message); return false; }
+        catch (Exception ex) { Trace.TraceError($"VmWorkspace.ShutdownAsync: a computer could not shut down: {ex}"); ShowNotice(Loc.Format("A computer could not shut down: {0}", ex.Message)); return false; }
         finally { IsClosing = false; SelectTab(); }
     }
 }

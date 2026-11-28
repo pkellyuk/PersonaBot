@@ -14,8 +14,8 @@ public sealed class StartupDeadline(bool firstBoot, bool emulated, TimeProvider?
     public string? Check(long bootLogBytes)
     {
         if (bootLogBytes != _bytes) { _bytes = bootLogBytes; _progress = _clock.GetTimestamp(); }
-        if (Elapsed >= TotalLimit) return "The computer did not finish starting within its time limit.";
-        if (firstBoot && _clock.GetElapsedTime(_progress) >= IdleLimit) return "Installation stopped reporting progress.";
+        if (Elapsed >= TotalLimit) return Loc.Text("The computer did not finish starting within its time limit.");
+        if (firstBoot && _clock.GetElapsedTime(_progress) >= IdleLimit) return Loc.Text("Installation stopped reporting progress.");
         return null;
     }
 }

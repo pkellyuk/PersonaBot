@@ -8,12 +8,12 @@ public static class GuestDesktop
         ArgumentNullException.ThrowIfNull(status);
         var screen = resolution ?? GuestResolution.Default;
         System.Diagnostics.Trace.WriteLine($"GuestDesktop.EnsureAsync enter: {screen}");
-        status("Preparing the JWM desktop…");
+        status(Loc.Text("Preparing the JWM desktop…"));
         var output = await shell.ExecuteAsync(ScriptFor(screen), token);
         if (!output.EndsWith("Exit code: 0"))
         {
             System.Diagnostics.Trace.TraceError($"GuestDesktop.EnsureAsync: JWM setup failed: {output.Trim()}");
-            throw new IOException("JWM setup failed: " + output);
+            throw new IOException(Loc.Format("JWM setup failed: {0}", output));
         }
         System.Diagnostics.Trace.WriteLine("GuestDesktop.EnsureAsync exit");
     }
@@ -28,7 +28,7 @@ public static class GuestDesktop
         if (!GuestResolution.IsOffered(resolution.Width, resolution.Height))
         {
             System.Diagnostics.Trace.TraceWarning($"GuestDesktop.ScriptFor: {resolution} isn't an offered screen size");
-            throw new ArgumentException($"{resolution} isn't an offered screen size.");
+            throw new ArgumentException(Loc.Format("{0} isn't an offered screen size.", resolution));
         }
         var mode = $"{resolution.Width}x{resolution.Height}";
         System.Diagnostics.Trace.WriteLine($"GuestDesktop.ScriptFor: building the JWM setup script for {mode}");

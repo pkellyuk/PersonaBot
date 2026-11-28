@@ -8,7 +8,7 @@ namespace PersonaBot;
 
 internal sealed class AndroidGuestRuntime(Machine machine, Action<string> progress, string accelerator = QemuAcceleration.Tcg) : IGuestRuntime, IGuestDisplayStream
 {
-    private readonly AndroidImage _image = AndroidGuestInstaller.For(machine) ?? throw new ArgumentException($"{machine.Name} has no Android image for {machine.ArchitectureName}.");
+    private readonly AndroidImage _image = AndroidGuestInstaller.For(machine) ?? throw new ArgumentException(Loc.Format("{0} has no Android image for {1}.", machine.Name, machine.ArchitectureName));
     private Process? _process;
     private Task? _errors;
     private readonly QmpClient _qmp = new();
@@ -18,16 +18,16 @@ internal sealed class AndroidGuestRuntime(Machine machine, Action<string> progre
     private int _displayPort;
     private bool _disposed;
     private string? _gpuFallback;
-    private string _soundStatus = "Sound not checked";
+    private string _soundStatus = Loc.Text("Sound not checked");
     // The Android 17 Cuttlefish image's scanout swaps red and blue relative to its own screencap.
     private QemuFramebuffer CreateFramebuffer() => new(swapRedAndBlue: _image.CacheName == "17-x86_64");
     public string Description => $"{_image.Label} · QEMU/{(Emulated ? "TCG" : "WHPX")}";
     /// <summary>True when the guest's CPU is emulated rather than run by the Windows hypervisor.</summary>
     internal bool Emulated => accelerator != QemuAcceleration.Whpx;
-    public string GraphicsStatus => ("Software graphics (SwiftShader)" + (_gpuFallback == null ? "" : " · " + _gpuFallback)) + " · " + _soundStatus;
+    public string GraphicsStatus => (Loc.Format("Software graphics (SwiftShader){0}", (_gpuFallback == null ? "" : " · " + _gpuFallback))) + " · " + _soundStatus;
     public bool Restored => false;
     public ScreenRect ScreenBounds { get; private set; } = new(0, 0, machine.ScreenWidth, machine.ScreenHeight);
-    public IGuestShell Shell => _shell ?? throw new InvalidOperationException("Android has not started.");
+    public IGuestShell Shell => _shell ?? throw new InvalidOperationException(Loc.Text("Android has not started."));
     public ITextRecognizer? TextRecognizer => null;
     public bool SupportsCheckpoints => false;
     public int CpuCount { get; private set; }
@@ -40,7 +40,7 @@ internal sealed class AndroidGuestRuntime(Machine machine, Action<string> progre
     /// </summary>
     internal static IReadOnlyList<string> Arguments(Machine machine, int cpus, int memory, int qmp, int adb, int display, int console = 0, string accelerator = QemuAcceleration.Tcg, bool sound = false)
     {
-        var image = AndroidGuestInstaller.For(machine) ?? throw new ArgumentException($"{machine.Name} has no Android image for {machine.ArchitectureName}.");
+        var image = AndroidGuestInstaller.For(machine) ?? throw new ArgumentException(Loc.Format("{0} has no Android image for {1}.", machine.Name, machine.ArchitectureName));
         var arm = machine.Architecture == "aarch64";
         int[] ports = arm ? [qmp, adb, display] : [qmp, adb, display, console];
         if (ports.Distinct().Count() != ports.Length || ports.Any(p => p < 5900 || p > 65535))
@@ -92,7 +92,7 @@ internal sealed class AndroidGuestRuntime(Machine machine, Action<string> progre
         var arm = machine.Architecture == "aarch64";
         // The pinned image includes ANGLE/Pastel (SwiftShader), but no Mesa EGL driver.
         // A VirGL device alone makes SurfaceFlinger crash, so retain software graphics.
-        if (!arm && settings.UseSharedGpu) _gpuFallback = "this Android image has no Mesa/VirGL guest driver";
+        if (!arm && settings.UseSharedGpu) _gpuFallback = Loc.Text("this Android image has no Mesa/VirGL guest driver");
         var ports = new HashSet<int>();
         while (ports.Count < 4) { var port = Port(); if (port >= 5900) ports.Add(port); }
         var selected = ports.ToArray();
@@ -102,19 +102,19 @@ internal sealed class AndroidGuestRuntime(Machine machine, Action<string> progre
         await using var console = arm ? null : new AndroidSerialConsole(selected[3]);
         var sound = settings.PlaySound;
         var soundFallback = false;
-        var speed = Emulated ? " (CPU emulation)" : "";
+        var speed = Emulated ? Loc.Text(" (CPU emulation)") : "";
         using var boot = CancellationTokenSource.CreateLinkedTokenSource(token);
         boot.CancelAfter(TimeSpan.FromMinutes(45));
         try
         {
-            progress(Emulated ? $"Booting {_image.Label} under CPU emulation; first start can take several minutes…" : $"Booting {_image.Label}…");
+            progress(Emulated ? Loc.Format("Booting {0} under CPU emulation; first start can take several minutes…", _image.Label) : Loc.Format("Booting {0}…", _image.Label));
             while (true)
             {
                 var info = new ProcessStartInfo(Path.Combine(BundledQemu.DirectoryPath, arm ? "qemu-system-aarch64.exe" : "qemu-system-x86_64.exe"))
                 { WorkingDirectory = machine.Folder, UseShellExecute = false, CreateNoWindow = true, RedirectStandardError = true };
                 foreach (var arg in Arguments(machine, CpuCount, MemoryMb, qmpPort, selected[1], _displayPort, selected[3], accelerator, sound))
                     info.ArgumentList.Add(arg);
-                _process = Process.Start(info) ?? throw new IOException("Android's QEMU could not start.");
+                _process = Process.Start(info) ?? throw new IOException(Loc.Text("Android's QEMU could not start."));
                 Trace.WriteLine($"AndroidGuestRuntime.StartAsync: {machine.Id} QEMU started, pid {_process.Id}");
                 _errors = SaveErrorsAsync(_process);
                 await Task.Delay(1000, boot.Token);
@@ -124,7 +124,7 @@ internal sealed class AndroidGuestRuntime(Machine machine, Action<string> progre
                 var log = Path.Combine(machine.Folder, "qemu.log");
                 var reason = QemuLog.LastLine(log);
                 if (!sound || !QemuAudio.IsDirectSoundStartupFailure(reason))
-                    throw new IOException($"Android's QEMU stopped with code {_process.ExitCode}. {reason} See {log}.");
+                    throw new IOException(Loc.Format("Android's QEMU stopped with code {0}. {1} See {2}.", _process.ExitCode, reason, log));
                 Trace.TraceWarning($"AndroidGuestRuntime.StartAsync: {machine.Id} retrying without sound: {reason}");
                 sound = false;
                 soundFallback = true;
@@ -143,7 +143,7 @@ internal sealed class AndroidGuestRuntime(Machine machine, Action<string> progre
                 {
                     Trace.TraceError($"AndroidGuestRuntime.StartAsync: {machine.Id} QEMU exited with code {_process.ExitCode} after {watch.Elapsed.TotalSeconds:0}s of booting; see qemu.log");
                     await _errors;
-                    throw new IOException("Android's QEMU stopped. See " + Path.Combine(machine.Folder, "qemu.log"));
+                    throw new IOException(Loc.Format("Android's QEMU stopped. See {0}", Path.Combine(machine.Folder, "qemu.log")));
                 }
                 var bootLog = Path.Combine(machine.Folder, "guest-boot.log");
                 if (File.Exists(bootLog))
@@ -154,12 +154,12 @@ internal sealed class AndroidGuestRuntime(Machine machine, Action<string> progre
                     if ((await reader.ReadToEndAsync(boot.Token)).Contains("InitFatalReboot", StringComparison.Ordinal))
                     {
                         Trace.TraceError($"AndroidGuestRuntime.StartAsync: {machine.Id} boot log shows InitFatalReboot; the boot image didn't mount ({bootLog})");
-                        throw new IOException("Android could not mount its boot image. See " + bootLog);
+                        throw new IOException(Loc.Format("Android could not mount its boot image. See {0}", bootLog));
                     }
                 }
                 if (console != null && !await console.TrySetupAsync(boot.Token))
                 {
-                    progress($"Starting {_image.Label}… {watch.Elapsed:m\\:ss}{speed}");
+                    progress(Loc.Format("Starting {0}… {1:m\\:ss}{2}", _image.Label, watch.Elapsed, speed));
                     await Task.Delay(1000, boot.Token);
                     continue;
                 }
@@ -172,7 +172,7 @@ internal sealed class AndroidGuestRuntime(Machine machine, Action<string> progre
                     if (result.TrimStart().StartsWith("1\n", StringComparison.Ordinal)) break;
                 }
                 catch (Exception ex) when (ex is IOException or SocketException || ex is OperationCanceledException && !boot.IsCancellationRequested) { }
-                progress($"Starting {_image.Label}… {watch.Elapsed:m\\:ss}{speed}");
+                progress(Loc.Format("Starting {0}… {1:m\\:ss}{2}", _image.Label, watch.Elapsed, speed));
                 await Task.Delay(2000, boot.Token);
             }
             Trace.WriteLine($"AndroidGuestRuntime.StartAsync: {machine.Id} boot completed after {watch.Elapsed.TotalSeconds:0}s ({probes} probes, {probeFailures} unreachable)");
@@ -188,7 +188,7 @@ internal sealed class AndroidGuestRuntime(Machine machine, Action<string> progre
                     await Task.Delay(500, boot.Token);
                 }
             }
-            progress("Android finished booting; opening its home screen…");
+            progress(Loc.Text("Android finished booting; opening its home screen…"));
             await _shell.ExecuteAsync("wm dismiss-keyguard; am start -a android.intent.action.MAIN -c android.intent.category.HOME", boot.Token);
             Trace.WriteLine($"AndroidGuestRuntime.StartAsync: {machine.Id} home screen requested; waiting for the boot animation to stop");
             while (!(await _shell.ExecuteAsync("getprop init.svc.bootanim", boot.Token)).TrimStart().StartsWith("stopped", StringComparison.Ordinal))
@@ -205,8 +205,8 @@ internal sealed class AndroidGuestRuntime(Machine machine, Action<string> progre
             await File.WriteAllTextAsync(Path.Combine(machine.Folder, "guest-gpu.log"), graphics, boot.Token);
             var audio = await _shell.ExecuteAsync("cat /proc/asound/cards; dumpsys media.audio_flinger | grep -E 'Output thread|HAL format|Standby' | head -12", boot.Token);
             await File.WriteAllTextAsync(Path.Combine(machine.Folder, "guest-sound.log"), audio, boot.Token);
-            _soundStatus = soundFallback ? QemuAudio.Unavailable : !sound ? "Sound off"
-                : audio.Contains("virtio", StringComparison.OrdinalIgnoreCase) ? "Sound · VirtIO" : "Sound unavailable (see guest-sound.log)";
+            _soundStatus = soundFallback ? QemuAudio.Unavailable : !sound ? Loc.Text("Sound off")
+                : audio.Contains("virtio", StringComparison.OrdinalIgnoreCase) ? Loc.Text("Sound · VirtIO") : Loc.Text("Sound unavailable (see guest-sound.log)");
             DisplayReady?.Invoke();
             Trace.WriteLine($"AndroidGuestRuntime.StartAsync exit: {machine.Id} ready after {startWatch.Elapsed.TotalSeconds:0}s");
         }
@@ -231,7 +231,7 @@ internal sealed class AndroidGuestRuntime(Machine machine, Action<string> progre
         if (_screenshots == null)
         {
             Trace.TraceWarning($"AndroidGuestRuntime.CaptureAsync: {machine.Id} display isn't ready");
-            throw new IOException("Android's display is not ready.");
+            throw new IOException(Loc.Text("Android's display is not ready."));
         }
         await _capture.WaitAsync(token);
         try { return await _screenshots.CaptureAsync(token); }
@@ -253,7 +253,7 @@ internal sealed class AndroidGuestRuntime(Machine machine, Action<string> progre
         Trace.WriteLine($"AndroidGuestRuntime.CreateInput: {machine.Id} input over adb, screen {ScreenBounds.Width}x{ScreenBounds.Height}");
         return new AndroidGuestInput(Shell, () => ScreenBounds);
     }
-    public Task SuspendAsync(string tag, CancellationToken token) => throw new NotSupportedException("Android RAM checkpoints are not available.");
+    public Task SuspendAsync(string tag, CancellationToken token) => throw new NotSupportedException(Loc.Text("Android RAM checkpoints are not available."));
     public Task ResumeAsync() => Task.CompletedTask;
     public Task DeleteCheckpointAsync(string tag) => throw new NotSupportedException();
     public Task RestoreCheckpointAsync(string tag, CancellationToken token) => throw new NotSupportedException();

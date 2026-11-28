@@ -28,7 +28,7 @@ public sealed class RootfsInstaller
     {
         Architecture.X64 => "amd64",
         Architecture.Arm64 => "arm64",
-        var other => throw new PlatformNotSupportedException($"PersonaBot's Linux desktop needs a 64-bit x86 or ARM device, not {other}.")
+        var other => throw new PlatformNotSupportedException(Loc.Format("PersonaBot's Linux desktop needs a 64-bit x86 or ARM device, not {0}.", other))
     };
 
     public async Task EnsureAsync(Action<string> status, CancellationToken token)
@@ -50,26 +50,26 @@ public sealed class RootfsInstaller
         var free = new global::Android.OS.StatFs(_host.LinuxDirectory).AvailableBytes;
         if (free < required)
         {
-            throw new IOException($"The Linux desktop needs about {required / (1024 * 1024 * 1024):0.#} GB free; this device has {free / (1024 * 1024)} MB.");
+            throw new IOException(Loc.Format("The Linux desktop needs about {0:0.#} GB free; this device has {1} MB.", required / (1024 * 1024 * 1024), free / (1024 * 1024)));
         }
 
         if (!unpacked)
         {
             var archive = await DownloadAsync(status, token);
-            status("Unpacking Linux…");
+            status(Loc.Text("Unpacking Linux…"));
             await Task.Run(() => Extract(archive, _host.RootfsDirectory), token);
             File.Delete(archive);
         }
 
         await InstallScriptsAsync(token);
         WriteResolver(["8.8.8.8", "1.1.1.1"]);
-        status("Installing the desktop and Firefox inside Linux. This takes a few minutes…");
+        status(Loc.Text("Installing the desktop and Firefox inside Linux. This takes a few minutes…"));
         var (code, output) = await _host.RunAsync("sh " + GuestNames.StateFolder + "/provision.sh", TimeSpan.FromMinutes(45), token);
         PersonaBotLog.Info("RootfsInstaller: provision output tail: " + Tail(output, 1500));
         var marker = HostPath(GuestNames.ProvisionedMarker);
         if (code != 0 || !File.Exists(marker))
         {
-            throw new IOException("Installing the Linux desktop failed (exit " + code + "): " + Tail(output, 600));
+            throw new IOException(Loc.Format("Installing the Linux desktop failed (exit {0}): {1}", code, Tail(output, 600)));
         }
         await File.WriteAllTextAsync(_host.ReadyMarker, "Debian 13 " + DebianArchitecture + "; PersonaBot guest v1", token);
         PersonaBotLog.Info("RootfsInstaller.EnsureAsync exit: installed");
@@ -109,19 +109,19 @@ public sealed class RootfsInstaller
     private async Task<string> DownloadAsync(Action<string> status, CancellationToken token)
     {
         using var http = new HttpClient { Timeout = TimeSpan.FromMinutes(20) };
-        status("Finding the current Debian image…");
+        status(Loc.Text("Finding the current Debian image…"));
         var index = await http.GetStringAsync(ImageServer + "/meta/1.0/index-system", token);
         var entry = index.Split('\n')
             .Select(line => line.Split(';'))
             .LastOrDefault(f => f.Length >= 6 && f[0] == "debian" && f[1] == "trixie" && f[2] == DebianArchitecture && f[3] == "default")
-            ?? throw new IOException($"images.linuxcontainers.org lists no Debian trixie {DebianArchitecture} image.");
+            ?? throw new IOException(Loc.Format("images.linuxcontainers.org lists no Debian trixie {0} image.", DebianArchitecture));
         var directory = ImageServer + entry[5].TrimEnd('/');
         PersonaBotLog.Info("RootfsInstaller: image " + directory);
 
         var sums = await http.GetStringAsync(directory + "/SHA256SUMS", token);
         var expected = sums.Split('\n').Select(l => l.Split(' ', StringSplitOptions.RemoveEmptyEntries))
             .FirstOrDefault(p => p.Length == 2 && p[1] == "rootfs.tar.xz")?[0]
-            ?? throw new IOException("The image's SHA256SUMS has no rootfs.tar.xz entry.");
+            ?? throw new IOException(Loc.Text("The image's SHA256SUMS has no rootfs.tar.xz entry."));
 
         var target = Path.Combine(_host.LinuxDirectory, "rootfs.tar.xz");
         using var response = await http.GetAsync(directory + "/rootfs.tar.xz", HttpCompletionOption.ResponseHeadersRead, token);
@@ -142,19 +142,19 @@ public sealed class RootfsInstaller
                 if (percent != lastPercent && percent % 5 == 0)
                 {
                     lastPercent = percent;
-                    status($"Downloading Linux… {percent}% of {total / (1024 * 1024)} MB");
+                    status(Loc.Format("Downloading Linux… {0}% of {1} MB", percent, total / (1024 * 1024)));
                 }
             }
         }
 
-        status("Checking the download…");
+        status(Loc.Text("Checking the download…"));
         await using (var check = File.OpenRead(target))
         {
             var actual = Convert.ToHexString(await SHA256.HashDataAsync(check, token));
             if (!actual.Equals(expected, StringComparison.OrdinalIgnoreCase))
             {
                 File.Delete(target);
-                throw new IOException("The Linux download did not match its published checksum. Try setup again.");
+                throw new IOException(Loc.Text("The Linux download did not match its published checksum. Try setup again."));
             }
         }
         PersonaBotLog.Info("RootfsInstaller: rootfs verified sha256=" + expected);

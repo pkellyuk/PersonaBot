@@ -24,7 +24,7 @@ internal sealed partial class AndroidCompanionHost
             }
             catch (Exception ex) when (ex is IOException or InvalidOperationException or NotSupportedException or System.Net.Sockets.SocketException)
             {
-                await AndroidCompanionProtocol.WriteAsync(stream, new CompanionReply(Error: "Could not open input for this display."),
+                await AndroidCompanionProtocol.WriteAsync(stream, new CompanionReply(Error: Loc.Text("Could not open input for this display.")),
                     AndroidCompanionProtocol.MaxReplyBytes, lease.Token);
                 return;
             }

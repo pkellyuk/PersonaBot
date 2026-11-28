@@ -30,14 +30,14 @@ public sealed partial class MainActivity
 
     private View AppearanceSetting()
     {
-        var select = ActionButton($"{_theme.Symbol} {_theme.Name}");
-        select.ContentDescription = $"Appearance theme, {_theme.Name}";
+        var select = ActionButton($"{_theme.Symbol} {Loc.Text(_theme.Name)}");
+        select.ContentDescription = Loc.Format("Appearance theme, {0}", Loc.Text(_theme.Name));
         select.Click += (_, _) =>
         {
             using var chooser = Dialog();
             var themes = PersonaThemes.All.ToArray();
-            chooser.SetTitle("Appearance theme");
-            chooser.SetSingleChoiceItems(themes.Select(theme => $"{theme.Symbol} {theme.Name}").ToArray(),
+            chooser.SetTitle(Loc.Text("Appearance theme"));
+            chooser.SetSingleChoiceItems(themes.Select(theme => $"{theme.Symbol} {Loc.Text(theme.Name)}").ToArray(),
                 Array.IndexOf(themes, _theme), (sender, item) =>
                 {
                     (sender as AlertDialog)?.Dismiss();
@@ -48,10 +48,10 @@ public sealed partial class MainActivity
                     _paintHeader();
                     Show(Tab.Settings);
                 });
-            chooser.SetNegativeButton("Cancel", (_, _) => { });
+            chooser.SetNegativeButton(Loc.Text("Cancel"), (_, _) => { });
             chooser.Show();
         };
-        return Card(Label("Appearance", 16, bold: true), select);
+        return Card(Label(Loc.Text("Appearance"), 16, bold: true), select);
     }
 
     private AlertDialog.Builder Dialog() => new(this, _theme.Light

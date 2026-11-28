@@ -27,7 +27,7 @@ public sealed class BotNewsFlyIn : Canvas
     private readonly TextBlock _title = new() { FontSize = 12, FontWeight = FontWeight.SemiBold };
     private readonly TextBlock _line = new() { FontSize = 12.5, Foreground = new SolidColorBrush(Color.Parse("#E8EEF8")), TextWrapping = TextWrapping.Wrap, MaxWidth = 260 };
     private readonly Button _open = new() { Padding = new Thickness(12, 4), CornerRadius = new CornerRadius(14), FontSize = 12, FontWeight = FontWeight.SemiBold };
-    private readonly Button _later = new() { Content = "Later", Padding = new Thickness(12, 4), CornerRadius = new CornerRadius(14), FontSize = 12 };
+    private readonly Button _later = new() { Content = Loc.Text("Later"), Padding = new Thickness(12, 4), CornerRadius = new CornerRadius(14), FontSize = 12 };
     private MascotActor? _actor;
     private PersonaBotView.BotNews? _news;
     private long _shownAt;
@@ -85,14 +85,14 @@ public sealed class BotNewsFlyIn : Canvas
         _shownAt = Environment.TickCount64;
         var (word, colour, state) = news.Kind switch
         {
-            PersonaBotView.BotNewsKind.NeedsYou => ("Can I have a minute?", "#FBBF24", "needs you"),
-            PersonaBotView.BotNewsKind.Stuck => ("I'm stuck!", "#F87171", "is stuck"),
-            _ => ("All done!", "#76DCC6", "has finished")
+            PersonaBotView.BotNewsKind.NeedsYou => (Loc.Text("Can I have a minute?"), "#FBBF24", Loc.Text("needs you")),
+            PersonaBotView.BotNewsKind.Stuck => (Loc.Text("I'm stuck!"), "#F87171", Loc.Text("is stuck")),
+            _ => (Loc.Text("All done!"), "#76DCC6", Loc.Text("has finished"))
         };
         _title.Inlines = [new Avalonia.Controls.Documents.Run(news.Persona.Name) { Foreground = new SolidColorBrush(Color.Parse(news.Persona.Colour)) },
             new Avalonia.Controls.Documents.Run(" " + state) { Foreground = new SolidColorBrush(Color.Parse(colour)) }];
         _line.Text = news.Line;
-        _open.Content = $"Open {news.Persona.Name}";
+        _open.Content = Loc.Format("Open {0}", news.Persona.Name);
         var width = (float)Math.Max(_layer.Bounds.Width, 400);
         var height = (float)Math.Max(_layer.Bounds.Height, 300);
         var target = Beside(width, height);

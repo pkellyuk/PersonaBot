@@ -37,7 +37,7 @@ public sealed partial class PersonaBotView
         if (_tools == null)
         {
             Trace.TraceWarning("PersonaBotView.NewTestingChat: refused, the machine's tools are not ready");
-            throw new InvalidOperationException("The Linux computer is not ready yet.");
+            throw new InvalidOperationException(Loc.Text("The Linux computer is not ready yet."));
         }
         Trace.WriteLine($"PersonaBotView.NewTestingChat: persona {_persona.Id}, chat {_chatStore?.ActiveId}");
         // The chat id keys the chat's task list.
@@ -60,8 +60,8 @@ public sealed partial class PersonaBotView
 
     /// <summary>The persona's opening line in a new chat.</summary>
     private string Greeting() => _persona.Id == DefaultPersonas.WebsiteTesterId
-        ? "Let's go. Which website are we testing, and which journeys matter most?"
-        : $"Hi, I'm {_persona.Name}." + (string.IsNullOrWhiteSpace(_persona.Tagline) ? "" : " " + _persona.Tagline.Trim()) + " What shall we work on?";
+        ? Loc.Text("Let's go. Which website are we testing, and which journeys matter most?")
+        : Loc.Format("Hi, I'm {0}.{1} What shall we work on?", _persona.Name, (string.IsNullOrWhiteSpace(_persona.Tagline) ? "" : " " + _persona.Tagline.Trim()));
 
     /// <summary>The name shown on the bot's messages.</summary>
     private string BotName => _persona.Name;
@@ -74,8 +74,8 @@ public sealed partial class PersonaBotView
             Padding = new Thickness(8, 6), Background = Brush("#1B263B"), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(10)
         };
         ToolTip.SetTip(_personaButton, CurrentProfile.AccountStyle == GuestAccountStyle.Android
-            ? "Switch persona: each bot has its own chats and work folder in this Android computer"
-            : "Switch persona: each bot has its own chats, Linux user and files");
+            ? Loc.Text("Switch persona: each bot has its own chats and work folder in this Android computer")
+            : Loc.Text("Switch persona: each bot has its own chats, Linux user and files"));
         _personaButton.Click += (_, _) =>
         {
             Trace.WriteLine($"PersonaBotView.BuildPersonaSwitcher: persona button clicked (open {_persona.Id})");
@@ -105,7 +105,7 @@ public sealed partial class PersonaBotView
         UpdateMainDisplayButton(ToolbarIconsOnly);
     }
 
-    private string AccountLine(Persona persona) => CurrentProfile.AccountStyle == GuestAccountStyle.Android ? "Android debug shell" : $"Linux user {LinuxUserOf(persona)}";
+    private string AccountLine(Persona persona) => CurrentProfile.AccountStyle == GuestAccountStyle.Android ? Loc.Text("Android debug shell") : Loc.Format("Linux user {0}", LinuxUserOf(persona));
 
     /// <summary>The Linux user a persona runs as on the current machine (the Website Tester's depends on the machine).</summary>
     private string LinuxUserOf(Persona persona)
@@ -207,20 +207,20 @@ public sealed partial class PersonaBotView
         {
             if (CurrentProfile.AccountStyle == GuestAccountStyle.Android)
             {
-                user.Text = "Android debug shell: bots share this computer's root identity, with separate work folders in /data/local/tmp/personabot. Installed Android apps are shared within this VM.";
+                user.Text = Loc.Text("Android debug shell: bots share this computer's root identity, with separate work folders in /data/local/tmp/personabot. Installed Android apps are shared within this VM.");
                 return;
             }
             if (existing != null)
             {
                 user.Text = existing.LinuxUser == null && CurrentProfile.TesterUser == null
-                    ? $"Linux user: {CurrentProfile.DesktopUser}, the desktop's own user (home {CurrentProfile.DesktopHome})."
-                    : $"Linux user: {LinuxUserOf(existing)} (home /home/{LinuxUserOf(existing)}). The Linux user doesn't change when you rename the persona.";
+                    ? Loc.Format("Linux user: {0}, the desktop's own user (home {1}).", CurrentProfile.DesktopUser, CurrentProfile.DesktopHome)
+                    : Loc.Format("Linux user: {0} (home /home/{1}). The Linux user doesn't change when you rename the persona.", LinuxUserOf(existing), LinuxUserOf(existing));
                 return;
             }
             try
             {
                 var suggested = string.IsNullOrWhiteSpace(name.Text) ? "…" : PersonaStore.SuggestLinuxUser(name.Text, Household, PersonAccounts.Load()?.LinuxUser);
-                user.Text = $"Linux user: {suggested} (home /home/{suggested}), created in the Linux computer the first time this bot uses it.";
+                user.Text = Loc.Format("Linux user: {0} (home /home/{1}), created in the Linux computer the first time this bot uses it.", suggested, suggested);
             }
             catch (ArgumentException ex)
             {
@@ -241,16 +241,16 @@ public sealed partial class PersonaBotView
             fullSudo.IsEnabled = false;
             fullSudo.IsChecked = CurrentProfile.DesktopUser != GuestNames.DesktopUser;
             sudoNote.Text = CurrentProfile.DesktopUser != GuestNames.DesktopUser
-                ? $"Runs as your own account ({CurrentProfile.DesktopUser}) on this computer, so it has your sudo."
-                : "Runs as the desktop's own user, which can install packages with apt.";
+                ? Loc.Format("Runs as your own account ({0}) on this computer, so it has your sudo.", CurrentProfile.DesktopUser)
+                : Loc.Text("Runs as the desktop's own user, which can install packages with apt.");
         }
         else
         {
-            sudoNote.Text = "Off: sudo only installs packages with apt. Takes effect on the bot's next command.";
+            sudoNote.Text = Loc.Text("Off: sudo only installs packages with apt. Takes effect on the bot's next command.");
         }
         var sudoAvailable = CurrentProfile.AccountStyle == GuestAccountStyle.Debian;
         // Its voice: the default (Settings → Voice) or one of its own, with a Try button.
-        var defaultVoice = $"Default voice ({DefaultVoice.Label})";
+        var defaultVoice = Loc.Format("Default voice ({0})", DefaultVoice.Label);
         var voices = new List<object> { defaultVoice };
         voices.AddRange(VoiceCatalog.All);
         var ownVoice = string.IsNullOrWhiteSpace(existing?.Voice) ? null : VoiceCatalog.Find(existing!.Voice);
@@ -264,6 +264,7 @@ public sealed partial class PersonaBotView
                 return;
             }
             var picked = voicePick.SelectedItem as VoiceChoice ?? DefaultVoice;
+            // Spoken by the English-only voice inside an English sentence, so it stays English.
             var who = string.IsNullOrWhiteSpace(name.Text) ? "your new bot" : name.Text.Trim();
             Trace.WriteLine($"PersonaBotView.ShowPersonaEditor: trying voice {picked.Id} for {who}");
             StopSaying();
@@ -273,7 +274,7 @@ public sealed partial class PersonaBotView
             }
             catch (Exception ex) when (ex is IOException or InvalidOperationException or TimeoutException)
             {
-                SetStatus("Couldn't speak: " + ex.Message);
+                SetStatus(Loc.Format("Couldn't speak: {0}", ex.Message));
             }
         };
         var voiceRow = new Grid { ColumnDefinitions = new ColumnDefinitions("*,8,Auto") };
@@ -327,7 +328,7 @@ public sealed partial class PersonaBotView
         });
         form.Children.Add(error);
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
-        buttons.Children.Add(Button(existing == null ? "Create persona" : "Save persona", async () =>
+        buttons.Children.Add(Button(existing == null ? Loc.Text("Create persona") : Loc.Text("Save persona"), async () =>
         {
             Trace.WriteLine($"PersonaBotView.ShowPersonaEditor: {(existing == null ? "Create" : "Save")} clicked for {existing?.Id ?? "a new persona"}, avatar {avatar}, instructions {instructions.Text?.Length ?? 0} chars, full sudo={fullSudo.IsChecked == true}, voice {ChosenVoice() ?? "default"}");
             try
@@ -380,7 +381,7 @@ public sealed partial class PersonaBotView
             buttons.Children.Add(Button(Loc.Text("Delete persona…"), () => ConfirmDeletePersona(existing), ButtonKind.Danger));
         }
         form.Children.Add(buttons);
-        ShowModal(existing == null ? "New persona" : $"Edit {existing.Name}", form);
+        ShowModal(existing == null ? Loc.Text("New persona") : Loc.Format("Edit {0}", existing.Name), form);
         name.Focus();
         Trace.WriteLine($"PersonaBotView.ShowPersonaEditor exit: desktop bot={desktopBot}, sudo option={sudoAvailable}");
     }
@@ -414,7 +415,7 @@ public sealed partial class PersonaBotView
                 if (IsPersonaUsedInAnotherTab?.Invoke(persona.Id) == true)
                 {
                     Trace.TraceWarning($"PersonaBotView.ConfirmDeletePersona: {persona.Id} is open in another VM tab, not deleted");
-                    throw new InvalidOperationException("This persona is in use in another VM tab.");
+                    throw new InvalidOperationException(Loc.Text("This persona is in use in another VM tab."));
                 }
                 _personas!.Delete(persona.Id);
                 _chat?.RefreshPersona(_personas.Get(_persona.Id), Household);
@@ -424,7 +425,7 @@ public sealed partial class PersonaBotView
             catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or IOException)
             {
                 Trace.TraceWarning($"PersonaBotView.ConfirmDeletePersona: {persona.Id} could not be deleted: {ex.Message}");
-                SetStatus("The persona could not be deleted: " + ex.Message);
+                SetStatus(Loc.Format("The persona could not be deleted: {0}", ex.Message));
             }
         }, ButtonKind.Destroy));
         ShowModal(Loc.Format("Delete {0}", persona.Name), form);

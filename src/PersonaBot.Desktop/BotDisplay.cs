@@ -399,7 +399,7 @@ public sealed class BotDisplayScreen : IBotScreen, IGuestDisplayStream, IAsyncDi
                         if (++failures > StreamRetries)
                         {
                             Trace.TraceError($"BotDisplayScreen.StreamDisplayAsync: :{Number} gave up after {StreamRetries} reconnects: {ex.Message}");
-                            throw new IOException($"Display :{Number} keeps dropping its connection: {ex.Message}", ex);
+                            throw new IOException(Loc.Format("Display :{0} keeps dropping its connection: {1}", Number, ex.Message), ex);
                         }
                         Trace.WriteLine($"BotDisplayScreen.StreamDisplayAsync: :{Number} dropped ({ex.Message}); reconnecting ({failures}/{StreamRetries})");
                         break;

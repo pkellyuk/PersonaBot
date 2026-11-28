@@ -15,7 +15,7 @@ internal static class BundledQemu
             if (!File.Exists(Path.Combine(DirectoryPath, name)))
             {
                 System.Diagnostics.Trace.TraceError($"BundledQemu.Validate: {name} is missing from {DirectoryPath}");
-                throw new FileNotFoundException("PersonaBot's bundled QEMU runtime is incomplete. Restore the complete app folder.", name);
+                throw new FileNotFoundException(Loc.Text("PersonaBot's bundled QEMU runtime is incomplete. Restore the complete app folder."), name);
             }
         System.Diagnostics.Trace.WriteLine("BundledQemu.Validate exit: complete");
     }

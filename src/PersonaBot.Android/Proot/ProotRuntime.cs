@@ -50,14 +50,14 @@ public sealed class ProotRuntime : IGuestRuntime
         PersonaBotLog.Info("ProotRuntime.StartAsync enter");
         if (!_host.IsInstalled)
         {
-            throw new InvalidOperationException("The Linux desktop is not installed yet.");
+            throw new InvalidOperationException(Loc.Text("The Linux desktop is not installed yet."));
         }
         _installer.WriteResolver(_dnsServers());
         _input = new ProotControl(_host, "input");
         _capture = new ProotControl(_host, "capture");
         _ocr = new ProotControl(_host, "ocr");
 
-        _desktop = Process.Start(_host.StartInfo("/bin/sh", GuestNames.StateFolder + "/desktop.sh")) ?? throw new IOException("proot could not start the desktop.");
+        _desktop = Process.Start(_host.StartInfo("/bin/sh", GuestNames.StateFolder + "/desktop.sh")) ?? throw new IOException(Loc.Text("proot could not start the desktop."));
         _desktop.StandardInput.Close();
         var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         _ = Task.Run(async () =>
@@ -71,10 +71,10 @@ public sealed class ProotRuntime : IGuestRuntime
                 }
                 if (line.Contains("PERSONABOT_DESKTOP_FAILED", StringComparison.Ordinal))
                 {
-                    ready.TrySetException(new IOException("The Linux desktop could not start: " + line));
+                    ready.TrySetException(new IOException(Loc.Format("The Linux desktop could not start: {0}", line)));
                 }
             }
-            ready.TrySetException(new IOException("The Linux desktop stopped while starting."));
+            ready.TrySetException(new IOException(Loc.Text("The Linux desktop stopped while starting.")));
         }, CancellationToken.None);
         _ = Task.Run(async () =>
         {
@@ -93,7 +93,7 @@ public sealed class ProotRuntime : IGuestRuntime
 
     public async Task<byte[]> CaptureAsync(CancellationToken token)
     {
-        var capture = _capture ?? throw new InvalidOperationException("The desktop has not started.");
+        var capture = _capture ?? throw new InvalidOperationException(Loc.Text("The desktop has not started."));
         var name = "/tmp/personabot-frame-" + Guid.NewGuid().ToString("N") + ".png";
         var (code, output) = await capture.RunAsync("xwd -root -silent -display :0 | convert xwd:- png:" + name, TimeSpan.FromSeconds(20), token);
         var path = _host.HostPath(name);
@@ -101,7 +101,7 @@ public sealed class ProotRuntime : IGuestRuntime
         {
             if (code != 0 || !File.Exists(path))
             {
-                throw new IOException("The guest screenshot failed: " + output);
+                throw new IOException(Loc.Format("The guest screenshot failed: {0}", output));
             }
             return await File.ReadAllBytesAsync(path, token);
         }
@@ -111,10 +111,10 @@ public sealed class ProotRuntime : IGuestRuntime
         }
     }
 
-    public IGuestInput CreateInput() => new XdotoolInput(_input ?? throw new InvalidOperationException("The desktop has not started."));
+    public IGuestInput CreateInput() => new XdotoolInput(_input ?? throw new InvalidOperationException(Loc.Text("The desktop has not started.")));
 
     public Task SuspendAsync(string tag, CancellationToken token) =>
-        throw new NotSupportedException("proot has no RAM checkpoint; PersonaBot on Android saves the chat and restarts the desktop.");
+        throw new NotSupportedException(Loc.Text("proot has no RAM checkpoint; PersonaBot on Android saves the chat and restarts the desktop."));
 
     public Task ResumeAsync() => Task.CompletedTask;
 
@@ -123,7 +123,7 @@ public sealed class ProotRuntime : IGuestRuntime
     public Task<IReadOnlyList<GuestCheckpoint>> ListCheckpointsAsync(CancellationToken token) => Task.FromResult<IReadOnlyList<GuestCheckpoint>>([]);
 
     public Task RestoreCheckpointAsync(string tag, CancellationToken token) =>
-        throw new NotSupportedException("proot has no RAM checkpoint; there are no desktop snapshots on Android.");
+        throw new NotSupportedException(Loc.Text("proot has no RAM checkpoint; there are no desktop snapshots on Android."));
 
     public ValueTask DisposeAsync()
     {

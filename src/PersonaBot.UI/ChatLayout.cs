@@ -4,7 +4,7 @@ namespace PersonaBot;
 
 public static class ChatLayout
 {
-    public static readonly string[] Positions = ["Left", "Right", "Top", "Bottom"];
+    public static readonly string[] Positions = [Loc.Mark("Left"), Loc.Mark("Right"), Loc.Mark("Top"), Loc.Mark("Bottom")];
     public static string NormalizePosition(string? position) => Positions.FirstOrDefault(p => string.Equals(p, position, StringComparison.OrdinalIgnoreCase)) ?? "Right";
     private static double Finite(double value, double fallback) => double.IsFinite(value) ? value : fallback;
     public static Rect OverlayBounds(Size available, double width, double height, double x, double y)

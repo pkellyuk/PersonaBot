@@ -155,7 +155,7 @@ public static class SkillLibrary
         if (total > MaxTotalBytes)
         {
             Trace.TraceWarning($"SkillLibrary.BackupAsync: {total} bytes is over the {MaxTotalBytes} limit; not copied");
-            throw new IOException($"The skills folder holds {total / (1024 * 1024)} MB of small files, more than the {MaxTotalBytes / (1024 * 1024)} MB PersonaBot copies.");
+            throw new IOException(Loc.Format("The skills folder holds {0} MB of small files, more than the {1} MB PersonaBot copies.", total / (1024 * 1024), MaxTotalBytes / (1024 * 1024)));
         }
         var staging = hostFolder + ".new";
         if (Directory.Exists(staging)) Directory.Delete(staging, recursive: true);

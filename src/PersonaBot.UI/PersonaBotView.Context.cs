@@ -52,7 +52,7 @@ public sealed partial class PersonaBotView
             Content = ring, Padding = new Thickness(7), MinHeight = 32, VerticalAlignment = VerticalAlignment.Center,
             Flyout = new Flyout { Content = flyoutContent, Placement = PlacementMode.Top }
         }, ButtonKind.Quiet);
-        UpdateContextRing("Context: 0 tokens");
+        UpdateContextRing(Loc.Text("Context: 0 tokens"));
         Trace.WriteLine("PersonaBotView.BuildContextRing exit");
         return _contextRing;
     }
@@ -121,7 +121,7 @@ public sealed partial class PersonaBotView
         catch (Exception ex) when (ex is not OperationCanceledException || !_lifetime.IsCancellationRequested)
         {
             Trace.TraceWarning($"PersonaBotView.CompactNowAsync: compaction failed, {ex.GetType().Name}: {ex.Message}");
-            AddMessage("Error", "Compaction failed: " + ex.Message);
+            AddMessage("Error", Loc.Format("Compaction failed: {0}", ex.Message));
         }
         finally
         {

@@ -66,8 +66,8 @@ public sealed partial class PersonaBotView
         if (show != _splash.IsVisible) Trace.WriteLine($"PersonaBotView.UpdateSplash: {(show ? "shown" : "hidden")}");
         _splash.IsVisible = show;
         _splashText.Text = _booting || _rescueBusy || _healthCancellation != null
-            ? _status.Text ?? "Starting…"
-            : _startupError ?? (_vm == null ? "The computer is off. Start it from the VM controls above." : "");
+            ? _status.Text ?? Loc.Text("Starting…")
+            : _startupError ?? (_vm == null ? Loc.Text("The computer is off. Start it from the VM controls above.") : "");
         UpdateStartupActions();
         if (show) _splashPulse?.Start(); else _splashPulse?.Stop();
     }

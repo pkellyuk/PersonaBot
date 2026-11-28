@@ -39,7 +39,7 @@ public sealed class QemuRuntime : IGuestRuntime, IQmpRuntime
         if (width < 320 || height < 200)
         {
             System.Diagnostics.Trace.TraceWarning($"QemuRuntime.AdoptScreenSize: {width}x{height} isn't usable");
-            throw new ArgumentException($"{width} × {height} is not a usable screen size.");
+            throw new ArgumentException(Loc.Format("{0} × {1} is not a usable screen size.", width, height));
         }
         System.Diagnostics.Trace.WriteLine($"QemuRuntime.AdoptScreenSize: {ScreenBounds.Width}x{ScreenBounds.Height} -> {width}x{height}");
         ScreenBounds = new ScreenRect(0, 0, width, height);
@@ -114,7 +114,7 @@ public sealed class QemuRuntime : IGuestRuntime, IQmpRuntime
             foreach (var arg in BuildArguments(launch, qmpPort, serialPort, Accelerator)) info.ArgumentList.Add(arg);
             if (resume?.SnapshotTag is { } tag) { info.ArgumentList.Add("-loadvm"); info.ArgumentList.Add(tag); }
             System.Diagnostics.Trace.WriteLine($"QemuRuntime.StartAsync: launching with {Accelerator}, restoring={Restored}");
-            var process = Process.Start(info) ?? throw new IOException("QEMU could not start.");
+            var process = Process.Start(info) ?? throw new IOException(Loc.Text("QEMU could not start."));
             _process = process;
             System.Diagnostics.Trace.WriteLine($"QemuRuntime.StartAsync: QEMU pid {process.Id} started");
             _errors = Task.Run(async () => { var errors = await process.StandardError.ReadToEndAsync(); await File.WriteAllTextAsync(qemuLog, errors); });
@@ -129,16 +129,16 @@ public sealed class QemuRuntime : IGuestRuntime, IQmpRuntime
             if (Accelerator != QemuAcceleration.Whpx)
             {
                 System.Diagnostics.Trace.TraceError($"QemuRuntime.StartAsync: QEMU stopped under {Accelerator}; no fallback left");
-                throw new IOException("QEMU stopped" + (QemuLog.LastLine(qemuLog) is { Length: > 0 } why ? ": " + why : "") + ". Check Vm/qemu.log.");
+                throw new IOException(Loc.Format("QEMU stopped{0}. Check Vm/qemu.log.", (QemuLog.LastLine(qemuLog) is { Length: > 0 } why ? ": " + why : "")));
             }
             // QEMU couldn't run the guest with the hypervisor: say why, and carry on under emulation.
-            AcceleratorFallback = QemuLog.LastLine(qemuLog) is { Length: > 0 } reason ? reason : "QEMU stopped at once";
+            AcceleratorFallback = QemuLog.LastLine(qemuLog) is { Length: > 0 } reason ? reason : Loc.Text("QEMU stopped at once");
             System.Diagnostics.Trace.WriteLine($"QemuRuntime.StartAsync: WHPX failed ({AcceleratorFallback}); retrying with TCG");
             Accelerator = QemuAcceleration.Tcg;
             if (!await LaunchAsync())
             {
                 System.Diagnostics.Trace.TraceError("QemuRuntime.StartAsync: QEMU stopped under TCG too");
-                throw new IOException("QEMU stopped" + (QemuLog.LastLine(qemuLog) is { Length: > 0 } why ? ": " + why : "") + ". Check Vm/qemu.log.");
+                throw new IOException(Loc.Format("QEMU stopped{0}. Check Vm/qemu.log.", (QemuLog.LastLine(qemuLog) is { Length: > 0 } why ? ": " + why : "")));
             }
         }
         // With -loadvm, QEMU reads the whole saved RAM image before it answers QMP. Under TCG with
@@ -187,9 +187,9 @@ public sealed class QemuRuntime : IGuestRuntime, IQmpRuntime
         {
             var result = await Qmp.ExecuteAsync("human-monitor-command", new Dictionary<string, object> { ["command-line"] = "savevm " + tag }, token, TimeSpan.FromMinutes(10));
             System.Diagnostics.Trace.WriteLine($"QemuRuntime.SuspendAsync: savevm {tag} returned after {watch.Elapsed.TotalSeconds:0}s");
-            if (!string.IsNullOrWhiteSpace(result.GetString())) throw new IOException("QEMU checkpoint: " + result.GetString());
+            if (!string.IsNullOrWhiteSpace(result.GetString())) throw new IOException(Loc.Format("QEMU checkpoint: {0}", result.GetString()));
             var snapshots = await Qmp.ExecuteAsync("human-monitor-command", new Dictionary<string, object> { ["command-line"] = "info snapshots" }, token);
-            if (!(snapshots.GetString() ?? "").Contains(tag, StringComparison.Ordinal)) throw new IOException("QEMU did not confirm the saved checkpoint.");
+            if (!(snapshots.GetString() ?? "").Contains(tag, StringComparison.Ordinal)) throw new IOException(Loc.Text("QEMU did not confirm the saved checkpoint."));
             _suspended = true;
             System.Diagnostics.Trace.WriteLine($"QemuRuntime.SuspendAsync exit: {tag} saved and confirmed in {watch.Elapsed.TotalSeconds:0}s");
         }
@@ -241,9 +241,9 @@ public sealed class QemuRuntime : IGuestRuntime, IQmpRuntime
         if (!string.IsNullOrWhiteSpace(result.GetString()))
         {
             // A snapshot keeps the CPU it was taken on: one saved under emulation may not load under the hypervisor.
-            var hint = Accelerator == QemuAcceleration.Whpx ? $" If this snapshot was saved before the {WindowsHypervisor.Name} was used, untick \"Use the {WindowsHypervisor.Name}\" in the VM window, restart the machine (↻) and restore it again." : "";
+            var hint = Accelerator == QemuAcceleration.Whpx ? Loc.Format(" If this snapshot was saved before the {0} was used, untick \"Use the {1}\" in the VM window, restart the machine (↻) and restore it again.", WindowsHypervisor.Name, WindowsHypervisor.Name) : "";
             System.Diagnostics.Trace.TraceError($"QemuRuntime.RestoreCheckpointAsync: loadvm {tag} under {Accelerator} said: {result.GetString()}");
-            throw new IOException("QEMU restore: " + result.GetString() + hint);
+            throw new IOException(Loc.Format("QEMU restore: {0}{1}", result.GetString(), hint));
         }
         var status = await Qmp.ExecuteAsync("query-status", token: token);
         var running = status.GetProperty("running").GetBoolean();

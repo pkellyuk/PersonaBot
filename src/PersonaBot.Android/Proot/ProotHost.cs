@@ -118,7 +118,7 @@ public sealed class ProotHost
     {
         ArgumentNullException.ThrowIfNull(script);
         PersonaBotLog.Info($"ProotHost.RunAsync enter: {script.Length} chars, timeout={timeout.TotalSeconds:0}s");
-        using var process = Process.Start(StartInfo("/bin/sh", "-c", script)) ?? throw new IOException("proot could not start.");
+        using var process = Process.Start(StartInfo("/bin/sh", "-c", script)) ?? throw new IOException(Loc.Text("proot could not start."));
         process.StandardInput.Close();
         var output = new System.Text.StringBuilder();
         var sync = new object();

@@ -130,32 +130,33 @@ public static class IssueReport
     {
         var md = new StringBuilder();
         md.AppendLine($"# {Md(input.ChatTitle)}").AppendLine();
-        md.AppendLine($"**{Md(input.BotName)}** · PersonaBot · {input.Created.ToLocalTime():dddd d MMMM yyyy, HH:mm}" + (input.MachineName is { } machine ? $" · on {Md(machine)}" : "")).AppendLine();
+        md.AppendLine($"**{Md(input.BotName)}** · PersonaBot · {When(input.Created)}" + (input.MachineName is { } machine ? " · " + Loc.Format("on {0}", Md(machine)) : "")).AppendLine();
         var asked = input.Transcript.Where(e => e.Role == "You").ToList();
         if (asked.Count > 0)
         {
-            md.AppendLine("## What was asked").AppendLine();
+            md.AppendLine("## " + Loc.Text("What was asked")).AppendLine();
             foreach (var entry in asked) md.AppendLine($"> {Md(entry.Text).Replace("\n", "\n> ")}").AppendLine();
         }
-        md.AppendLine($"## Findings ({findings.Count})").AppendLine();
-        if (findings.Count == 0) md.AppendLine("No screenshots or recordings were made in this chat.").AppendLine();
+        md.AppendLine($"## {Loc.Text("Findings")} ({findings.Count})").AppendLine();
+        if (findings.Count == 0) md.AppendLine(Loc.Text("No screenshots or recordings were made in this chat.")).AppendLine();
         foreach (var (number, recording, frames) in findings)
         {
-            var kind = recording.Kind == RecordingKind.Screenshot ? "Screenshot" : $"Recording, {Clock(frames[^1].Offset)}";
             md.AppendLine($"### {number}. {Md(recording.Reason)}").AppendLine();
-            md.AppendLine($"*{kind} by {Md(recording.MadeBy)} at {recording.StartedAt.ToLocalTime():HH:mm:ss}*").AppendLine();
-            if (recording.Summary is { } summary) md.AppendLine($"**What it shows:** {Md(summary)}").AppendLine();
+            md.AppendLine($"*{Md(MadeLine(recording, frames[^1].Offset))}*").AppendLine();
+            if (recording.Summary is { } summary) md.AppendLine($"**{Loc.Text("What it shows:")}** {Md(summary)}").AppendLine();
             foreach (var (file, offset) in images[recording.Id])
-                md.AppendLine(recording.Kind == RecordingKind.Screenshot ? $"![Finding {number}]({file})" : $"![Finding {number} at {Clock(offset)}]({file}) *{Clock(offset)}*").AppendLine();
+                md.AppendLine(recording.Kind == RecordingKind.Screenshot
+                    ? $"![{Loc.Format("Finding {0}", number)}]({file})"
+                    : $"![{Loc.Format("Finding {0} at {1}", number, Clock(offset))}]({file}) *{Clock(offset)}*").AppendLine();
         }
         if (LastWord(input) is { } last)
         {
-            md.AppendLine($"## {Md(input.BotName)}'s last word").AppendLine();
+            md.AppendLine("## " + Loc.Format("{0}'s last word", Md(input.BotName))).AppendLine();
             md.AppendLine(Md(last.Text)).AppendLine();
         }
-        md.AppendLine("## Steps").AppendLine();
+        md.AppendLine("## " + Loc.Text("Steps")).AppendLine();
         foreach (var entry in Steps(input)) md.AppendLine($"- `{entry.Time.ToLocalTime():HH:mm:ss}` **{Md(Speaker(input, entry))}:** {Md(OneLine(entry.Text))}");
-        md.AppendLine().AppendLine($"*{ActionCount(input)} actions on the desktop. The whole chat is in transcript.txt.*");
+        md.AppendLine().AppendLine("*" + Loc.Plural(ActionCount(input), "{0} action on the desktop. The whole chat is in transcript.txt.", "{0} actions on the desktop. The whole chat is in transcript.txt.") + "*");
         Trace.WriteLine($"IssueReport.BuildMarkdown: {findings.Count} finding(s), {asked.Count} request(s), {md.Length} chars");
         return md.ToString();
     }
@@ -164,19 +165,19 @@ public static class IssueReport
         IReadOnlyList<(int Number, Recording Recording, IReadOnlyList<(int Index, TimeSpan Offset)> Frames)> findings)
     {
         var h = new StringBuilder();
-        h.AppendLine("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">");
+        h.AppendLine($"<!doctype html><html lang=\"{Loc.Language}\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">");
         h.AppendLine($"<title>{Html(input.ChatTitle)} · {Html(input.BotName)}</title><style>{Css}</style></head><body><main>");
-        h.AppendLine($"<header><p class=\"brand\">PersonaBot report</p><h1>{Html(input.ChatTitle)}</h1>");
-        h.AppendLine($"<p class=\"meta\"><b>{Html(input.BotName)}</b> · {input.Created.ToLocalTime():dddd d MMMM yyyy, HH:mm}" + (input.MachineName is { } machine ? $" · on {Html(machine)}" : "") + "</p></header>");
+        h.AppendLine($"<header><p class=\"brand\">{Html(Loc.Text("PersonaBot report"))}</p><h1>{Html(input.ChatTitle)}</h1>");
+        h.AppendLine($"<p class=\"meta\"><b>{Html(input.BotName)}</b> · {Html(When(input.Created))}" + (input.MachineName is { } machine ? " · " + Html(Loc.Format("on {0}", machine)) : "") + "</p></header>");
         var asked = input.Transcript.Where(e => e.Role == "You").ToList();
         if (asked.Count > 0)
         {
-            h.AppendLine("<section><h2>What was asked</h2>");
+            h.AppendLine($"<section><h2>{Html(Loc.Text("What was asked"))}</h2>");
             foreach (var entry in asked) h.AppendLine($"<blockquote>{Paragraphs(entry.Text)}</blockquote>");
             h.AppendLine("</section>");
         }
-        h.AppendLine($"<section><h2>Findings <span class=\"count\">{findings.Count}</span></h2>");
-        if (findings.Count == 0) h.AppendLine("<p class=\"empty\">No screenshots or recordings were made in this chat.</p>");
+        h.AppendLine($"<section><h2>{Html(Loc.Text("Findings"))} <span class=\"count\">{findings.Count}</span></h2>");
+        if (findings.Count == 0) h.AppendLine($"<p class=\"empty\">{Html(Loc.Text("No screenshots or recordings were made in this chat."))}</p>");
         else
         {
             h.AppendLine("<ol class=\"index\">");
@@ -185,24 +186,25 @@ public static class IssueReport
         }
         foreach (var (number, recording, frames) in findings)
         {
-            var kind = recording.Kind == RecordingKind.Screenshot ? "📷 Screenshot" : $"▶ Recording, {Clock(frames[^1].Offset)}";
+            var icon = recording.Kind == RecordingKind.Screenshot ? "📷" : "▶";
             h.AppendLine($"<article id=\"finding-{number}\"><h3><span class=\"number\">{number}</span>{Html(recording.Reason)}</h3>");
-            h.AppendLine($"<p class=\"meta\">{kind} by {Html(recording.MadeBy)} at {recording.StartedAt.ToLocalTime():HH:mm:ss}" + (recording.IsLive ? " · still recording when this report was made" : "") + "</p>");
-            if (recording.Summary is { } summary) h.AppendLine($"<p class=\"summary\"><b>What it shows:</b> {Html(summary)}</p>");
+            h.AppendLine($"<p class=\"meta\">{icon} {Html(MadeLine(recording, frames[^1].Offset))}" + (recording.IsLive ? " · " + Html(Loc.Text("still recording when this report was made")) : "") + "</p>");
+            if (recording.Summary is { } summary) h.AppendLine($"<p class=\"summary\"><b>{Html(Loc.Text("What it shows:"))}</b> {Html(summary)}</p>");
             if (recording.Kind == RecordingKind.Screenshot || frames.Count == 1)
-                h.AppendLine($"<figure><img alt=\"Finding {number}\" src=\"{DataUri(File.ReadAllBytes(recording.FramePath(frames[0].Index)))}\"></figure>");
+                h.AppendLine($"<figure><img alt=\"{Html(Loc.Format("Finding {0}", number))}\" src=\"{DataUri(File.ReadAllBytes(recording.FramePath(frames[0].Index)))}\"></figure>");
             else
                 h.AppendLine(Player(number, recording, frames));
             h.AppendLine("</article>");
         }
         h.AppendLine("</section>");
         if (LastWord(input) is { } last)
-            h.AppendLine($"<section><h2>{Html(input.BotName)}'s last word</h2><div class=\"last\">{Paragraphs(last.Text)}</div></section>");
-        h.AppendLine($"<section><details><summary><h2>Steps</h2> <span class=\"meta\">{Steps(input).Count} messages · {ActionCount(input)} actions on the desktop</span></summary><ol class=\"steps\">");
+            h.AppendLine($"<section><h2>{Html(Loc.Format("{0}'s last word", input.BotName))}</h2><div class=\"last\">{Paragraphs(last.Text)}</div></section>");
+        var counts = Loc.Plural(Steps(input).Count, "{0} message", "{0} messages") + " · " + Loc.Plural(ActionCount(input), "{0} action on the desktop", "{0} actions on the desktop");
+        h.AppendLine($"<section><details><summary><h2>{Html(Loc.Text("Steps"))}</h2> <span class=\"meta\">{Html(counts)}</span></summary><ol class=\"steps\">");
         foreach (var entry in Steps(input))
             h.AppendLine($"<li class=\"{(entry.Role == "Error" ? "error" : entry.Role == "You" ? "you" : "bot")}\"><time>{entry.Time.ToLocalTime():HH:mm:ss}</time> <b>{Html(Speaker(input, entry))}</b> {Html(OneLine(entry.Text))}</li>");
         h.AppendLine("</ol></details></section>");
-        h.AppendLine("<footer>Made with PersonaBot. Frames show the desktop as the person saw it, with the bots' marks and pointer.</footer>");
+        h.AppendLine($"<footer>{Html(Loc.Text("Made with PersonaBot. Frames show the desktop as the person saw it, with the bots' marks and pointer."))}</footer>");
         h.AppendLine($"</main><script>{PlayerScript}</script></body></html>");
         Trace.WriteLine($"IssueReport.BuildHtml: {findings.Count} finding(s), {h.Length} chars");
         return h.ToString();
@@ -222,10 +224,10 @@ public static class IssueReport
         }
         var p = new StringBuilder();
         p.Append($"<figure class=\"player\" data-times=\"{string.Join(',', times.Select(t => t.ToString(CultureInfo.InvariantCulture)))}\">");
-        p.Append($"<img alt=\"Finding {number}\" src=\"{sources[0]}\">");
+        p.Append($"<img alt=\"{Html(Loc.Format("Finding {0}", number))}\" src=\"{sources[0]}\">");
         foreach (var source in sources.Skip(1)) p.Append($"<img alt=\"\" hidden src=\"{source}\">");
-        p.Append($"<div class=\"controls\"><button type=\"button\">▶ Play</button><input type=\"range\" min=\"0\" max=\"{sources.Count - 1}\" value=\"0\" aria-label=\"Position\"><span class=\"time\">0:00 / {Clock(frames[^1].Offset)}</span></div>");
-        if (frames.Count > picks.Count) p.Append($"<figcaption>{picks.Count} of {frames.Count} frames, sampled evenly. The full recording is in PersonaBot.</figcaption>");
+        p.Append($"<div class=\"controls\"><button type=\"button\" data-play=\"▶ {Html(Loc.Text("Play"))}\" data-pause=\"❚❚ {Html(Loc.Text("Pause"))}\">▶ {Html(Loc.Text("Play"))}</button><input type=\"range\" min=\"0\" max=\"{sources.Count - 1}\" value=\"0\" aria-label=\"{Html(Loc.Text("Position"))}\"><span class=\"time\">0:00 / {Clock(frames[^1].Offset)}</span></div>");
+        if (frames.Count > picks.Count) p.Append($"<figcaption>{Html(Loc.Format("{0} of {1} frames, sampled evenly. The full recording is in PersonaBot.", picks.Count, frames.Count))}</figcaption>");
         p.Append("</figure>");
         Trace.WriteLine($"IssueReport.Player: finding {number} ({recording.Id}) plays {picks.Count} of {frames.Count} frames, {p.Length} chars");
         return p.ToString();
@@ -260,11 +262,29 @@ public static class IssueReport
 
     /// <summary>The bot's last message, unless it is PersonaBot's own pause note.</summary>
     private static TranscriptEntry? LastWord(IssueReportInput input) =>
-        input.Transcript.LastOrDefault(e => e.Role == "PersonaBot" && !e.Text.StartsWith("Paused after ", StringComparison.Ordinal));
+        input.Transcript.LastOrDefault(e => e.Role == "PersonaBot" && !TestingChat.IsTurnLimitNote(e.Text));
 
     private static int ActionCount(IssueReportInput input) => input.Transcript.Count(e => e.Role == "Tool");
 
-    private static string Speaker(IssueReportInput input, TranscriptEntry entry) => entry.Role switch { "PersonaBot" => input.BotName, "You" => "You", _ => entry.Role };
+    private static string Speaker(IssueReportInput input, TranscriptEntry entry) => entry.Role switch
+    {
+        "PersonaBot" => input.BotName,
+        "You" => Loc.Text("You"),
+        "Error" => Loc.Text("Error"),
+        _ => entry.Role
+    };
+
+    /// <summary>The report's date in the reader's language: "Friday 27 November 2026, 16:05".</summary>
+    private static string When(DateTimeOffset created) => created.ToLocalTime().ToString("dddd d MMMM yyyy, HH:mm", Loc.Culture);
+
+    /// <summary>Who made a finding and when: "Screenshot by Website Tester at 15:27:58". Recordings made by the person are saved under "You".</summary>
+    private static string MadeLine(Recording recording, TimeSpan length)
+    {
+        var by = recording.MadeBy == "You" ? Loc.Text("You") : recording.MadeBy;
+        return recording.Kind == RecordingKind.Screenshot
+            ? Loc.Format("Screenshot by {0} at {1:HH:mm:ss}", by, recording.StartedAt.ToLocalTime())
+            : Loc.Format("Recording, {0}, by {1} at {2:HH:mm:ss}", Clock(length), by, recording.StartedAt.ToLocalTime());
+    }
 
     private static string OneLine(string text)
     {
@@ -335,7 +355,7 @@ public static class IssueReport
             range.value = position;
             label.textContent = clock(times[position]) + ' / ' + total;
           }
-          function stop() { clearTimeout(timer); timer = null; button.textContent = '▶ Play'; }
+          function stop() { clearTimeout(timer); timer = null; button.textContent = button.dataset.play; }
           function next() {
             if (position >= images.length - 1) { stop(); return; }
             var wait = Math.max(40, times[position + 1] - times[position]);
@@ -344,7 +364,7 @@ public static class IssueReport
           button.addEventListener('click', function () {
             if (timer) { stop(); return; }
             if (position >= images.length - 1) show(0);
-            button.textContent = '❚❚ Pause';
+            button.textContent = button.dataset.pause;
             next();
           });
           range.addEventListener('input', function () { stop(); show(Number(range.value)); });

@@ -111,8 +111,8 @@ public static class MachineCatalog
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(guestArchitecture);
         ArgumentException.ThrowIfNullOrWhiteSpace(hostArchitecture);
-        if (guestArchitecture != hostArchitecture) return "Emulated: slower";
-        return hypervisor ? "Fast" : "Emulated (no hypervisor)";
+        if (guestArchitecture != hostArchitecture) return Loc.Text("Emulated: slower");
+        return hypervisor ? Loc.Text("Fast") : Loc.Text("Emulated (no hypervisor)");
     }
 
     /// <summary>This computer's architecture in the catalogue's terms.</summary>
@@ -222,7 +222,7 @@ public sealed class MachineStore
         if (!GuestResolution.IsOffered(resolution.Width, resolution.Height))
         {
             Trace.TraceWarning($"MachineStore.SetResolution: refused {resolution.Width}x{resolution.Height} for {id}: not offered");
-            throw new ArgumentException($"{resolution} isn't one of the offered screen sizes.");
+            throw new ArgumentException(Loc.Format("{0} isn't one of the offered screen sizes.", resolution));
         }
         Trace.WriteLine($"MachineStore.SetResolution: {id} -> {resolution}");
         _db.Execute("UPDATE PersonaBotMachines SET ScreenWidth = @W, ScreenHeight = @H WHERE Id = @Id",
@@ -236,7 +236,7 @@ public sealed class MachineStore
         if (clean.Length is 0 or > 60)
         {
             Trace.TraceWarning($"MachineStore.Rename: refused a {clean.Length}-char name for {id}");
-            throw new ArgumentException("Give the machine a name of up to 60 characters.");
+            throw new ArgumentException(Loc.Text("Give the machine a name of up to 60 characters."));
         }
         _db.Execute("UPDATE PersonaBotMachines SET Name = @Name WHERE Id = @Id", ChatStore.P("@Name", clean), ChatStore.P("@Id", id));
         Trace.WriteLine($"MachineStore.Rename: {id} -> \"{clean}\"");
@@ -252,12 +252,12 @@ public sealed class MachineStore
         if (id == runningId)
         {
             Trace.TraceWarning($"MachineStore.Remove: refused {id}: it is running");
-            throw new InvalidOperationException("Shut this machine down, or switch to another, before removing it.");
+            throw new InvalidOperationException(Loc.Text("Shut this machine down, or switch to another, before removing it."));
         }
         if (All.Count <= 1)
         {
             Trace.TraceWarning($"MachineStore.Remove: refused {id}: it is the only machine");
-            throw new InvalidOperationException("This is the only machine. Add another before removing it.");
+            throw new InvalidOperationException(Loc.Text("This is the only machine. Add another before removing it."));
         }
         Trace.WriteLine($"MachineStore.Remove enter: {id} in {machine.Folder}");
         _db.ExecuteInTransaction((_, _) =>
@@ -282,13 +282,13 @@ public sealed class MachineStore
         if (!entry.Offered)
         {
             Trace.TraceWarning($"MachineStore.Add: refused {distribution}/{architecture}: not offered for new machines");
-            throw new ArgumentException($"{entry.Name} isn't offered for new machines.");
+            throw new ArgumentException(Loc.Format("{0} isn't offered for new machines.", entry.Name));
         }
         var screen = resolution ?? GuestResolution.Default;
         if (!GuestResolution.IsOffered(screen.Width, screen.Height))
         {
             Trace.TraceWarning($"MachineStore.Add: refused screen {screen.Width}x{screen.Height}: not offered");
-            throw new ArgumentException($"{screen} isn't one of the offered screen sizes.");
+            throw new ArgumentException(Loc.Format("{0} isn't one of the offered screen sizes.", screen));
         }
         var all = All;
         var baseId = $"{distribution}-{architecture}";

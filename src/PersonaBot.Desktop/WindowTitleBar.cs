@@ -38,7 +38,7 @@ public sealed class WindowTitleBar : Grid
         ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto");
         Children.Add(new Border { Height = 1, VerticalAlignment = VerticalAlignment.Bottom, Background = Brush(ChromeEdge), [Grid.ColumnSpanProperty] = 3 });
 
-        var logo = Caption(new Image { Source = BrandMarks.Head(), Width = 16, Height = 16 }, "Window menu", close: false);
+        var logo = Caption(new Image { Source = BrandMarks.Head(), Width = 16, Height = 16 }, Loc.Text("Window menu"), close: false);
         logo.Width = 40;
         logo.Click += (_, _) => ShowWindowMenu(logo);
         Children.Add(logo);
@@ -54,12 +54,12 @@ public sealed class WindowTitleBar : Grid
         Children.Add(drag);
 
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, [Grid.ColumnProperty] = 2 };
-        var minimise = Caption(Glyph("M 0,5.5 L 10,5.5"), "Minimise", close: false);
+        var minimise = Caption(Glyph("M 0,5.5 L 10,5.5"), Loc.Text("Minimise"), close: false);
         minimise.Click += (_, _) => _window.WindowState = WindowState.Minimized;
         _maxGlyph = Glyph("M 0.5,0.5 L 9.5,0.5 L 9.5,9.5 L 0.5,9.5 Z");
-        var maximise = Caption(_maxGlyph, "Maximise", close: false);
+        var maximise = Caption(_maxGlyph, Loc.Text("Maximise"), close: false);
         maximise.Click += (_, _) => _window.WindowState = _window.WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
-        var close = Caption(Glyph("M 0,0 L 10,10 M 10,0 L 0,10"), "Close", close: true);
+        var close = Caption(Glyph("M 0,0 L 10,10 M 10,0 L 0,10"), Loc.Text("Close"), close: true);
         close.Click += (_, _) => _window.Close();
         buttons.Children.Add(minimise); buttons.Children.Add(maximise); buttons.Children.Add(close);
         Children.Add(buttons);
@@ -91,7 +91,7 @@ public sealed class WindowTitleBar : Grid
         Trace.WriteLine($"WindowTitleBar.UpdateState: {_window.WindowState}");
         // Restore: two overlapping squares, as Windows draws it.
         _maxGlyph.Data = Geometry.Parse(maximised ? "M 2.5,0.5 L 9.5,0.5 L 9.5,7.5 M 0.5,2.5 L 7.5,2.5 L 7.5,9.5 L 0.5,9.5 Z" : "M 0.5,0.5 L 9.5,0.5 L 9.5,9.5 L 0.5,9.5 Z");
-        ToolTip.SetTip(maximise, maximised ? "Restore" : "Maximise");
+        ToolTip.SetTip(maximise, maximised ? Loc.Text("Restore") : Loc.Text("Maximise"));
     }
 
     /// <summary>A one-pixel 10 × 10 glyph in the button's own colour.</summary>

@@ -31,7 +31,7 @@ public sealed partial class PersonaBotView
         var bar = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2 };
         _floatChat = new ToggleButton();
         _floatChat.Click += (_, _) => { _settings.ChatFloating = !_settings.ChatFloating; Trace.WriteLine($"PersonaBotView: chat float toggled to {_settings.ChatFloating}"); ApplyChatLayout(); SaveChatPreferences(); };
-        AddChatHeaderLook(_floatChat, UiIcons.Float, "Float", "Float the chat over the desktop, as a window you can move and resize");
+        AddChatHeaderLook(_floatChat, UiIcons.Float, Loc.Text("Float"), Loc.Text("Float the chat over the desktop, as a window you can move and resize"));
         bar.Children.Add(_floatChat);
         bar.Children.Add(UiKit.Separator());
         foreach (var position in ChatLayout.Positions)
@@ -44,7 +44,14 @@ public sealed partial class PersonaBotView
                 _settings.ChatDockPosition = position;
                 _settings.ChatFloating = false; ApplyChatLayout(); SaveChatPreferences();
             };
-            UiKit.Look(side, UiIcons.DockFor(position), "Dock " + position.ToLowerInvariant(), iconOnly: true, tip: Loc.Format("Dock the chat on the {0} of the desktop", position.ToLowerInvariant()));
+            var (dockLabel, dockTip) = position switch
+            {
+                "Left" => (Loc.Text("Dock left"), Loc.Text("Dock the chat on the left of the desktop")),
+                "Top" => (Loc.Text("Dock top"), Loc.Text("Dock the chat on the top of the desktop")),
+                "Bottom" => (Loc.Text("Dock bottom"), Loc.Text("Dock the chat on the bottom of the desktop")),
+                _ => (Loc.Text("Dock right"), Loc.Text("Dock the chat on the right of the desktop"))
+            };
+            UiKit.Look(side, UiIcons.DockFor(position), dockLabel, iconOnly: true, tip: dockTip);
             _chatDockSides[position] = side;
             bar.Children.Add(side);
         }
@@ -145,7 +152,7 @@ public sealed partial class PersonaBotView
         _chatResize!.IsVisible = ChatFloats;
         // The float switch is lit while floating; the dock side is lit where the chat is docked.
         _floatChat!.IsChecked = ChatFloats;
-        ToolTip.SetTip(_floatChat, ChatFloats ? "Floating: click to dock the chat again" : "Float the chat over the desktop, as a window you can move and resize");
+        ToolTip.SetTip(_floatChat, ChatFloats ? Loc.Text("Floating: click to dock the chat again") : Loc.Text("Float the chat over the desktop, as a window you can move and resize"));
         ApplyChatWindowChrome(ChatFloats);
         _chatDragHandle!.Cursor = new Cursor(ChatFloats ? StandardCursorType.SizeAll : StandardCursorType.Arrow);
         _updatingChatPosition = true;

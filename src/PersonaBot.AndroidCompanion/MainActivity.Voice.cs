@@ -14,6 +14,11 @@ public sealed partial class MainActivity
     public override void OnRequestPermissionsResult(int requestCode, string[] permissions, Permission[] grantResults)
     {
         base.OnRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == ReplyNotificationPermission)
+        {
+            OnReplyNotificationPermissionResult(grantResults);
+            return;
+        }
         if (requestCode != MicrophonePermissionRequest) return;
         var waiting = _microphonePermission;
         _microphonePermission = null;
@@ -65,28 +70,28 @@ public sealed partial class MainActivity
             live.Enabled = isLive;
             if (isLive)
             {
-                live.Text = "End";
-                live.ContentDescription = "End live voice";
+                live.Text = Loc.Text("End");
+                live.ContentDescription = Loc.Text("End live voice");
             }
-            else mic.ContentDescription = "Cancel dictation";
+            else mic.ContentDescription = Loc.Text("Cancel dictation");
             HideKeyboard(composer);
-            ShowVoiceState("Opening microphone…");
+            ShowVoiceState(Loc.Text("Opening microphone…"));
             var final = "";
             using var speech = new PhoneSpeech(this);
             try
             {
                 if (!await AskForMicrophoneAsync(token))
                 {
-                    final = "Allow microphone access to use voice.";
+                    final = Loc.Text("Allow microphone access to use voice.");
                     return;
                 }
                 token.ThrowIfCancellationRequested();
                 if (!isLive)
                 {
-                    ShowVoiceState("Listening for your message…");
+                    ShowVoiceState(Loc.Text("Listening for your message…"));
                     var words = await speech.ListenAsync(token);
                     token.ThrowIfCancellationRequested();
-                    if (words.Length == 0) { final = "No speech heard."; return; }
+                    if (words.Length == 0) { final = Loc.Text("No speech heard."); return; }
                     var draft = composer.Text ?? "";
                     var start = Math.Clamp(Math.Min(composer.SelectionStart, composer.SelectionEnd), 0, draft.Length);
                     var end = Math.Clamp(Math.Max(composer.SelectionStart, composer.SelectionEnd), start, draft.Length);
@@ -102,45 +107,45 @@ public sealed partial class MainActivity
                     var before = await ReadVoiceHistoryAsync(client, chat.Key, token);
                     if (before.RunStatus != null || before.Queue is { Count: > 0 })
                     {
-                        final = "Live voice needs an idle chat. Finish or stop the current work first.";
+                        final = Loc.Text("Live voice needs an idle chat. Finish or stop the current work first.");
                         return;
                     }
-                    ShowVoiceState("Live voice · Listening");
+                    ShowVoiceState(Loc.Text("Live voice · Listening"));
                     var words = await speech.ListenAsync(token);
                     token.ThrowIfCancellationRequested();
                     if (words.Length == 0)
                     {
-                        if (++quietTurns == 3) { final = "Live voice ended after silence."; return; }
+                        if (++quietTurns == 3) { final = Loc.Text("Live voice ended after silence."); return; }
                         await Task.Delay(700, token);
                         continue;
                     }
                     quietTurns = 0;
                     if (words.Length > 4_000)
                     {
-                        final = "That message was too long. Start live voice and try a shorter turn.";
+                        final = Loc.Text("That message was too long. Start live voice and try a shorter turn.");
                         return;
                     }
                     // Check again after listening in case a run started on another device.
                     before = await ReadVoiceHistoryAsync(client, chat.Key, token);
                     if (before.RunStatus != null || before.Queue is { Count: > 0 })
                     {
-                        final = "The chat started working while you were speaking.";
+                        final = Loc.Text("The chat started working while you were speaking.");
                         return;
                     }
-                    ShowVoiceState("Live voice · Waiting for the bot");
+                    ShowVoiceState(Loc.Text("Live voice · Waiting for the bot"));
                     var reply = await client.RequestAsync(new("send", chat.Key, Text: words, MessageId: Guid.NewGuid(), FromVoice: true), token);
                     if (reply.Error is { } error) throw new InvalidOperationException(error);
                     var answer = await WaitForVoiceReplyAsync(client, chat.Key, words, before.Messages?.LastOrDefault()?.Time, token);
                     if (answer is not { } turn || string.IsNullOrWhiteSpace(turn.Message.Text))
                     {
-                        final = "No spoken reply arrived. Check the chat for progress.";
+                        final = Loc.Text("No spoken reply arrived. Check the chat for progress.");
                         return;
                     }
                     var spoken = turn.HumanSpeech
                         ? await ReadHumanSpeechAsync(client, chat.Key, turn.Message, token)
                         : Markdown.ToPlainText(turn.Message.Text, ChatMarkdown);
                     if (string.IsNullOrWhiteSpace(spoken)) continue;
-                    ShowVoiceState("Live voice · Speaking");
+                    ShowVoiceState(Loc.Text("Live voice · Speaking"));
                     await speech.SpeakAsync(spoken, token);
                 }
             }
@@ -148,7 +153,7 @@ public sealed partial class MainActivity
             catch (InvalidOperationException error) { final = error.Message; }
             catch (Exception error) when (IsConnectionFailure(error) || error is Java.Lang.Exception)
             {
-                final = "Voice stopped. Check the phone’s speech service and its connection to the PC.";
+                final = Loc.Text("Voice stopped. Check the phone’s speech service and its connection to the PC.");
             }
             finally
             {
@@ -156,9 +161,9 @@ public sealed partial class MainActivity
                 if (!page.IsCancellationRequested)
                 {
                     mic.Enabled = live.Enabled = true;
-                    mic.ContentDescription = "Dictate one message";
-                    live.Text = "Live";
-                    live.ContentDescription = "Start live voice";
+                    mic.ContentDescription = Loc.Text("Dictate one message");
+                    live.Text = Loc.Text("Live");
+                    live.ContentDescription = Loc.Text("Start live voice");
                     ShowVoiceState(final);
                 }
             }
@@ -213,7 +218,7 @@ public sealed partial class MainActivity
                         failed |= turn.Any(message => message.Role == "Error");
                         if (result.RunStatus == null)
                         {
-                            if (failed) throw new InvalidOperationException("The bot reported an error. See the chat.");
+                            if (failed) throw new InvalidOperationException(Loc.Text("The bot reported an error. See the chat."));
                             return answer == null ? null : (answer, result.HumanSpeech);
                         }
                     }

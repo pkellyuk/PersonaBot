@@ -85,15 +85,15 @@ public sealed partial class PersonaBotView
     {
         var (dot, state) = kind switch
         {
-            BotNewsKind.NeedsYou => ("#FBBF24", "needs you"),
-            BotNewsKind.Done => (SwitchAccent, "done"),
-            BotNewsKind.Stuck => ("#F87171", "stuck"),
-            _ => ("#8E9AB3", "stopped")
+            BotNewsKind.NeedsYou => ("#FBBF24", Loc.Text("needs you")),
+            BotNewsKind.Done => (SwitchAccent, Loc.TextFor("bot timeline state", "done")),
+            BotNewsKind.Stuck => ("#F87171", Loc.Text("stuck")),
+            _ => ("#8E9AB3", Loc.TextFor("bot timeline state", "stopped"))
         };
         if (working != null)
         {
             var (label, colour) = RunStatus(working);
-            (dot, state) = (colour, label == "Working" ? $"working · {Since(at)}" : Loc.Text(label));
+            (dot, state) = (colour, label == "Working" ? Loc.Format("working · {0}", Since(at)) : Loc.Text(label));
         }
         var avatar = new Panel { Width = 30, Height = 30, VerticalAlignment = VerticalAlignment.Top };
         avatar.Children.Add(AvatarImage(persona.Avatar, 30));
@@ -162,7 +162,7 @@ public sealed partial class PersonaBotView
     private static string Since(DateTime at)
     {
         var minutes = (int)(DateTime.Now - at).TotalMinutes;
-        return minutes < 1 ? "just now" : minutes < 60 ? $"{minutes} min" : $"{minutes / 60} h {minutes % 60} min";
+        return minutes < 1 ? Loc.Text("just now") : minutes < 60 ? $"{minutes} min" : Loc.Format("{0} h {1} min", minutes / 60, minutes % 60);
     }
 
     /// <summary>A background run finished: its result goes in the timeline (replacing an older one for the same chat).</summary>

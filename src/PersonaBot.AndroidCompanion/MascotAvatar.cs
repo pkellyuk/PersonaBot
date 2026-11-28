@@ -39,7 +39,7 @@ internal sealed class MascotAvatar : View
     public MascotAvatar(Context context) : base(context)
     {
         Clickable = Focusable = true;
-        ContentDescription = "PersonaBot helper";
+        ContentDescription = Loc.Text("PersonaBot helper");
         _touchSlop = ViewConfiguration.Get(context)!.ScaledTouchSlop;
     }
 

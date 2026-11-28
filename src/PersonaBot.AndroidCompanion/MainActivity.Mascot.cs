@@ -23,6 +23,13 @@ public sealed partial class MainActivity
     private readonly int[] _mascotAnchorLocation = new int[2];
 
     private enum HelperMode { Helpful, Quiet, Off }
+
+    private static string HelperLabel(HelperMode mode) => mode switch
+    {
+        HelperMode.Quiet => Loc.Text("Quiet"),
+        HelperMode.Off => Loc.Text("Off"),
+        _ => Loc.Text("Helpful")
+    };
     private HelperMode _helperMode;
 
     private View WithMascot(LinearLayout content)
@@ -60,14 +67,14 @@ public sealed partial class MainActivity
 
     private View MascotSetting()
     {
-        var choose = ActionButton(_helperMode.ToString());
-        choose.ContentDescription = $"Helper bot mode, {_helperMode}";
+        var choose = ActionButton(HelperLabel(_helperMode));
+        choose.ContentDescription = Loc.Format("Helper bot mode, {0}", HelperLabel(_helperMode));
         choose.Click += (_, _) =>
         {
             var modes = Enum.GetValues<HelperMode>();
             using var dialog = Dialog();
-            dialog.SetTitle("Helper bot");
-            dialog.SetSingleChoiceItems(modes.Select(item => item.ToString()).ToArray(), (int)_helperMode, (sender, selection) =>
+            dialog.SetTitle(Loc.Text("Helper bot"));
+            dialog.SetSingleChoiceItems(modes.Select(HelperLabel).ToArray(), (int)_helperMode, (sender, selection) =>
             {
                 (sender as AlertDialog)?.Dismiss();
                 _helperMode = modes[selection.Which];
@@ -78,12 +85,12 @@ public sealed partial class MainActivity
             });
             dialog.Show();
         };
-        return Card(Label("Helper bot", 16, bold: true),
+        return Card(Label(Loc.Text("Helper bot"), 16, bold: true),
             Label(_helperMode switch
             {
-                HelperMode.Helpful => "Stays on screen and offers suggestions while you view a VM.",
-                HelperMode.Quiet => "Stays in its corner until you tap Guide Me.",
-                _ => "Hides the helper and its controls."
+                HelperMode.Helpful => Loc.Text("Stays on screen and offers suggestions while you view a VM."),
+                HelperMode.Quiet => Loc.Text("Stays in its corner until you tap Guide Me."),
+                _ => Loc.Text("Hides the helper and its controls.")
             }, 13, Muted), choose);
     }
 

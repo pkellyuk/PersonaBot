@@ -22,7 +22,7 @@ namespace PersonaBot;
 /// </summary>
 public sealed partial class PersonaBotView
 {
-    private const string DefaultPromptPlaceholder = "Message PersonaBot…";
+    private static string DefaultPromptPlaceholder => Loc.Text("Message PersonaBot…");
 
     private readonly Border _taskStrip = new()
     {
@@ -60,7 +60,7 @@ public sealed partial class PersonaBotView
         {
             // Bots work without the list; say why it is missing rather than failing the start.
             Trace.TraceWarning($"PersonaBotView.CreateTaskListStore: task lists are off, {ex.Message}");
-            SetStatus("Task lists are unavailable: " + ex.Message);
+            SetStatus(Loc.Format("Task lists are unavailable: {0}", ex.Message));
             return null;
         }
     }
@@ -144,15 +144,15 @@ public sealed partial class PersonaBotView
         var title = new TextBlock { FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
         title.Inlines =
         [
-            new Avalonia.Controls.Documents.Run($"Tasks {done}/{_taskItems.Count}") { FontWeight = FontWeight.SemiBold, Foreground = Brush("#34D399") },
-            new Avalonia.Controls.Documents.Run(current != null ? "  ·  " + current.Text : done == _taskItems.Count ? "  ·  all done" : "") { Foreground = Brush("#A9B5CC") }
+            new Avalonia.Controls.Documents.Run(Loc.Format("Tasks {0}/{1}", done, _taskItems.Count)) { FontWeight = FontWeight.SemiBold, Foreground = Brush("#34D399") },
+            new Avalonia.Controls.Documents.Run(current != null ? "  ·  " + current.Text : done == _taskItems.Count ? Loc.Text("  ·  all done") : "") { Foreground = Brush("#A9B5CC") }
         ];
         var toggleBody = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), ColumnSpacing = 8 };
         toggleBody.Children.Add(title);
         var arrow = new Avalonia.Controls.Shapes.Path { Data = Geometry.Parse(_taskListExpanded ? UiIcons.ChevronDown : UiIcons.ChevronUp), Stroke = Brush("#A9B5CC"), StrokeThickness = 2, Width = 18, Height = 18, Stretch = Stretch.Uniform, VerticalAlignment = VerticalAlignment.Center };
         Grid.SetColumn(arrow, 1); toggleBody.Children.Add(arrow);
         toggle.Content = toggleBody;
-        ToolTip.SetTip(toggle, _taskListExpanded ? "Collapse tasks down to the header" : "Expand the task list");
+        ToolTip.SetTip(toggle, _taskListExpanded ? Loc.Text("Collapse tasks down to the header") : Loc.Text("Expand the task list"));
         toggle.Click += (_, _) =>
         {
             _taskListExpanded = !_taskListExpanded;
@@ -211,7 +211,7 @@ public sealed partial class PersonaBotView
         catch (Exception ex)
         {
             Trace.TraceWarning($"PersonaBotView.ClearTaskList: {id} - {ex.Message}");
-            SetStatus("The task list could not be cleared: " + ex.Message);
+            SetStatus(Loc.Format("The task list could not be cleared: {0}", ex.Message));
         }
     }
 

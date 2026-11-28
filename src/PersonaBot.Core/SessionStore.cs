@@ -46,7 +46,7 @@ public static class SessionStore
             System.Diagnostics.Trace.WriteLine($"SessionStore.Load exit: no file at {path}");
             return null;
         }
-        var state = JsonSerializer.Deserialize<SessionState>(File.ReadAllText(path)) ?? throw new IOException("The saved session is empty.");
+        var state = JsonSerializer.Deserialize<SessionState>(File.ReadAllText(path)) ?? throw new IOException(Loc.Text("The saved session is empty."));
         System.Diagnostics.Trace.WriteLine($"SessionStore.Load exit: {path}: {state.History.Count} AI messages, {state.Transcript.Count} transcript entries, checkpoint {state.SnapshotTag ?? "none"}");
         return Validate(state);
     }
@@ -76,12 +76,12 @@ public static class SessionStore
         if (state.Version != 1)
         {
             System.Diagnostics.Trace.TraceWarning($"SessionStore.Validate: refused version {state.Version}");
-            throw new IOException("This saved session needs a compatible PersonaBot version.");
+            throw new IOException(Loc.Text("This saved session needs a compatible PersonaBot version."));
         }
         if (state.SnapshotTag != null && (!GuestShellText.IsCheckpointTag(state.SnapshotTag) || state.CpuCount is < 1 or > 256 || state.MemoryMb is < 1024 or > 131072))
         {
             System.Diagnostics.Trace.TraceWarning($"SessionStore.Validate: refused checkpoint {state.SnapshotTag}: {state.CpuCount} CPUs, {state.MemoryMb} MB");
-            throw new IOException("The saved VM checkpoint configuration is invalid.");
+            throw new IOException(Loc.Text("The saved VM checkpoint configuration is invalid."));
         }
         return state;
     }

@@ -14,6 +14,8 @@
     <RuntimeIdentifiers>android-arm64;android-x64</RuntimeIdentifiers>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
+    <!-- English is the source language of the translations linked below (Loc.cs). -->
+    <NeutralLanguage>en</NeutralLanguage>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="ZXing.Net" Version="0.16.11" />
@@ -24,6 +26,13 @@
     <AndroidAsset Include="../PersonaBot.Desktop/LICENSE.ZXing.Net" Link="licenses/ZXing.Net.txt" />
     <AndroidAsset Include="LICENSE.Markdig" Link="licenses/Markdig.txt" />
     <AndroidAsset Include="../PersonaBot.UI/Assets/avatars/*.png" Link="avatars/%(Filename)%(Extension)" />
+    <!--
+      The translations, shared with the desktop app: Loc.cs looks its strings up in "PersonaBot.Strings", so the
+      resource files keep that name here. Each Strings.[language].resx becomes a satellite assembly in the APK.
+    -->
+    <Compile Include="../PersonaBot.Core/Loc.cs" Link="Loc.cs" />
+    <EmbeddedResource Include="../PersonaBot.Core/Strings.resx" Link="Strings.resx" LogicalName="PersonaBot.Strings.resources" />
+    <EmbeddedResource Include="../PersonaBot.Core/Strings.*.resx" Link="%(Filename)%(Extension)" LogicalName="PersonaBot.%(Filename).resources" />
     <Compile Include="../PersonaBot.Core/IKeyStore.cs" Link="IKeyStore.cs" />
     <Compile Include="../PersonaBot.Core/ScreenPreviewProtocol.cs" Link="ScreenPreviewProtocol.cs" />
     <Compile Include="../PersonaBot.Core/AndroidCompanionProtocol.cs" Link="AndroidCompanionProtocol.cs" />

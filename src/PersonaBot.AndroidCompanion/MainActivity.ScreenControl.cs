@@ -32,9 +32,9 @@ public sealed partial class MainActivity
             _viewer = viewer;
             _status = status;
             _page = page;
-            _toggle = activity.ActionButton("Take control", primary: true);
+            _toggle = activity.ActionButton(Loc.Text("Take control"), primary: true);
             _toggle.Enabled = false;
-            _keyboard = activity.ActionButton("Keys");
+            _keyboard = activity.ActionButton(Loc.Text("Keys"));
             _keyboard.Visibility = ViewStates.Gone;
             actions.AddView(_toggle, new LinearLayout.LayoutParams(0, activity.Dp(44), 1));
             actions.AddView(_keyboard, new LinearLayout.LayoutParams(-2, activity.Dp(44)) { LeftMargin = activity.Dp(6) });
@@ -76,8 +76,8 @@ public sealed partial class MainActivity
             using var lease = CancellationTokenSource.CreateLinkedTokenSource(_page);
             _lease = lease;
             var queue = Channel.CreateBounded<CompanionInput>(128);
-            _toggle.Text = "Cancel";
-            _status.Text = "Requesting control…";
+            _toggle.Text = Loc.Text("Cancel");
+            _status.Text = Loc.Text("Requesting control…");
             var status = "";
             try
             {
@@ -86,15 +86,15 @@ public sealed partial class MainActivity
                     if (lease.IsCancellationRequested) return;
                     _input = queue.Writer;
                     _viewer.InControl = true;
-                    _viewer.ContentDescription = "VM trackpad";
-                    _toggle.Text = "Give back";
+                    _viewer.ContentDescription = Loc.Text("VM trackpad");
+                    _toggle.Text = Loc.Text("Give back");
                     _keyboard.Visibility = ViewStates.Visible;
                     _status.Text = "";
                 }, lease.Token);
             }
             catch (Exception ex) when (IsConnectionFailure(ex) || ex is InvalidOperationException)
             {
-                if (!lease.IsCancellationRequested) status = ConnectionProblem(ex, "Could not keep screen control.");
+                if (!lease.IsCancellationRequested) status = ConnectionProblem(ex, Loc.Text("Could not keep screen control."));
             }
             finally
             {
@@ -103,8 +103,8 @@ public sealed partial class MainActivity
                 if (!_page.IsCancellationRequested)
                 {
                     _viewer.InControl = false;
-                    _viewer.ContentDescription = "VM desktop, read only";
-                    _toggle.Text = "Take control";
+                    _viewer.ContentDescription = Loc.Text("VM desktop, read only");
+                    _toggle.Text = Loc.Text("Take control");
                     _toggle.Enabled = _display != null;
                     _keyboard.Visibility = ViewStates.Gone;
                     if (_display != null) _status.Text = status;
@@ -118,7 +118,7 @@ public sealed partial class MainActivity
             if (_input == null) return;
             var panel = _activity.Column();
             panel.SetPadding(_activity.Dp(16), 0, _activity.Dp(16), 0);
-            var text = _activity.Field("Type into the VM", "");
+            var text = _activity.Field(Loc.Text("Type into the VM"), "");
             text.SetFilters([new global::Android.Text.InputFilterLengthFilter(1_000)]);
             panel.AddView(text);
             var keys = new LinearLayout(_activity);
@@ -130,13 +130,13 @@ public sealed partial class MainActivity
             }
             panel.AddView(keys);
             using var builder = _activity.Dialog();
-            builder.SetTitle("VM keyboard");
+            builder.SetTitle(Loc.Text("VM keyboard"));
             builder.SetView(panel);
-            builder.SetPositiveButton("Type text", (_, _) =>
+            builder.SetPositiveButton(Loc.Text("Type text"), (_, _) =>
             {
                 if (text.Text is { Length: > 0 } value) Send(new("text", Text: value));
             });
-            builder.SetNegativeButton("Close", (_, _) => { });
+            builder.SetNegativeButton(Loc.Text("Close"), (_, _) => { });
             _typing = builder.Show();
         }
     }

@@ -656,7 +656,7 @@ public sealed class DesktopSurface : Control, IDisposable
     public byte[] ExportAnnotatedPng()
     {
         Trace.WriteLine($"DesktopSurface.ExportAnnotatedPng enter: frame={_frame != null}, cached png={_bytes != null}, {_strokes.Count} strokes, guest {_guestSize.Width}x{_guestSize.Height}");
-        if (_frame == null) throw new InvalidOperationException("Wait for the desktop to appear.");
+        if (_frame == null) throw new InvalidOperationException(Loc.Text("Wait for the desktop to appear."));
         if (_bytes == null)
         {
             Trace.WriteLine("DesktopSurface.ExportAnnotatedPng: encoding the shown frame as PNG");

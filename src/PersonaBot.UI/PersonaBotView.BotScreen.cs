@@ -91,9 +91,9 @@ public sealed partial class PersonaBotView
             UiKit.Look(_botScreenButton, UiIcons.Screens, Loc.Text("Chat's screen"), iconOnly: false, "#7DD3FC", tip: Loc.Text("You are looking at this chat's screen. Click to switch to the machine's main display."));
         else
             UiKit.Look(_botScreenButton, UiIcons.Screens, Loc.Text("Main display"), iconOnly: false,
-                tip: _frozen ? "You are looking at the main display. Unfreeze the screen to switch"
-                    : can && !own ? $"You are looking at the main display, which is where {_persona.Name} works on this machine"
-                    : "You are looking at the machine's main display. Click to switch to this chat's own desktop.");
+                tip: _frozen ? Loc.Text("You are looking at the main display. Unfreeze the screen to switch")
+                    : can && !own ? Loc.Format("You are looking at the main display, which is where {0} works on this machine", _persona.Name)
+                    : Loc.Text("You are looking at the machine's main display. Click to switch to this chat's own desktop."));
     }
 
     /// <summary>
@@ -264,11 +264,11 @@ public sealed partial class PersonaBotView
         _mainDisplayButton.IsVisible = own;
         _mainDisplayButton.IsEnabled = own && !_booting && !_closing && !_movingBot && _settings.BotsUseOwnScreens;
         _mainDisplayButton.IsChecked = onMain;
-        UiKit.Look(_mainDisplayButton, UiIcons.Machine, onMain ? "Working on your display" : "Work on your display", iconsOnly,
+        UiKit.Look(_mainDisplayButton, UiIcons.Machine, onMain ? Loc.Text("Working on your display") : Loc.Text("Work on your display"), iconsOnly,
             onMain ? "#7DD3FC" : null,
             tip: onMain
-                ? $"{_persona.Name} works on the main display, your own desktop. Click to send it back to its own screen"
-                : $"Ask {_persona.Name} to work on the main display, your own desktop, instead of its own screen: you see it work beside your windows");
+                ? Loc.Format("{0} works on the main display, your own desktop. Click to send it back to its own screen", _persona.Name)
+                : Loc.Format("Ask {0} to work on the main display, your own desktop, instead of its own screen: you see it work beside your windows", _persona.Name));
     }
 
     /// <summary>
@@ -305,8 +305,8 @@ public sealed partial class PersonaBotView
             if (_run != null) _chat?.QueueInstruction(GuestTools.MainDisplayMessage(onMain));
             ShowCurrentChatScreen();
             SetStatus(onMain
-                ? $"{persona.Name} will work on your main display{(_run != null ? " from its next step" : "")}."
-                : $"{persona.Name} is back on its own screen{(_run != null ? " from its next step" : "")}.");
+                ? Loc.Format(_run != null ? "{0} will work on your main display from its next step." : "{0} will work on your main display.", persona.Name)
+                : Loc.Format(_run != null ? "{0} is back on its own screen from its next step." : "{0} is back on its own screen.", persona.Name));
         }
         catch (Exception ex) when (ex is IOException or InvalidOperationException || ex is OperationCanceledException && !_lifetime.IsCancellationRequested)
         {
@@ -366,7 +366,7 @@ public sealed partial class PersonaBotView
             }
             if (isOpenBot) _chat?.RefreshPersona(_persona, Household);
             UpdateToolbarLooks();
-            SetStatus(Loc.Format("{0} switched to {1}{2}", name, (own ? "its own screen" : "the main display"), (reason == null ? "." : ": " + reason)));
+            SetStatus(Loc.Format("{0} switched to {1}{2}", name, (own ? Loc.Text("its own screen") : Loc.Text("the main display")), (reason == null ? "." : ": " + reason)));
             var view = viewMoved ? " The person is shown it now."
                 : _frozen ? " The person's view is frozen, so they still see the frozen picture; they'll see it when they unfreeze."
                 : " The person is looking at another bot's chat; they'll see it if they open yours.";

@@ -51,17 +51,19 @@ public sealed partial class PersonaBotView
     {
         _send.IsEnabled = ComposerReady;
         var queues = _run != null && !_pauseReady;
-        if (queues) UiKit.SetText(_send, "Queue", UiIcons.Plus, iconColour: "ON_ACCENT"); else UiKit.SetText(_send, "Send", UiIcons.Send, filledIcon: true, iconColour: "ON_ACCENT");
-        ToolTip.SetTip(_send, queues ? "PersonaBot is busy: this message waits in the queue and runs next." : null);
+        if (queues) UiKit.SetText(_send, Loc.Text("Queue"), UiIcons.Plus, iconColour: "ON_ACCENT"); else UiKit.SetText(_send, Loc.Text("Send"), UiIcons.Send, filledIcon: true, iconColour: "ON_ACCENT");
+        ToolTip.SetTip(_send, queues ? Loc.Text("PersonaBot is busy: this message waits in the queue and runs next.") : null);
         ApplyComposerHint();
     }
 
     private void ApplyComposerHint()
     {
         var multiline = _multiline.IsChecked == true;
-        var verb = _run != null && !_pauseReady ? "queue" : "send";
-        var hint = multiline ? $"Enter: new line · {(verb == "queue" ? "Queue" : "Send")} or Ctrl+S" : $"Enter to {verb}";
-        _composerHint.Text = _suggestion != null && !_platform.PreferCompactLayout ? hint + " · Tab: use the suggestion" : hint;
+        var queues = _run != null && !_pauseReady;
+        var hint = multiline
+            ? (queues ? Loc.Text("Enter: new line · Queue or Ctrl+S") : Loc.Text("Enter: new line · Send or Ctrl+S"))
+            : (queues ? Loc.Text("Enter to queue") : Loc.Text("Enter to send"));
+        _composerHint.Text = _suggestion != null && !_platform.PreferCompactLayout ? Loc.Format("{0} · Tab: use the suggestion", hint) : hint;
         FitComposerHint();
     }
 
@@ -95,8 +97,8 @@ public sealed partial class PersonaBotView
         header.Children.Add(new TextBlock
         {
             Text = _queueHeld
-                ? "Held · Immediate sends one now, or the queue carries on after your next message."
-                : "Sent in order when PersonaBot finishes. Keep typing.",
+                ? Loc.Text("Held · Immediate sends one now, or the queue carries on after your next message.")
+                : Loc.Text("Sent in order when PersonaBot finishes. Keep typing."),
             FontSize = 11, Foreground = Brush("#76839D"), TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center
         });
         panel.Children.Add(header);
@@ -127,7 +129,7 @@ public sealed partial class PersonaBotView
         ToolTip.SetTip(cancel, Loc.Text("Remove this message from the queue"));
         Grid.SetColumn(cancel, 2); row.Children.Add(cancel);
         var immediate = UiKit.TextButton(Loc.Text("Immediate"), ButtonKind.Primary, small: true);
-        immediate.Click += async (_, _) => await MakeQueuedImmediateAsync(item.Id);
+        immediate.Click += async (_, _) => await (StartQueuedImmediately(item.Id) ?? Task.CompletedTask);
         ToolTip.SetTip(immediate, Loc.Text("Send this next: moves it to the front and stops the current run"));
         Grid.SetColumn(immediate, 3); row.Children.Add(immediate);
         return row;
@@ -149,27 +151,27 @@ public sealed partial class PersonaBotView
         Trace.WriteLine("PersonaBotView.CancelQueued exit");
     }
 
-    private async Task MakeQueuedImmediateAsync(string id)
+    private Task? StartQueuedImmediately(string id)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(id);
         Trace.WriteLine($"PersonaBotView.MakeQueuedImmediateAsync enter: {id}, running={_run != null}");
         if (!_queue.MoveToFront(id))
         {
             Trace.WriteLine("PersonaBotView.MakeQueuedImmediateAsync exit: no longer queued");
-            return;
+            return null;
         }
         _queueHeld = false;
         if (_run != null)
         {
             // The run's finally block starts the front message once the stop has gone through.
             _immediatePending = true;
-            AddMessage("PersonaBot", "Stopping the current instruction to run your queued message next.");
+            AddMessage("PersonaBot", Loc.Text("Stopping the current instruction to run your queued message next."));
             _run.Cancel();
             Trace.WriteLine("PersonaBotView.MakeQueuedImmediateAsync exit: current run cancelled");
-            return;
+            return Task.CompletedTask;
         }
-        await RunNextQueuedAsync();
         Trace.WriteLine("PersonaBotView.MakeQueuedImmediateAsync exit: started now");
+        return RunNextQueuedAsync();
     }
 
     /// <summary>After a run ends: start the next waiting message unless the queue is held or the view is busy elsewhere.</summary>
@@ -233,7 +235,7 @@ public sealed partial class PersonaBotView
         catch (Exception ex)
         {
             Trace.TraceWarning($"PersonaBotView.SaveQueueQuietly exit: chat could not be saved: {ex.Message}");
-            SetStatus("Chat could not be saved: " + ex.Message);
+            SetStatus(Loc.Format("Chat could not be saved: {0}", ex.Message));
         }
     }
 }

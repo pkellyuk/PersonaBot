@@ -135,7 +135,7 @@ public sealed class MascotCompanion
         var height = (float)Math.Max(_layer.Bounds.Height, 300);
         var model = new MascotModel(MascotModel.OutfitFor(persona?.Avatar ?? "accountant"), MascotModel.ParseColour(persona?.Colour));
         _bot = _layer.Add(persona?.Name ?? "Accountant", model, new Vector2(width + 120, height * 0.4f));
-        if (!Quiet) _bot.SayNow(persona == null ? "Hello!" : $"Hi, I'm {persona.Name}.");
+        if (!Quiet) _bot.SayNow(persona == null ? Loc.Text("Hello!") : Loc.Format("Hi, I'm {0}.", persona.Name));
     }
 
     private async Task FlyOffAsync(MascotActor bot)
@@ -228,7 +228,7 @@ public sealed class MascotCompanion
             bot.PointTarget = null;
             bot.Pondering = true;
             bot.LookAt = bot.Position + new Vector2(-bot.Height * 0.6f, -bot.Height * 2f);
-            bot.SayNow("Hmm" + new string('.', 1 + (int)(_time * 2.5f) % 3));
+            bot.SayNow(Loc.Format("Hmm{0}", new string('.', 1 + (int)(_time * 2.5f) % 3)));
             return;
         }
         bot.Pondering = false;

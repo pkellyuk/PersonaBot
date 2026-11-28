@@ -102,7 +102,7 @@ public static class QemuGraphics
             if (started) await StopAsync(process);
             token.ThrowIfCancellationRequested();
             var detail = errors == null ? "" : (await errors).Trim();
-            var reason = ex is OperationCanceledException ? "GPU initialization timed out. " + detail
+            var reason = ex is OperationCanceledException ? Loc.Format("GPU initialization timed out. {0}", detail)
                 : detail.Length > 0 ? detail : ex.Message;
             // Keep the UI readable; the trace retains QEMU's complete diagnostic.
             Trace.TraceWarning($"QemuGraphics.ProbeAsync exit: shared GPU unavailable ({ex.GetType().Name}) after {watch.ElapsedMilliseconds}ms: {reason}");

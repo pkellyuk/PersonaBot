@@ -18,7 +18,7 @@ public sealed partial class MainWindow
     private AndroidCompanionHost? _androidCompanion;
     private Window? _companionWindow;
     private CompanionRemoteSettings? _remoteSettings;
-    private string _remoteMessage = "Remote access is off.";
+    private string _remoteMessage = Loc.Text("Remote access is off.");
     private event Action? CompanionRemoteStatusChanged;
     private string CompanionFolder => Path.Combine(Settings.Root, "AndroidCompanion");
     private string CompanionAddressFile => Path.Combine(CompanionFolder, "listen-address");
@@ -41,7 +41,7 @@ public sealed partial class MainWindow
         catch (Exception ex) when (CompanionSetupError(ex))
         {
             Trace.TraceWarning($"Android companion could not restore its listener ({ex.GetType().Name}).");
-            if (_androidCompanion != null) _remoteMessage = "Could not restore remote access. Check the directory settings.";
+            if (_androidCompanion != null) _remoteMessage = Loc.Text("Could not restore remote access. Check the directory settings.");
         }
     }
 
@@ -60,7 +60,7 @@ public sealed partial class MainWindow
         var host = _androidCompanion;
         _androidCompanion = null;
         _remoteSettings = null;
-        _remoteMessage = "Remote access is off.";
+        _remoteMessage = Loc.Text("Remote access is off.");
         if (host != null) await host.DisposeAsync();
     }
 
@@ -73,16 +73,16 @@ public sealed partial class MainWindow
             CompanionRemoteStatusChanged?.Invoke();
         }));
         _remoteSettings = settings;
-        _remoteMessage = "Updating the address directory…";
+        _remoteMessage = Loc.Text("Updating the address directory…");
     }
 
     private void ShowAndroidCompanion()
     {
         if (_companionWindow is { } existing) { existing.Activate(); return; }
-        var address = new TextBox { PlaceholderText = "PC’s private IPv4 address", Text = _androidCompanion?.Endpoint.Split(':')[0] ?? SuggestedAddress() };
-        var offer = new TextBox { IsVisible = false, IsReadOnly = true, TextWrapping = TextWrapping.Wrap, PlaceholderText = "Pairing code" };
+        var address = new TextBox { PlaceholderText = Loc.Text("PC’s private IPv4 address"), Text = _androidCompanion?.Endpoint.Split(':')[0] ?? SuggestedAddress() };
+        var offer = new TextBox { IsVisible = false, IsReadOnly = true, TextWrapping = TextWrapping.Wrap, PlaceholderText = Loc.Text("Pairing code") };
         var qr = new Image { Width = 232, Height = 232, IsVisible = false, HorizontalAlignment = HorizontalAlignment.Center };
-        Avalonia.Automation.AutomationProperties.SetName(qr, "Android pairing QR code");
+        Avalonia.Automation.AutomationProperties.SetName(qr, Loc.Text("Android pairing QR code"));
         var offerExpiry = new DispatcherTimer { Interval = TimeSpan.FromMinutes(2) };
         void ClearOffer()
         {
@@ -96,33 +96,33 @@ public sealed partial class MainWindow
         offerExpiry.Tick += (_, _) => ClearOffer();
         var status = new TextBlock { TextWrapping = TextWrapping.Wrap };
         var list = new StackPanel { Spacing = 7 };
-        var toggle = UiKit.TextButton("Enable phone access");
-        var pair = UiKit.TextButton("Generate pairing code", ButtonKind.Secondary);
-        var directory = new TextBox { PlaceholderText = "HTTPS address directory URL", Text = _remoteSettings?.Url };
+        var toggle = UiKit.TextButton(Loc.Text("Enable phone access"));
+        var pair = UiKit.TextButton(Loc.Text("Generate pairing code"), ButtonKind.Secondary);
+        var directory = new TextBox { PlaceholderText = Loc.Text("HTTPS address directory URL"), Text = _remoteSettings?.Url };
         var externalPort = new NumericUpDown { Minimum = 1, Maximum = 65535, Value = _remoteSettings?.Port ?? CompanionPort, FormatString = "0" };
-        var publicAddress = new TextBox { PlaceholderText = "Public IPv4 address (automatic if blank)", Text = _remoteSettings?.PublicAddress };
-        var upnp = new CheckBox { Content = "Ask my router to forward the port (UPnP)", IsChecked = _remoteSettings?.UseUpnp ?? false };
+        var publicAddress = new TextBox { PlaceholderText = Loc.Text("Public IPv4 address (automatic if blank)"), Text = _remoteSettings?.PublicAddress };
+        var upnp = new CheckBox { Content = Loc.Text("Ask my router to forward the port (UPnP)"), IsChecked = _remoteSettings?.UseUpnp ?? false };
         var routeHelp = new TextBlock { TextWrapping = TextWrapping.Wrap };
         void RefreshRouteHelp()
         {
             publicAddress.IsVisible = upnp.IsChecked != true;
             routeHelp.Text = upnp.IsChecked == true
-                ? "PersonaBot requests a temporary TCP port mapping from your router while a phone is paired."
-                : $"Forward the external TCP port to this PC’s phone listener on port {CompanionPort}.";
+                ? Loc.Text("PersonaBot requests a temporary TCP port mapping from your router while a phone is paired.")
+                : Loc.Format("Forward the external TCP port to this PC’s phone listener on port {0}.", CompanionPort);
         }
         upnp.IsCheckedChanged += (_, _) => RefreshRouteHelp();
         RefreshRouteHelp();
         var remoteStatus = new TextBlock { TextWrapping = TextWrapping.Wrap };
-        var remoteToggle = UiKit.TextButton("Enable direct remote access", ButtonKind.Secondary);
-        var remoteSection = new Expander { Header = "Connect away from home", IsExpanded = _remoteSettings != null, Content = new StackPanel
+        var remoteToggle = UiKit.TextButton(Loc.Text("Enable direct remote access"), ButtonKind.Secondary);
+        var remoteSection = new Expander { Header = Loc.Text("Connect away from home"), IsExpanded = _remoteSettings != null, Content = new StackPanel
         {
             Spacing = 8, Children =
             {
-                new TextBlock { Text = "Pair on Wi-Fi first. The directory shares your address with paired phones.", TextWrapping = TextWrapping.Wrap },
-                directory, new TextBlock { Text = "External TCP port" }, externalPort, upnp, routeHelp, publicAddress, remoteToggle, remoteStatus
+                new TextBlock { Text = Loc.Text("Pair on Wi-Fi first. The directory shares your address with paired phones."), TextWrapping = TextWrapping.Wrap },
+                directory, new TextBlock { Text = Loc.Text("External TCP port") }, externalPort, upnp, routeHelp, publicAddress, remoteToggle, remoteStatus
             }
         }};
-        var window = new Window { Title = "Phone connection", Width = 540, MaxHeight = 780, SizeToContent = SizeToContent.Height,
+        var window = new Window { Title = Loc.Text("Phone connection"), Width = 540, MaxHeight = 780, SizeToContent = SizeToContent.Height,
             WindowStartupLocation = WindowStartupLocation.CenterOwner };
         _companionWindow = window;
         AndroidCompanionHost? observed = null;
@@ -143,22 +143,22 @@ public sealed partial class MainWindow
             remoteSection.IsVisible = host != null;
             remoteToggle.IsEnabled = host != null;
             directory.IsEnabled = externalPort.IsEnabled = publicAddress.IsEnabled = upnp.IsEnabled = _remoteSettings == null;
-            UiKit.SetText(remoteToggle, _remoteSettings == null ? "Enable direct remote access" : "Disable direct remote access");
+            UiKit.SetText(remoteToggle, _remoteSettings == null ? Loc.Text("Enable direct remote access") : Loc.Text("Disable direct remote access"));
             RefreshRemoteStatus();
-            UiKit.SetText(toggle, host == null ? "Enable phone access" : "Disable phone access");
-            status.Text = host == null ? "Phone access is off. Enable it on your private network to pair."
-                : $"Listening on {host.Endpoint}. Approve each new phone here.";
+            UiKit.SetText(toggle, host == null ? Loc.Text("Enable phone access") : Loc.Text("Disable phone access"));
+            status.Text = host == null ? Loc.Text("Phone access is off. Enable it on your private network to pair.")
+                : Loc.Format("Listening on {0}. Approve each new phone here.", host.Endpoint);
             list.Children.Clear();
             if (host == null) return;
             var phones = host.Phones();
-            if (phones.Count == 0) list.Children.Add(new TextBlock { Text = "No phones paired." });
+            if (phones.Count == 0) list.Children.Add(new TextBlock { Text = Loc.Text("No phones paired.") });
             foreach (var phone in phones)
             {
-                var revoke = UiKit.TextButton("Revoke", ButtonKind.Secondary, small: true);
+                var revoke = UiKit.TextButton(Loc.Text("Revoke"), ButtonKind.Secondary, small: true);
                 revoke.Click += (_, _) =>
                 {
                     try { host.Revoke(phone.KeyHash); }
-                    catch (Exception ex) when (CompanionSetupError(ex)) { status.Text = "Could not save the paired phone list."; }
+                    catch (Exception ex) when (CompanionSetupError(ex)) { status.Text = Loc.Text("Could not save the paired phone list."); }
                 };
                 var row = new DockPanel();
                 DockPanel.SetDock(revoke, Dock.Right);
@@ -182,7 +182,7 @@ public sealed partial class MainWindow
                 else
                 {
                     if (!IPAddress.TryParse(address.Text, out var parsed) || !ScreenPreviewProtocol.IsLocalAddress(parsed))
-                        throw new ArgumentException("Enter an IPv4 address from this PC’s private network.");
+                        throw new ArgumentException(Loc.Text("Enter an IPv4 address from this PC’s private network."));
                     StartAndroidCompanion(parsed);
                     try { File.WriteAllText(CompanionAddressFile, parsed.ToString()); }
                     catch { await StopAndroidCompanionAsync(save: false); throw; }
@@ -192,7 +192,7 @@ public sealed partial class MainWindow
             catch (Exception ex) when (CompanionSetupError(ex))
             {
                 Refresh();
-                status.Text = ex is ArgumentException ? ex.Message : "Could not change phone access. Check the address and try again.";
+                status.Text = ex is ArgumentException ? ex.Message : Loc.Text("Could not change phone access. Check the address and try again.");
             }
             finally { toggle.IsEnabled = true; remoteSection.IsEnabled = true; }
         };
@@ -206,10 +206,10 @@ public sealed partial class MainWindow
                 {
                     File.Delete(CompanionRemoteFile);
                     _remoteSettings = null;
-                    _remoteMessage = "Disabling remote access…";
+                    _remoteMessage = Loc.Text("Disabling remote access…");
                     RefreshRemoteStatus();
                     await host.StopRemoteAsync();
-                    _remoteMessage = "Remote access is off.";
+                    _remoteMessage = Loc.Text("Remote access is off.");
                 }
                 else
                 {
@@ -226,7 +226,7 @@ public sealed partial class MainWindow
             }
             catch (Exception ex) when (CompanionSetupError(ex))
             {
-                _remoteMessage = ex is ArgumentException ? ex.Message : "Could not change remote access.";
+                _remoteMessage = ex is ArgumentException ? ex.Message : Loc.Text("Could not change remote access.");
             }
             finally
             {
@@ -244,11 +244,11 @@ public sealed partial class MainWindow
             offer.Text = code;
             offer.IsVisible = true;
             offerExpiry.Start();
-            status.Text = "Scan the QR code or enter the pairing code on your phone, then approve it here. The code expires in two minutes.";
+            status.Text = Loc.Text("Scan the QR code or enter the pairing code on your phone, then approve it here. The code expires in two minutes.");
         };
         window.Content = new ScrollViewer { Content = new StackPanel { Margin = new Thickness(20), Spacing = 10, Children =
         {
-            new TextBlock { Text = "Android companion", FontSize = 22, FontWeight = FontWeight.SemiBold },
+            new TextBlock { Text = Loc.Text("Android companion"), FontSize = 22, FontWeight = FontWeight.SemiBold },
             status, address, toggle, pair, qr, offer, list, remoteSection
         }}};
         CompanionRemoteStatusChanged += RefreshRemoteStatus;
@@ -280,14 +280,14 @@ public sealed partial class MainWindow
     private async Task<bool> ApprovePhoneAsync(string phone, CancellationToken token)
     {
         if (token.IsCancellationRequested || _view.IsClosing) return false;
-        var approve = UiKit.TextButton("Approve phone");
-        var reject = UiKit.TextButton("Reject", ButtonKind.Secondary);
-        var dialog = new Window { Title = "Approve Android phone", Width = 410, SizeToContent = SizeToContent.Height,
+        var approve = UiKit.TextButton(Loc.Text("Approve phone"));
+        var reject = UiKit.TextButton(Loc.Text("Reject"), ButtonKind.Secondary);
+        var dialog = new Window { Title = Loc.Text("Approve Android phone"), Width = 410, SizeToContent = SizeToContent.Height,
             WindowStartupLocation = WindowStartupLocation.CenterOwner, Content = new StackPanel
             {
                 Margin = new Thickness(20), Spacing = 12, Children =
                 {
-                    new TextBlock { Text = $"Allow {phone} to view PersonaBot chats and VM screens and send or stop work?", TextWrapping = TextWrapping.Wrap },
+                    new TextBlock { Text = Loc.Format("Allow {0} to view PersonaBot chats and VM screens and send or stop work?", phone), TextWrapping = TextWrapping.Wrap },
                     approve, reject
                 }
             }};
@@ -301,7 +301,14 @@ public sealed partial class MainWindow
     private async Task<AndroidCompanionHost.Response> HandleCompanionAsync(CompanionRequest request, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
-        if (_view.IsClosing) return new(new(Error: "PersonaBot is closing."));
+        if (_view.IsClosing) return new(new(Error: Loc.Text("PersonaBot is closing.")));
+        if (request.Action == "calendar")
+        {
+            var calendar = _view.ActiveView is { } active
+                ? await active.ReadCompanionCalendarAsync(request.CalendarWeek, request.CalendarOffset, token)
+                : new CompanionReply(Error: Loc.Text("The calendar opens once PersonaBot has started."));
+            return new(calendar with { SupportsCalendar = true });
+        }
         var views = _view.CompanionViews();
         if (request.Action == "overview")
             return new(new(Pc: Environment.MachineName, Chats: views.SelectMany(view => view.CompanionChats()).Take(500).ToArray(),
@@ -312,7 +319,7 @@ public sealed partial class MainWindow
                 SupportsNewChat: true, SupportsScreenControl: true, SupportsChatCommands: true, SupportsHelper: true));
         var machineId = request.Chat?.MachineId ?? request.MachineId;
         var target = views.FirstOrDefault(view => view.CurrentMachine?.Id == machineId && machineId != null);
-        if (target == null) return new(new(Error: "Open this VM on the PC first."));
+        if (target == null) return new(new(Error: Loc.Text("Open this VM on the PC first.")));
         switch (request.Action)
         {
             case "helper-look":
@@ -339,10 +346,12 @@ public sealed partial class MainWindow
                 return new(await target.ManageCompanionChatAsync(chat, request.Action, request.Value, token));
             case "cancel-queued" when request.Chat is { } chat && request.QueueId is { Length: > 0 and <= 128 } id:
                 return new(target.CancelCompanionQueueItem(chat, id));
+            case "immediate-queued" when request.Chat is { } chat && request.QueueId is { Length: > 0 and <= 128 } id:
+                return new(await target.MakeCompanionQueueItemImmediateAsync(chat, id, token));
             case "message-image" when request.Chat is { } chat && request.ImagePosition is >= 0 and var position &&
                     request.MessageTime is { } time:
                 return target.CompanionMessageImage(chat, position, time) is { } image
-                    ? new(new(MessageImage: image)) : new(new(Error: "This image is no longer available."));
+                    ? new(new(MessageImage: image)) : new(new(Error: Loc.Text("This image is no longer available.")));
             case "send" when request.Chat is { } chat && request.Text is { Length: > 0 and <= 4000 } text &&
                     !string.IsNullOrWhiteSpace(text) && request.MessageId is { } messageId && messageId != Guid.Empty:
                 await target.SendFromCompanionAsync(chat, text.Trim(), messageId, token, request.Upload, request.FromVoice);
@@ -353,9 +362,9 @@ public sealed partial class MainWindow
             case "screen":
                 return target.CompanionScreen(request.Chat) is { } screen
                     ? new(new(), screen, Pointer: request.Value == CompanionPointer.Mode ? () => target.ReadCompanionPointer(screen) : null)
-                    : new(new(Error: "This display is not available. Start the VM or open the chat’s desktop on the PC."));
+                    : new(new(Error: Loc.Text("This display is not available. Start the VM or open the chat’s desktop on the PC.")));
             default:
-                return new(new(Error: "Invalid companion request."));
+                return new(new(Error: Loc.Text("Invalid companion request.")));
         }
     }
 

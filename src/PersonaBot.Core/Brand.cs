@@ -12,5 +12,5 @@ public static class Brand
     public const string WindowTitle = Name;
 
     /// <summary>PersonaBot's tagline (chosen 16 Nov 2026), also on personabot.uk.</summary>
-    public const string Tagline = "The Next Generation AI Worker";
+    public static string Tagline => Loc.Text("The Next Generation AI Worker");
 }

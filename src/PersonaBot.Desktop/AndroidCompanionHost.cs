@@ -38,7 +38,7 @@ internal sealed partial class AndroidCompanionHost : IAsyncDisposable
         Func<string, CancellationToken, Task<bool>> approve,
         Func<CompanionRequest, CancellationToken, Task<Response>> handle)
     {
-        if (!ScreenPreviewProtocol.IsLocalAddress(address)) throw new ArgumentException("Choose a private IPv4 address.");
+        if (!ScreenPreviewProtocol.IsLocalAddress(address)) throw new ArgumentException(Loc.Text("Choose a private IPv4 address."));
         _address = address;
         var adapter = NetworkInterface.GetAllNetworkInterfaces().Select(item => item.GetIPProperties())
             .FirstOrDefault(properties => properties.UnicastAddresses.Any(item => item.Address.Equals(address)));
@@ -69,8 +69,8 @@ internal sealed partial class AndroidCompanionHost : IAsyncDisposable
 
     public void StartRemote(CompanionRemoteSettings settings, Action<string> show)
     {
-        if (_remote != null) throw new InvalidOperationException("Remote access is already enabled.");
-        if (IPAddress.IsLoopback(_address)) throw new ArgumentException("Choose the PC’s private network address to enable remote access.");
+        if (_remote != null) throw new InvalidOperationException(Loc.Text("Remote access is already enabled."));
+        if (IPAddress.IsLoopback(_address)) throw new ArgumentException(Loc.Text("Choose the PC’s private network address to enable remote access."));
         var directory = new AndroidCompanionDirectory(settings, (IPEndPoint)_listener.LocalEndpoint);
         var stop = CancellationTokenSource.CreateLinkedTokenSource(_end.Token);
         var pulse = new SemaphoreSlim(0, 1);
@@ -278,15 +278,15 @@ internal sealed partial class AndroidCompanionHost : IAsyncDisposable
         Func<string, CancellationToken, Task<bool>> approve, CancellationToken token)
     {
         if (request.Action != "pair" || request.DeviceName is not { Length: > 0 and <= 60 } name)
-            return new(Error: "Use this code to pair a phone first.");
+            return new(Error: Loc.Text("Use this code to pair a phone first."));
         name = string.Concat(name.Where(ch => !char.IsControl(ch))).Trim();
-        if (name.Length == 0) return new(Error: "Enter a phone name.");
+        if (name.Length == 0) return new(Error: Loc.Text("Enter a phone name."));
         lock (_gate)
         {
-            if (!IsOffer(hash)) return new(Error: "This pairing code has expired.");
+            if (!IsOffer(hash)) return new(Error: Loc.Text("This pairing code has expired."));
             _offer = null;
         }
-        if (!await approve(name, token)) return new(Error: "The PC did not approve this phone.");
+        if (!await approve(name, token)) return new(Error: Loc.Text("The PC did not approve this phone."));
         token.ThrowIfCancellationRequested();
         var secret = RandomNumberGenerator.GetBytes(ScreenPreviewProtocol.TokenSize);
         var phone = WithDirectoryKeys(new Phone(name, Hash(secret)));

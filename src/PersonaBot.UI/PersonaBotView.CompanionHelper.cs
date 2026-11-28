@@ -18,7 +18,7 @@ public sealed partial class PersonaBotView
             CompanionScreen(key) is not { } screen ||
             (!requested && LastAiActionAt != 0 && Environment.TickCount64 - LastAiActionAt < ObserverAfterBots.TotalMilliseconds) ||
             DateTimeOffset.UtcNow - _phoneRemark < (requested ? TimeSpan.FromSeconds(8) : Observer.RemarkGap))
-            return new(Notice: requested ? "The helper is busy. Try again when the screen is idle." : null);
+            return new(Notice: requested ? Loc.Text("The helper is busy. Try again when the screen is idle.") : null);
         _phoneLooking = true;
         try
         {
@@ -34,13 +34,13 @@ public sealed partial class PersonaBotView
                 [], [], [], token, requested ? png : null, wholeDisplay: true);
             if (result?.Say is not { Length: > 0 } say || _guiding || LiveChatRuns().Any() ||
                 !ReferenceEquals(CompanionScreen(key), screen))
-                return new(Notice: requested ? "The helper has no suggestion for this screen." : null);
+                return new(Notice: requested ? Loc.Text("The helper has no suggestion for this screen.") : null);
             return new(Suggestion: new(say, result.Question, result.Options));
         }
         catch (Exception error) when (error is not (OperationCanceledException or OutOfMemoryException))
         {
             Trace.TraceWarning($"Phone helper could not inspect the screen ({error.GetType().Name}).");
-            return new(Notice: requested ? "The helper couldn’t inspect this screen just now." : null);
+            return new(Notice: requested ? Loc.Text("The helper couldn’t inspect this screen just now.") : null);
         }
         finally { _phoneLooking = false; }
     }
@@ -48,12 +48,12 @@ public sealed partial class PersonaBotView
     public async Task<CompanionReply> StartCompanionGuideAsync(CompanionChatKey? source, string question, CancellationToken token)
     {
         if (!CanGuide || _guiding || _run != null || !ComposerReady || _vmChanging || _machine == null)
-            return new(Error: "Guide Me needs a running, idle VM on the PC.");
-        if (string.IsNullOrWhiteSpace(question)) return new(Error: "Enter what you’d like help with.");
+            return new(Error: Loc.Text("Guide Me needs a running, idle VM on the PC."));
+        if (string.IsNullOrWhiteSpace(question)) return new(Error: Loc.Text("Enter what you’d like help with."));
         if (source != null) await OpenCompanionChatAsync(source, token);
         token.ThrowIfCancellationRequested();
         if (_guiding || _run != null || !CanGuide || _machine == null)
-            return new(Error: "The VM became busy. Try Guide Me again when it’s idle.");
+            return new(Error: Loc.Text("The VM became busy. Try Guide Me again when it’s idle."));
         var id = Guid.NewGuid();
         using var cancelled = token.Register(() => Dispatcher.UIThread.Post(() =>
         {
@@ -64,7 +64,7 @@ public sealed partial class PersonaBotView
         try
         {
             if (!await StartGuideAsync(question.Trim(), guide, useMainDisplay: true) || _chatStore == null)
-                return new(Error: "The PC couldn’t start Guide Me.");
+                return new(Error: Loc.Text("The PC couldn’t start Guide Me."));
             token.ThrowIfCancellationRequested();
             guide.Attach(new(_machine.Id, _persona.Id, _chatStore.ActiveId));
             return new(Guide: guide.State);
@@ -82,7 +82,7 @@ public sealed partial class PersonaBotView
     public CompanionReply UpdateCompanionGuide(Guid id, CompanionRequest request)
     {
         if (_companionGuide is not { Key: not null } guide || guide.Id != id || !_guiding)
-            return new(Error: "This Guide Me session has ended.");
+            return new(Error: Loc.Text("This Guide Me session has ended."));
         if (request.Action == "guide-end")
         {
             EndGuide("closed on the phone");
@@ -92,9 +92,9 @@ public sealed partial class PersonaBotView
         if (request.Action == "guide-reply")
         {
             if (request.Text is { Length: > 2_000 } || request.Choices is { Count: > 8 })
-                return new(Error: "That guide reply is too long.");
+                return new(Error: Loc.Text("That guide reply is too long."));
             if (!guide.Respond(request))
-                return new(Error: "That guide step is no longer waiting for this reply.", Guide: guide.State);
+                return new(Error: Loc.Text("That guide step is no longer waiting for this reply."), Guide: guide.State);
         }
         return new(Guide: guide.State);
     }
@@ -188,7 +188,7 @@ public sealed partial class PersonaBotView
 
         public async Task<GuideOfferOutcome> OfferAsync(string step, CancellationToken token)
         {
-            var answer = await WaitAsync(new(Guid.NewGuid(), "offer", $"Shall I {step} for you?", []), token);
+            var answer = await WaitAsync(new(Guid.NewGuid(), "offer", Loc.Format("Shall I {0} for you?", step), []), token);
             return answer?.Value switch
             {
                 "do-step" => GuideOfferOutcome.DoStep,
@@ -220,6 +220,6 @@ public sealed partial class PersonaBotView
             }
         }
 
-        public void Failed() => _reply = "The bot couldn’t complete this guide turn. Check the guide chat on the PC for details.";
+        public void Failed() => _reply = Loc.Text("The bot couldn’t complete this guide turn. Check the guide chat on the PC for details.");
     }
 }

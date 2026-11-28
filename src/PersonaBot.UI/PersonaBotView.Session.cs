@@ -44,7 +44,7 @@ public sealed partial class PersonaBotView
         }
         else if (_savedSession.AiPaused) await PauseDesktopAsync();
         if (_savedSession.Interrupted && string.IsNullOrWhiteSpace(_prompt.Text))
-            _prompt.Text = "Continue the chat";
+            _prompt.Text = Loc.Text("Continue the chat");
         System.Diagnostics.Trace.WriteLine($"PersonaBotView.RestoreSessionAsync exit: paused={_pauseReady}, frozen={_frozen}");
     }
 

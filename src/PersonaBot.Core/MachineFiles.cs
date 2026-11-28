@@ -16,8 +16,8 @@ public static class MachineFiles
     public static string? Problem(string from, string to)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(from);
-        if (string.IsNullOrWhiteSpace(to)) return "Choose a folder.";
-        if (!Path.IsPathFullyQualified(to)) return "Use a full path, such as D:\\PersonaBot VMs.";
+        if (string.IsNullOrWhiteSpace(to)) return Loc.Text("Choose a folder.");
+        if (!Path.IsPathFullyQualified(to)) return Loc.Text("Use a full path, such as D:\\PersonaBot VMs.");
         string oldFull, newFull;
         try
         {
@@ -26,13 +26,13 @@ public static class MachineFiles
         }
         catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
         {
-            return $"'{to}' isn't a usable folder: {ex.Message}";
+            return Loc.Format("'{0}' isn't a usable folder: {1}", to, ex.Message);
         }
-        if (string.Equals(oldFull, newFull, StringComparison.OrdinalIgnoreCase)) return "That is already the VM folder.";
-        if (newFull.StartsWith(oldFull + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)) return "Choose a folder outside the current VM folder.";
-        if (oldFull.StartsWith(newFull + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)) return "Choose a folder that doesn't contain the current VM folder.";
-        if (File.Exists(newFull)) return "That is a file, not a folder.";
-        if (Directory.Exists(newFull) && Directory.EnumerateFileSystemEntries(newFull).Any()) return "Choose an empty folder, or one that doesn't exist yet.";
+        if (string.Equals(oldFull, newFull, StringComparison.OrdinalIgnoreCase)) return Loc.Text("That is already the VM folder.");
+        if (newFull.StartsWith(oldFull + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)) return Loc.Text("Choose a folder outside the current VM folder.");
+        if (oldFull.StartsWith(newFull + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)) return Loc.Text("Choose a folder that doesn't contain the current VM folder.");
+        if (File.Exists(newFull)) return Loc.Text("That is a file, not a folder.");
+        if (Directory.Exists(newFull) && Directory.EnumerateFileSystemEntries(newFull).Any()) return Loc.Text("Choose an empty folder, or one that doesn't exist yet.");
         return null;
     }
 
@@ -89,7 +89,7 @@ public static class MachineFiles
         else if (string.Equals(Path.GetPathRoot(from), Path.GetPathRoot(target), StringComparison.OrdinalIgnoreCase))
         {
             Trace.WriteLine($"MachineFiles.MoveAsync: same drive ({Path.GetPathRoot(target)}): renaming");
-            progress("Moving the machines' files…");
+            progress(Loc.Text("Moving the machines' files…"));
             Directory.CreateDirectory(Path.GetDirectoryName(target) ?? target);
             if (Directory.Exists(target)) Directory.Delete(target); // empty, checked above
             // Several attempts: antivirus and the search indexer can hold a file for a moment after QEMU exits.
@@ -118,7 +118,7 @@ public static class MachineFiles
         settings.Save();
         if (Directory.Exists(from))
         {
-            progress("Removing the old copy…");
+            progress(Loc.Text("Removing the old copy…"));
             try
             {
                 Directory.Delete(from, recursive: true);
@@ -127,7 +127,7 @@ public static class MachineFiles
             {
                 // The machines already use the new folder; the old copy is only wasted space.
                 Trace.WriteLine($"MachineFiles.MoveAsync: old copy left at {from}: {ex.Message}");
-                progress($"The machines now use {target}, but the old copy in {from} couldn't be deleted ({ex.Message}). You can delete it yourself.");
+                progress(Loc.Format("The machines now use {0}, but the old copy in {1} couldn't be deleted ({2}). You can delete it yourself.", target, from, ex.Message));
             }
         }
         Trace.WriteLine($"MachineFiles.MoveAsync exit: now {target}, {moveWatch.ElapsedMilliseconds} ms");
@@ -141,7 +141,7 @@ public static class MachineFiles
         if (FreeBytes(to) is { } free && free < total)
         {
             Trace.TraceWarning($"MachineFiles.CopyAsync: refused {from} -> {to}: {Gb(free)} free, {Gb(total)} needed");
-            throw new IOException($"The drive has {Gb(free)} free; the machines need {Gb(total)}.");
+            throw new IOException(Loc.Format("The drive has {0} free; the machines need {1}.", Gb(free), Gb(total)));
         }
         Trace.WriteLine($"MachineFiles.CopyAsync enter: {files.Count} files, {total} bytes");
         var createdTarget = !Directory.Exists(to);
@@ -163,7 +163,7 @@ public static class MachineFiles
                     done += read;
                     if (lastReport.ElapsedMilliseconds > 500)
                     {
-                        progress($"Copying the machines' files: {Gb(done)} of {Gb(total)} ({(total == 0 ? 100 : done * 100 / total)}%)…");
+                        progress(Loc.Format("Copying the machines' files: {0} of {1} ({2}%)…", Gb(done), Gb(total), (total == 0 ? 100 : done * 100 / total)));
                         lastReport.Restart();
                     }
                 }

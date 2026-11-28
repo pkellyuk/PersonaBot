@@ -54,7 +54,7 @@ internal sealed partial class AndroidSerialConsole(int port) : IAsyncDisposable
                 while (!Succeeded(output.ToString()))
                 {
                     var read = await stream.ReadAsync(buffer, listen.Token);
-                    if (read == 0) throw new IOException("Android's console closed.");
+                    if (read == 0) throw new IOException(Loc.Text("Android's console closed."));
                     output.Append(Encoding.ASCII.GetString(buffer, 0, read));
                     if (output.Length > 65536) output.Remove(0, output.Length - 4096);
                 }

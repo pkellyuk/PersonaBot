@@ -121,6 +121,9 @@ public enum ButtonKind
 /// </summary>
 public static class UiKit
 {
+    /// <summary>A choice in a list whose saved value stays English (an id) while the person reads it in their language.</summary>
+    public sealed record Choice(string Id, string Label) { public override string ToString() => Label; }
+
     public const string BarBackground = "#0E1628";
     public const string BarBorder = "#22304A";
     public const string Hover = "#1C2944";
@@ -214,7 +217,6 @@ public static class UiKit
     /// <summary>Changes a text button's label (and icon) keeping its kind and size.</summary>
     public static void SetText(ContentControl button, string label, string? icon = null, bool filledIcon = false, bool small = false, string? iconColour = null)
     {
-        label = Loc.Text(label);
         ArgumentNullException.ThrowIfNull(button);
         ArgumentException.ThrowIfNullOrWhiteSpace(label);
         var text = new TextBlock { Text = label, FontSize = small ? 12 : 13, FontWeight = FontWeight.Medium, VerticalAlignment = VerticalAlignment.Center };

@@ -114,7 +114,7 @@ public sealed class GuestFileTransfer(IGuestShell shell, GuestProfile profile)
     public async Task<IReadOnlyList<string>> ExportAsync(IReadOnlyList<string> paths, CancellationToken token)
     {
         if (paths.Count == 0 || paths.Count > 128 || paths.Any(p => !p.StartsWith('/') || p.Contains('\0')))
-            throw new IOException("Only local Linux files and folders can be copied.");
+            throw new IOException(Loc.Text("Only local Linux files and folders can be copied."));
         var id = NewId();
         var root = Path.Combine(Settings.Root, "Transfers"); Directory.CreateDirectory(root);
         var archive = Path.Combine(root, id + ".tar");
@@ -142,7 +142,7 @@ public sealed class GuestFileTransfer(IGuestShell shell, GuestProfile profile)
             var completed = await Task.WhenAny(server, guest);
             if (completed == server) await server; // Stop the guest if the transfer server failed.
             var result = await guest;
-            if (!result.TrimEnd().EndsWith("\nExit code: 0", StringComparison.Ordinal)) throw new IOException("The guest file copy failed. Check that curl is installed and the selected files are readable.");
+            if (!result.TrimEnd().EndsWith("\nExit code: 0", StringComparison.Ordinal)) throw new IOException(Loc.Text("The guest file copy failed. Check that curl is installed and the selected files are readable."));
             await server;
         }
         finally

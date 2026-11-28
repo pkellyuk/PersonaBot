@@ -52,7 +52,7 @@ internal sealed class TransferEndpoint : IDisposable
                     while (length > 0)
                     {
                         var read = await stream.ReadAsync(buffer.AsMemory(0, (int)Math.Min(buffer.Length, length)), limit.Token);
-                        if (read == 0) throw new EndOfStreamException("The guest transfer ended early.");
+                        if (read == 0) throw new EndOfStreamException(Loc.Text("The guest transfer ended early."));
                         await output.WriteAsync(buffer.AsMemory(0, read), limit.Token); length -= read;
                     }
                     await stream.WriteAsync(Encoding.ASCII.GetBytes("HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"), limit.Token);

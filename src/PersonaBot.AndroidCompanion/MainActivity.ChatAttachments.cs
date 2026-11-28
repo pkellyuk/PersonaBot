@@ -19,7 +19,7 @@ public sealed partial class MainActivity
         catch (ActivityNotFoundException)
         {
             _attachmentTarget = null;
-            Toast.MakeText(this, "No file picker is available.", ToastLength.Long)?.Show();
+            Toast.MakeText(this, Loc.Text("No file picker is available."), ToastLength.Long)?.Show();
         }
     }
 
@@ -35,7 +35,7 @@ public sealed partial class MainActivity
                 using var info = resolver.Query(uri, [displayName], null, null, null);
                 var name = info?.MoveToFirst() == true ? info.GetString(0) : null;
                 name = string.IsNullOrWhiteSpace(name) ? "attachment" : name.Trim();
-                if (name.Length > 160) throw new InvalidDataException("The attachment name is too long.");
+                if (name.Length > 160) throw new InvalidDataException(Loc.Text("The attachment name is too long."));
                 using var source = resolver.OpenInputStream(uri) ?? throw new IOException();
                 using var buffer = new MemoryStream();
                 var chunk = new byte[64 * 1024];
@@ -43,10 +43,10 @@ public sealed partial class MainActivity
                 while ((count = await source.ReadAsync(chunk)) != 0)
                 {
                     if (buffer.Length + count > CompanionUpload.MaximumBytes)
-                        throw new InvalidDataException("Choose a file up to 3 MB.");
+                        throw new InvalidDataException(Loc.Text("Choose a file up to 3 MB."));
                     buffer.Write(chunk, 0, count);
                 }
-                if (buffer.Length == 0) throw new InvalidDataException("The selected file is empty.");
+                if (buffer.Length == 0) throw new InvalidDataException(Loc.Text("The selected file is empty."));
                 return new CompanionUpload(name, buffer.ToArray());
             });
             if (!ReferenceEquals(client, _client)) return;
@@ -55,7 +55,7 @@ public sealed partial class MainActivity
         }
         catch (Exception ex) when (ex is InvalidDataException or IOException or Java.IO.IOException or Java.Lang.SecurityException or Java.Lang.IllegalArgumentException)
         {
-            Toast.MakeText(this, ex is InvalidDataException ? ex.Message : "Could not read the selected file.", ToastLength.Long)?.Show();
+            Toast.MakeText(this, ex is InvalidDataException ? ex.Message : Loc.Text("Could not read the selected file."), ToastLength.Long)?.Show();
         }
     }
 }

@@ -45,9 +45,9 @@ public sealed partial class MainActivity
     {
         var id = chat?.Key.PersonaId ?? _botId;
         var bot = _bots.FirstOrDefault(item => item.Id == id);
-        var name = chat?.Persona ?? bot?.Name ?? (_botId == null ? "All bots" : "Choose bot");
+        var name = chat?.Persona ?? bot?.Name ?? (_botId == null ? Loc.Text("All bots") : Loc.Text("Choose bot"));
         var avatar = bot?.Avatar ?? id;
-        var display = $"Switch bot. Current bot: {name}";
+        var display = Loc.Format("Switch bot. Current bot: {0}", name);
         if (Equals(picker.Tag?.ToString(), $"{display}|{avatar}")) return;
         picker.Tag = new Java.Lang.String($"{display}|{avatar}");
         picker.ContentDescription = display;
@@ -71,7 +71,7 @@ public sealed partial class MainActivity
         var token = page.Token;
         var list = Column();
         list.SetPadding(Dp(6), Dp(6), Dp(6), Dp(6));
-        var title = Label("Personas", 13, Muted, bold: true);
+        var title = Label(Loc.Text("Personas"), 13, Muted, bold: true);
         title.SetPadding(Dp(8), Dp(3), 0, Dp(6));
         list.AddView(title);
         var scroll = new ScrollView(this);
@@ -95,10 +95,10 @@ public sealed partial class MainActivity
             row.SetGravity(GravityFlags.CenterVertical);
             row.SetMinimumHeight(Dp(54));
             var working = _chats.Count(chat => chat.Key.PersonaId == id && chat.RunStatus == "Working");
-            var subtitle = bot == null ? "Chats across personas" : bot.Tagline;
-            if (working > 0) subtitle = string.IsNullOrWhiteSpace(subtitle) ? $"{working} working" : $"{subtitle} · {working} working";
+            var subtitle = bot == null ? Loc.Text("Chats across personas") : bot.Tagline;
+            if (working > 0) subtitle = string.IsNullOrWhiteSpace(subtitle) ? Loc.Format("{0} working", working) : Loc.Format("{0} · {1} working", subtitle, working);
             row.SetPadding(Dp(8), Dp(4), Dp(8), Dp(4));
-            AddBotRow(row, bot, bot?.Name ?? "All bots", subtitle, selected ? "✓" : null);
+            AddBotRow(row, bot, bot?.Name ?? Loc.Text("All bots"), subtitle, selected ? "✓" : null);
             list.AddView(row, new LinearLayout.LayoutParams(-1, -2) { BottomMargin = Dp(4) });
             row.Click += (_, _) =>
             {

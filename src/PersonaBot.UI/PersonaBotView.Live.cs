@@ -57,8 +57,8 @@ public sealed partial class PersonaBotView
     }
 
     private static string LiveTip(bool on) => on
-        ? "Live voice is on: just talk. It listens whenever the bot isn't speaking, sends what you say, speaks its answers, and you can talk over it to interrupt. Press to stop."
-        : "Live voice: a hands-free conversation. It listens whenever the bot isn't speaking, sends what you say, speaks its answers, and you can talk over it to interrupt.";
+        ? Loc.Text("Live voice is on: just talk. It listens whenever the bot isn't speaking, sends what you say, speaks its answers, and you can talk over it to interrupt. Press to stop.")
+        : Loc.Text("Live voice: a hands-free conversation. It listens whenever the bot isn't speaking, sends what you say, speaks its answers, and you can talk over it to interrupt.");
 
     private void StartLive(string where, Action<string> send, Button button, bool small)
     {
@@ -69,12 +69,12 @@ public sealed partial class PersonaBotView
         }
         if (!voice.CanHear)
         {
-            OfferVoiceDownload(VoiceModels.Hearing, "For Live voice, PersonaBot needs its speech recognition. It runs on this computer: nothing you say is sent anywhere.");
+            OfferVoiceDownload(VoiceModels.Hearing, Loc.Text("For Live voice, PersonaBot needs its speech recognition. It runs on this computer: nothing you say is sent anywhere."));
             return;
         }
         if (!voice.CanSpeak)
         {
-            OfferVoiceDownload(VoiceModels.Speech, "For Live voice, PersonaBot needs its voice. It runs on this computer: nothing is sent anywhere.");
+            OfferVoiceDownload(VoiceModels.Speech, Loc.Text("For Live voice, PersonaBot needs its voice. It runs on this computer: nothing is sent anywhere."));
             return;
         }
         StopLive("another Live conversation started");
@@ -82,7 +82,7 @@ public sealed partial class PersonaBotView
         _live = live;
         HookVoiceLevel(voice);
         Trace.WriteLine($"PersonaBotView.StartLive: {where}, talk over={CanTalkOver} (setting {VoicePreferences.TalkOver}, detector {voice.CanBargeIn})");
-        SetStatus(CanTalkOver ? "Live voice on: just talk. Talk over me to interrupt." : "Live voice on: just talk.");
+        SetStatus(CanTalkOver ? Loc.Text("Live voice on: just talk. Talk over me to interrupt.") : Loc.Text("Live voice on: just talk."));
         if (!voice.CanBargeIn && VoicePreferences.TalkOver)
             SetStatus(Loc.Text("Live voice on: just talk. (To interrupt me by talking over me, download the speech detector in Settings → Voice.)"));
         ShowLive(live, "idle", 0);
@@ -157,7 +157,7 @@ public sealed partial class PersonaBotView
                 Trace.TraceWarning($"PersonaBotView.LiveLoopAsync: listening failed ({live.Failures}): {ex.Message}");
                 if (live.Failures >= 3)
                 {
-                    SetStatus("Live voice stopped: couldn't listen (" + ex.Message + ")");
+                    SetStatus(Loc.Format("Live voice stopped: couldn't listen ({0})", ex.Message));
                     StopLive("listening kept failing");
                     break;
                 }

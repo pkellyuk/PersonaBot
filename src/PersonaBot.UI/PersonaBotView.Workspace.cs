@@ -26,7 +26,7 @@ public sealed partial class PersonaBotView
     private readonly Button _freeze = new() { Content = Loc.Text("Freeze & annotate"), IsEnabled = false };
     private readonly ToggleButton _draw = new() { Content = Loc.Text("✎ Draw") };
     private readonly Button _attach = new() { Content = Loc.Text("Attach screenshot"), IsEnabled = false };
-    private readonly TextBlock _desktopState = new() { Text = Loc.Text("LIVE"), Foreground = Brush("#34D399"), FontSize = 11, FontWeight = FontWeight.Bold };
+    private readonly TextBlock _desktopState = new() { Text = Loc.TextFor("desktop state", "LIVE"), Foreground = Brush("#34D399"), FontSize = 11, FontWeight = FontWeight.Bold };
     private readonly TextBlock _hint = new() { Text = "", FontSize = 12, Foreground = Brush("#A9B5CC"), TextWrapping = TextWrapping.Wrap };
     /// <summary>Typing into the guest on a touch screen, where the desktop view gets no keyboard.</summary>
     private readonly TextBox _guestKeys = new() { PlaceholderText = Loc.Text("Type into the desktop, then Enter"), FontSize = 13 };
@@ -34,7 +34,14 @@ public sealed partial class PersonaBotView
     private readonly Grid _busy = new() { ColumnDefinitions = new ColumnDefinitions("Auto,*"), ColumnSpacing = 8, Margin = new Thickness(12, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center, IsVisible = false };
     private readonly ToggleButton _multiline = new() { VerticalAlignment = VerticalAlignment.Center };
     private readonly TextBlock _composerHint = new() { VerticalAlignment = VerticalAlignment.Center, FontSize = 11, Foreground = Brush("#76839D"), TextWrapping = TextWrapping.NoWrap, TextTrimming = TextTrimming.CharacterEllipsis };
-    private readonly ComboBox _verbosity = UiKit.FieldLook(new ComboBox { ItemsSource = ReplyVerbosity.Options, MinWidth = 110 });
+    // The options are saved in English; the list shows them in the person's language.
+    private readonly ComboBox _verbosity = UiKit.FieldLook(new ComboBox { ItemsSource = ReplyVerbosity.Options.Select(option => new UiKit.Choice(option, ReplyVerbosity.Label(option))).ToList(), MinWidth = 110 });
+
+    private void SelectVerbosity(string? value)
+    {
+        var wanted = ReplyVerbosity.Display(value);
+        _verbosity.SelectedItem = (_verbosity.ItemsSource as IEnumerable<UiKit.Choice>)?.FirstOrDefault(choice => choice.Id == wanted);
+    }
     private readonly Button _thinking = UiKit.Kind(new Button { MinWidth = 104, MinHeight = 32, Padding = new Thickness(12, 5), FontSize = 12.5 }, ButtonKind.Secondary);
 
     private static Border Card(Control child, string background = "#121A2B") => new()
@@ -60,10 +67,10 @@ public sealed partial class PersonaBotView
         var appBar = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2 };
         foreach (var (icon, label, tip, action) in new (string, string, string, Action)[]
         {
-            (UiIcons.Calendar, "Calendar", "The bots' calendar: what is planned and when", ShowCalendarPanel),
-            (UiIcons.Goals, "Goals", "View AI goals for this chat", ShowGoalsBoard),
-            (UiIcons.Machine, "VM", "Machines and snapshots: start, switch, add or restore a Linux computer", ShowVmWindow),
-            (UiIcons.Settings, "Settings", "Provider, model, machine and app settings", ShowSettingsPanel)
+            (UiIcons.Calendar, Loc.Text("Calendar"), Loc.Text("The bots' calendar: what is planned and when"), ShowCalendarPanel),
+            (UiIcons.Goals, Loc.Text("Goals"), Loc.Text("View AI goals for this chat"), ShowGoalsBoard),
+            (UiIcons.Machine, Loc.Text("VM"), Loc.Text("Machines and snapshots: start, switch, add or restore a Linux computer"), ShowVmWindow),
+            (UiIcons.Settings, Loc.Text("Settings"), Loc.Text("Provider, model, machine and app settings"), ShowSettingsPanel)
         })
         {
             var button = new Button();
@@ -113,8 +120,9 @@ public sealed partial class PersonaBotView
         DockPanel.SetDock(_desktopState, Dock.Right); desktopHeader.Children.Add(_desktopState);
         _desktopState.VerticalAlignment = VerticalAlignment.Center;
         // Only worth showing when the desktop isn't simply live: pausing, paused or frozen.
-        _desktopState.IsVisible = _desktopState.Text != "LIVE";
-        _desktopState.PropertyChanged += (_, e) => { if (e.Property == TextBlock.TextProperty) _desktopState.IsVisible = (e.NewValue as string) != "LIVE"; };
+        var live = Loc.TextFor("desktop state", "LIVE");
+        _desktopState.IsVisible = _desktopState.Text != live;
+        _desktopState.PropertyChanged += (_, e) => { if (e.Property == TextBlock.TextProperty) _desktopState.IsVisible = (e.NewValue as string) != live; };
         desktopHeader.Children.Add(_activity); desktop.Children.Add(desktopHeader);
         // The bot timeline down the left of the desktop picture (it hides while empty).
         var stage = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*") };
@@ -135,7 +143,7 @@ public sealed partial class PersonaBotView
             controls.Margin = new Thickness(8);
             controls.Spacing = 6;
             controls.Children.Add(_guestKeys);
-            _hint.Text = "Tap to click · hold to right-click · drag to scroll";
+            _hint.Text = Loc.Text("Tap to click · hold to right-click · drag to scroll");
             // The composer must leave the Send button on screen above the keyboard.
             _prompt.MinHeight = 48;
             _prompt.MaxHeight = 110;
@@ -170,7 +178,7 @@ public sealed partial class PersonaBotView
             System.Diagnostics.Trace.WriteLine($"PersonaBotView.ShowWorkspace: Clear chat clicked for chat {_chatStore?.ActiveId}");
             ConfirmClearChat();
         };
-        AddChatHeaderLook(clearChat, UiIcons.ClearChat, "Clear", "Clear this chat: its messages and what the bot remembers of it. The chat stays in the list.");
+        AddChatHeaderLook(clearChat, UiIcons.ClearChat, Loc.Text("Clear"), Loc.Text("Clear this chat: its messages and what the bot remembers of it. The chat stays in the list."));
         // The issue report: this chat's request, screenshots, recordings and steps, as one page to share.
         var report = new Button();
         report.Click += async (_, _) =>
@@ -178,13 +186,13 @@ public sealed partial class PersonaBotView
             System.Diagnostics.Trace.WriteLine($"PersonaBotView.ShowWorkspace: Export report clicked for chat {_chatStore?.ActiveId}");
             await ExportReportAsync();
         };
-        AddChatHeaderLook(report, UiIcons.Report, "Export report", "Make a report of this chat to share: what was asked, each screenshot and recording with why, and the steps taken");
+        AddChatHeaderLook(report, UiIcons.Report, Loc.Text("Export report"), Loc.Text("Make a report of this chat to share: what was asked, each screenshot and recording with why, and the steps taken"));
         chatActions.Children.Add(clearChat); chatActions.Children.Add(report);
         DockPanel.SetDock(chatActions, Dock.Right); chatHeader.Children.Add(chatActions);
         var title = new StackPanel { Spacing = 3 };
         _chatTitle = new TextBlock { Text = Loc.Text("Testing chat"), FontWeight = FontWeight.SemiBold };
         title.Children.Add(_chatTitle);
-        _modelLabel.Text = _preview ? "Preview · AI disabled" : _settings.Model;
+        _modelLabel.Text = _preview ? Loc.Text("Preview · AI disabled") : _settings.Model;
         title.Children.Add(_modelLabel);
         var dragChat = new Border { Background = Brushes.Transparent, Child = title };
         chatHeader.Children.Add(dragChat);
@@ -225,14 +233,14 @@ public sealed partial class PersonaBotView
         var verbosityLabel = new TextBlock { Text = Loc.Text("Verbosity"), FontSize = 12, Foreground = Brush("#A9B5CC"), VerticalAlignment = VerticalAlignment.Center };
         preferences.Children.Add(verbosityLabel);
         preferenceRow.SizeChanged += (_, e) => verbosityLabel.IsVisible = e.NewSize.Width >= 400;
-        _verbosity.SelectedItem = ReplyVerbosity.Display(_settings.Verbosity);
+        SelectVerbosity(_settings.Verbosity);
         _verbosity.Margin = new Thickness(0); _thinking.Margin = new Thickness(0);
         _verbosity.MinWidth = compact ? 90 : 100; _thinking.MinWidth = compact ? 94 : 100;
         ToolTip.SetTip(_verbosity, Loc.Text("Human keeps the detailed reply in chat and speaks a short summary. Terse, normal and verbose set the written reply length."));
         UpdateThinkingButton();
         _verbosity.SelectionChanged += (_, _) =>
         {
-            if (_verbosity.SelectedItem is not string level) return;
+            if (_verbosity.SelectedItem is not UiKit.Choice { Id: var level }) return;
             _settings.Verbosity = level;
             System.Diagnostics.Trace.WriteLine($"PersonaBotView.ShowWorkspace: verbosity set to {_settings.Verbosity}");
             SaveChatPreferences();
@@ -262,7 +270,7 @@ public sealed partial class PersonaBotView
         // Talk instead of typing: the words go into the box, to check before sending.
         if (Voice != null)
         {
-            sendActions.Children.Add(MicButton(InsertSpoken, "Talk instead of typing: press, speak, and it stops when you pause"));
+            sendActions.Children.Add(MicButton(InsertSpoken, Loc.Text("Talk instead of typing: press, speak, and it stops when you pause")));
             // Live voice: a hands-free conversation with the chat.
             sendActions.Children.Add(LiveButton("chat", SendSpoken));
         }
@@ -398,15 +406,15 @@ public sealed partial class PersonaBotView
         NotifyRunChanged(goalRun);
         _pendingHover = null;
         _pauseCompletion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        _desktopState.Text = "PAUSING AI"; _desktopState.Foreground = Brush("#FBBF24");
-        _hint.Text = "Waiting for the current AI action to finish. Desktop input will remain available.";
+        _desktopState.Text = Loc.Text("PAUSING AI"); _desktopState.Foreground = Brush("#FBBF24");
+        _hint.Text = Loc.Text("Waiting for the current AI action to finish. Desktop input will remain available.");
         try
         {
             await _chat.Control.PauseAsync(_lifetime.Token);
             _pauseReady = true; _attach.IsEnabled = _frozen;
             UpdateBusyIndicator();
             RefreshGoalBar();
-            _desktopState.Text = _frozen ? "FROZEN" : "AI PAUSED · LIVE"; UpdateToolbarLooks();
+            _desktopState.Text = _frozen ? Loc.Text("FROZEN") : Loc.Text("AI PAUSED · LIVE"); UpdateToolbarLooks();
             UpdateDesktopHint();
             UpdateSendEnabled();
             System.Diagnostics.Trace.WriteLine($"PersonaBotView.PauseDesktopAsync: AI paused, frozen={_frozen}");
@@ -433,16 +441,16 @@ public sealed partial class PersonaBotView
         if (!frozen) RestoreLiveDisplayFrame();
         UpdateToolbarLooks();
         _attach.IsEnabled = frozen && _pauseReady;
-        _desktopState.Text = frozen ? "FROZEN" : _pauseReady ? "AI PAUSED · LIVE" : "LIVE";
+        _desktopState.Text = frozen ? Loc.Text("FROZEN") : _pauseReady ? Loc.Text("AI PAUSED · LIVE") : Loc.TextFor("desktop state", "LIVE");
         _desktopState.Foreground = Brush(_pauseReady || frozen ? "#FBBF24" : "#34D399");
         UpdateDesktopHint();
         System.Diagnostics.Trace.WriteLine($"PersonaBotView.SetScreenFrozen exit: state {_desktopState.Text}");
     }
 
     private void UpdateDesktopHint() => _hint.Text = _screen.Annotating
-        ? "Drawing: circle or point at something to show the bot. It goes with your next message."
-        : _frozen ? "Frozen frame · unfreeze to see your desktop interactions. AI stays paused."
-        : _pauseReady ? "AI paused · desktop is live. Hover, click, scroll or type; resume AI when ready."
+        ? Loc.Text("Drawing: circle or point at something to show the bot. It goes with your next message.")
+        : _frozen ? Loc.Text("Frozen frame · unfreeze to see your desktop interactions. AI stays paused.")
+        : _pauseReady ? Loc.Text("AI paused · desktop is live. Hover, click, scroll or type; resume AI when ready.")
         : "";
 
     private void ResumeDesktop()
@@ -460,7 +468,7 @@ public sealed partial class PersonaBotView
         RefreshGoalBar();
         RestoreLiveDisplayFrame();
         _attach.IsEnabled = false; UpdateToolbarLooks();
-        _desktopState.Text = "LIVE"; _desktopState.Foreground = Brush("#34D399");
+        _desktopState.Text = Loc.TextFor("desktop state", "LIVE"); _desktopState.Foreground = Brush("#34D399");
         UpdateDesktopHint();
         if (_computer != null) _screen.SetAiPointer(_computer.GetCursorPosition());
         _chat?.Control.Resume(); UpdateSendEnabled();
@@ -478,13 +486,13 @@ public sealed partial class PersonaBotView
         // The level's colour is a dot beside the label, so the button keeps the look of the ones around it.
         var content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7 };
         content.Children.Add(new Avalonia.Controls.Shapes.Ellipse { Width = 8, Height = 8, Fill = Brush(color), VerticalAlignment = VerticalAlignment.Center });
-        content.Children.Add(new TextBlock { Text = "Effort " + (effort == "none" ? "off" : effort ?? "auto"), VerticalAlignment = VerticalAlignment.Center });
+        content.Children.Add(new TextBlock { Text = Loc.Format("Effort {0}", (effort == "none" ? Loc.TextFor("thinking effort", "off") : effort ?? Loc.TextFor("thinking effort", "auto"))), VerticalAlignment = VerticalAlignment.Center });
         _thinking.Content = content;
         System.Diagnostics.Trace.WriteLine($"PersonaBotView.UpdateThinkingButton: effort {effort ?? "auto"}");
-        ToolTip.SetTip(_thinking, "Thinking effort: " + (effort ?? "provider default") + ". Click to cycle " + string.Join(", ", _settings.ThinkingLevels) + ". Applies to the next model request. Right-click to reset to auto.");
+        ToolTip.SetTip(_thinking, Loc.Format("Thinking effort: {0}. Click to cycle {1}. Applies to the next model request. Right-click to reset to auto.", (effort ?? Loc.TextFor("thinking effort", "provider default")), string.Join(", ", _settings.ThinkingLevels)));
         if (_thinking.ContextMenu == null)
         {
-            var reset = UiKit.MenuEntry("Use the provider's default (auto)", UiIcons.Restart, () => { System.Diagnostics.Trace.WriteLine("PersonaBotView.UpdateThinkingButton: effort reset to auto"); _settings.ReasoningEffort = null; UpdateThinkingButton(); SaveChatPreferences(); });
+            var reset = UiKit.MenuEntry(Loc.Text("Use the provider's default (auto)"), UiIcons.Restart, () => { System.Diagnostics.Trace.WriteLine("PersonaBotView.UpdateThinkingButton: effort reset to auto"); _settings.ReasoningEffort = null; UpdateThinkingButton(); SaveChatPreferences(); });
             _thinking.ContextMenu = new ContextMenu { ItemsSource = new[] { reset } };
         }
     }
@@ -493,7 +501,7 @@ public sealed partial class PersonaBotView
     {
         System.Diagnostics.Trace.WriteLine($"PersonaBotView.SaveChatPreferences: preview={_preview}");
         try { if (!_preview) _settings.Save(); }
-        catch (Exception ex) { System.Diagnostics.Trace.TraceWarning($"PersonaBotView.SaveChatPreferences: could not save: {ex.Message}"); SetStatus("Chat preferences apply now but could not be saved: " + ex.Message); }
+        catch (Exception ex) { System.Diagnostics.Trace.TraceWarning($"PersonaBotView.SaveChatPreferences: could not save: {ex.Message}"); SetStatus(Loc.Format("Chat preferences apply now but could not be saved: {0}", ex.Message)); }
     }
 
     private bool _hoverPumping;
@@ -535,7 +543,7 @@ public sealed partial class PersonaBotView
             if (!hover) _chat?.NotifyOperatorInteraction();
         }
         catch (OperationCanceledException) { }
-        catch (Exception ex) { System.Diagnostics.Trace.TraceWarning($"PersonaBotView.ManualAsync: the person's input failed (hover={hover}): {ex.Message}"); SetStatus("Guest input: " + ex.Message); }
+        catch (Exception ex) { System.Diagnostics.Trace.TraceWarning($"PersonaBotView.ManualAsync: the person's input failed (hover={hover}): {ex.Message}"); SetStatus(Loc.Format("Guest input: {0}", ex.Message)); }
         finally
         {
             _manualInput.Release();
@@ -554,8 +562,9 @@ public sealed partial class PersonaBotView
         }
         catch (Exception ex) { System.Diagnostics.Trace.TraceWarning($"PersonaBotView.StageScreenshot: failed: {ex}"); SetStatus(ex.Message); }
     }
-    private void SetAttachment(byte[] image, string label = "Frozen screenshot attached")
+    private void SetAttachment(byte[] image, string? label = null)
     {
+            label ??= Loc.Text("Frozen screenshot attached");
             System.Diagnostics.Trace.WriteLine($"PersonaBotView.SetAttachment: {image.Length} bytes, label '{label}'");
             ClearAttachment(); _attachment = image;
             _attachmentPreview.Children.Clear();
@@ -574,13 +583,28 @@ public sealed partial class PersonaBotView
         var generation = _chatGeneration;
         Dispatcher.UIThread.Post(() => { if (generation == _chatGeneration) AppendMessage(role, text); });
     }
+    /// <summary>A chat role as the person reads it. The roles themselves are saved in the transcript, so they stay English.</summary>
+    private string RoleLabel(string role) => role switch
+    {
+        "PersonaBot" => BotName,
+        "You" => Loc.Text("You"),
+        "Error" => Loc.Text("Error"),
+        "Tool" => Loc.Text("Tool"),
+        "Result" => Loc.Text("Result"),
+        "Thinking" => Loc.Text("Thinking"),
+        "Context" => Loc.Text("Context"),
+        "Setup" => Loc.Text("Setup"),
+        "Startup needs attention" => Loc.Text("Startup needs attention"),
+        _ => role
+    };
+
     private void AppendMessage(string role, string text, byte[]? image = null, DateTimeOffset? time = null, bool fromRun = false)
     {
         var timestamp = time ?? DateTimeOffset.Now;
         _entries.Add(new TranscriptEntry(role, text, image, timestamp));
         var wasAtEnd = _scroll == null || _scroll.Offset.Y >= _scroll.Extent.Height - _scroll.Viewport.Height - 60;
         var panel = new StackPanel { Spacing = 8 };
-        var header = new TextBlock { Text = (role == "PersonaBot" ? BotName : role) + "   ·   " + timestamp.ToLocalTime().ToString("HH:mm"), FontSize = 11, FontWeight = FontWeight.SemiBold, Foreground = Brush("#D7E0F0"), VerticalAlignment = VerticalAlignment.Center };
+        var header = new TextBlock { Text = RoleLabel(role) + "   ·   " + timestamp.ToLocalTime().ToString("HH:mm"), FontSize = 11, FontWeight = FontWeight.SemiBold, Foreground = Brush("#D7E0F0"), VerticalAlignment = VerticalAlignment.Center };
         if (role == "PersonaBot" && Voice != null)
         {
             // The bot's replies can be read aloud.
@@ -594,10 +618,10 @@ public sealed partial class PersonaBotView
         }
         else panel.Children.Add(header);
         if (role is "Tool" or "Result")
-            panel.Children.Add(new Expander { Header = role == "Tool" ? text : "Tool result", IsExpanded = false, HorizontalAlignment = HorizontalAlignment.Stretch,
+            panel.Children.Add(new Expander { Header = role == "Tool" ? text : Loc.Text("Tool result"), IsExpanded = false, HorizontalAlignment = HorizontalAlignment.Stretch,
                 Content = new SelectableTextBlock { Text = text, TextWrapping = TextWrapping.Wrap, FontFamily = new FontFamily("Consolas"), FontSize = 12 } });
         else if (role == "Thinking")
-            panel.Children.Add(new Expander { Header = ActivityText.FromReply(text) ?? "Thinking", IsExpanded = false, HorizontalAlignment = HorizontalAlignment.Stretch,
+            panel.Children.Add(new Expander { Header = ActivityText.FromReply(text) ?? Loc.Text("Thinking"), IsExpanded = false, HorizontalAlignment = HorizontalAlignment.Stretch,
                 Content = new SelectableTextBlock { Text = text, TextWrapping = TextWrapping.Wrap, FontSize = 12, Foreground = Brush("#D8CCFF") } });
         else panel.Children.Add(new MarkdownText { Text = text, FontSize = 14, Foreground = Brush("#F3F7FF") });
         if (image != null) panel.Children.Add(new Image { Source = new Bitmap(new MemoryStream(image)), MaxHeight = 200, Stretch = Stretch.Uniform, HorizontalAlignment = HorizontalAlignment.Left });
@@ -660,7 +684,7 @@ public sealed partial class PersonaBotView
         var image = _attachment;
         var files = TakeFiles();
         var text = !string.IsNullOrWhiteSpace(_prompt.Text) ? ComposerCommands.MessageText(_prompt.Text)!
-            : image != null ? "Please review the marked area in this screenshot." : "Please look at the attached file(s).";
+            : image != null ? Loc.Text("Please review the marked area in this screenshot.") : Loc.Text("Please look at the attached file(s).");
         _prompt.Text = ""; ClearAttachment();
         _screen.ClearAnnotations();
         if (_run != null && _pauseReady)
@@ -695,7 +719,7 @@ public sealed partial class PersonaBotView
         if (_chat == null)
         {
             System.Diagnostics.Trace.WriteLine("PersonaBotView.StartRunAsync: no chat open, nothing run");
-            ended?.Invoke(BookingOutcome.Failed, "No chat was open.");
+            ended?.Invoke(BookingOutcome.Failed, Loc.Text("No chat was open."));
             return;
         }
         System.Diagnostics.Trace.WriteLine($"PersonaBotView.StartRunAsync enter: {text.Length} chars, image={image != null}, files={files?.Count ?? 0}, queued={_queue.Count}");
@@ -744,12 +768,12 @@ public sealed partial class PersonaBotView
             cancelled = true;
             // Stop is the person's decision; a run cut short by closing or by a new message is only interrupted.
             if (!_lifetime.IsCancellationRequested && !_immediatePending && !_closing)
-                foreach (var stopped in chat.RunGoalIds) ChatGoals.EndRun(stopped, GoalRunState.Stopped, "You stopped this run.");
+                foreach (var stopped in chat.RunGoalIds) ChatGoals.EndRun(stopped, GoalRunState.Stopped, Loc.Text("You stopped this run."));
             System.Diagnostics.Trace.WriteLine($"PersonaBotView.StartRunAsync: stopped (immediate message pending={_immediatePending}, in the background={run.InBackground})");
-            if (run.InBackground) emit("PersonaBot", "Stopped.");
+            if (run.InBackground) emit("PersonaBot", Loc.Text("Stopped."));
             else
             {
-                if (!_immediatePending) emit("PersonaBot", "Stopped. Inspect the desktop or send another instruction when ready.");
+                if (!_immediatePending) emit("PersonaBot", Loc.Text("Stopped. Inspect the desktop or send another instruction when ready."));
                 ShowActivity(Loc.Text("Stopped."));
             }
         }
@@ -786,7 +810,7 @@ public sealed partial class PersonaBotView
             run.Finished.TrySetResult();
             NotifyRunChanged(run);
             NoteGuideRunFinished();
-            try { SaveCurrentChat(); RefreshChatList(); } catch (Exception ex) { System.Diagnostics.Trace.TraceWarning($"PersonaBotView.StartRunAsync: chat could not be saved: {ex.Message}"); SetStatus("Chat could not be saved: " + ex.Message); }
+            try { SaveCurrentChat(); RefreshChatList(); } catch (Exception ex) { System.Diagnostics.Trace.TraceWarning($"PersonaBotView.StartRunAsync: chat could not be saved: {ex.Message}"); SetStatus(Loc.Format("Chat could not be saved: {0}", ex.Message)); }
             System.Diagnostics.Trace.WriteLine($"PersonaBotView.StartRunAsync exit: replied={replied}, queued={_queue.Count}");
             ContinueQueueAfterRun();
             // Only after a finished reply with nothing queued next; SuggestReplyAsync checks again itself.

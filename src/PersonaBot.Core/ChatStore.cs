@@ -10,7 +10,7 @@ namespace PersonaBot;
 public sealed class SavedChat
 {
     public string Id { get; set; } = Guid.NewGuid().ToString("N");
-    public string Title { get; set; } = "New chat";
+    public string Title { get; set; } = Loc.Text("New chat");
     public bool Pinned { get; set; }
     public bool Renamed { get; set; }
     public DateTimeOffset Updated { get; set; } = DateTimeOffset.UtcNow;
@@ -281,7 +281,7 @@ public sealed class ChatStore
         if (!new ConversationPersistenceService(StateId(chat.Id), _projectId).SaveStateAsync(conversation).GetAwaiter().GetResult())
         {
             Trace.TraceError($"ChatStore.SaveContent: the conversation of {chat.Id} ({state.History.Count} messages) could not be saved");
-            throw new IOException("The chat's conversation could not be saved to the database.");
+            throw new IOException(Loc.Text("The chat's conversation could not be saved to the database."));
         }
         _db.Execute("UPDATE Threads SET Name = @Name, LastModifiedAt = @Now WHERE Id = @Id",
             P("@Name", chat.Title), P("@Now", now.ToString("O")), P("@Id", chat.Id));
@@ -353,7 +353,7 @@ public sealed class ChatStore
         if (string.IsNullOrWhiteSpace(title))
         {
             Trace.TraceWarning($"ChatStore.Rename: refused an empty name for {id}");
-            throw new ArgumentException("Enter a chat name.");
+            throw new ArgumentException(Loc.Text("Enter a chat name."));
         }
         Trace.WriteLine($"ChatStore.Rename enter: {id}, {title.Trim().Length} chars");
         Find(id);

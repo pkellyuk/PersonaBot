@@ -35,7 +35,7 @@ public sealed partial class PersonaBotView
             _chatListDock.Child = null;
             if (!_desktopFullscreen)
             {
-                _floatingChatList ??= new FloatingWindow(_floatLayer, "Chats", _settings.ChatListFloatingWidth,
+                _floatingChatList ??= new FloatingWindow(_floatLayer, Loc.Text("Chats"), _settings.ChatListFloatingWidth,
                     _settings.ChatListFloatingHeight, _settings.ChatListFloatingX, _settings.ChatListFloatingY,
                     () =>
                     {
@@ -77,7 +77,7 @@ public sealed partial class PersonaBotView
             Width = 8, Background = Brushes.Transparent, HorizontalAlignment = HorizontalAlignment.Right,
             Cursor = new Cursor(StandardCursorType.SizeWestEast)
         };
-        ToolTip.SetTip(edge, "Drag to resize the chat list");
+        ToolTip.SetTip(edge, Loc.Text("Drag to resize the chat list"));
         Point? start = null;
         double startWidth = 0;
         edge.PointerPressed += (_, e) =>

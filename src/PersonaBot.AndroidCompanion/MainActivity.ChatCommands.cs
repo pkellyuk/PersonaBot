@@ -21,7 +21,7 @@ public sealed partial class MainActivity
             scroll.Visibility = commands.Count == 0 ? ViewStates.Gone : ViewStates.Visible;
             foreach (var command in commands)
             {
-                var row = Card(Label(command.Text, 14, Accent, bold: true), Label(command.Description, 12, Muted));
+                var row = Card(Label(command.Text, 14, Accent, bold: true), Label(Loc.Text(command.Description), 12, Muted));
                 row.Clickable = row.Focusable = true;
                 row.Click += (_, _) =>
                 {
@@ -50,7 +50,7 @@ public sealed partial class MainActivity
         if (parsed.Command is ComposerCommand.Help or ComposerCommand.Unknown)
         {
             Accept();
-            ShowCommandHelp(parsed.Command == ComposerCommand.Unknown ? $"Unknown command: {parsed.Argument}" : null);
+            ShowCommandHelp(parsed.Command == ComposerCommand.Unknown ? Loc.Format("Unknown command: {0}", parsed.Argument) : null);
             return;
         }
         if (parsed.Command == ComposerCommand.Clear && !await ConfirmClearAsync(token)) return;
@@ -65,7 +65,7 @@ public sealed partial class MainActivity
                 if (token.IsCancellationRequested) return;
                 if (created.CreatedChat is not { } newChat)
                 {
-                    status.Text = created.Error ?? "The PC could not create the chat.";
+                    status.Text = created.Error ?? Loc.Text("The PC could not create the chat.");
                     return;
                 }
                 Accept();
@@ -83,11 +83,11 @@ public sealed partial class MainActivity
             if (parsed.Command == ComposerCommand.ResumeGoal && goal == null)
             {
                 using var choices = Dialog();
-                choices.SetTitle("Resume a goal");
+                choices.SetTitle(Loc.Text("Resume a goal"));
                 choices.SetItems(reply.Goals.Select(item => item.Title).ToArray(), (_, selected) =>
                     _ = SubmitChatCommandAsync(client, chat, text, null, id, send, status, token, resetHistory,
                         reply.Goals[selected.Which].Id));
-                choices.SetNegativeButton("Cancel", (_, _) => { });
+                choices.SetNegativeButton(Loc.Text("Cancel"), (_, _) => { });
                 choices.Show();
             }
             else ShowChatWork(reply.Goals, reply.Tasks ?? [], token, outcome =>
@@ -95,7 +95,7 @@ public sealed partial class MainActivity
         }
         catch (Exception ex) when (IsConnectionFailure(ex))
         {
-            if (!token.IsCancellationRequested) status.Text = "Could not confirm the command. Try again.";
+            if (!token.IsCancellationRequested) status.Text = Loc.Text("Could not confirm the command. Try again.");
         }
         finally
         {
@@ -107,10 +107,10 @@ public sealed partial class MainActivity
     {
         var result = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         using var builder = Dialog();
-        builder.SetTitle("Clear chat?");
-        builder.SetMessage("Clear this chat’s messages, queue, and working checklist. A running task will stop.");
-        builder.SetNegativeButton("Cancel", (_, _) => result.TrySetResult(false));
-        builder.SetPositiveButton("Clear chat", (_, _) => result.TrySetResult(true));
+        builder.SetTitle(Loc.Text("Clear chat?"));
+        builder.SetMessage(Loc.Text("Clear this chat’s messages, queue, and working checklist. A running task will stop."));
+        builder.SetNegativeButton(Loc.Text("Cancel"), (_, _) => result.TrySetResult(false));
+        builder.SetPositiveButton(Loc.Text("Clear chat"), (_, _) => result.TrySetResult(true));
         using var dialog = builder.Create()!;
         dialog.DismissEvent += (_, _) => result.TrySetResult(false);
         using var cancel = token.Register(() => RunOnUiThread(dialog.Dismiss));
@@ -123,40 +123,40 @@ public sealed partial class MainActivity
         var rows = Column();
         if (error != null) AddSpaced(rows, Label(error, 14, Amber));
         foreach (var command in ComposerCommands.Entries)
-            AddSpaced(rows, Card(Label(command.Text, 14, Accent, bold: true), Label(command.Description, 13, Muted)));
-        AddSpaced(rows, Label("Use // to send a message that starts with a slash.", 13, Muted));
-        ShowChatPanel("Slash commands", rows);
+            AddSpaced(rows, Card(Label(command.Text, 14, Accent, bold: true), Label(Loc.Text(command.Description), 13, Muted)));
+        AddSpaced(rows, Label(Loc.Text("Use // to send a message that starts with a slash."), 13, Muted));
+        ShowChatPanel(Loc.Text("Slash commands"), rows);
     }
 
     private void ShowChatWork(IReadOnlyList<CompanionGoal> goals, IReadOnlyList<CompanionWorkItem> checklist,
         CancellationToken token, Action<string> start)
     {
         var rows = Column();
-        var outcome = Field("Outcome for the bot to achieve", "");
-        var achieve = ActionButton("Achieve goal", primary: true);
+        var outcome = Field(Loc.Text("Outcome for the bot to achieve"), "");
+        var achieve = ActionButton(Loc.Text("Achieve goal"), primary: true);
         var actions = Card(outcome, achieve);
         AddSpaced(rows, actions);
-        if (goals.Count == 0) AddSpaced(rows, Label("No saved goals", 14, Muted));
+        if (goals.Count == 0) AddSpaced(rows, Label(Loc.Text("No saved goals"), 14, Muted));
         foreach (var goal in goals)
         {
-            var card = Card(Label(goal.Title, 16, bold: true), Label($"{goal.Status} · {goal.Progress}", 13, Accent));
+            var card = Card(Label(goal.Title, 16, bold: true), Label($"{StateLabel(goal.Status)} · {goal.Progress}", 13, Accent));
             if (!string.IsNullOrWhiteSpace(goal.Outcome) && goal.Outcome != goal.Title) card.AddView(Label(goal.Outcome, 14));
             if (goal.Blocker != null) card.AddView(Label(goal.Blocker, 13, Amber));
             foreach (var item in goal.Tasks) card.AddView(WorkItem(item));
             if (goal.Criteria is { Count: > 0 } criteria)
             {
-                AddSpaced(card, Label("Success criteria", 14, bold: true));
+                AddSpaced(card, Label(Loc.Text("Success criteria"), 14, bold: true));
                 foreach (var item in criteria) card.AddView(WorkItem(item));
             }
             AddSpaced(rows, card);
         }
         if (checklist.Count != 0)
         {
-            var card = Card(Label("Working checklist", 16, bold: true));
+            var card = Card(Label(Loc.Text("Working checklist"), 16, bold: true));
             foreach (var item in checklist) card.AddView(WorkItem(item));
             AddSpaced(rows, card);
         }
-        var dialog = ShowChatPanel("Goals and tasks", rows);
+        var dialog = ShowChatPanel(Loc.Text("Goals and tasks"), rows);
         achieve.Click += (_, _) =>
         {
             if (token.IsCancellationRequested || outcome.Text?.Trim() is not { Length: > 0 and <= 3_994 } text) return;
@@ -168,7 +168,7 @@ public sealed partial class MainActivity
 
     private View WorkItem(CompanionWorkItem item)
     {
-        var label = item.Status.Replace('_', ' ');
+        var label = StateLabel(item.Status);
         return string.IsNullOrWhiteSpace(item.Details)
             ? Label($"{item.Title} · {label}", 13, Muted)
             : Label($"{item.Title} · {label}\n{item.Details}", 13, Muted);
@@ -182,7 +182,7 @@ public sealed partial class MainActivity
         using var dialog = Dialog();
         dialog.SetTitle(title);
         dialog.SetView(scroll);
-        dialog.SetPositiveButton("Done", (_, _) => { });
+        dialog.SetPositiveButton(Loc.Text("Done"), (_, _) => { });
         return dialog.Show()!;
     }
 
@@ -190,7 +190,7 @@ public sealed partial class MainActivity
         Action onChanged)
     {
         if (token.IsCancellationRequested) return;
-        var actions = new[] { "Rename", chat.Pinned ? "Unpin" : "Pin to top", "Move up", "Move down", "Delete chat" };
+        var actions = new[] { Loc.Text("Rename"), chat.Pinned ? Loc.Text("Unpin") : Loc.Text("Pin to top"), Loc.Text("Move up"), Loc.Text("Move down"), Loc.Text("Delete chat") };
         using var builder = Dialog();
         builder.SetTitle(chat.Title);
         builder.SetItems(actions, (_, item) =>
@@ -198,13 +198,13 @@ public sealed partial class MainActivity
             switch (item.Which)
             {
                 case 0:
-                    var title = Field("Chat name", chat.Title);
+                    var title = Field(Loc.Text("Chat name"), chat.Title);
                     using (var rename = Dialog())
                     {
-                        rename.SetTitle("Rename chat");
+                        rename.SetTitle(Loc.Text("Rename chat"));
                         rename.SetView(title);
-                        rename.SetPositiveButton("Save", (_, _) => _ = ChangeAsync("rename-chat", title.Text?.Trim()));
-                        rename.SetNegativeButton("Cancel", (_, _) => { });
+                        rename.SetPositiveButton(Loc.Text("Save"), (_, _) => _ = ChangeAsync("rename-chat", title.Text?.Trim()));
+                        rename.SetNegativeButton(Loc.Text("Cancel"), (_, _) => { });
                         rename.Show();
                     }
                     break;
@@ -214,10 +214,10 @@ public sealed partial class MainActivity
                 case 4:
                     using (var confirm = Dialog())
                     {
-                        confirm.SetTitle("Delete chat?");
-                        confirm.SetMessage("Delete this chat, its messages, and its goals?");
-                        confirm.SetPositiveButton("Delete", (_, _) => _ = ChangeAsync("delete-chat", null));
-                        confirm.SetNegativeButton("Cancel", (_, _) => { });
+                        confirm.SetTitle(Loc.Text("Delete chat?"));
+                        confirm.SetMessage(Loc.Text("Delete this chat, its messages, and its goals?"));
+                        confirm.SetPositiveButton(Loc.Text("Delete"), (_, _) => _ = ChangeAsync("delete-chat", null));
+                        confirm.SetNegativeButton(Loc.Text("Cancel"), (_, _) => { });
                         confirm.Show();
                     }
                     break;
@@ -250,7 +250,7 @@ public sealed partial class MainActivity
             }
             catch (Exception ex) when (IsConnectionFailure(ex))
             {
-                if (!token.IsCancellationRequested) status.Text = "Could not confirm the chat change.";
+                if (!token.IsCancellationRequested) status.Text = Loc.Text("Could not confirm the chat change.");
             }
         }
     }
@@ -279,35 +279,38 @@ public sealed partial class MainActivity
             if (token.IsCancellationRequested) return;
             if (reply.ChatPreferences is not { } preferences)
             {
-                status.Text = reply.Error ?? "Response settings are unavailable.";
+                status.Text = reply.Error ?? Loc.Text("Response settings are unavailable.");
                 return;
             }
             var rows = Column();
             if (!string.IsNullOrEmpty(preferences.Model))
                 AddSpaced(rows, Label(preferences.Model, 14, Muted));
-            var verbosity = ActionButton($"Verbosity · {preferences.Verbosity}");
-            var effort = ActionButton($"Thinking effort · {preferences.Effort ?? "Provider default"}");
+            var verbosity = ActionButton(Loc.Format("Verbosity · {0}", VerbosityLabel(preferences.Verbosity)));
+            var effort = ActionButton(Loc.Format("Thinking effort · {0}", preferences.Effort ?? Loc.Text("Provider default")));
             AddSpaced(rows, verbosity);
             AddSpaced(rows, effort);
-            var dialog = ShowChatPanel("Response settings", rows);
-            verbosity.Click += (_, _) => Choose("Verbosity", "verbosity", preferences.VerbosityOptions.ToArray(), false);
-            effort.Click += (_, _) => Choose("Thinking effort", "effort", ["Provider default", .. preferences.EffortLevels], true);
+            var dialog = ShowChatPanel(Loc.Text("Response settings"), rows);
+            var levels = preferences.VerbosityOptions.ToArray();
+            verbosity.Click += (_, _) => Choose(Loc.Text("Verbosity"), "verbosity", levels, levels.Select(VerbosityLabel).ToArray(), false);
+            string[] efforts = [Loc.Text("Provider default"), .. preferences.EffortLevels];
+            effort.Click += (_, _) => Choose(Loc.Text("Thinking effort"), "effort", efforts, efforts, true);
 
-            void Choose(string title, string setting, string[] choices, bool firstIsDefault)
+            // The PC is sent the choice itself; the person reads its label.
+            void Choose(string title, string setting, string[] choices, string[] labels, bool firstIsDefault)
             {
                 dialog.Dismiss();
                 using var options = Dialog();
                 options.SetTitle(title);
-                options.SetItems(choices, (_, item) =>
+                options.SetItems(labels, (_, item) =>
                     _ = ShowResponseSettingsAsync(client, chat, status, token, setting,
                         firstIsDefault && item.Which == 0 ? null : choices[item.Which]));
-                options.SetNegativeButton("Cancel", (_, _) => { });
+                options.SetNegativeButton(Loc.Text("Cancel"), (_, _) => { });
                 options.Show();
             }
         }
         catch (Exception ex) when (IsConnectionFailure(ex))
         {
-            if (!token.IsCancellationRequested) status.Text = "Could not reach the PC’s response settings.";
+            if (!token.IsCancellationRequested) status.Text = Loc.Text("Could not reach the PC’s response settings.");
         }
     }
 }

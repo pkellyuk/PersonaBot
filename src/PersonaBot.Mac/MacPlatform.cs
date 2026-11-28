@@ -12,7 +12,7 @@ public sealed class MacPlatform : IPersonaBotPlatform
 
     public string HostName => "macOS";
     public bool PreferCompactLayout => false;
-    public string ApiKeyHint => "API key (stored in your macOS Keychain)";
+    public string ApiKeyHint => Loc.Text("API key (stored in your macOS Keychain)");
     public GuestProfile Profile { get; } = new()
     {
         MachineDescription = "macOS displays this conversation. Every tool targets a separate ARM64 Debian 13 VM in QEMU with Apple HVF, IceWM and Firefox ESR at 1280 × 800. No Mac folders, clipboard or host tools are shared. Home folders under /home persist. User-mode NAT reaches public and local development sites within the user's testing scope.",
@@ -61,7 +61,7 @@ public sealed class MacPlatform : IPersonaBotPlatform
     public string? CannotRun(Machine machine)
     {
         ArgumentNullException.ThrowIfNull(machine);
-        return machine.IsOriginal ? null : $"{machine.Name} can't run on the Mac yet: adding machines comes in the next update.";
+        return machine.IsOriginal ? null : Loc.Format("{0} can't run on the Mac yet: adding machines comes in the next update.", machine.Name);
     }
 
     public bool HasHypervisor => true;
@@ -100,21 +100,21 @@ public sealed class MacPlatform : IPersonaBotPlatform
         ArgumentNullException.ThrowIfNull(settings);
         ArgumentNullException.ThrowIfNull(status);
         MacLog.Write("MacPlatform.AfterStartAsync enter");
-        status("Checking the Debian desktop and Firefox…");
+        status(Loc.Text("Checking the Debian desktop and Firefox…"));
         var result = await runtime.Shell.ExecuteAsync($"test -f {GuestNames.ProvisionedMarker} && DISPLAY=:0 xdotool search --onlyvisible --class firefox", token);
         if (!result.TrimEnd().EndsWith("Exit code: 0", StringComparison.Ordinal))
         {
-            throw new IOException("The Debian desktop is not ready. Check Vm/guest-boot.log and Vm/qemu.log.");
+            throw new IOException(Loc.Text("The Debian desktop is not ready. Check Vm/guest-boot.log and Vm/qemu.log."));
         }
         // The session sets 1280 × 800 at boot; any other machine size is applied here.
         var mode = $"{runtime.ScreenBounds.Width}x{runtime.ScreenBounds.Height}";
         if (mode != "1280x800")
         {
-            status($"Setting the desktop to {runtime.ScreenBounds.Width} × {runtime.ScreenBounds.Height}…");
+            status(Loc.Format("Setting the desktop to {0} × {1}…", runtime.ScreenBounds.Width, runtime.ScreenBounds.Height));
             var resize = await runtime.Shell.ExecuteAsync($"output=$(DISPLAY=:0 xrandr --query | awk '/ connected/{{print $1; exit}}'); test -n \"$output\" && DISPLAY=:0 xrandr --output \"$output\" --mode {mode}", token);
             if (!resize.TrimEnd().EndsWith("Exit code: 0", StringComparison.Ordinal))
             {
-                throw new IOException($"The desktop could not be set to {mode}: " + resize);
+                throw new IOException(Loc.Format("The desktop could not be set to {0}: {1}", mode, resize));
             }
         }
         MacLog.Write("MacPlatform.AfterStartAsync exit");
@@ -132,7 +132,7 @@ public sealed class MacPlatform : IPersonaBotPlatform
         var panel = new StackPanel { Spacing = 8 };
         foreach (var (label, control) in new (string, Control)[]
         {
-            ("QEMU executable", _qemu), ("Virtual CPUs", _cpus), ("RAM · MB", _ram), ("Persistent disk · GB", _disk)
+            (Loc.Text("QEMU executable"), _qemu), (Loc.Text("Virtual CPUs"), _cpus), (Loc.Text("RAM · MB"), _ram), (Loc.Text("Persistent disk · GB"), _disk)
         })
         {
             panel.Children.Add(new TextBlock { Text = label });
@@ -140,7 +140,7 @@ public sealed class MacPlatform : IPersonaBotPlatform
         }
         panel.Children.Add(new TextBlock
         {
-            Text = "Apple Silicon · Debian 13 · 1280 × 800. Setup downloads Linux and installs Firefox; allow several minutes. No Mac folders are shared. Chat and guest files persist; the desktop restarts on reopening.",
+            Text = Loc.Text("Apple Silicon · Debian 13 · 1280 × 800. Setup downloads Linux and installs Firefox; allow several minutes. No Mac folders are shared. Chat and guest files persist; the desktop restarts on reopening."),
             TextWrapping = TextWrapping.Wrap, Foreground = Brushes.LightGray
         });
         MacLog.Write("MacPlatform.CreateMachineSettings exit");
@@ -166,11 +166,11 @@ public sealed class MacPlatform : IPersonaBotPlatform
         NormalizeQemu(settings);
         if (!File.Exists(settings.QemuPath) || Path.GetFileName(settings.QemuPath) != "qemu-system-aarch64")
         {
-            throw new ArgumentException("Install QEMU with Homebrew and select qemu-system-aarch64.");
+            throw new ArgumentException(Loc.Text("Install QEMU with Homebrew and select qemu-system-aarch64."));
         }
         if (settings.CpuCount is < 1 or > 64 || settings.MemoryMb is < 2048 or > 131072 || settings.DiskGb is < 10 or > 512)
         {
-            throw new ArgumentException("Use 1–64 CPUs, 2048–131072 MB RAM and 10–512 GB disk.");
+            throw new ArgumentException(Loc.Text("Use 1–64 CPUs, 2048–131072 MB RAM and 10–512 GB disk."));
         }
         MacLog.Write("MacPlatform.ValidateMachine exit");
     }
@@ -186,6 +186,6 @@ public sealed class MacPlatform : IPersonaBotPlatform
     public string MachineSummary(IGuestRuntime runtime)
     {
         ArgumentNullException.ThrowIfNull(runtime);
-        return $"{runtime.CpuCount} CPUs · {runtime.MemoryMb} MB · ARM64/HVF · {runtime.ScreenBounds.Width} × {runtime.ScreenBounds.Height}";
+        return Loc.Format("{0} CPUs · {1} MB · ARM64/HVF · {2} × {3}", runtime.CpuCount, runtime.MemoryMb, runtime.ScreenBounds.Width, runtime.ScreenBounds.Height);
     }
 }

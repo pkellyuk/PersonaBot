@@ -25,7 +25,7 @@ public sealed record HealthCheckAdvice(string Summary, bool RepairFilesystem, bo
                     ext checks report inconsistencies that e2fsck preen can safely repair. Recommend desktop restoration when the
                     checks find a missing Tiny Core desktop settings file. PersonaBot verifies named repairs on a copy before installing it.
                     The rescue VM cannot run the failed guest's programs. Do not provide commands for automatic execution.
-                    """ },
+                    """ + (Loc.AiLanguageNote is { Length: > 0 } language ? "\n" + language : "") },
                 new Message { Role = "user", Content = evidence }
             ],
             new Dictionary<string, JsonSchema>(), settings.Model, maxTokens: 1200, cancellationToken: token);
@@ -38,7 +38,7 @@ public sealed record HealthCheckAdvice(string Summary, bool RepairFilesystem, bo
         }
         using var json = JsonDocument.Parse(responseText);
         var summary = json.RootElement.GetProperty("summary").GetString()?.Trim();
-        if (string.IsNullOrEmpty(summary)) throw new IOException("The provider did not return a diagnosis.");
+        if (string.IsNullOrEmpty(summary)) throw new IOException(Loc.Text("The provider did not return a diagnosis."));
         var repair = json.RootElement.TryGetProperty("repair_filesystem", out var value) && value.ValueKind == JsonValueKind.True;
         var desktop = json.RootElement.TryGetProperty("restore_tinycore_desktop", out var restore) && restore.ValueKind == JsonValueKind.True;
         return new HealthCheckAdvice(summary, repair, desktop);

@@ -73,7 +73,7 @@ public sealed partial class PersonaBotView
         _commandRows.Children.Clear();
         foreach (var match in _commandMatches)
         {
-            var row = new StackPanel { Spacing = 2, Children = { GoalText(match.Text, 13, bold: true), GoalText(match.Description, 12, muted: true) } };
+            var row = new StackPanel { Spacing = 2, Children = { GoalText(match.Text, 13, bold: true), GoalText(Loc.Text(match.Description), 12, muted: true) } };
             var item = new Button
             {
                 Content = row, Background = Brushes.Transparent, Padding = new Thickness(8, 4),
@@ -107,11 +107,11 @@ public sealed partial class PersonaBotView
             case ComposerCommand.Help:
             case ComposerCommand.Unknown:
                 var help = new StackPanel { Spacing = 8 };
-                if (command == ComposerCommand.Unknown) help.Children.Add(UiKit.Hint($"Unknown command: {argument}"));
+                if (command == ComposerCommand.Unknown) help.Children.Add(UiKit.Hint(Loc.Format("Unknown command: {0}", argument)));
                 foreach (var entry in ComposerCommands.Entries)
-                    help.Children.Add(GoalDetailRow(entry.Text, entry.Description));
-                help.Children.Add(UiKit.Hint("Use // to send a message that starts with a slash."));
-                ShowModal("Slash commands", help, requestClose: CloseModal);
+                    help.Children.Add(GoalDetailRow(entry.Text, Loc.Text(entry.Description)));
+                help.Children.Add(UiKit.Hint(Loc.Text("Use // to send a message that starts with a slash.")));
+                ShowModal(Loc.Text("Slash commands"), help, requestClose: CloseModal);
                 break;
             case ComposerCommand.Goals:
                 ShowGoalsBoard();
@@ -124,7 +124,7 @@ public sealed partial class PersonaBotView
                 break;
             case ComposerCommand.Stop:
                 if (_run != null) StopCurrentRun();
-                else SetStatus("There’s no run to stop in this chat.");
+                else SetStatus(Loc.Text("There’s no run to stop in this chat."));
                 break;
             case ComposerCommand.New:
                 await SwitchChatAsync(null);
@@ -150,7 +150,7 @@ public sealed partial class PersonaBotView
         if (command == ComposerCommand.PauseGoal)
         {
             if (runningGoal != null) await PauseDesktopAsync();
-            else SetStatus("There’s no running goal to pause in this chat.");
+            else SetStatus(Loc.Text("There’s no running goal to pause in this chat."));
             return true;
         }
         if (command == ComposerCommand.ResumeGoal && runningGoal != null)
@@ -158,7 +158,7 @@ public sealed partial class PersonaBotView
             if (bareResume && !_pauseReady) return false;
             AcceptRequest();
             if (_pauseReady) ResumeDesktop();
-            else SetStatus(_pausePending ? "The goal is still pausing." : "The goal is already running.");
+            else SetStatus(_pausePending ? Loc.Text("The goal is still pausing.") : Loc.Text("The goal is already running."));
             return true;
         }
 
@@ -201,7 +201,7 @@ public sealed partial class PersonaBotView
         }
         if (choices.Count == 0)
         {
-            SetStatus(command == ComposerCommand.ResumeGoal ? "There’s no goal to resume in this chat." : "This chat has no goals yet.");
+            SetStatus(command == ComposerCommand.ResumeGoal ? Loc.Text("There’s no goal to resume in this chat.") : Loc.Text("This chat has no goals yet."));
             return true;
         }
         var picker = new StackPanel { Spacing = 8 };
@@ -211,7 +211,7 @@ public sealed partial class PersonaBotView
             button.Click += async (_, _) => await ChooseAsync(row);
             picker.Children.Add(button);
         }
-        ShowModal(command == ComposerCommand.ResumeGoal ? "Resume a goal" : "Goal status", picker, requestClose: CloseModal);
+        ShowModal(command == ComposerCommand.ResumeGoal ? Loc.Text("Resume a goal") : Loc.Text("Goal status"), picker, requestClose: CloseModal);
         return true;
     }
 }

@@ -24,9 +24,9 @@ public sealed partial class MainActivity
 
         if (chat == null)
         {
-            var handle = Label("⠿  Chat", 14, bold: true);
+            var handle = Label(Loc.Text("⠿  Chat"), 14, bold: true);
             header.AddView(handle, new LinearLayout.LayoutParams(0, -2, 1));
-            var choose = ActionButton("Choose chat");
+            var choose = ActionButton(Loc.Text("Choose chat"));
             choose.Click += (_, _) => Show(Tab.Chats);
             header.AddView(choose, new LinearLayout.LayoutParams(-2, Dp(42)));
             PlaceScreenChat(layer, card, handle, page);
@@ -37,8 +37,8 @@ public sealed partial class MainActivity
         title.SetSingleLine(true);
         title.Ellipsize = TextUtils.TruncateAt.End;
         header.AddView(title, new LinearLayout.LayoutParams(0, -2, 1));
-        var mic = HeaderButton("🎙", "Dictate one message", 42);
-        var live = HeaderButton("Live", "Start live voice", 48);
+        var mic = HeaderButton("🎙", Loc.Text("Dictate one message"), 42);
+        var live = HeaderButton(Loc.Text("Live"), Loc.Text("Start live voice"), 48);
         var toggle = HeaderButton("", "", 40);
         var voiceStatus = Label("", 12, Accent);
         voiceStatus.SetMaxLines(2);
@@ -46,19 +46,19 @@ public sealed partial class MainActivity
         card.AddView(voiceStatus);
 
         var details = Column();
-        var latest = Label("Loading chat…", 12, Muted);
+        var latest = Label(Loc.Text("Loading chat…"), 12, Muted);
         latest.SetMaxLines(2);
         latest.Ellipsize = TextUtils.TruncateAt.End;
         details.AddView(latest);
         var compose = new LinearLayout(this);
         compose.SetGravity(GravityFlags.CenterVertical);
-        var composer = Field("Message PersonaBot", _drafts.GetValueOrDefault(chat.Key, ""));
+        var composer = Field(Loc.Text("Message PersonaBot"), _drafts.GetValueOrDefault(chat.Key, ""));
         composer.InputType = InputTypes.ClassText | InputTypes.TextFlagCapSentences;
         composer.SetSingleLine(true);
         composer.ImeOptions = ImeAction.Send | (ImeAction)ImeFlags.NoExtractUi;
         composer.SetPadding(Dp(8), Dp(4), Dp(8), Dp(4));
         compose.AddView(composer, new LinearLayout.LayoutParams(0, Dp(42), 1));
-        var send = ActionButton("Send", primary: true);
+        var send = ActionButton(Loc.Text("Send"), primary: true);
         compose.AddView(send, new LinearLayout.LayoutParams(-2, Dp(42)) { LeftMargin = Dp(4) });
         AddSpaced(details, compose, 3);
         var status = Label("", 12, Muted);
@@ -94,8 +94,8 @@ public sealed partial class MainActivity
         send.Click += async (_, _) =>
         {
             if (sending || page.IsCancellationRequested || composer.Text?.Trim() is not { Length: > 0 } message) return;
-            if (message.Length > 4_000) { ShowStatus("Keep the message under 4,000 characters."); return; }
-            if (ComposerCommands.Parse(message) != null) { ShowStatus("Use the Chats screen for slash commands."); return; }
+            if (message.Length > 4_000) { ShowStatus(Loc.Text("Keep the message under 4,000 characters.")); return; }
+            if (ComposerCommands.Parse(message) != null) { ShowStatus(Loc.Text("Use the Chats screen for slash commands.")); return; }
             var id = pending is { } previous && previous.Text == message ? previous.Id : Guid.NewGuid();
             pending = (message, id);
             sending = true;
@@ -108,11 +108,11 @@ public sealed partial class MainActivity
                 if (reply.Error is { } error) { ShowStatus(error); return; }
                 pending = null;
                 if (composer.Text?.Trim() == message) composer.Text = "";
-                ShowStatus(busy ? "Queued" : "Sent");
+                ShowStatus(busy ? Loc.Text("Queued") : Loc.Text("Sent"));
             }
             catch (Exception ex) when (IsConnectionFailure(ex))
             {
-                if (!page.IsCancellationRequested) ShowStatus("Delivery unconfirmed. Tap Send or Queue to retry.");
+                if (!page.IsCancellationRequested) ShowStatus(Loc.Text("Delivery unconfirmed. Tap Send or Queue to retry."));
             }
             finally { sending = false; if (!page.IsCancellationRequested) send.Enabled = true; }
         };
@@ -123,17 +123,17 @@ public sealed partial class MainActivity
         {
             historyStatus.Text = "";
             busy = reply.RunStatus != null;
-            send.Text = busy ? "Queue" : "Send";
+            send.Text = busy ? Loc.Text("Queue") : Loc.Text("Send");
             var response = reply.Messages?.LastOrDefault(item => item.Role == "PersonaBot");
             if (loaded && response != lastSpoken && response is { } newest)
                 SayOnScreen(Markdown.ToPlainText(newest.Text, ChatMarkdown).Trim(), page);
             lastSpoken = response;
             loaded = true;
             var message = reply.Messages?.LastOrDefault(item => item.Role is "You" or "PersonaBot" or "Error");
-            if (message == shown && latest.Text != "Loading chat…") return;
+            if (message == shown && latest.Text != Loc.Text("Loading chat…")) return;
             shown = message;
-            latest.Text = message == null ? "No messages yet" :
-                $"{(message.Role == "PersonaBot" ? chat.Persona : message.Role)} · {Markdown.ToPlainText(message.Text, ChatMarkdown).Trim()}";
+            latest.Text = message == null ? Loc.Text("No messages yet") :
+                $"{RoleLabel(message.Role, chat.Persona)} · {Markdown.ToPlainText(message.Text, ChatMarkdown).Trim()}";
         }, historyStatus, TimeSpan.FromSeconds(3));
         historyStatus.TextChanged += (_, _) => UpdateTypingLayout();
         return;
@@ -151,7 +151,7 @@ public sealed partial class MainActivity
         {
             details.Visibility = _screenChatExpanded ? ViewStates.Visible : ViewStates.Gone;
             toggle.Text = _screenChatExpanded ? "⌄" : "⌃";
-            toggle.ContentDescription = _screenChatExpanded ? "Collapse mini chat" : "Expand mini chat";
+            toggle.ContentDescription = _screenChatExpanded ? Loc.Text("Collapse mini chat") : Loc.Text("Expand mini chat");
         }
 
         void ShowStatus(string text)
@@ -178,7 +178,7 @@ public sealed partial class MainActivity
         panel.LayoutChange += (_, _) => Place();
         if (page.IsCancellationRequested) return;
         _mascotAvoid = panel;
-        handle.ContentDescription = "Drag to move mini chat";
+        handle.ContentDescription = Loc.Text("Drag to move mini chat");
         if (handle is TextView text)
         {
             text.SetMinimumHeight(Dp(42));

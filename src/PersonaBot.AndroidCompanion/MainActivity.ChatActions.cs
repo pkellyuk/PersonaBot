@@ -20,19 +20,19 @@ public sealed partial class MainActivity
             if (token.IsCancellationRequested) return;
             if (machines.Length == 1) { _ = CreateChatAsync(client, bot, machines[0], button, status, token); return; }
             using var dialog = Dialog();
-            dialog.SetTitle("Choose a VM");
+            dialog.SetTitle(Loc.Text("Choose a VM"));
             dialog.SetItems(machines.Select(machine => machine.Name).ToArray(), (_, choice) =>
                 _ = CreateChatAsync(client, bot, machines[choice.Which], button, status, token));
-            dialog.SetNegativeButton("Cancel", (_, _) => { });
+            dialog.SetNegativeButton(Loc.Text("Cancel"), (_, _) => { });
             dialog.Show();
         }
         if (bots.FirstOrDefault(bot => bot.Id == _botId) is { } selected) ChooseMachine(selected);
         else
         {
             using var dialog = Dialog();
-            dialog.SetTitle("Choose a bot");
+            dialog.SetTitle(Loc.Text("Choose a bot"));
             dialog.SetItems(bots.Select(bot => bot.Name).ToArray(), (_, choice) => ChooseMachine(bots[choice.Which]));
-            dialog.SetNegativeButton("Cancel", (_, _) => { });
+            dialog.SetNegativeButton(Loc.Text("Cancel"), (_, _) => { });
             dialog.Show();
         }
     }
@@ -45,14 +45,14 @@ public sealed partial class MainActivity
         if (!_newChatRequests.TryGetValue(target, out var id)) _newChatRequests[target] = id = Guid.NewGuid();
         _creatingChat = true;
         button.Enabled = false;
-        button.Text = "Creating chat…";
+        button.Text = Loc.Text("Creating chat…");
         try
         {
             var reply = await client.RequestAsync(new("new-chat", MachineId: machine.Id, PersonaId: bot.Id, MessageId: id), token);
             if (token.IsCancellationRequested) return;
             if (reply.CreatedChat is not { } chat)
             {
-                status.Text = reply.Error ?? "The PC could not create the chat.";
+                status.Text = reply.Error ?? Loc.Text("The PC could not create the chat.");
                 return;
             }
             _newChatRequests.Remove(target);
@@ -61,28 +61,29 @@ public sealed partial class MainActivity
         }
         catch (Exception ex) when (IsConnectionFailure(ex))
         {
-            if (!token.IsCancellationRequested) status.Text = "Could not confirm creation. Tap New chat again to retry.";
+            if (!token.IsCancellationRequested) status.Text = Loc.Text("Could not confirm creation. Tap New chat again to retry.");
         }
         finally
         {
             _creatingChat = false;
             if (!token.IsCancellationRequested)
             {
-                button.Text = "+ New chat";
+                button.Text = Loc.Text("+ New chat");
                 button.Enabled = _supportsNewChat;
             }
         }
     }
 
-    private Action<IReadOnlyList<CompanionQueuedMessage>?> BuildChatQueue(CompanionClient client, CompanionChatKey chat,
+    private Action<IReadOnlyList<CompanionQueuedMessage>?, bool> BuildChatQueue(CompanionClient client, CompanionChatKey chat,
         TextView status, CancellationToken token)
     {
-        var toggle = ActionButton("Queue");
+        var toggle = ActionButton(Loc.Text("Queue"));
         toggle.Visibility = ViewStates.Gone;
         AddSpaced(_body, toggle);
         IReadOnlyList<CompanionQueuedMessage> current = [];
         var removed = new HashSet<string>();
-        var cancelling = new HashSet<string>();
+        var changing = false;
+        var canRunImmediately = false;
         LinearLayout? rows = null;
         TextView? error = null;
 
@@ -90,40 +91,26 @@ public sealed partial class MainActivity
         {
             if (rows == null) return;
             rows.RemoveAllViews();
-            if (current.Count == 0) rows.AddView(Label("No messages waiting.", 15, Muted));
+            if (current.Count == 0) rows.AddView(Label(Loc.Text("No messages waiting."), 15, Muted));
             foreach (var item in current)
             {
-                var row = new LinearLayout(this);
-                row.SetGravity(GravityFlags.CenterVertical);
-                var preview = Label(item.HasAttachments ? item.Preview + " · Attachment" : item.Preview, 14);
-                row.AddView(preview, new LinearLayout.LayoutParams(0, -2, 1) { RightMargin = Dp(8) });
-                var cancel = ActionButton("Cancel");
-                cancel.ContentDescription = $"Cancel queued message {item.Preview}";
-                cancel.Enabled = !cancelling.Contains(item.Id);
-                row.AddView(cancel, new LinearLayout.LayoutParams(-2, Dp(44)));
-                cancel.Click += async (_, _) =>
+                var row = Column();
+                var preview = Label(item.HasAttachments ? Loc.Format("{0} · Attachment", item.Preview) : item.Preview, 14);
+                row.AddView(preview);
+                var actions = new LinearLayout(this);
+                var cancel = ActionButton(Loc.Text("Cancel"));
+                cancel.ContentDescription = Loc.Format("Cancel queued message {0}", item.Preview);
+                cancel.Enabled = !changing;
+                actions.AddView(cancel, new LinearLayout.LayoutParams(0, -2, 1));
+                cancel.Click += async (_, _) => await ChangeQueueAsync(item, immediate: false);
+                if (canRunImmediately)
                 {
-                    if (!cancelling.Add(item.Id)) return;
-                    cancel.Enabled = false;
-                    if (error != null) error.Text = "";
-                    try
-                    {
-                        var reply = await client.RequestAsync(new("cancel-queued", chat, QueueId: item.Id), token);
-                        if (token.IsCancellationRequested) return;
-                        if (reply.Queue != null && !reply.Queue.Any(queued => queued.Id == item.Id)) removed.Add(item.Id);
-                        Update(reply.Queue ?? current);
-                        if (reply.Error != null) SetError(reply.Error);
-                    }
-                    catch (Exception ex) when (IsConnectionFailure(ex))
-                    {
-                        if (!token.IsCancellationRequested) SetError("Could not confirm cancellation. Check the queue and try again.");
-                    }
-                    finally
-                    {
-                        cancelling.Remove(item.Id);
-                        if (!token.IsCancellationRequested) DrawRows();
-                    }
-                };
+                    var immediate = ActionButton(Loc.Text("Immediate"), primary: true);
+                    immediate.Enabled = !changing;
+                    immediate.Click += async (_, _) => await ChangeQueueAsync(item, immediate: true);
+                    actions.AddView(immediate, new LinearLayout.LayoutParams(0, -2, 1) { LeftMargin = Dp(6) });
+                }
+                AddSpaced(row, actions, 4);
                 AddSpaced(rows, row);
             }
         }
@@ -134,13 +121,41 @@ public sealed partial class MainActivity
             else status.Text = message;
         }
 
-        void Update(IReadOnlyList<CompanionQueuedMessage>? queue)
+        async Task ChangeQueueAsync(CompanionQueuedMessage item, bool immediate)
+        {
+            if (changing) return;
+            changing = true;
+            DrawRows();
+            if (error != null) error.Text = "";
+            try
+            {
+                var reply = await client.RequestAsync(new(immediate ? "immediate-queued" : "cancel-queued", chat, QueueId: item.Id), token);
+                if (token.IsCancellationRequested) return;
+                if (reply.Queue != null && !reply.Queue.Any(queued => queued.Id == item.Id)) removed.Add(item.Id);
+                Update(reply.Queue ?? current, canRunImmediately);
+                if (reply.Error != null) SetError(reply.Error);
+            }
+            catch (Exception ex) when (IsConnectionFailure(ex))
+            {
+                if (!token.IsCancellationRequested) SetError(immediate
+                    ? Loc.Text("Could not confirm that the queued message will run next.")
+                    : Loc.Text("Could not confirm cancellation. Check the queue and try again."));
+            }
+            finally
+            {
+                changing = false;
+                if (!token.IsCancellationRequested) DrawRows();
+            }
+        }
+
+        void Update(IReadOnlyList<CompanionQueuedMessage>? queue, bool supportsImmediate)
         {
             var next = (queue ?? []).Where(item => !removed.Contains(item.Id)).ToArray();
-            if (current.SequenceEqual(next)) return;
+            if (canRunImmediately == supportsImmediate && current.SequenceEqual(next)) return;
+            canRunImmediately = supportsImmediate;
             current = next;
             toggle.Visibility = current.Count == 0 ? ViewStates.Gone : ViewStates.Visible;
-            toggle.Text = current.Count == 1 ? "Queue · 1 waiting" : $"Queue · {current.Count} waiting";
+            toggle.Text = current.Count == 1 ? Loc.Text("Queue · 1 waiting") : Loc.Format("Queue · {0} waiting", current.Count);
             DrawRows();
         }
 
@@ -156,9 +171,9 @@ public sealed partial class MainActivity
             var scroll = new ScrollView(this);
             scroll.AddView(panel);
             using var builder = Dialog();
-            builder.SetTitle("Message queue");
+            builder.SetTitle(Loc.Text("Message queue"));
             builder.SetView(scroll);
-            builder.SetPositiveButton("Done", (_, _) => { });
+            builder.SetPositiveButton(Loc.Text("Done"), (_, _) => { });
             var dialog = builder.Create()!;
             var registration = token.Register(() => RunOnUiThread(dialog.Dismiss));
             dialog.DismissEvent += (_, _) => { registration.Dispose(); rows = null; error = null; };

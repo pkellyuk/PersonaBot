@@ -8,15 +8,15 @@ internal static partial class ComposerCommands
 
     public static IReadOnlyList<Entry> Entries { get; } =
     [
-        new("/goal", "Open this chat’s Goals board", ComposerCommand.Goals),
-        new("/goal <outcome>", "Start working toward a saved goal", ComposerCommand.AchieveGoal),
-        new("/goal status", "Show progress on a goal", ComposerCommand.GoalStatus),
-        new("/goal pause", "Pause the running goal", ComposerCommand.PauseGoal),
-        new("/goal resume", "Resume a goal from saved progress", ComposerCommand.ResumeGoal),
-        new("/stop", "Stop the current run", ComposerCommand.Stop),
-        new("/new", "Start a chat with this persona", ComposerCommand.New),
-        new("/clear", "Confirm before clearing this chat’s history", ComposerCommand.Clear),
-        new("/help", "Show all slash commands", ComposerCommand.Help)
+        new("/goal", Loc.Mark("Open this chat’s Goals board"), ComposerCommand.Goals),
+        new("/goal <outcome>", Loc.Mark("Start working toward a saved goal"), ComposerCommand.AchieveGoal),
+        new("/goal status", Loc.Mark("Show progress on a goal"), ComposerCommand.GoalStatus),
+        new("/goal pause", Loc.Mark("Pause the running goal"), ComposerCommand.PauseGoal),
+        new("/goal resume", Loc.Mark("Resume a goal from saved progress"), ComposerCommand.ResumeGoal),
+        new("/stop", Loc.Mark("Stop the current run"), ComposerCommand.Stop),
+        new("/new", Loc.Mark("Start a chat with this persona"), ComposerCommand.New),
+        new("/clear", Loc.Mark("Confirm before clearing this chat’s history"), ComposerCommand.Clear),
+        new("/help", Loc.Mark("Show all slash commands"), ComposerCommand.Help)
     ];
 
     public static IReadOnlyList<Entry> Suggest(string? text)

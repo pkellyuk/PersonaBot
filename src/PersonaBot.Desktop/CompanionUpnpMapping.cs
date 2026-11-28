@@ -44,20 +44,20 @@ internal sealed class CompanionUpnpMapping(IPAddress localAddress, int localPort
         var keys = MappingKeys();
         var existing = await ControlAsync(service, "GetSpecificPortMappingEntry", keys, deadline.Token);
         if (!Owned(existing) && existing.Error != "714")
-            throw new IOException("The router did not confirm the port is available. Try a different external port.");
+            throw new IOException(Loc.Text("The router did not confirm the port is available. Try a different external port."));
         _mapping = service;
         var add = await ControlAsync(service, "AddPortMapping", [.. keys,
             new("NewInternalPort", localPort.ToString(CultureInfo.InvariantCulture)), new("NewInternalClient", localAddress.ToString()),
             new("NewEnabled", "1"), new("NewPortMappingDescription", _description),
             new("NewLeaseDuration", LeaseSeconds.ToString(CultureInfo.InvariantCulture))], deadline.Token);
-        if (add.Error != null) throw new IOException("The router declined a temporary UPnP mapping.");
+        if (add.Error != null) throw new IOException(Loc.Text("The router declined a temporary UPnP mapping."));
         var confirmed = await ControlAsync(service, "GetSpecificPortMappingEntry", keys, deadline.Token);
         if (!Owned(confirmed) || Value(confirmed.Document, "NewEnabled") is not ("1" or "true" or "yes") ||
             !int.TryParse(Value(confirmed.Document, "NewLeaseDuration"), out var duration) ||
             duration is <= 0 or > LeaseSeconds)
         {
             await RemoveAsync(deadline.Token);
-            throw new IOException("The router did not confirm a short-lived mapping.");
+            throw new IOException(Loc.Text("The router did not confirm a short-lived mapping."));
         }
         return external;
     }
@@ -70,10 +70,10 @@ internal sealed class CompanionUpnpMapping(IPAddress localAddress, int localPort
         if (Owned(existing))
         {
             var removed = await ControlAsync(service, "DeletePortMapping", keys, token);
-            if (removed.Error is not (null or "714")) throw new IOException("The router declined to remove the temporary mapping.");
+            if (removed.Error is not (null or "714")) throw new IOException(Loc.Text("The router declined to remove the temporary mapping."));
         }
         else if (existing.Error is not (null or "714"))
-            throw new IOException("The router did not confirm who owns the temporary mapping.");
+            throw new IOException(Loc.Text("The router did not confirm who owns the temporary mapping."));
         _mapping = null;
     }
 
@@ -95,7 +95,7 @@ internal sealed class CompanionUpnpMapping(IPAddress localAddress, int localPort
             .Select(item => item.Address)
             .Where(address => ScreenPreviewProtocol.IsLocalAddress(address) && !IPAddress.IsLoopback(address))
             .ToHashSet();
-        if (gateways.Count == 0) throw new IOException("This adapter has no private IPv4 gateway.");
+        if (gateways.Count == 0) throw new IOException(Loc.Text("This adapter has no private IPv4 gateway."));
         using var udp = new UdpClient(new IPEndPoint(localAddress, 0));
         udp.Client.SetSocketOption(SocketOptionLevel.IP, SocketOptionName.MulticastTimeToLive, 1);
         foreach (var target in Services.Select(service => ServicePrefix + service))
@@ -136,7 +136,7 @@ internal sealed class CompanionUpnpMapping(IPAddress localAddress, int localPort
             }
         }
         catch (OperationCanceledException) when (!token.IsCancellationRequested) { }
-        throw new IOException("No UPnP gateway with a public IPv4 address was found.");
+        throw new IOException(Loc.Text("No UPnP gateway with a public IPv4 address was found."));
     }
 
     private async Task<string> ExternalAddressAsync(Service service, CancellationToken token)
@@ -144,7 +144,7 @@ internal sealed class CompanionUpnpMapping(IPAddress localAddress, int localPort
         var reply = await ControlAsync(service, "GetExternalIPAddress", [], token);
         if (reply.Error != null || !IPAddress.TryParse(Value(reply.Document, "NewExternalIPAddress"), out var address) ||
             !CompanionDirectoryProtocol.IsPublicAddress(address))
-            throw new IOException("The router did not report a public IPv4 address.");
+            throw new IOException(Loc.Text("The router did not report a public IPv4 address."));
         return address.ToString();
     }
 

@@ -30,7 +30,7 @@ public sealed class AndroidPlatform : IPersonaBotPlatform
 
     public GuestProfile Profile => GuestProfile.AndroidProot;
 
-    public string ApiKeyHint => "API key (encrypted with Android Keystore)";
+    public string ApiKeyHint => Loc.Text("API key (encrypted with Android Keystore)");
 
     /// <summary>Phones get tabs; tablets (600dp and wider on the short side) get the side-by-side workspace.</summary>
     public bool PreferCompactLayout => (_context.Resources?.Configuration?.SmallestScreenWidthDp ?? 0) < 600;
@@ -52,7 +52,7 @@ public sealed class AndroidPlatform : IPersonaBotPlatform
     public string? CannotRun(Machine machine)
     {
         ArgumentNullException.ThrowIfNull(machine);
-        return machine.IsOriginal ? null : "Android runs only its built-in Debian.";
+        return machine.IsOriginal ? null : Loc.Text("Android runs only its built-in Debian.");
     }
 
     public bool HasHypervisor => true;
@@ -91,10 +91,9 @@ public sealed class AndroidPlatform : IPersonaBotPlatform
         var panel = new StackPanel { Spacing = 12 };
         panel.Children.Add(new TextBlock
         {
-            Text = $"PersonaBot installs Debian Linux with IceWM, Firefox ESR and Tesseract inside this app on first run: " +
-                   $"a download of about 100 MB that grows to about 1.5 GB. This device has {free:0.#} GB free. " +
-                   "The desktop is 1280 × 800 and uses this device's own CPU. It cannot see your files, apps or accounts; " +
-                   "it uses this device's network for public and local development sites.",
+            Text = Loc.Format("PersonaBot installs Debian Linux with IceWM, Firefox ESR and Tesseract inside this app on first run: a download of about 100 MB that grows to about " +
+                "1.5 GB. This device has {0:0.#} GB free. The desktop is 1280 × 800 and uses this device's own CPU. It cannot see your files, apps or accounts; it " +
+                "uses this device's network for public and local development sites.", free),
             TextWrapping = TextWrapping.Wrap,
             Foreground = Brushes.LightGray
         });
@@ -105,7 +104,7 @@ public sealed class AndroidPlatform : IPersonaBotPlatform
 
     public void ValidateMachine(Settings settings) => ArgumentNullException.ThrowIfNull(settings);
 
-    public string MachineSummary(IGuestRuntime runtime) => $"{runtime.Description} · {runtime.CpuCount} cores · 1280 × 800";
+    public string MachineSummary(IGuestRuntime runtime) => Loc.Format("{0} · {1} cores · 1280 × 800", runtime.Description, runtime.CpuCount);
 
     /// <summary>The active network's DNS servers, for the guest's resolv.conf.</summary>
     private IReadOnlyList<string> DnsServers()

@@ -29,7 +29,7 @@ public sealed class ProotControl : IDisposable
         }
         PersonaBotLog.Info($"ProotControl[{_name}]: starting its guest shell");
         _process?.Dispose();
-        _process = Process.Start(_host.StartInfo("/bin/sh")) ?? throw new IOException("proot could not start the control shell.");
+        _process = Process.Start(_host.StartInfo("/bin/sh")) ?? throw new IOException(Loc.Text("proot could not start the control shell."));
         _process.StandardInput.AutoFlush = true;
         _process.StandardInput.NewLine = "\n";
         // Errors go to the shell's stdout, so they reach the caller with the command's output.
@@ -54,7 +54,7 @@ public sealed class ProotControl : IDisposable
             {
                 while (true)
                 {
-                    var line = await process.StandardOutput.ReadLineAsync(limit.Token) ?? throw new IOException($"The {_name} guest shell exited.");
+                    var line = await process.StandardOutput.ReadLineAsync(limit.Token) ?? throw new IOException(Loc.Format("The {0} guest shell exited.", _name));
                     if (line.StartsWith(marker + ":", StringComparison.Ordinal))
                     {
                         var code = int.TryParse(line.AsSpan(marker.Length + 1), out var parsed) ? parsed : -1;

@@ -40,14 +40,14 @@ public sealed class MascotObserver : IDisposable
             timeout.CancelAfter(TimeSpan.FromSeconds(45));
             var reply = await view.CommentOnAreaAsync(point, timeout.Token);
             if (ReferenceEquals(_view(), view) && HelperBotMode.Current == HelperBotMode.Helpful)
-                Show(view, reply?.Say != null ? reply : new ObserverReply("I couldn't get a useful answer for that area. Check that your selected model supports images, then try again.", null, [], null));
+                Show(view, reply?.Say != null ? reply : new ObserverReply(Loc.Text("I couldn't get a useful answer for that area. Check that your selected model supports images, then try again."), null, [], null));
         }
         catch (OperationCanceledException) { }
         catch (Exception ex)
         {
             Trace.TraceWarning("Requested helper look failed: " + ex.GetType().Name);
             if (ReferenceEquals(_view(), view) && HelperBotMode.Current == HelperBotMode.Helpful)
-                Show(view, new ObserverReply("I couldn't inspect that area just now. Please try again.", null, [], null));
+                Show(view, new ObserverReply(Loc.Text("I couldn't inspect that area just now. Please try again."), null, [], null));
         }
         finally { _companion.Thinking = false; _requestedLook = false; }
     }
@@ -260,7 +260,7 @@ public sealed class MascotObserver : IDisposable
             // Guide Me picks it up, knowing what the bot had said.
             _guide($"{option}\n\n(You had just said to me: \"{reply.Say}{(reply.Question == null ? "" : " " + reply.Question)}\")");
         })).ToList();
-        _overlay.ShowBubble(words, options, actions: [new GuideOverlay.Choice("Not now", Dismiss, ButtonKind.Quiet)]);
+        _overlay.ShowBubble(words, options, actions: [new GuideOverlay.Choice(Loc.Text("Not now"), Dismiss, ButtonKind.Quiet)]);
         _showing = true;
         _placed = false;
         _shownAt = Environment.TickCount64;

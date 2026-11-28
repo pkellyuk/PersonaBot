@@ -57,7 +57,7 @@ public sealed partial class PersonaBotView
     private void UpdateChatTitle()
     {
         Trace.WriteLine($"PersonaBotView.UpdateChatTitle: persona {_persona.Id} ({_persona.Name})");
-        var title = _persona.Name + " · Chat";
+        var title = Loc.Format("{0} · Chat", _persona.Name);
         _windowTitle.Text = title;
         _windowAvatar.Content = AvatarImage(_persona.Avatar, 20);
         if (_chatTitle != null) _chatTitle.Text = title;

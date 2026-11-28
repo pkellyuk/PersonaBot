@@ -1,0 +1,4 @@
+# Preserve the exact bytes served by personabot.uk, independent of checkout settings.
+public/** -text
+public/**/*.mp4 filter=lfs diff=lfs merge=lfs -text
+public/**/*.apk filter=lfs diff=lfs merge=lfs -text

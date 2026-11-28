@@ -1,0 +1,143 @@
+/* The How To pages: the list of guides (index.html) and a guide's own layout. The font, colours,
+   sky, top menu, button, card and footer come from /site.css. A guide is one narrow column of
+   sections, each with an h2; keep to the pieces below (way, shot, steps, say, term, when, note)
+   so every guide looks like the others. */
+
+/* The top of a How To page. */
+.guide-head { text-align: center; max-width: 780px; margin: 0 auto clamp(36px, 6vw, 56px); }
+.crumb { margin: 0 0 14px; font-size: 14px; color: var(--muted); }
+.crumb a { color: #A5C4FF; text-decoration: none; }
+.crumb a:hover { text-decoration: underline; }
+.guide-head h1 { margin: 0 0 14px; font-size: clamp(34px, 6vw, 56px); font-weight: 800; line-height: 1.06; letter-spacing: -.03em; text-wrap: balance; }
+.guide-head .standfirst { margin: 0; color: var(--muted); font-size: clamp(17px, 2.2vw, 20px); text-wrap: pretty; }
+.for { display: inline-flex; align-items: center; gap: 10px; margin-top: 20px; padding: 6px 16px 6px 6px; font-size: 14px; color: var(--soft);
+  border: 1px solid var(--line); border-radius: 999px; background: rgba(18, 26, 43, .6); }
+.for img { display: block; width: 30px; height: 30px; }
+
+/* The list of guides. */
+.guides { display: grid; gap: 14px; max-width: 820px; margin: 0 auto clamp(64px, 9vw, 104px); }
+.guide-card { display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: 20px; align-items: start; padding: 24px; color: inherit; text-decoration: none;
+  border-top: 4px solid var(--c, var(--blue)); transition: transform .15s ease, box-shadow .15s ease; }
+.guide-card:hover { transform: translateY(-2px); box-shadow: 0 16px 40px rgba(0, 0, 0, .35); }
+.guide-card:focus-visible { outline: 3px solid var(--teal); outline-offset: 3px; }
+.guide-card img { display: block; width: 72px; height: 72px; }
+.guide-card .who { font-size: 13px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--c, var(--blue)); }
+.guide-card h2 { margin: 4px 0 8px; font-size: clamp(22px, 3vw, 28px); font-weight: 800; letter-spacing: -.025em; line-height: 1.15; }
+.guide-card p { font-size: 16px; }
+.guide-card .more { display: inline-block; margin-top: 12px; font-weight: 700; color: #A5C4FF; }
+.guides .soon { margin: 6px 0 0; text-align: center; color: var(--dim); font-size: 14px; }
+@media (max-width: 520px) {
+  .guide-card { grid-template-columns: 1fr; gap: 12px; padding: 20px; }
+  .guide-card img { width: 56px; height: 56px; }
+}
+
+/* A guide. */
+.guide { max-width: 820px; margin: 0 auto; }
+.guide > section { margin: 0 0 clamp(44px, 7vw, 64px); }
+.guide h2 { margin: 0 0 12px; font-size: clamp(24px, 3.4vw, 32px); font-weight: 800; line-height: 1.15; letter-spacing: -.025em; }
+.guide p { margin: 0 0 14px; color: var(--soft); font-size: 17px; }
+.guide p a, .guide li a { color: #A5C4FF; }
+.guide section > p:last-child { margin-bottom: 0; }
+
+/* Two things side by side, each in its own colour (--c). */
+.two { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-top: 20px; }
+.way { padding: 22px 22px 20px; border-top: 4px solid var(--c); }
+.way .tag { display: inline-block; margin-bottom: 10px; padding: 3px 10px; font-size: 12px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase;
+  color: var(--c); border: 1px solid color-mix(in srgb, var(--c) 45%, transparent); border-radius: 999px; background: color-mix(in srgb, var(--c) 12%, transparent); }
+.way h3 { font-size: 21px; margin-bottom: 8px; }
+.way > p { font-size: 15.5px; color: var(--soft); margin-bottom: 14px; }
+.way h4 { margin: 14px 0 6px; font-size: 12px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.way ul { margin: 0; padding: 0; list-style: none; }
+.way li { position: relative; padding: 4px 0 4px 24px; font-size: 15px; color: var(--soft); }
+.way li::before { position: absolute; left: 0; font-weight: 700; }
+.way .good li::before { content: "✓"; color: var(--green); }
+.way .care li::before { content: "!"; left: 4px; color: var(--amber); }
+@media (max-width: 700px) { .two { grid-template-columns: 1fr; } }
+
+/* A screenshot with its caption. */
+.shot { margin: 22px 0 0; overflow: hidden; }
+.shot img { display: block; width: 100%; height: auto; }
+.shot figcaption { padding: 14px 18px; font-size: 14.5px; color: var(--muted); border-top: 1px solid var(--line); }
+
+/* Two screenshots side by side: before and after. */
+.pair { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-top: 20px; }
+.pair .shot { margin: 0; }
+.pair figcaption b { color: var(--text); }
+@media (max-width: 700px) { .pair { grid-template-columns: 1fr; } }
+
+/* A key on the keyboard. */
+kbd { padding: 1px 7px; font: 600 .88em/1.5 Inter, "Segoe UI", system-ui, sans-serif; color: var(--text);
+  background: #162136; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 6px; }
+.note p b { color: var(--text); }
+
+/* A screenshot that opens full size when clicked. */
+.shot a { display: block; cursor: zoom-in; }
+.shot a:focus-visible { outline: 3px solid var(--teal); outline-offset: -3px; }
+
+/* Numbered steps. */
+.steps { margin: 20px 0 0; padding: 0; list-style: none; counter-reset: step; display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
+/* min-width: 0 lets a wide terminal block scroll inside its step instead of stretching the step and the page. */
+.steps > li { position: relative; min-width: 0; padding: 20px 22px 20px 66px; counter-increment: step; }
+.steps > li::before { content: counter(step); position: absolute; left: 22px; top: 20px; display: grid; place-items: center;
+  width: 30px; height: 30px; border-radius: 50%; background: var(--blue); color: #fff; font-weight: 700; font-size: 15px; }
+.steps h3 { font-size: 19px; margin-bottom: 8px; }
+.steps p { font-size: 16px; margin-bottom: 12px; }
+.steps li > :last-child { margin-bottom: 0; }
+@media (max-width: 520px) {
+  .steps > li { padding: 62px 18px 18px; }
+  .steps > li::before { left: 18px; top: 18px; }
+}
+
+/* Requests in no particular order: the same cards as steps, without the numbers. */
+.steps.asks > li { padding-left: 22px; }
+.steps.asks > li::before { content: none; }
+@media (max-width: 520px) { .steps.asks > li { padding: 18px; } }
+
+/* What you say to the bot: the bubble from the bot picker, with a copy button. */
+.say { position: relative; margin: 0 0 12px; padding: 12px 16px 13px; background: #0F172A; border: 1px solid var(--line); border-radius: 14px 14px 14px 4px; }
+.say .label { display: block; font-size: 12px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--amber); }
+.say q { display: block; margin-top: 4px; font-size: 17px; color: var(--text); quotes: none; }
+.say .copy { position: absolute; top: 8px; right: 8px; padding: 4px 10px; font: inherit; font-size: 12.5px; font-weight: 600; color: #C9D4E8; cursor: pointer;
+  background: #162136; border: 1px solid var(--line); border-radius: 8px; }
+.say .copy:hover { background: #1C2A44; color: #fff; }
+.say .copy:focus-visible { outline: 2px solid var(--teal); outline-offset: 2px; }
+.say .copy[hidden] { display: none; }
+
+/* What came back in the bot's terminal. */
+.term { margin: 0 0 12px; overflow: hidden; border: 1px solid var(--line); border-radius: 12px; background: #070B16; }
+.term .bar { padding: 8px 14px; font-size: 12.5px; color: var(--muted); border-bottom: 1px solid var(--line); background: #0F172A; }
+.term pre { margin: 0; padding: 14px 16px; overflow-x: auto; font: 13px/1.55 "Cascadia Mono", Consolas, "DejaVu Sans Mono", monospace; color: #C9D4E8; }
+.term .fail { color: #FCA5A5; font-weight: 700; }
+.term .sum { color: #FDE68A; font-weight: 700; }
+.term .skip { color: var(--dim); }
+
+/* Terminal text made of long single lines: wrap it, so the end of the line can be read. */
+.term pre.wrap { white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* Which to use when. */
+.when { width: 100%; margin-top: 18px; border-collapse: collapse; overflow: hidden; }
+.when-wrap { margin-top: 18px; overflow: hidden; }
+.when-wrap .when { margin-top: 0; }
+.when th, .when td { padding: 13px 18px; text-align: left; font-size: 16px; border-bottom: 1px solid var(--line); vertical-align: top; }
+.when tr:last-child td { border-bottom: 0; }
+.when th { font-size: 12px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); background: rgba(15, 23, 42, .7); }
+.when td { color: var(--soft); }
+.when td:last-child { white-space: nowrap; font-weight: 700; }
+.when .v { color: #F5B21B; }
+.when .a { color: #2DD4BF; }
+@media (max-width: 520px) { .when th, .when td { padding: 11px 13px; font-size: 15px; } }
+
+/* A plain note: what the examples are from, and what to bear in mind. */
+.note { padding: 20px 22px; border-left: 4px solid var(--violet); }
+.note h3 { font-size: 17px; margin-bottom: 8px; }
+.note p { font-size: 15.5px; color: var(--soft); margin-bottom: 10px; }
+.note p:last-child { margin-bottom: 0; }
+
+/* The way out at the bottom of a guide. */
+.next { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 14px 22px; margin: 0 0 clamp(64px, 9vw, 104px); }
+.next a:not(.button) { color: #A5C4FF; }
+
+/* Short pages (the list of guides, while it is short): the footer still sits at the bottom of the window. */
+body { min-height: 100vh; display: flex; flex-direction: column; }
+main { flex: 1 0 auto; width: 100%; }
+footer { width: 100%; }

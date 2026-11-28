@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Give a bot root access with sudo — PersonaBot How To</title>
+<meta name="description" content="Use the PersonaBot persona editor to grant or remove passwordless sudo in a Debian or Ubuntu Linux workspace.">
+<meta property="og:title" content="Give a bot root access with sudo">
+<meta property="og:description" content="Find the Full sudo setting, check whether it works and turn it off again.">
+<meta property="og:url" content="https://personabot.uk/how-to/bot-root-access.html">
+<meta property="og:image" content="https://personabot.uk/brand/png/mascot-logo@2x.png">
+<meta name="theme-color" content="#0B1020">
+<link rel="canonical" href="https://personabot.uk/how-to/bot-root-access.html">
+<link rel="icon" href="/brand/mascot-icon-small.svg" type="image/svg+xml">
+<link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48">
+<link rel="apple-touch-icon" href="/brand/png/app-icon-256.png">
+<link rel="preload" href="/fonts/inter-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/site.css?v=20261128c">
+<link rel="stylesheet" href="/how-to/how-to.css?v=20261127c">
+<link rel="stylesheet" href="/site-navigation.css?v=20261128">
+<script src="/site-navigation.js?v=20261128" defer></script>
+</head>
+<body>
+<div class="sky" aria-hidden="true">
+  <div class="mist m1"></div><div class="mist m2"></div><div class="mist m3"></div>
+  <canvas id="sparkles"></canvas>
+</div>
+<nav class="site-nav" aria-label="Main">
+  <div class="site-nav-inner">
+    <a class="site-nav-brand" href="/" aria-label="PersonaBot home"><img src="/brand/mascot-icon-small.svg" alt="" width="30" height="30"><span>Persona<b>Bot</b></span></a>
+    <div class="site-nav-items">
+      <details class="site-nav-menu" name="site-navigation">
+        <summary>Product</summary>
+        <ul>
+          <li><a href="/#preview">App overview</a></li>
+          <li><a href="/#pick">Bots</a></li>
+          <li><a href="/#calendar">Calendar</a></li>
+          <li><a href="/#android-companion">Android companion</a></li>
+          <li><a href="/#architecture">How PersonaBot works</a></li>
+          <li><a href="/#start">Get started</a></li>
+          <li><a href="/#about">About us</a></li>
+        </ul>
+      </details>
+      <details class="site-nav-menu" name="site-navigation">
+        <summary>Resources</summary>
+        <ul>
+          <li><a href="/how-to/">How To guides</a></li>
+          <li><a href="/skills/">Reusable skills</a></li>
+          <li><a href="/version-history.html">Version history</a></li>
+        </ul>
+      </details>
+      <a class="site-nav-pricing" href="/#pricing">Pricing</a>
+      <a class="site-nav-download" href="https://get.microsoft.com/installer/download/9p0w3gltbg65?referrer=appbadge" aria-label="Download PersonaBot from the Microsoft Store">Download</a>
+    </div>
+  </div>
+</nav>
+<main id="top">
+  <header class="guide-head">
+    <p class="crumb"><a href="/how-to/">How To</a> ›</p>
+    <h1>Give a bot root access with sudo</h1>
+    <p class="standfirst">Root is the administrator account inside PersonaBot’s Linux workspace. On Debian and Ubuntu, <strong>Full sudo</strong> lets a bot run commands as root without a password.</p>
+  </header>
+
+  <article class="guide">
+    <section aria-labelledby="enable">
+      <h2 id="enable">Enable Full sudo for a bot</h2>
+      <ol class="steps">
+        <li class="card">
+          <h3>Open the persona editor</h3>
+          <p>Click the bot’s name above its chat list. Select the bot you want to change, reopen the same menu, and choose <strong>Edit [bot name]…</strong>. To set it while creating a bot, choose <strong>New persona…</strong>.</p>
+        </li>
+        <li class="card">
+          <h3>Turn on Root access</h3>
+          <p>Under <strong>Root access</strong>, tick <strong>Full sudo: may run anything as root, without a password</strong>. Choose <strong>Save persona</strong>, or <strong>Create persona</strong> for a new bot. The change takes effect on the bot’s next command.</p>
+        </li>
+        <li class="card">
+          <h3>Check it from the bot’s chat</h3>
+          <p>Ask the bot to run a read-only check from its own Linux account. A result of <code>0</code> confirms the command ran as root.</p>
+          <div class="say"><span class="label">You say</span><q>Run sudo -n id -u from your Linux account and tell me what it prints.</q><button class="copy" type="button" hidden>Copy</button></div>
+        </li>
+      </ol>
+    </section>
+
+    <section aria-labelledby="scope">
+      <h2 id="scope">What the setting grants</h2>
+      <p>Full sudo applies to the Linux workspace. It lets the bot change system settings, manage services, and read or modify files owned by other Linux accounts in that workspace. Windows administrator permissions are managed separately. For routine package installation, leave Full sudo off. PersonaBot’s usual sudo rule for a separate bot account already lets it refresh apt’s package lists and install packages.</p>
+    </section>
+
+    <section aria-labelledby="remove">
+      <h2 id="remove">Remove access or check why the box is unavailable</h2>
+      <p>Reopen the persona editor, untick <strong>Full sudo</strong> and choose <strong>Save persona</strong>. The normal sudo rule takes effect on the bot’s next command. Any changes it already made to the workspace remain in place.</p>
+      <p>The control appears on Debian and Ubuntu workspaces. If the checkbox is greyed out, read the note under it. A bot that uses the desktop’s own Linux account inherits that account’s sudo permissions.</p>
+    </section>
+  </article>
+
+  <div class="next"><a href="/how-to/">← All guides</a></div>
+</main>
+<footer>© 2026 PersonaBot · personabot.uk · <a href="/how-to/">How To</a> · <a href="/skills/">Skills</a> · <a href="/privacy.html">Privacy policy</a></footer>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+} }
+</script>
+<script type="module" src="/companion.js?v=20261127"></script>
+<script src="/site.js?v=20261127c" defer></script>
+<script src="/how-to/how-to.js?v=20261127c" defer></script>
+</body>
+</html>

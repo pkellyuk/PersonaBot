@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <title>PersonaBot · Coder</title>
+  <defs>
+    <radialGradient id="bgcoder" cx="0.5" cy="0.4" r="0.75">
+      <stop offset="0" stop-color="#595077"/>
+      <stop offset="1" stop-color="#22164A"/>
+    </radialGradient>
+  </defs>
+  <rect width="256" height="256" rx="64" fill="url(#bgcoder)"/>
+  <g transform="translate(14 22) scale(0.89)">
+  <defs>
+    <linearGradient id="hcoder" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#E2D8FF"/>
+      <stop offset="0.22" stop-color="#9B7BFA"/>
+      <stop offset="1" stop-color="#6F58B4"/>
+    </linearGradient>
+    <radialGradient id="scoder" cx="0.5" cy="0.35" r="0.8">
+      <stop offset="0" stop-color="#1A2340"/>
+      <stop offset="1" stop-color="#070B17"/>
+    </radialGradient>
+    <filter id="gcoder" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="4" result="b"/>
+      <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+  </defs>
+  <g transform="translate(0 0) scale(1.0)" opacity="1.0">
+    
+    <line x1="128" y1="58" x2="128" y2="32" stroke="#745CBB" stroke-width="8" stroke-linecap="round"/>
+    <circle cx="128" cy="28" r="11" fill="#E2D8FF" filter="url(#gcoder)"/>
+    <rect x="30" y="102" width="22" height="46" rx="11" fill="#7C62C8"/>
+    <rect x="204" y="102" width="22" height="46" rx="11" fill="#7C62C8"/>
+    <rect x="44" y="56" width="168" height="144" rx="44" fill="url(#hcoder)"/>
+    <path d="M70 70 Q128 58 186 70" stroke="#FFFFFF" stroke-opacity="0.45" stroke-width="6" fill="none" stroke-linecap="round"/>
+    <rect x="64" y="84" width="128" height="92" rx="30" fill="url(#scoder)"/>
+    <g fill="#E2D8FF" stroke="#E2D8FF" filter="url(#gcoder)">
+      <path d="M90 106 L108 118 L90 130" fill="none" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/><rect x="142" y="124" width="26" height="8" rx="4" stroke="none"/>
+      <path d="M116 152 Q128 160 140 152" fill="none" stroke-width="7" stroke-linecap="round"/>
+    </g>
+    <circle cx="82" cy="150" r="8" fill="#FF7FB0" opacity="0.55"/>
+    <circle cx="174" cy="150" r="8" fill="#FF7FB0" opacity="0.55"/>
+    <g transform="translate(166 150)">
+      <rect x="0" y="0" width="72" height="44" rx="12" fill="#22164A" stroke="#E2D8FF" stroke-width="3"/>
+      <text x="36" y="30" text-anchor="middle" font-family="Consolas, 'Cascadia Mono', monospace" font-size="24" font-weight="700" fill="#E2D8FF">&lt;/&gt;</text>
+    </g>
+  </g>
+  </g>
+</svg>

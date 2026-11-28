@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Accurate vs visual testing — PersonaBot How To</title>
+<meta name="description" content="PersonaBot's Website Tester can test a site by looking at it, or with Playwright checks that cannot mis-click. What each is good for, and how to ask for the one you need.">
+<meta property="og:title" content="Accurate vs visual testing — PersonaBot How To">
+<meta property="og:description" content="Two ways the Website Tester can test a site, and how to ask for the one you need.">
+<meta property="og:url" content="https://personabot.uk/how-to/accurate-vs-visual-testing.html">
+<meta property="og:image" content="https://personabot.uk/brand/png/mascot-logo@2x.png">
+<meta name="theme-color" content="#0B1020">
+<link rel="canonical" href="https://personabot.uk/how-to/accurate-vs-visual-testing.html">
+<link rel="icon" href="/brand/mascot-icon-small.svg" type="image/svg+xml">
+<link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48">
+<link rel="apple-touch-icon" href="/brand/png/app-icon-256.png">
+<link rel="preload" href="/fonts/inter-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/site.css?v=20261128c">
+<link rel="stylesheet" href="/how-to/how-to.css?v=20261127c">
+<link rel="stylesheet" href="/site-navigation.css?v=20261128">
+<script src="/site-navigation.js?v=20261128" defer></script>
+</head>
+<body>
+<!-- A guide. Everything on this page that is an example (the screenshot, the output, the timings) comes from one
+     real session: the Website Tester on a practice shop with planted faults, 27 November 2026. If you change an
+     example, change it to something that was really observed, and update "What these examples are from". -->
+<div class="sky" aria-hidden="true">
+  <div class="mist m1"></div><div class="mist m2"></div><div class="mist m3"></div>
+  <canvas id="sparkles"></canvas>
+</div>
+<nav class="site-nav" aria-label="Main">
+  <div class="site-nav-inner">
+    <a class="site-nav-brand" href="/" aria-label="PersonaBot home"><img src="/brand/mascot-icon-small.svg" alt="" width="30" height="30"><span>Persona<b>Bot</b></span></a>
+    <div class="site-nav-items">
+      <details class="site-nav-menu" name="site-navigation">
+        <summary>Product</summary>
+        <ul>
+          <li><a href="/#preview">App overview</a></li>
+          <li><a href="/#pick">Bots</a></li>
+          <li><a href="/#calendar">Calendar</a></li>
+          <li><a href="/#android-companion">Android companion</a></li>
+          <li><a href="/#architecture">How PersonaBot works</a></li>
+          <li><a href="/#start">Get started</a></li>
+          <li><a href="/#about">About us</a></li>
+        </ul>
+      </details>
+      <details class="site-nav-menu" name="site-navigation">
+        <summary>Resources</summary>
+        <ul>
+          <li><a href="/how-to/">How To guides</a></li>
+          <li><a href="/skills/">Reusable skills</a></li>
+          <li><a href="/version-history.html">Version history</a></li>
+        </ul>
+      </details>
+      <a class="site-nav-pricing" href="/#pricing">Pricing</a>
+      <a class="site-nav-download" href="https://get.microsoft.com/installer/download/9p0w3gltbg65?referrer=appbadge" aria-label="Download PersonaBot from the Microsoft Store">Download</a>
+    </div>
+  </div>
+</nav>
+<main id="top">
+  <header class="guide-head">
+    <p class="crumb"><a href="/how-to/">How To</a> ›</p>
+    <h1 data-bot-say="Two ways I can test: with my eyes, or with exact scripts.">Accurate vs visual testing</h1>
+    <p class="standfirst">The Website Tester can test a site two ways: by looking at it, as a person would, or with Playwright checks that act on exact parts of the page. Here is what each is good for, and how to ask for the one you need.</p>
+    <span class="for"><img src="/brand/avatar-website-tester.svg" width="30" height="30" alt="">For the Website Tester</span>
+  </header>
+
+  <article class="guide">
+    <section aria-labelledby="ways">
+      <h2 id="ways">Two ways to test</h2>
+      <p>Out of the box the tester works by sight. Because it has a whole Linux computer of its own, it can also install a testing tool and use that instead. <a href="https://playwright.dev/" target="_blank" rel="noopener">Playwright</a> is a free, widely used tool for testing websites; you do not have to install it or know how to write it.</p>
+      <div class="two">
+        <div class="way card" style="--c: #F5B21B" data-bot-say="This is me looking at the page, like you would.">
+          <span class="tag">The default</span>
+          <h3>Visual testing</h3>
+          <p>The tester looks at its screen, clicks and types like a person, and judges what it sees.</p>
+          <h4>Good at</h4>
+          <ul class="good">
+            <li>Finding out what is wrong on a site nobody has tested yet</li>
+            <li>Things you can only see: layout, wording, a badge that reads “−8% OFF”</li>
+            <li>Anything on its screen, not only web pages</li>
+          </ul>
+          <h4>Bear in mind</h4>
+          <ul class="care">
+            <li>A click made by sight can land slightly off, most often on small buttons</li>
+            <li>The AI works out every step, so each run takes longer and uses your API key</li>
+          </ul>
+        </div>
+        <div class="way card" style="--c: #2DD4BF" data-bot-say="This is me writing checks that can't mis-click.">
+          <span class="tag">Ask for it</span>
+          <h3>Accurate testing</h3>
+          <p>The tester writes Playwright checks: short scripts that press a named button or field and read exact values off the page.</p>
+          <h4>Good at</h4>
+          <ul class="good">
+            <li>No mis-clicks: it presses the part of the page it names</li>
+            <li>Sums: totals, VAT, delivery and discounts, to the penny</li>
+            <li>Running the same checks again after every change, in seconds</li>
+          </ul>
+          <h4>Bear in mind</h4>
+          <ul class="care">
+            <li>It checks only what was written down; it has no eye for how a page looks</li>
+            <li>A check can be aimed at the wrong thing, so read the first results</li>
+          </ul>
+        </div>
+      </div>
+      <figure class="shot card">
+        <img src="/media/how-to/visual-bug-marked.webp"
+          srcset="/media/how-to/visual-bug-marked-small.webp 700w, /media/how-to/visual-bug-marked.webp 1176w"
+          sizes="(max-width: 860px) calc(100vw - 42px), 818px" width="1176" height="700" loading="lazy" decoding="async"
+          alt="A shoe shop's product page in the tester's browser. The tester has circled the price in pink and labelled it: the 'was' price, £119.99, is lower than the price, £129.99, so the badge reads minus 8% off.">
+        <figcaption>Visual testing on our practice shop. The tester has circled a fault and labelled it: the “was” price is lower than the selling price, so the badge reads “−8% OFF”.</figcaption>
+      </figure>
+    </section>
+
+    <section aria-labelledby="ask">
+      <h2 id="ask">How to ask</h2>
+      <p>You do not switch a setting. You say what you need, in your own words.</p>
+      <ol class="steps">
+        <li class="card">
+          <h3>Start by looking</h3>
+          <div class="say" data-bot-say="Say it in your own words. I'll get it."><span class="label">You say</span><q>Please test this website and record any bugs you find.</q><button class="copy" type="button" hidden>Copy</button></div>
+          <p>The tester works through the site by sight. For each problem it keeps a marked screenshot or a recording on your timeline, with what it expected and what it saw.</p>
+        </li>
+        <li class="card">
+          <h3>Ask for accuracy</h3>
+          <div class="say"><span class="label">You say</span><q>This site needs more accurate testing and can't have mis-clicks. Could we use Playwright instead, and only use vision and clicks as a secondary?</q><button class="copy" type="button" hidden>Copy</button></div>
+          <p>When we asked, the tester installed Playwright on its own Linux computer, in a terminal on its desktop so we could watch. It then wrote 13 checks for the practice shop and ran them. The first full run finished about two and a half minutes after we asked.</p>
+        </li>
+        <li class="card">
+          <h3>Read the results</h3>
+          <p>Every check is marked PASS or FAIL, and says what it expected and what it observed.</p>
+          <div class="term" data-bot-say="Nought out of thirteen. On a shop that's broken on purpose, that's a perfect score.">
+            <div class="bar">Website Tester · terminal</div>
+<pre><span class="fail">[FAIL]</span> BUG-05 'was' price below the price (negative discount)
+        expected: 'was' price greater than the selling price; badge shows a positive saving
+        observed: price £129.99, was £119.99, badge '-8% OFF'
+<span class="fail">[FAIL]</span> BUG-02 VAT charged on the pre-discount subtotal
+        expected: VAT = 20% of the discounted subtotal = £14.40
+        observed: Subtotal £79.99, Discount £8.00, VAT £16.00 (20% of undiscounted = £16.00)
+<span class="fail">[FAIL]</span> BUG-11 search is case-sensitive
+        expected: "runner" and "Runner" return the same non-empty result set
+        observed: "runner" -&gt; 0 result(s), "Runner" -&gt; 2 result(s)
+<span class="skip">        … ten more checks …</span>
+
+<span class="sum">0/13 checks passed; 13 defect(s) reproduced.</span></pre>
+          </div>
+          <p>Nought out of thirteen is the right answer here. Each check describes how the shop should behave, and this shop is broken on purpose.</p>
+        </li>
+        <li class="card">
+          <h3>Run them again</h3>
+          <p>The tester saved how it did this as a skill of its own, so it knows the method in later chats. After you change the site, ask for the checks again:</p>
+          <div class="say"><span class="label">You say</span><q>Run the Playwright checks again and tell me what changed.</q><button class="copy" type="button" hidden>Copy</button></div>
+        </li>
+      </ol>
+    </section>
+
+    <section aria-labelledby="when">
+      <h2 id="when">Which to use when</h2>
+      <div class="when-wrap card">
+        <table class="when">
+          <thead><tr><th scope="col">You want to</th><th scope="col">Use</th></tr></thead>
+          <tbody>
+            <tr><td>Find out what is wrong with a site you have not tested before</td><td class="v">Visual</td></tr>
+            <tr><td>Check how a page looks: layout, wording, anything that reads oddly</td><td class="v">Visual</td></tr>
+            <tr><td>Test something that is not a web page, such as a desktop program</td><td class="v">Visual</td></tr>
+            <tr><td>Check sums: totals, VAT, delivery, discounts</td><td class="a">Accurate</td></tr>
+            <tr><td>Fill in forms and checkouts where a wrong click would spoil the test</td><td class="a">Accurate</td></tr>
+            <tr><td>Run the same checks after every change to the site</td><td class="a">Accurate</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section aria-labelledby="both">
+      <h2 id="both">Better together</h2>
+      <p>The two are not rivals. Looking finds the problems; Playwright pins them down so they can be checked again.</p>
+      <ol class="steps">
+        <li class="card"><h3>Look first</h3><p>Let the tester explore by sight and show you what it finds.</p></li>
+        <li class="card"><h3>Pin down what matters</h3><p>Ask it to turn the important journeys and sums into Playwright checks.</p></li>
+        <li class="card"><h3>Re-run, then look again</h3><p>Run the checks after each change. Go back to looking for anything new, and for anything about how the page appears.</p></li>
+      </ol>
+    </section>
+
+    <section aria-labelledby="source">
+      <div class="note card">
+        <h3 id="source">What these examples are from</h3>
+        <p>One session on 27 November 2026, with the Website Tester on a practice shop we built with faults planted in it. The tester went through the shop by sight first and showed ten of the faults with marked screenshots and recordings. When asked, it wrote the Playwright checks, which reproduced all thirteen.</p>
+        <p>Two things worth knowing. Accurate is not the same as infallible: the first version of the checkout check pressed the wrong Submit button, the search box's, until the tester narrowed it to the checkout form. And how long any of this takes depends on your PC and on the AI provider you use.</p>
+      </div>
+    </section>
+  </article>
+
+  <div class="next">
+    <a href="/how-to/">← All guides</a>
+    <a class="store-badge" href="https://get.microsoft.com/installer/download/9p0w3gltbg65?referrer=appbadge" target="_self" data-bot-say="A whole month free, then £9.99, once. That opens the Windows Store."><img src="https://get.microsoft.com/images/en-us%20dark.svg" width="200" alt="Download PersonaBot from the Microsoft Store"></a>
+  </div>
+</main>
+<footer>© 2026 PersonaBot · personabot.uk · <a href="/how-to/">How To</a> · <a href="/privacy.html">Privacy policy</a></footer>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+} }
+</script>
+<script type="module" src="/companion.js?v=20261127"></script>
+<script src="/site.js?v=20261127c" defer></script>
+<script src="/how-to/how-to.js?v=20261127c" defer></script>
+</body>
+</html>

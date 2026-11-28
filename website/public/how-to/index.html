@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How To — PersonaBot</title>
+<meta name="description" content="Short PersonaBot guides for scheduling bot work, granting sudo access, switching desktops and testing websites.">
+<meta property="og:title" content="How To — PersonaBot">
+<meta property="og:description" content="Short guides to things your bots can do when you ask.">
+<meta property="og:url" content="https://personabot.uk/how-to/">
+<meta property="og:image" content="https://personabot.uk/brand/png/mascot-logo@2x.png">
+<meta name="theme-color" content="#0B1020">
+<link rel="canonical" href="https://personabot.uk/how-to/">
+<link rel="icon" href="/brand/mascot-icon-small.svg" type="image/svg+xml">
+<link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48">
+<link rel="apple-touch-icon" href="/brand/png/app-icon-256.png">
+<link rel="preload" href="/fonts/inter-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/site.css?v=20261128c">
+<link rel="stylesheet" href="/how-to/how-to.css?v=20261127c">
+<link rel="stylesheet" href="/site-navigation.css?v=20261128">
+<script src="/site-navigation.js?v=20261128" defer></script>
+</head>
+<body>
+<!-- The list of guides. To add one: copy accurate-vs-visual-testing.html to a new file in this folder, write
+     the guide, and add a .guide-card for it below (newest first). --c is the colour of the bot it is about. -->
+<div class="sky" aria-hidden="true">
+  <div class="mist m1"></div><div class="mist m2"></div><div class="mist m3"></div>
+  <canvas id="sparkles"></canvas>
+</div>
+<nav class="site-nav" aria-label="Main">
+  <div class="site-nav-inner">
+    <a class="site-nav-brand" href="/" aria-label="PersonaBot home"><img src="/brand/mascot-icon-small.svg" alt="" width="30" height="30"><span>Persona<b>Bot</b></span></a>
+    <div class="site-nav-items">
+      <details class="site-nav-menu" name="site-navigation">
+        <summary>Product</summary>
+        <ul>
+          <li><a href="/#preview">App overview</a></li>
+          <li><a href="/#pick">Bots</a></li>
+          <li><a href="/#calendar">Calendar</a></li>
+          <li><a href="/#android-companion">Android companion</a></li>
+          <li><a href="/#architecture">How PersonaBot works</a></li>
+          <li><a href="/#start">Get started</a></li>
+          <li><a href="/#about">About us</a></li>
+        </ul>
+      </details>
+      <details class="site-nav-menu" name="site-navigation">
+        <summary>Resources</summary>
+        <ul>
+          <li><a href="/how-to/" aria-current="page">How To guides</a></li>
+          <li><a href="/skills/">Reusable skills</a></li>
+          <li><a href="/version-history.html">Version history</a></li>
+        </ul>
+      </details>
+      <a class="site-nav-pricing" href="/#pricing">Pricing</a>
+      <a class="site-nav-download" href="https://get.microsoft.com/installer/download/9p0w3gltbg65?referrer=appbadge" aria-label="Download PersonaBot from the Microsoft Store">Download</a>
+    </div>
+  </div>
+</nav>
+<main id="top">
+  <header class="guide-head">
+    <span class="eyebrow">How To</span>
+    <h1 data-bot-say="Things we can do that you might not think to ask for.">Get more out of your bots</h1>
+    <p class="standfirst">Short guides to things your bots can do when you ask. More will be added here.</p>
+  </header>
+
+  <div class="guides">
+    <a class="guide-card card" href="/how-to/bot-root-access.html" style="--c: #22C98F">
+      <img src="/brand/avatar-admin-helper.svg" width="72" height="72" alt="">
+      <div>
+        <h2>Give a bot root access with sudo</h2>
+        <p>Find Full sudo in the persona editor, check what it grants, and turn it off when the job is done.</p>
+        <span class="more">Read the guide →</span>
+      </div>
+    </a>
+    <a class="guide-card card" href="/how-to/calendar.html" style="--c: #5EEAD4">
+      <img src="/brand/mascot-icon-small.svg" width="72" height="72" alt="">
+      <div>
+        <h2>Schedule bot work with Calendar</h2>
+        <p>Book a bot for a one-off or repeating task, avoid desktop clashes, and check the week on Android.</p>
+        <span class="more">Read the guide →</span>
+      </div>
+    </a>
+    <a class="guide-card card" href="/how-to/switch-to-gnome.html" style="--c: #22C98F"
+      data-bot-say="A smarter desktop for us to work on. Just ask.">
+      <img src="/brand/avatar-admin-helper.svg" width="72" height="72" alt="">
+      <div>
+        <div class="who">Admin Helper</div>
+        <h2>Switch the desktop to GNOME</h2>
+        <p>The bots' Linux computer starts with a plain desktop called IceWM. How to ask for a modern one, what happens when it switches, and how to make GNOME comfortable.</p>
+        <span class="more">Read the guide →</span>
+      </div>
+    </a>
+    <a class="guide-card card" href="/how-to/accurate-vs-visual-testing.html" style="--c: #F5B21B"
+      data-bot-say="Two ways I can test a site: with my eyes, or with exact scripts.">
+      <img src="/brand/avatar-website-tester.svg" width="72" height="72" alt="">
+      <div>
+        <div class="who">Website Tester</div>
+        <h2>Accurate vs visual testing</h2>
+        <p>The tester can test a site by looking at it, as a person would, or with Playwright checks that cannot mis-click. What each is good for, and how to ask for the one you need.</p>
+        <span class="more">Read the guide →</span>
+      </div>
+    </a>
+  </div>
+</main>
+<footer>© 2026 PersonaBot · personabot.uk · <a href="/how-to/">How To</a> · <a href="/skills/">Skills</a> · <a href="/privacy.html">Privacy policy</a> · <a href="/security.html">Security</a></footer>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+} }
+</script>
+<script type="module" src="/companion.js?v=20261127"></script>
+<script src="/site.js?v=20261127c" defer></script>
+</body>
+</html>

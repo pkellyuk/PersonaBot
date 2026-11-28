@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Safety | PersonaBot</title>
+  <meta name="description" content="How to use PersonaBot safely, what Safe mode does, and how to limit what an AI agent can change.">
+  <meta name="theme-color" content="#0B1020">
+  <link rel="canonical" href="https://personabot.uk/safety.html">
+  <link rel="icon" href="/brand/mascot-icon-small.svg" type="image/svg+xml">
+  <style>
+    @font-face { font-family: Inter; font-style: normal; font-weight: 100 900; font-display: swap; src: url(/fonts/inter-latin.woff2) format("woff2"); }
+    :root { color-scheme: dark; background: #0B1020; color: #F3F7FF; }
+    * { box-sizing: border-box; }
+    body { margin: 0; font: 1rem/1.65 Inter, "Segoe UI", system-ui, sans-serif; }
+    a { color: #A5C4FF; text-underline-offset: .2em; overflow-wrap: anywhere; }
+    a:focus-visible { outline: 2px solid #5EEAD4; outline-offset: 4px; }
+    header, main, footer { max-width: 49rem; margin-inline: auto; padding-inline: clamp(1rem, 4vw, 2rem); }
+    header { padding-block: 1.25rem; border-bottom: 1px solid #2A3853; }
+    header a { display: inline-flex; align-items: center; gap: .55rem; color: inherit; }
+    main { padding-block: clamp(1.5rem, 5vw, 3.5rem); }
+    h1 { font-size: clamp(2rem, 7vw, 3.4rem); line-height: 1.1; margin: 0 0 .5rem; }
+    h2 { font-size: 1.3rem; line-height: 1.35; margin: 0 0 .55rem; }
+    p, li { color: #B8C4DA; }
+    p { margin: .65rem 0; }
+    section { margin-top: 1.25rem; padding: clamp(1rem, 3vw, 1.5rem); background: #121A2B; border: 1px solid #2A3853; border-radius: 14px; }
+    section p:last-child { margin-bottom: 0; }
+    ul { margin-block: .7rem; padding-inline-start: 1.4rem; }
+    li + li { margin-top: .65rem; }
+    footer { padding-bottom: 2rem; color: #A9B5CC; font-size: .85rem; }
+  </style>
+<link rel="stylesheet" href="/site-navigation.css?v=20261128">
+<script src="/site-navigation.js?v=20261128" defer></script>
+</head>
+<body>
+  <nav class="site-nav" aria-label="Main">
+  <div class="site-nav-inner">
+    <a class="site-nav-brand" href="/" aria-label="PersonaBot home"><img src="/brand/mascot-icon-small.svg" alt="" width="30" height="30"><span>Persona<b>Bot</b></span></a>
+    <div class="site-nav-items">
+      <details class="site-nav-menu" name="site-navigation">
+        <summary>Product</summary>
+        <ul>
+          <li><a href="/#preview">App overview</a></li>
+          <li><a href="/#pick">Bots</a></li>
+          <li><a href="/#calendar">Calendar</a></li>
+          <li><a href="/#android-companion">Android companion</a></li>
+          <li><a href="/#architecture">How PersonaBot works</a></li>
+          <li><a href="/#start">Get started</a></li>
+          <li><a href="/#about">About us</a></li>
+        </ul>
+      </details>
+      <details class="site-nav-menu" name="site-navigation">
+        <summary>Resources</summary>
+        <ul>
+          <li><a href="/how-to/">How To guides</a></li>
+          <li><a href="/skills/">Reusable skills</a></li>
+          <li><a href="/version-history.html">Version history</a></li>
+        </ul>
+      </details>
+      <a class="site-nav-pricing" href="/#pricing">Pricing</a>
+      <a class="site-nav-download" href="https://get.microsoft.com/installer/download/9p0w3gltbg65?referrer=appbadge" aria-label="Download PersonaBot from the Microsoft Store">Download</a>
+    </div>
+  </div>
+</nav>
+  <main>
+    <h1>Safety</h1>
+    <p>PersonaBot can read information and act through websites and tools in its own virtual computer. Start with a small task and give it access only to what it needs.</p>
+
+    <section aria-labelledby="safe-mode">
+      <h2 id="safe-mode">What Safe mode does</h2>
+      <p>Safe mode starts on. It tells the agent to read, search and summarise source data and treat connected accounts as read-only. The agent can save new reports inside the PersonaBot virtual computer without changing the source. If you explicitly ask, it can also install apps or adjust settings inside that virtual computer.</p>
+      <p>Safe mode guides the agent through instructions. Connected accounts keep their existing permissions, and the model can still make mistakes. If the browser is signed into an inbox with permission to delete messages, that permission remains available to the browser.</p>
+    </section>
+
+    <section aria-labelledby="turning-off">
+      <h2 id="turning-off">What changes when you turn it off</h2>
+      <p>PersonaBot shows a Legal Agreement before you turn Safe mode off. With the guidance off, the agent can take instructions to send messages, submit forms, or edit or delete records using the permissions you give it. Monitor the task and review its scope before approving an action that could affect others, cost money or cause data loss. Changes made on an external service may be permanent even if you close PersonaBot or reset the virtual computer.</p>
+    </section>
+
+    <section aria-labelledby="permissions">
+      <h2 id="permissions">Protect the data you care about</h2>
+      <ul>
+        <li><strong>Start with a sample or an export.</strong> For an email report, start with a sample inbox or export a copy of the messages. Ask for a report saved inside PersonaBot’s virtual computer.</li>
+        <li><strong>Use genuinely read-only access.</strong> If you connect a live service for reporting, use an account or integration that cannot send, edit or delete data. Avoid signing in with an administrator account.</li>
+        <li><strong>Review before acting.</strong> Check the report against its sources. Keep backups and test any workflow that changes important records on a copy of the data first.</li>
+        <li><strong>Check what you can share.</strong> Your chosen AI provider may receive prompts, attachments and screenshots. Follow your employer’s or client’s rules before using work data. See the <a href="/privacy.html">Privacy policy</a>.</li>
+      </ul>
+    </section>
+
+    <section aria-labelledby="prompt-injection">
+      <h2 id="prompt-injection">Why permissions matter</h2>
+      <p>An email, website or document can contain instructions that an AI model mistakes for something it should do. This is called prompt injection. Restricting what the connected account can do limits the damage if the model follows the wrong instruction.</p>
+      <p>Read the UK National Cyber Security Centre’s explanation, <a href="https://www.ncsc.gov.uk/blog-post/prompt-injection-is-not-sql-injection">Prompt injection is not SQL injection (it may be worse)</a>.</p>
+    </section>
+
+    <section aria-labelledby="report">
+      <h2 id="report">Report a problem</h2>
+      <p>If PersonaBot does something unexpected, stop the task and check the affected service for changes. For a suspected security issue, see <a href="/security.html">Security</a>. For other problems, email <a href="mailto:support@personabot.uk">support@personabot.uk</a> and leave out passwords, API keys and confidential data.</p>
+    </section>
+  </main>
+  <footer>© 2026 PersonaBot · <a href="/terms.html">Terms of use</a> · <a href="/privacy.html">Privacy policy</a> · <a href="/security.html">Security</a></footer>
+</body>
+</html>

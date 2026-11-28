@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Schedule bot work with PersonaBot Calendar</title>
+<meta name="description" content="Book one-off or repeating work for a bot in PersonaBot and see upcoming bookings on Windows and Android.">
+<meta property="og:title" content="Schedule bot work with PersonaBot Calendar">
+<meta property="og:description" content="Book work for a bot, check for desktop clashes, and view the week on your phone.">
+<meta property="og:url" content="https://personabot.uk/how-to/calendar.html">
+<meta property="og:image" content="https://personabot.uk/brand/png/mascot-logo@2x.png">
+<meta name="theme-color" content="#0B1020">
+<link rel="canonical" href="https://personabot.uk/how-to/calendar.html">
+<link rel="icon" href="/brand/mascot-icon-small.svg" type="image/svg+xml">
+<link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48">
+<link rel="apple-touch-icon" href="/brand/png/app-icon-256.png">
+<link rel="preload" href="/fonts/inter-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/site.css?v=20261128c">
+<link rel="stylesheet" href="/how-to/how-to.css?v=20261127c">
+<link rel="stylesheet" href="/site-navigation.css?v=20261128">
+<script src="/site-navigation.js?v=20261128" defer></script>
+</head>
+<body>
+<div class="sky" aria-hidden="true">
+  <div class="mist m1"></div><div class="mist m2"></div><div class="mist m3"></div>
+  <canvas id="sparkles"></canvas>
+</div>
+<nav class="site-nav" aria-label="Main">
+  <div class="site-nav-inner">
+    <a class="site-nav-brand" href="/" aria-label="PersonaBot home"><img src="/brand/mascot-icon-small.svg" alt="" width="30" height="30"><span>Persona<b>Bot</b></span></a>
+    <div class="site-nav-items">
+      <details class="site-nav-menu" name="site-navigation">
+        <summary>Product</summary>
+        <ul>
+          <li><a href="/#preview">App overview</a></li>
+          <li><a href="/#pick">Bots</a></li>
+          <li><a href="/#calendar">Calendar</a></li>
+          <li><a href="/#android-companion">Android companion</a></li>
+          <li><a href="/#architecture">How PersonaBot works</a></li>
+          <li><a href="/#start">Get started</a></li>
+          <li><a href="/#about">About us</a></li>
+        </ul>
+      </details>
+      <details class="site-nav-menu" name="site-navigation">
+        <summary>Resources</summary>
+        <ul>
+          <li><a href="/how-to/">How To guides</a></li>
+          <li><a href="/skills/">Reusable skills</a></li>
+          <li><a href="/version-history.html">Version history</a></li>
+        </ul>
+      </details>
+      <a class="site-nav-pricing" href="/#pricing">Pricing</a>
+      <a class="site-nav-download" href="https://get.microsoft.com/installer/download/9p0w3gltbg65?referrer=appbadge" aria-label="Download PersonaBot from the Microsoft Store">Download</a>
+    </div>
+  </div>
+</nav>
+<main id="top">
+  <header class="guide-head">
+    <p class="crumb"><a href="/how-to/">How To</a> ›</p>
+    <h1>Schedule bot work with Calendar</h1>
+    <p class="standfirst">Give a bot instructions and a time to run them. PersonaBot’s built-in Calendar starts the work in the assigned bot’s chat when the booking is due.</p>
+  </header>
+
+  <article class="guide">
+    <section aria-labelledby="book">
+      <h2 id="book">Book time on Windows</h2>
+      <ol class="steps">
+        <li class="card">
+          <h3>Open the weekly calendar</h3>
+          <p>Select <strong>Calendar</strong> in the workspace toolbar. The week shows bookings for all your bots. Choose <strong>Book time</strong> or click a time in the week grid.</p>
+        </li>
+        <li class="card">
+          <h3>Choose the bot, task and time</h3>
+          <p>Pick the bot and give the booking a short title. Add instructions that say what to do and what result to leave in chat. Set the start, duration and whether the booking repeats. Repeat options include daily, weekdays, weekly and a custom interval.</p>
+        </li>
+        <li class="card">
+          <h3>Save or choose another slot</h3>
+          <p>Leave <strong>Needs the desktop</strong> selected for work that uses the Linux desktop, such as browsing. PersonaBot refuses overlapping desktop bookings and offers free times if it finds any. Select <strong>Book</strong> to save.</p>
+        </li>
+      </ol>
+    </section>
+
+    <section aria-labelledby="ask">
+      <h2 id="ask">Ask a bot to book its own work</h2>
+      <p>You can also ask in chat. Give the bot the task, start time, duration and repeat pattern, then check the result in Calendar.</p>
+      <div class="say"><span class="label">You say</span><q>Book 30 minutes every weekday at 09:00 to review the inbox and leave a summary of messages that need a reply. This uses the desktop.</q><button class="copy" type="button" hidden>Copy</button></div>
+    </section>
+
+    <section aria-labelledby="run">
+      <h2 id="run">What happens when a booking is due</h2>
+      <p>Keep PersonaBot running and its Linux workspace ready for on-time starts. If a bot is already working, the booking waits until the workspace is free. A booking missed while PersonaBot was closed can run when the app next opens.</p>
+      <p>Look in the assigned bot’s chat for the scheduled instruction and its reply. To change or remove a booking, open it in Calendar. Editing a repeating booking changes the whole series.</p>
+    </section>
+
+    <section aria-labelledby="phone">
+      <h2 id="phone">Check bookings on Android</h2>
+      <p>In an Android companion build with calendar support, connect to an updated, paired Windows app and open <strong>Calendar</strong>. Browse the PC’s bookings week by week and tap a booking to read its instructions. Times are shown in the Windows PC’s time zone. Use Windows or ask the bot in chat to change a booking.</p>
+      <p>The Android APK currently linked on the homepage predates the Calendar view. <a href="/companion-discovery.html">See how the companion connects</a>.</p>
+    </section>
+  </article>
+
+  <div class="next"><a href="/how-to/">← All guides</a></div>
+</main>
+<footer>© 2026 PersonaBot · personabot.uk · <a href="/how-to/">How To</a> · <a href="/skills/">Skills</a> · <a href="/privacy.html">Privacy policy</a></footer>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+} }
+</script>
+<script type="module" src="/companion.js?v=20261127"></script>
+<script src="/site.js?v=20261127c" defer></script>
+<script src="/how-to/how-to.js?v=20261127c" defer></script>
+</body>
+</html>

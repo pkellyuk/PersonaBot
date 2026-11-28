@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <title>PersonaBot · Accountant</title>
+  <defs>
+    <radialGradient id="bgaccountant" cx="0.5" cy="0.4" r="0.75">
+      <stop offset="0" stop-color="#436764"/>
+      <stop offset="1" stop-color="#053531"/>
+    </radialGradient>
+  </defs>
+  <rect width="256" height="256" rx="64" fill="url(#bgaccountant)"/>
+  <g transform="translate(14 22) scale(0.89)">
+  <defs>
+    <linearGradient id="haccountant" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#B6F4EC"/>
+      <stop offset="0.22" stop-color="#14B8A6"/>
+      <stop offset="1" stop-color="#0E8477"/>
+    </linearGradient>
+    <radialGradient id="saccountant" cx="0.5" cy="0.35" r="0.8">
+      <stop offset="0" stop-color="#1A2340"/>
+      <stop offset="1" stop-color="#070B17"/>
+    </radialGradient>
+    <filter id="gaccountant" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="4" result="b"/>
+      <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+  </defs>
+  <g transform="translate(0 0) scale(1.0)" opacity="1.0">
+    
+    <line x1="128" y1="58" x2="128" y2="32" stroke="#0F8A7C" stroke-width="8" stroke-linecap="round"/>
+    <circle cx="128" cy="28" r="11" fill="#B6F4EC" filter="url(#gaccountant)"/>
+    <rect x="30" y="102" width="22" height="46" rx="11" fill="#109384"/>
+    <rect x="204" y="102" width="22" height="46" rx="11" fill="#109384"/>
+    <rect x="44" y="56" width="168" height="144" rx="44" fill="url(#haccountant)"/>
+    <path d="M70 70 Q128 58 186 70" stroke="#FFFFFF" stroke-opacity="0.45" stroke-width="6" fill="none" stroke-linecap="round"/>
+    <rect x="64" y="84" width="128" height="92" rx="30" fill="url(#saccountant)"/>
+    <g fill="#B6F4EC" stroke="#B6F4EC" filter="url(#gaccountant)">
+      <rect x="92" y="104" width="18" height="28" rx="9" stroke="none"/><rect x="146" y="104" width="18" height="28" rx="9" stroke="none"/>
+      <path d="M116 152 Q128 160 140 152" fill="none" stroke-width="7" stroke-linecap="round"/>
+    </g>
+    <circle cx="82" cy="150" r="8" fill="#FF7FB0" opacity="0.55"/>
+    <circle cx="174" cy="150" r="8" fill="#FF7FB0" opacity="0.55"/>
+    <circle cx="155" cy="118" r="20" fill="none" stroke="#F3F7FF" stroke-width="5"/><path d="M175 120 Q186 140 182 160" stroke="#F3F7FF" stroke-width="3" fill="none"/><path d="M128 206 L106 194 L106 218 Z M128 206 L150 194 L150 218 Z" fill="#0F2E2B"/><circle cx="128" cy="206" r="6" fill="#0F2E2B"/><g transform="translate(168 142) rotate(6)">
+      <rect x="0" y="0" width="56" height="74" rx="10" fill="#E6FFFB" stroke="#0F2E2B" stroke-width="3"/>
+      <rect x="8" y="8" width="40" height="16" rx="4" fill="#0F2E2B"/>
+      <text x="44" y="21" text-anchor="end" font-family="Consolas, monospace" font-size="12" font-weight="700" fill="#B6F4EC">42</text>
+      <g fill="#14B8A6"><circle cx="16" cy="36" r="5"/><circle cx="28" cy="36" r="5"/><circle cx="40" cy="36" r="5"/>
+      <circle cx="16" cy="50" r="5"/><circle cx="28" cy="50" r="5"/><circle cx="40" cy="50" r="5"/>
+      <circle cx="16" cy="64" r="5"/><circle cx="28" cy="64" r="5"/><circle cx="40" cy="64" r="5"/></g>
+    </g>
+  </g>
+  </g>
+</svg>

@@ -1,0 +1,199 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Switch the desktop to GNOME — PersonaBot How To</title>
+<meta name="description" content="Your bots' Linux computer starts with a plain desktop called IceWM. How to ask the Admin Helper to switch it to GNOME, what happens when it does, and how to make GNOME comfortable.">
+<meta property="og:title" content="Switch the desktop to GNOME — PersonaBot How To">
+<meta property="og:description" content="How to ask the Admin Helper for a modern Linux desktop, and what to expect.">
+<meta property="og:url" content="https://personabot.uk/how-to/switch-to-gnome.html">
+<meta property="og:image" content="https://personabot.uk/brand/png/mascot-logo@2x.png">
+<meta name="theme-color" content="#0B1020">
+<link rel="canonical" href="https://personabot.uk/how-to/switch-to-gnome.html">
+<link rel="icon" href="/brand/mascot-icon-small.svg" type="image/svg+xml">
+<link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48">
+<link rel="apple-touch-icon" href="/brand/png/app-icon-256.png">
+<link rel="preload" href="/fonts/inter-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/site.css?v=20261128c">
+<link rel="stylesheet" href="/how-to/how-to.css?v=20261127c">
+<link rel="stylesheet" href="/site-navigation.css?v=20261128">
+<script src="/site-navigation.js?v=20261128" defer></script>
+</head>
+<body>
+<!-- A guide. How the switch works is taken from PersonaBot's own code (the bots' instructions in GuestProfile.cs and
+     the personabot-set-desktop script in CloudGuestRepair.cs): if either changes, change this page. The screenshots
+     and the three follow-up requests are from our own machine, and "What this guide is based on" says so. -->
+<div class="sky" aria-hidden="true">
+  <div class="mist m1"></div><div class="mist m2"></div><div class="mist m3"></div>
+  <canvas id="sparkles"></canvas>
+</div>
+<nav class="site-nav" aria-label="Main">
+  <div class="site-nav-inner">
+    <a class="site-nav-brand" href="/" aria-label="PersonaBot home"><img src="/brand/mascot-icon-small.svg" alt="" width="30" height="30"><span>Persona<b>Bot</b></span></a>
+    <div class="site-nav-items">
+      <details class="site-nav-menu" name="site-navigation">
+        <summary>Product</summary>
+        <ul>
+          <li><a href="/#preview">App overview</a></li>
+          <li><a href="/#pick">Bots</a></li>
+          <li><a href="/#calendar">Calendar</a></li>
+          <li><a href="/#android-companion">Android companion</a></li>
+          <li><a href="/#architecture">How PersonaBot works</a></li>
+          <li><a href="/#start">Get started</a></li>
+          <li><a href="/#about">About us</a></li>
+        </ul>
+      </details>
+      <details class="site-nav-menu" name="site-navigation">
+        <summary>Resources</summary>
+        <ul>
+          <li><a href="/how-to/">How To guides</a></li>
+          <li><a href="/skills/">Reusable skills</a></li>
+          <li><a href="/version-history.html">Version history</a></li>
+        </ul>
+      </details>
+      <a class="site-nav-pricing" href="/#pricing">Pricing</a>
+      <a class="site-nav-download" href="https://get.microsoft.com/installer/download/9p0w3gltbg65?referrer=appbadge" aria-label="Download PersonaBot from the Microsoft Store">Download</a>
+    </div>
+  </div>
+</nav>
+<main id="top">
+  <header class="guide-head">
+    <p class="crumb"><a href="/how-to/">How To</a> ›</p>
+    <h1 data-bot-say="A smarter desktop for us to work on. Just ask.">Switch the desktop to GNOME</h1>
+    <p class="standfirst">Your bots' Linux computer starts with a plain, very light desktop called IceWM. If you would rather look at a modern one, ask the Admin Helper to switch it. Here is what to say, and what to expect.</p>
+    <span class="for"><img src="/brand/avatar-admin-helper.svg" width="30" height="30" alt="">For the Admin Helper</span>
+  </header>
+
+  <article class="guide">
+    <section aria-labelledby="look">
+      <h2 id="look">Before and after</h2>
+      <p>IceWM is the default: it is light, so it runs on any PC. GNOME is the desktop Ubuntu itself uses: a top bar, an overview of your windows, and a cleaner look.</p>
+      <div class="pair">
+        <figure class="shot card">
+          <a href="/media/how-to/desktop-icewm.webp" target="_blank" rel="noopener" title="Open full size">
+            <img src="/media/how-to/desktop-icewm.webp" srcset="/media/how-to/desktop-icewm-small.webp 700w, /media/how-to/desktop-icewm.webp 1176w"
+              sizes="(max-width: 700px) calc(100vw - 42px), 402px" width="1176" height="662" loading="lazy" decoding="async"
+              alt="The IceWM desktop: a Firefox window with old-style title bars, a taskbar along the bottom and a picture wallpaper.">
+          </a>
+          <figcaption><b>Before: IceWM.</b> A taskbar along the bottom and plain window frames. Click to enlarge.</figcaption>
+        </figure>
+        <figure class="shot card">
+          <a href="/media/how-to/desktop-gnome.webp" target="_blank" rel="noopener" title="Open full size">
+            <img src="/media/how-to/desktop-gnome.webp" srcset="/media/how-to/desktop-gnome-small.webp 700w, /media/how-to/desktop-gnome.webp 1176w"
+              sizes="(max-width: 700px) calc(100vw - 42px), 402px" width="1176" height="662" loading="lazy" decoding="async"
+              alt="The GNOME desktop: a black top bar with the date, a Firefox window and a terminal on a plain blue background, and a dock of icons at the bottom.">
+          </a>
+          <figcaption><b>After: GNOME</b>, with a dock added. The Website Tester is at work in the window.</figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <section aria-labelledby="ask">
+      <h2 id="ask">How to ask</h2>
+      <p>Any of your bots can do this. The Admin Helper is the natural one to ask.</p>
+      <ol class="steps">
+        <li class="card">
+          <h3>Ask for GNOME</h3>
+          <div class="say" data-bot-say="Say it in your own words. I'll get it."><span class="label">You say</span><q>Please switch the desktop to GNOME.</q><button class="copy" type="button" hidden>Copy</button></div>
+          <p>The Admin Helper opens a terminal on the desktop, so you can watch, and uses a switch that is built into PersonaBot. First it checks which desktops are installed:</p>
+          <div class="term" data-bot-say="Four desktops to choose from. One is already there.">
+            <div class="bar">Admin Helper · terminal</div>
+<pre class="wrap">$ sudo personabot-set-desktop
+The desktop is icewm.
+  icewm: IceWM, installed
+  kde: KDE Plasma, install with: sudo apt-get install -y --no-install-recommends plasma-desktop kwin-x11
+  xfce: Xfce, install with: sudo apt-get install -y --no-install-recommends xfce4
+  gnome: GNOME, install with: sudo apt-get install -y --no-install-recommends gnome-session gnome-terminal</pre>
+          </div>
+          <p>Then it installs GNOME with the command shown, and switches. You do not type any of this.</p>
+        </li>
+        <li class="card">
+          <h3>Let the screen restart</h3>
+          <div class="term">
+            <div class="bar">Admin Helper · terminal</div>
+<pre class="wrap">$ sudo personabot-set-desktop gnome
+<span class="sum">Switching the desktop to GNOME: the screen restarts, then Firefox reopens (allow up to a minute).</span></pre>
+          </div>
+          <p>Windows that were open on the desktop close; files are kept. The bot should tell you before it does this, so finish anything you have open first.</p>
+        </li>
+        <li class="card">
+          <h3>Find your way round</h3>
+          <p>GNOME starts in its overview: your windows shown small, with a search box above them. Press <kbd>Esc</kbd>, or click a window, to get the normal desktop.</p>
+        </li>
+      </ol>
+    </section>
+
+    <section aria-labelledby="comfort">
+      <h2 id="comfort">Make it comfortable</h2>
+      <p>Plain GNOME leaves out a few things most people expect. These are things we asked for on our own machine, and a bot dealt with each.</p>
+      <ol class="steps asks">
+        <li class="card">
+          <h3>A dock that stays put</h3>
+          <div class="say"><span class="label">You say</span><q>Can you bring the dock back and make it permanent?</q><button class="copy" type="button" hidden>Copy</button></div>
+          <p>GNOME shows its dock only in the overview. The Admin Helper turned on Ubuntu's dock, which stays at the bottom of the screen.</p>
+        </li>
+        <li class="card">
+          <h3>Minimise and maximise buttons</h3>
+          <div class="say"><span class="label">You say</span><q>Turn on the minimise and maximise buttons on the windows.</q><button class="copy" type="button" hidden>Copy</button></div>
+          <p>GNOME windows come with a close button only. The setting is in an app called Tweaks, under Windows, then Titlebar Buttons. When we asked, the bot installed Tweaks, which was missing, and showed the switches working.</p>
+        </li>
+        <li class="card">
+          <h3>The Settings app</h3>
+          <div class="say"><span class="label">You say</span><q>Please install GNOME's Settings app.</q><button class="copy" type="button" hidden>Copy</button></div>
+          <p>The switch installs the desktop itself, not every GNOME program. Ask for the ones you want.</p>
+        </li>
+      </ol>
+    </section>
+
+    <section aria-labelledby="choices">
+      <h2 id="choices">The four desktops</h2>
+      <p>GNOME is one of four. Ask for any of them the same way, and ask for IceWM to go back.</p>
+      <div class="when-wrap card">
+        <table class="when">
+          <thead><tr><th scope="col">What you get</th><th scope="col">Ask for</th></tr></thead>
+          <tbody>
+            <tr><td>The default: plain and very light</td><td>IceWM</td></tr>
+            <tr><td>Light, with a traditional panel and menu</td><td>Xfce</td></tr>
+            <tr><td>A full desktop with a taskbar and an application launcher</td><td>KDE Plasma</td></tr>
+            <tr><td>A modern desktop with a top bar and an overview; the heaviest of the four</td><td>GNOME</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section aria-labelledby="know">
+      <div class="note card">
+        <h3 id="know">Good to know</h3>
+        <p><b>GNOME is the heaviest.</b> The bot is told to say so when you ask for it. If the desktop feels slow afterwards, open PersonaBot's Settings, go to Graphics, turn on “Try shared GPU acceleration (Debian and Ubuntu)” and restart the machine, so the desktop can draw with your graphics card. That option is off by default and does not work with every graphics card; if it cannot be used, PersonaBot carries on without it.</p>
+        <p><b>You cannot be left without a desktop.</b> If the new one stops within its first 30 seconds, PersonaBot starts IceWM instead.</p>
+        <p><b>There is no login screen.</b> PersonaBot starts the desktop itself and keeps login screens switched off.</p>
+      </div>
+    </section>
+
+    <section aria-labelledby="source">
+      <div class="note card">
+        <h3 id="source">What this guide is based on</h3>
+        <p>How the switch works, and what it prints, is taken from PersonaBot itself: it is the built-in command the bots are told to use when you ask for a different desktop. The first terminal block is what that command reports on a machine that still has only IceWM.</p>
+        <p>The screenshots are from our own machine: IceWM on 14 November 2026 and GNOME on 27 November. The three follow-up requests are ones we made between 15 and 26 November. We have not timed the install; how long it takes depends on your connection and your PC.</p>
+      </div>
+    </section>
+  </article>
+
+  <div class="next">
+    <a href="/how-to/">← All guides</a>
+    <a class="store-badge" href="https://get.microsoft.com/installer/download/9p0w3gltbg65?referrer=appbadge" target="_self" data-bot-say="A whole month free. That opens the Windows Store."><img src="https://get.microsoft.com/images/en-us%20dark.svg" width="200" alt="Download PersonaBot from the Microsoft Store"></a>
+  </div>
+</main>
+<footer>© 2026 PersonaBot · personabot.uk · <a href="/how-to/">How To</a> · <a href="/privacy.html">Privacy policy</a></footer>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+} }
+</script>
+<script type="module" src="/companion.js?v=20261127"></script>
+<script src="/site.js?v=20261127c" defer></script>
+<script src="/how-to/how-to.js?v=20261127c" defer></script>
+</body>
+</html>

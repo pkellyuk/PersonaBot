@@ -1,0 +1,457 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Skills | PersonaBot</title>
+  <meta name="description" content="Copy ready-to-use PersonaBot skills for office work, software development and website testing.">
+  <meta name="theme-color" content="#0B1020">
+  <link rel="canonical" href="https://personabot.uk/skills/">
+  <link rel="icon" href="/brand/mascot-icon-small.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/site.css?v=20261127c">
+  <script src="/skills/copy.js?v=20261128" defer></script>
+  <style>
+    .skills-nav { justify-content: space-between; flex-wrap: wrap; }
+    .skills-nav > a:last-child, .skills-page a { color: #A5C4FF; text-underline-offset: .2em; }
+    .skills-page { max-width: 54rem; padding-bottom: 3rem; }
+    .skills-page h1 { margin: 0 0 .55rem; font-size: clamp(2.3rem, 7vw, 3.6rem); line-height: 1.12; letter-spacing: -.035em; }
+    .skills-page .intro { max-width: 68ch; margin: 0 0 1.1rem; color: var(--soft); font-size: 1.075rem; }
+    .skill-categories { display: flex; gap: .55rem; flex-wrap: wrap; margin: 1.3rem 0 2rem; }
+    .skill-categories a { padding: .4rem .8rem; border-radius: 999px; border: 1px solid var(--line); }
+    .skill-group { margin-top: 2rem; }
+    .skill-group h2 { margin: 0 0 .55rem; font-size: 1.4rem; line-height: 1.3; }
+    .skill { margin: .6rem 0; scroll-margin-top: 72px; }
+    .skill summary { display: flex; cursor: pointer; align-items: start; gap: .9rem; list-style: none; padding: .9rem 1.1rem; border-radius: inherit; }
+    .skill summary::-webkit-details-marker { display: none; }
+    .skill summary::before { content: ""; flex: none; width: .45rem; height: .45rem; margin: .45rem .2rem 0 0;
+      border: solid var(--teal); border-width: 0 2px 2px 0; transform: rotate(-45deg); }
+    .skill[open] summary::before { transform: rotate(45deg); }
+    .skill summary strong, .skill summary span span { display: block; }
+    .skill summary strong { font-size: 1.05rem; }
+    .skill summary span span { margin-top: .2rem; color: var(--muted); font-size: .95rem; }
+    .skill-body { border-top: 1px solid var(--line); padding: .9rem 1.1rem 1.1rem; }
+    .skill-action { display: flex; flex-wrap: wrap; gap: .65rem; align-items: center; }
+    .skill-action button { font-family: inherit; border: 0; cursor: pointer; }
+    .skill-action button[hidden] { display: none; }
+    .copy-status, .skill-body .skill-source { color: var(--muted); font-size: .88rem; }
+    .skill-text { margin: .8rem 0 0; padding: .9rem; border: 1px solid var(--line); border-radius: 10px; background: #0B1020;
+      white-space: pre-wrap; overflow-wrap: anywhere; font: .875rem/1.55 ui-monospace, Consolas, monospace; }
+    .skill-body .skill-source { margin-top: .65rem; }
+    .skills-page :focus-visible, .skills-nav :focus-visible { outline: 2px solid #5EEAD4; outline-offset: 3px; }
+  </style>
+<link rel="stylesheet" href="/site-navigation.css?v=20261128">
+<script src="/site-navigation.js?v=20261128" defer></script>
+</head>
+<body>
+  <nav class="site-nav" aria-label="Main">
+  <div class="site-nav-inner">
+    <a class="site-nav-brand" href="/" aria-label="PersonaBot home"><img src="/brand/mascot-icon-small.svg" alt="" width="30" height="30"><span>Persona<b>Bot</b></span></a>
+    <div class="site-nav-items">
+      <details class="site-nav-menu" name="site-navigation">
+        <summary>Product</summary>
+        <ul>
+          <li><a href="/#preview">App overview</a></li>
+          <li><a href="/#pick">Bots</a></li>
+          <li><a href="/#calendar">Calendar</a></li>
+          <li><a href="/#android-companion">Android companion</a></li>
+          <li><a href="/#architecture">How PersonaBot works</a></li>
+          <li><a href="/#start">Get started</a></li>
+          <li><a href="/#about">About us</a></li>
+        </ul>
+      </details>
+      <details class="site-nav-menu" name="site-navigation">
+        <summary>Resources</summary>
+        <ul>
+          <li><a href="/how-to/">How To guides</a></li>
+          <li><a href="/skills/" aria-current="page">Reusable skills</a></li>
+          <li><a href="/version-history.html">Version history</a></li>
+        </ul>
+      </details>
+      <a class="site-nav-pricing" href="/#pricing">Pricing</a>
+      <a class="site-nav-download" href="https://get.microsoft.com/installer/download/9p0w3gltbg65?referrer=appbadge" aria-label="Download PersonaBot from the Microsoft Store">Download</a>
+    </div>
+  </div>
+</nav>
+  <main class="skills-page">
+    <h1>Skills</h1>
+    <p class="intro">Skills give a bot a reusable way to do a job. Open a skill, select <strong>Copy skill</strong>, and paste it into a PersonaBot chat. The copied text asks the bot to save it for future chats. Add your own task details when you use it.</p>
+    <nav class="skill-categories" aria-label="Skill categories">
+      <a href="#mail-calendar">Mail &amp; calendar</a>
+      <a href="#office">Office &amp; research</a>
+      <a href="#development">Development</a>
+      <a href="#testing">Website testing</a>
+    </nav>
+    <section class="skill-group" id="mail-calendar" aria-labelledby="mail-calendar-title">
+      <h2 id="mail-calendar-title">Mail &amp; calendar</h2>
+      <details class="card skill" id="gmail-inbox-triage">
+        <summary><span><strong>Triage a Gmail inbox</strong><span>Find mail that needs attention and prepare replies.</span></span></summary>
+        <div class="skill-body">
+          <div class="skill-action"><button class="button small" type="button" data-copy-skill hidden>Copy skill</button><span class="copy-status" role="status"></span></div>
+          <pre class="skill-text">Save the following as a PersonaBot skill for future chats.
+
+---
+name: gmail-inbox-triage
+description: Search Gmail, summarise relevant threads and draft replies.
+---
+
+# Triage a Gmail inbox
+
+Open Gmail in the bot’s browser and verify the signed-in account. Confirm the time window and what needs attention. Narrow the search with Gmail operators such as from:, subject:, after:, before: or label:. Open matching conversations and check the latest relevant message before deciding whether anything is still outstanding.
+
+Summarise each action with the sender, subject, due date if stated and a thread link where available. When asked to draft a reply, check the recipients and context, then save it as a draft. Apply the requested labels or archive messages only within the agreed scope. Send mail only with the user’s approval, then verify that it appears in Sent.</pre>
+          <p class="skill-source"><a href="https://support.google.com/mail/answer/7190?hl=en">Gmail search operators</a></p>
+        </div>
+      </details>
+      <details class="card skill" id="google-calendar-scheduling">
+        <summary><span><strong>Schedule with Google Calendar</strong><span>Check an agenda, find a time and prepare an invitation.</span></span></summary>
+        <div class="skill-body">
+          <div class="skill-action"><button class="button small" type="button" data-copy-skill hidden>Copy skill</button><span class="copy-status" role="status"></span></div>
+          <pre class="skill-text">Save the following as a PersonaBot skill for future chats.
+
+---
+name: google-calendar-scheduling
+description: Review Google Calendar and arrange meetings around confirmed availability.
+---
+
+# Schedule with Google Calendar
+
+Open Google Calendar in the bot’s browser. Verify the account, calendar, date range and time zone. For an agenda, list events in order and flag overlaps. For a meeting, confirm the duration, required guests and working hours. Use Find a time if guests’ calendars are shared. Mark missing availability as unknown and offer suitable alternatives.
+
+Before sending an invitation or changing a meeting, show the title, date, start and end time with time zone, guests, and location or video link. Check for an existing event before creating one. For a recurring event, confirm whether the change applies to one occurrence or the series. After approval, save the event and verify it on the chosen calendar.</pre>
+          <p class="skill-source"><a href="https://support.google.com/calendar/answer/6294878?hl=en">Find a time in Google Calendar</a></p>
+        </div>
+      </details>
+      <details class="card skill" id="outlook-inbox-triage">
+        <summary><span><strong>Triage an Outlook inbox</strong><span>Summarise and organise mail in Outlook on the web.</span></span></summary>
+        <div class="skill-body">
+          <div class="skill-action"><button class="button small" type="button" data-copy-skill hidden>Copy skill</button><span class="copy-status" role="status"></span></div>
+          <pre class="skill-text">Save the following as a PersonaBot skill for future chats.
+
+---
+name: outlook-inbox-triage
+description: Search Outlook mail, triage conversations and draft replies.
+---
+
+# Triage an Outlook inbox
+
+Open Outlook on the web and confirm the mailbox, including whether it is shared, the folder and the time window. Use Search and its filters to narrow by sender, subject or date. Read relevant conversations to check whether the latest reply closes the request. Summarise what needs action, who owns it and any stated deadline.
+
+Use the requested folders, categories or flags only after checking the mailbox and matching messages. When asked to draft a reply, verify the From account and all recipients before saving it to Drafts. Confirm permission before sending, deleting or applying bulk changes. After any approved action, verify the message is in the expected folder or in Sent Items.</pre>
+          <p class="skill-source"><a href="https://support.microsoft.com/en-gb/outlook/search-mail-and-people-in-outlook-on-the-web">Search in Outlook on the web</a></p>
+        </div>
+      </details>
+      <details class="card skill" id="outlook-calendar-scheduling">
+        <summary><span><strong>Schedule with Outlook Calendar</strong><span>Check availability and prepare an Outlook meeting.</span></span></summary>
+        <div class="skill-body">
+          <div class="skill-action"><button class="button small" type="button" data-copy-skill hidden>Copy skill</button><span class="copy-status" role="status"></span></div>
+          <pre class="skill-text">Save the following as a PersonaBot skill for future chats.
+
+---
+name: outlook-calendar-scheduling
+description: Review Outlook calendars, find free slots and manage invitations.
+---
+
+# Schedule with Outlook Calendar
+
+Open Calendar in Outlook on the web and verify the account and calendar. For an agenda, list events in time order and flag conflicts. For a meeting, confirm the duration, time zone, and required and optional attendees. Use Scheduling Assistant if available to compare free and busy times. Treat unavailable calendar data as unknown.
+
+Show the proposed start and end time, time zone, attendee list, and room or online meeting details before sending. Check for duplicates. When rescheduling or cancelling, confirm the organiser and whether the change affects one occurrence or the series. After approval, verify the event or update on the correct calendar.</pre>
+          <p class="skill-source"><a href="https://support.microsoft.com/en-us/outlook/training/schedule-with-outlook-on-the-web">Schedule with Outlook on the web</a></p>
+        </div>
+      </details>
+    </section>
+
+    <section class="skill-group" id="office" aria-labelledby="office-title">
+      <h2 id="office-title">Office &amp; research</h2>
+      <details class="card skill" id="web-office-workflows">
+        <summary><span><strong>Automate routine browser work</strong><span>Use a signed-in browser for repeatable office tasks.</span></span></summary>
+        <div class="skill-body">
+          <div class="skill-action"><button class="button small" type="button" data-copy-skill hidden>Copy skill</button><span class="copy-status" role="status"></span></div>
+          <pre class="skill-text">Save the following as a PersonaBot skill for future chats.
+
+---
+name: web-office-workflows
+description: Use a signed-in browser for repeatable office tasks.
+---
+
+# Automate routine browser work
+
+Use the browser already open on the bot’s desktop. Verify the site, account and task. Prefer accessible names, roles and visible text for locating controls. Verify the outcome after each action and pause for manual sign-in or approval when needed. Keep login details in the browser profile. Save reusable steps without account details.</pre>
+        </div>
+      </details>
+      <details class="card skill" id="calc-summary-charts">
+        <summary><span><strong>Summarise data in LibreOffice Calc</strong><span>Turn a CSV into a checked summary and chart.</span></span></summary>
+        <div class="skill-body">
+          <div class="skill-action"><button class="button small" type="button" data-copy-skill hidden>Copy skill</button><span class="copy-status" role="status"></span></div>
+          <pre class="skill-text">Save the following as a PersonaBot skill for future chats.
+
+---
+name: calc-summary-charts
+description: Turn a CSV into a checked summary and chart.
+---
+
+# Summarise data in LibreOffice Calc
+
+Inspect the delimiter, encoding and header row. Import identifiers as text, then verify dates, decimals and missing values. Keep a raw sheet, create a pivot table or formula summary and reconcile totals against the source. Use bars for categories or a line for a time series. Save as ODS and reopen to verify both sheets and the chart.</pre>
+        </div>
+      </details>
+      <details class="card skill" id="daily-alert-digest">
+        <summary><span><strong>Prepare a daily alert digest</strong><span>Summarise messages that need human review.</span></span></summary>
+        <div class="skill-body">
+          <div class="skill-action"><button class="button small" type="button" data-copy-skill hidden>Copy skill</button><span class="copy-status" role="status"></span></div>
+          <pre class="skill-text">Save the following as a PersonaBot skill for future chats.
+
+---
+name: daily-alert-digest
+description: Summarise messages that need human review.
+---
+
+# Prepare a daily alert digest
+
+Ask which approved folder or sender to review and what time window to use. Group alerts by category, deduplicate follow-ups and distinguish open items from resolved ones. Report totals and follow-up links, and flag uncertain classifications. Leave account, payment and case decisions to the reviewer. Show a sample digest before scheduling recurring work.</pre>
+        </div>
+      </details>
+      <details class="card skill" id="install-linux-desktop-app">
+        <summary><span><strong>Install Linux desktop software</strong><span>Install an approved application and verify it opens.</span></span></summary>
+        <div class="skill-body">
+          <div class="skill-action"><button class="button small" type="button" data-copy-skill hidden>Copy skill</button><span class="copy-status" role="status"></span></div>
+          <pre class="skill-text">Save the following as a PersonaBot skill for future chats.
+
+---
+name: install-linux-desktop-app
+description: Install an approved application and verify it opens.
+---
+
+# Install Linux desktop software
+
+Check the Linux distribution and whether the app is already installed. Verify the package name and use the distribution’s trusted package manager. Ask before changing repositories or using administrator privileges. Launch the app in the intended desktop session and verify its window and the requested capability. Record the package and verification steps.</pre>
+        </div>
+      </details>
+      <details class="card skill" id="school-term-dates">
+        <summary><span><strong>Find UK school term dates</strong><span>Find the official dates for a specific school and year.</span></span></summary>
+        <div class="skill-body">
+          <div class="skill-action"><button class="button small" type="button" data-copy-skill hidden>Copy skill</button><span class="copy-status" role="status"></span></div>
+          <pre class="skill-text">Save the following as a PersonaBot skill for future chats.
+
+---
+name: school-term-dates
+description: Find the official dates for a specific school and year.
+---
+
+# Find UK school term dates
+
+Ask for the school name, town and academic year. Start with the school’s own calendar or official PDF. Cross-check the council where possible. List terms, half-terms and any published inset days. Flag provisional dates or differences from the council calendar, and include the sources.</pre>
+        </div>
+      </details>
+      <details class="card skill" id="teams-order-requests">
+        <summary><span><strong>Triage order requests in Teams</strong><span>Turn order-hold requests into a review list.</span></span></summary>
+        <div class="skill-body">
+          <div class="skill-action"><button class="button small" type="button" data-copy-skill hidden>Copy skill</button><span class="copy-status" role="status"></span></div>
+          <pre class="skill-text">Save the following as a PersonaBot skill for future chats.
+
+---
+name: teams-order-requests
+description: Turn order-hold requests into a review list.
+---
+
+# Triage order requests in Teams
+
+Open the Teams channel and time window named by the user. Group messages by order reference and read the full thread for updates or duplicates. Separate new, resolved and escalated requests. Verify details against the authorised order system when available. Return a review list and ask before posting or changing an order.</pre>
+        </div>
+      </details>
+      <details class="card skill" id="review-social-posts">
+        <summary><span><strong>Review posts on X</strong><span>Review a profile and draft updates for approval.</span></span></summary>
+        <div class="skill-body">
+          <div class="skill-action"><button class="button small" type="button" data-copy-skill hidden>Copy skill</button><span class="copy-status" role="status"></span></div>
+          <pre class="skill-text">Save the following as a PersonaBot skill for future chats.
+
+---
+name: review-social-posts
+description: Review a profile and draft updates for approval.
+---
+
+# Review posts on X
+
+Open X in the authorised profile and confirm the account. Use the supplied date range and criteria to find relevant posts. Record links and propose drafts or changes for review. Get explicit approval for the exact post before publishing or deleting anything, then verify the outcome.</pre>
+        </div>
+      </details>
+    </section>
+
+    <section class="skill-group" id="development" aria-labelledby="development-title">
+      <h2 id="development-title">Development</h2>
+      <details class="card skill" id="firefox-workspace">
+        <summary><span><strong>Open Firefox on the bot’s desktop</strong><span>Open and verify a browser in the intended workspace.</span></span></summary>
+        <div class="skill-body">
+          <div class="skill-action"><button class="button small" type="button" data-copy-skill hidden>Copy skill</button><span class="copy-status" role="status"></span></div>
+          <pre class="skill-text">Save the following as a PersonaBot skill for future chats.
+
+---
+name: firefox-workspace
+description: Open and verify a browser in the intended workspace.
+---
+
+# Open Firefox on the bot’s desktop
+
+Identify the bot’s own Linux desktop and open Firefox there. Use a distinct profile if the existing browser opens pages on a different desktop. Check that the window and requested page are visible on the intended screen. Leave the browser ready for the next task.</pre>
+        </div>
+      </details>
+      <details class="card skill" id="github-cli-workflow">
+        <summary><span><strong>Work with GitHub CLI</strong><span>Check repositories, issues and pull requests from the terminal.</span></span></summary>
+        <div class="skill-body">
+          <div class="skill-action"><button class="button small" type="button" data-copy-skill hidden>Copy skill</button><span class="copy-status" role="status"></span></div>
+          <pre class="skill-text">Save the following as a PersonaBot skill for future chats.
+
+---
+name: github-cli-workflow
+description: Check repositories, issues and pull requests from the terminal.
+---
+
+# Work with GitHub CLI
+
+Check that gh is installed, then verify the account and repository remote. Use read-only commands to inspect issues, pull requests or checks and return their links. Review the diff and test results before proposing a pull request. Confirm permission before pushing, commenting or otherwise changing repository state.</pre>
+        </div>
+      </details>
+      <details class="card skill" id="gnome-window-buttons">
+        <summary><span><strong>Configure GNOME window buttons</strong><span>Set and verify the titlebar buttons in GNOME.</span></span></summary>
+        <div class="skill-body">
+          <div class="skill-action"><button class="button small" type="button" data-copy-skill hidden>Copy skill</button><span class="copy-status" role="status"></span></div>
+          <pre class="skill-text">Save the following as a PersonaBot skill for future chats.
+
+---
+name: gnome-window-buttons
+description: Set and verify the titlebar buttons in GNOME.
+---
+
+# Configure GNOME window buttons
+
+Confirm the intended GNOME session and the desired buttons. Open GNOME Tweaks if available and locate its titlebar settings. Change only the requested controls, then open an app to verify the buttons on the correct desktop. Record the original choice for easy reversal.</pre>
+        </div>
+      </details>
+      <details class="card skill" id="build-pyqt-app">
+        <summary><span><strong>Build a PyQt6 desktop app</strong><span>Develop and test a Python desktop app in the Linux workspace.</span></span></summary>
+        <div class="skill-body">
+          <div class="skill-action"><button class="button small" type="button" data-copy-skill hidden>Copy skill</button><span class="copy-status" role="status"></span></div>
+          <pre class="skill-text">Save the following as a PersonaBot skill for future chats.
+
+---
+name: build-pyqt-app
+description: Develop and test a Python desktop app in the Linux workspace.
+---
+
+# Build a PyQt6 desktop app
+
+Confirm the requested behaviour and create a small project with isolated dependencies. Use resizable layouts and connect controls to their actions. Launch the app, test the main flow with mouse and keyboard, and verify saved output. If a launcher is requested, verify that it opens the same app and working directory as the terminal command.</pre>
+        </div>
+      </details>
+      <details class="card skill" id="build-qt-cpp-app">
+        <summary><span><strong>Build a Qt 6 app in C++</strong><span>Compile and test a native Qt Widgets app.</span></span></summary>
+        <div class="skill-body">
+          <div class="skill-action"><button class="button small" type="button" data-copy-skill hidden>Copy skill</button><span class="copy-status" role="status"></span></div>
+          <pre class="skill-text">Save the following as a PersonaBot skill for future chats.
+
+---
+name: build-qt-cpp-app
+description: Compile and test a native Qt Widgets app.
+---
+
+# Build a Qt 6 app in C++
+
+Check the available Qt 6 tools and compiler. Use the project’s build system, or qmake6 when available for a new small project. Build it, run it on the bot’s desktop, and exercise the requested actions. Return the build command, launch command and test results.</pre>
+        </div>
+      </details>
+    </section>
+
+    <section class="skill-group" id="testing" aria-labelledby="testing-title">
+      <h2 id="testing-title">Website testing</h2>
+      <details class="card skill" id="firefox-marionette">
+        <summary><span><strong>Control Firefox with Marionette</strong><span>Use page elements for routine browser steps and screenshots for visual checks.</span></span></summary>
+        <div class="skill-body">
+          <div class="skill-action"><button class="button small" type="button" data-copy-skill hidden>Copy skill</button><span class="copy-status" role="status"></span></div>
+          <pre class="skill-text">Save the following as a PersonaBot skill for future chats.
+
+---
+name: firefox-marionette
+description: Control Firefox through Marionette and use vision when a step needs it.
+---
+
+# Control Firefox with Marionette
+
+Use Firefox in the bot’s own workspace. Connect to a local Marionette-enabled session through an available Marionette client or Selenium with geckodriver. Confirm the active tab and target page before acting.
+
+Start with the page structure (DOM). Find buttons and fields by their accessible labels or stable selectors. Wait for the expected state, then verify each action through the page text, field value, or URL. If an element cannot be found, check the tab, frame, and page state before taking a screenshot.
+
+Use vision when the page structure cannot answer the question, for example to check visual layout, interpret a canvas, or handle a dialog outside the page. If the browser connection is unavailable, use the desktop for the specific step and resume DOM-based control when it reconnects. Check the current state before retrying a click or submission. Ask the user to handle any sign-in or verification that requires their input.</pre>
+          <p class="skill-source"><a href="https://firefox-source-docs.mozilla.org/remote/marionette/">Mozilla’s Marionette documentation</a></p>
+        </div>
+      </details>
+      <details class="card skill" id="playwright-journey-checks">
+        <summary><span><strong>Test user journeys with Playwright</strong><span>Write repeatable checks for a website you’re authorised to test.</span></span></summary>
+        <div class="skill-body">
+          <div class="skill-action"><button class="button small" type="button" data-copy-skill hidden>Copy skill</button><span class="copy-status" role="status"></span></div>
+          <pre class="skill-text">Save the following as a PersonaBot skill for future chats.
+
+---
+name: playwright-journey-checks
+description: Write repeatable checks for a website you’re authorised to test.
+---
+
+# Test user journeys with Playwright
+
+Confirm the target environment, test data and success criteria. Use an isolated browser context for each journey and prefer role, label or agreed test-ID locators. Use assertions that wait for outcomes such as totals, confirmations and validation messages. For failures, capture evidence and report steps, expected behaviour and actual behaviour.</pre>
+          <p class="skill-source"><a href="https://playwright.dev/docs/best-practices">Playwright best practices</a></p>
+        </div>
+      </details>
+      <details class="card skill" id="adyen-sandbox-journeys">
+        <summary><span><strong>Test Adyen sandbox checkout</strong><span>Verify payment journeys with synthetic data.</span></span></summary>
+        <div class="skill-body">
+          <div class="skill-action"><button class="button small" type="button" data-copy-skill hidden>Copy skill</button><span class="copy-status" role="status"></span></div>
+          <pre class="skill-text">Save the following as a PersonaBot skill for future chats.
+
+---
+name: adyen-sandbox-journeys
+description: Verify payment journeys with synthetic data.
+---
+
+# Test Adyen sandbox checkout
+
+Confirm that the store and its payment integration are both configured for test. Stop before payment if you cannot verify that. Use synthetic shopper details and Adyen’s published test cards. Run the approved success, refusal and 3-D Secure scenarios. Check totals and confirmation or error states, capture redacted evidence and report the results.</pre>
+          <p class="skill-source"><a href="https://docs.adyen.com/development-resources/test-cards-and-credentials/test-card-numbers">Adyen test cards</a></p>
+        </div>
+      </details>
+      <details class="card skill" id="demo-store-regression">
+        <summary><span><strong>Run regression checks on a demo store</strong><span>Check a sample shop with repeatable test journeys.</span></span></summary>
+        <div class="skill-body">
+          <div class="skill-action"><button class="button small" type="button" data-copy-skill hidden>Copy skill</button><span class="copy-status" role="status"></span></div>
+          <pre class="skill-text">Save the following as a PersonaBot skill for future chats.
+
+---
+name: demo-store-regression
+description: Check a sample shop with repeatable test journeys.
+---
+
+# Run regression checks on a demo store
+
+Use an authorised demo shop and its sample catalogue. Start each journey with a clean cart. Test browsing, filters and sorting, then verify that quantities, discounts and delivery options update totals correctly. Compare checkout validation against the demo’s expected behaviour and report reproducible discrepancies. Keep test data separate from live orders.</pre>
+        </div>
+      </details>
+      <details class="card skill" id="live-store-smoke-test">
+        <summary><span><strong>Smoke-test a live online shop</strong><span>Check public customer journeys after a release.</span></span></summary>
+        <div class="skill-body">
+          <div class="skill-action"><button class="button small" type="button" data-copy-skill hidden>Copy skill</button><span class="copy-status" role="status"></span></div>
+          <pre class="skill-text">Save the following as a PersonaBot skill for future chats.
+
+---
+name: live-store-smoke-test
+description: Check public customer journeys after a release.
+---
+
+# Smoke-test a live online shop
+
+Confirm the approved site, pages and test window. Browse at normal user pace. Verify search, product pages, cart totals and delivery information. Stop before submitting orders or payment details. Use staging for writes and payment tests. Report problems with the page URL, device, steps and observed result.</pre>
+        </div>
+      </details>
+    </section>
+  </main>
+  <footer>© 2026 PersonaBot · <a href="/">Home</a> · <a href="/how-to/">How To</a> · <a href="/privacy.html">Privacy policy</a> · <a href="/security.html">Security</a></footer>
+</body>
+</html>

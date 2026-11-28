@@ -1,0 +1,467 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PersonaBot — your bot</title>
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#05070f">
+<link rel="icon" href="brand/mascot-icon-small.svg" type="image/svg+xml">
+<style>
+  html, body { margin: 0; height: 100%; background: #05070f; color: #F3F7FF;
+    font-family: Inter, "Segoe UI", system-ui, -apple-system, Roboto, sans-serif; overflow: hidden; }
+  #stage { position: fixed; inset: 0; }
+  canvas { display: block; width: 100%; height: 100%; }
+  .title { position: fixed; transform: translate(-50%, -100%); pointer-events: none; white-space: nowrap;
+    font-weight: 800; letter-spacing: .14em; font-size: clamp(18px, 3.2vw, 34px); color: #5CF2A6;
+    text-shadow: 0 0 18px rgba(92, 242, 166, .65), 0 0 42px rgba(92, 242, 166, .35); }
+  .brand { position: fixed; left: 50%; top: 18px; transform: translateX(-50%); z-index: 2; }
+  .brand img { height: 44px; display: block; }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  /* bot.html?embed: shown inside another page (the home page), which has its own logo. */
+  .embed .brand { display: none; }
+</style>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<div class="brand"><img src="brand/mascot-logo.svg" alt="PersonaBot"></div>
+<div id="stage" aria-hidden="true"></div>
+<div class="title" id="title">YOUR BOT</div>
+<p class="sr">PersonaBot: your own AI bot. Your data, your PC. Pay once, run forever. Free updates. Companion app (Pro).</p>
+
+<script type="module">
+import * as THREE from 'three';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+
+const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+const embedded = new URLSearchParams(location.search).has('embed');
+if (embedded) document.body.classList.add('embed');
+// Draw only while the stage is on screen (for an embed, on the host page's screen): scrolled away,
+// the animation pauses instead of using the visitor's GPU.
+let onScreen = true;
+new IntersectionObserver((entries) => { onScreen = entries[0].isIntersecting; }).observe(document.getElementById('stage'));
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.1;
+document.getElementById('stage').appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x05070f);
+const camera = new THREE.PerspectiveCamera(34, 1, 0.05, 100);
+scene.add(new THREE.HemisphereLight(0xbcc8ff, 0x1a1030, 0.9));
+const key = new THREE.DirectionalLight(0xffffff, 1.15);
+key.position.set(-4, 6, 6);
+scene.add(key);
+const rim = new THREE.DirectionalLight(0x9b7bfa, 1.2);
+rim.position.set(3, 3, -5);
+scene.add(rim);
+
+const FLOOR = -1.0;
+
+// ---------- Soft round sprite (glows, sparkles, dust, fake shadows)
+const puff = (() => {
+  const c = document.createElement('canvas'); c.width = c.height = 128;
+  const g = c.getContext('2d');
+  const grad = g.createRadialGradient(64, 64, 0, 64, 64, 64);
+  grad.addColorStop(0, 'rgba(255,255,255,1)'); grad.addColorStop(0.35, 'rgba(255,255,255,0.45)'); grad.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = grad; g.fillRect(0, 0, 128, 128);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+})();
+function shadowBlob(w, d, opacity = 0.65) {
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(w, d), new THREE.MeshBasicMaterial({ map: puff, color: 0x000000, transparent: true, opacity, depthWrite: false }));
+  m.rotation.x = -Math.PI / 2; m.position.y = FLOOR + 0.002; scene.add(m); return m;
+}
+
+// ---------- The big cube ("YOUR BOT"), sitting on the floor
+const GLOW = '#5CF2A6', INK = '#EFFFF6';
+const FACES = [
+  ['YOUR DATA', 'YOUR PC', 'Chats and files stay on your machine'],
+  ['PAY ONCE', 'RUN FOREVER', 'One price. No subscription.'],
+  ['FREE', 'UPDATES', 'Every update included'],
+  ['COMPANION', 'APP (PRO)', 'Drive your bots from your phone']
+];
+function hexA(hex, a) { const n = parseInt(hex.slice(1), 16); return `rgba(${n >> 16 & 255}, ${n >> 8 & 255}, ${n & 255}, ${a})`; }
+function faceTexture([l1, l2, cap]) {
+  const size = 1024, c = document.createElement('canvas'); c.width = c.height = size;
+  const g = c.getContext('2d');
+  g.fillStyle = 'rgba(4, 8, 16, 0.78)'; g.fillRect(0, 0, size, size);
+  const grad = g.createRadialGradient(size / 2, size / 2, size * 0.25, size / 2, size / 2, size * 0.75);
+  grad.addColorStop(0, hexA(GLOW, 0)); grad.addColorStop(1, hexA(GLOW, 0.22));
+  g.fillStyle = grad; g.fillRect(0, 0, size, size);
+  g.strokeStyle = hexA(GLOW, 0.9); g.lineWidth = 14; g.strokeRect(22, 22, size - 44, size - 44);
+  g.textAlign = 'center'; g.textBaseline = 'middle'; g.shadowColor = GLOW; g.shadowBlur = 24; g.fillStyle = INK;
+  const font = (px) => `800 ${px}px Inter, "Segoe UI", system-ui, sans-serif`;
+  const fit = (t, px) => { g.font = font(px); while (g.measureText(t).width > size * 0.84 && px > 40) { px -= 4; g.font = font(px); } return px; };
+  const px = Math.min(fit(l1, 150), fit(l2, 150)); g.font = font(px);
+  g.fillText(l1, size / 2, size * 0.40); g.fillText(l2, size / 2, size * 0.40 + px * 1.08);
+  g.shadowBlur = 12; g.fillStyle = hexA(INK, 0.85);
+  let cp = 46; g.font = `500 ${cp}px Inter, "Segoe UI", system-ui, sans-serif`;
+  while (g.measureText(cap).width > size * 0.86 && cp > 26) { cp -= 2; g.font = `500 ${cp}px Inter, "Segoe UI", system-ui, sans-serif`; }
+  g.fillText(cap, size / 2, size * 0.80);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = renderer.capabilities.getMaxAnisotropy(); return t;
+}
+function capTexture() {
+  const size = 512, c = document.createElement('canvas'); c.width = c.height = size;
+  const g = c.getContext('2d');
+  g.fillStyle = 'rgba(4, 8, 16, 0.78)'; g.fillRect(0, 0, size, size);
+  g.strokeStyle = hexA(GLOW, 0.8); g.lineWidth = 8; g.strokeRect(12, 12, size - 24, size - 24);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+}
+// The bot shoves the cube's left face near its front edge, turning the cube positively about Y:
+// the faces arrive at the front in the order +z, -x, -z, +x (BoxGeometry order +x, -x, +y, -y, +z, -z).
+const SIDE_ORDER = [4, 1, 5, 0];
+const cube = new THREE.Group();
+cube.position.set(0.25, FLOOR + 1, 0);
+scene.add(cube);
+const cap = capTexture();
+const cubeMaterials = [];
+for (let i = 0; i < 6; i++) {
+  const side = SIDE_ORDER.indexOf(i);
+  const map = side >= 0 ? faceTexture(FACES[side]) : cap;
+  cubeMaterials.push(new THREE.MeshStandardMaterial({ map, emissiveMap: map, emissive: 0xffffff, emissiveIntensity: 0.55,
+    transparent: true, opacity: 0.9, roughness: 0.25, metalness: 0.1, depthWrite: false }));
+}
+const box = new THREE.Mesh(new THREE.BoxGeometry(2, 2, 2), cubeMaterials);
+box.renderOrder = 2;
+cube.add(box);
+const edges = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(2.01, 2.01, 2.01)), new THREE.LineBasicMaterial({ color: 0x5CF2A6 }));
+cube.add(edges);
+const core = new THREE.Mesh(new THREE.SphereGeometry(0.2, 32, 32), new THREE.MeshBasicMaterial({ color: 0xC8FFB0 }));
+cube.add(core);
+const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: puff, color: 0x5CF2A6, transparent: true, opacity: 0.5, blending: THREE.AdditiveBlending, depthWrite: false }));
+halo.scale.setScalar(2.4); cube.add(halo);
+const coreLight = new THREE.PointLight(0x5CF2A6, 10, 6, 1.6); cube.add(coreLight);
+const SPARKS = 70, sparkSeeds = [], sparkPos = new Float32Array(SPARKS * 3);
+for (let i = 0; i < SPARKS; i++) sparkSeeds.push({ r: 1.6 + Math.random() * 1.1, a: Math.random() * Math.PI * 2, y: (Math.random() - 0.5) * 3.2, s: 0.05 + Math.random() * 0.08 });
+const sparkGeo = new THREE.BufferGeometry(); sparkGeo.setAttribute('position', new THREE.BufferAttribute(sparkPos, 3));
+const sparks = new THREE.Points(sparkGeo, new THREE.PointsMaterial({ map: puff, color: 0x5CF2A6, size: 0.13, transparent: true, opacity: 0.75, depthWrite: false, blending: THREE.AdditiveBlending }));
+sparks.position.copy(cube.position); scene.add(sparks);
+const cubeShadow = shadowBlob(3.6, 3.6, 0.7); cubeShadow.position.x = cube.position.x;
+
+// ---------- The bot: the Accountant mascot (teal, waistcoat, bowtie, monocle), about a fifth of the cube's height
+const TEAL = 0x14B8A6, TEAL_HEAD = 0x1FC2B0, TEAL_DARK = 0x0E8C7E, TEAL_LEG = 0x0B6B61, LIGHT = 0xB6F4EC;
+const SUIT = 0x0F2E2B, SHIRT = 0xE6FFFB;
+const plastic = (color) => new THREE.MeshPhysicalMaterial({ color, roughness: 0.38, clearcoat: 0.7, clearcoatRoughness: 0.25 });
+const glow = (color, intensity) => new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: intensity });
+const BOT_SCALE = 0.2;             // the bot model is ~2.6 units tall: ~0.5 here against a cube of 2
+const bot = new THREE.Group(); bot.scale.setScalar(BOT_SCALE); scene.add(bot);
+const botShadow = shadowBlob(0.42, 0.3, 0.6);
+
+const legs = [];
+for (const side of [-1, 1]) {
+  const hip = new THREE.Group(); hip.position.set(side * 0.2, 0.42, 0); bot.add(hip);
+  const leg = new THREE.Mesh(new THREE.CapsuleGeometry(0.11, 0.18, 6, 12), plastic(TEAL_LEG));
+  leg.position.y = -0.18; hip.add(leg);
+  const foot = new THREE.Mesh(new RoundedBoxGeometry(0.3, 0.14, 0.38, 4, 0.07), plastic(SUIT));
+  foot.position.set(0, -0.35, 0.06); hip.add(foot);
+  legs.push(hip);
+}
+// Body pivots at the hips, so it can lean into the push.
+const body = new THREE.Group(); body.position.y = 0.42; bot.add(body);
+const torso = new THREE.Mesh(new RoundedBoxGeometry(0.86, 0.74, 0.62, 6, 0.24), plastic(TEAL));
+torso.position.y = 0.37; body.add(torso);
+// Waistcoat front, with a white shirt V, a bowtie at the collar and two buttons.
+const waistcoat = new THREE.Mesh(new RoundedBoxGeometry(0.66, 0.6, 0.05, 4, 0.12), plastic(SUIT));
+waistcoat.position.set(0, 0.34, 0.3); body.add(waistcoat);
+const shirtShape = new THREE.Shape(); shirtShape.moveTo(-0.15, 0); shirtShape.lineTo(0.15, 0); shirtShape.lineTo(0, -0.3); shirtShape.closePath();
+const shirt = new THREE.Mesh(new THREE.ShapeGeometry(shirtShape), new THREE.MeshStandardMaterial({ color: SHIRT, roughness: 0.6 }));
+shirt.position.set(0, 0.64, 0.33); body.add(shirt);
+const bowtie = new THREE.Group(); bowtie.position.set(0, 0.6, 0.345); body.add(bowtie);
+for (const side of [-1, 1]) {
+  const wing = new THREE.Mesh(new THREE.ConeGeometry(0.075, 0.13, 3), plastic(SUIT));
+  wing.rotation.z = side * Math.PI / 2; wing.position.x = side * 0.065; bowtie.add(wing);
+}
+bowtie.add(new THREE.Mesh(new THREE.SphereGeometry(0.035, 12, 12), plastic(SUIT)));
+for (const y of [0.32, 0.18]) {
+  const button = new THREE.Mesh(new THREE.SphereGeometry(0.03, 12, 12), glow(LIGHT, 0.5));
+  button.position.set(0, y, 0.335); body.add(button);
+}
+// A pocket calculator peeking out of the waistcoat pocket.
+const calculator = new THREE.Group(); calculator.position.set(0.2, 0.47, 0.33); calculator.rotation.z = -0.12; body.add(calculator);
+calculator.add(new THREE.Mesh(new RoundedBoxGeometry(0.13, 0.17, 0.03, 2, 0.015), new THREE.MeshStandardMaterial({ color: SHIRT, roughness: 0.5 })));
+const calcScreen = new THREE.Mesh(new THREE.PlaneGeometry(0.09, 0.04), new THREE.MeshBasicMaterial({ color: SUIT }));
+calcScreen.position.set(0, 0.045, 0.016); calculator.add(calcScreen);
+
+const neck = new THREE.Group(); neck.position.y = 0.78; body.add(neck);
+const head = new THREE.Group(); head.position.y = 0.5; neck.add(head);
+head.add(new THREE.Mesh(new RoundedBoxGeometry(1.26, 1.04, 0.92, 8, 0.3), plastic(TEAL_HEAD)));
+const face = new THREE.Mesh(new RoundedBoxGeometry(0.98, 0.7, 0.06, 6, 0.18), new THREE.MeshStandardMaterial({ color: 0x0B1020, roughness: 0.35 }));
+face.position.z = 0.45; head.add(face);
+for (const side of [-1, 1]) {
+  const ear = new THREE.Mesh(new THREE.CapsuleGeometry(0.1, 0.16, 6, 12), plastic(TEAL_DARK));
+  ear.rotation.z = Math.PI / 2; ear.position.set(side * 0.66, 0, 0); head.add(ear);
+  const cheek = new THREE.Mesh(new THREE.CircleGeometry(0.07, 24), new THREE.MeshBasicMaterial({ color: 0xFF7FB0, transparent: true, opacity: 0.6 }));
+  cheek.position.set(side * 0.32, -0.15, 0.485); head.add(cheek);
+}
+const antenna = new THREE.Group(); antenna.position.y = 0.52; head.add(antenna);
+const stalk = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.3, 12), plastic(TEAL_DARK));
+stalk.position.y = 0.14; antenna.add(stalk);
+const antennaBall = new THREE.Mesh(new THREE.SphereGeometry(0.09, 24, 24), glow(LIGHT, 1.1));
+antennaBall.position.y = 0.33; antenna.add(antennaBall);
+
+// Faces: open eyes, happy arcs, and squeezed "> <" while straining.
+const eyeMat = glow(LIGHT, 1.15);
+const eyes = [], happy = [], squeeze = [];
+for (const side of [-1, 1]) {
+  const eye = new THREE.Mesh(new THREE.CapsuleGeometry(0.06, 0.1, 6, 12), eyeMat);
+  eye.position.set(side * 0.2, 0.05, 0.49); head.add(eye); eyes.push(eye);
+  const arc = new THREE.Mesh(new THREE.TorusGeometry(0.08, 0.025, 8, 24, Math.PI), eyeMat);
+  arc.position.set(side * 0.2, 0.03, 0.49); head.add(arc); happy.push(arc);
+  const chevron = new THREE.Group(); chevron.position.set(side * 0.2, 0.05, 0.49);
+  for (const tilt of [1, -1]) {
+    const stroke = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.04, 0.02), eyeMat);
+    stroke.position.set(-side * 0.0, tilt * 0.04, 0); stroke.rotation.z = -side * tilt * 0.55; chevron.add(stroke);
+  }
+  head.add(chevron); squeeze.push(chevron);
+}
+const smile = new THREE.Mesh(new THREE.TorusGeometry(0.09, 0.022, 8, 24, Math.PI), eyeMat);
+smile.rotation.z = Math.PI; smile.position.set(0, -0.16, 0.49); head.add(smile);
+const grit = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.05, 0.02), eyeMat);   // gritted teeth
+grit.position.set(0, -0.18, 0.49); head.add(grit);
+// The Accountant's monocle over his left eye (the viewer's right), on a little chain.
+const monocleMat = new THREE.MeshStandardMaterial({ color: 0xF3F7FF, roughness: 0.3, metalness: 0.4 });
+const monocle = new THREE.Mesh(new THREE.TorusGeometry(0.115, 0.018, 10, 32), monocleMat);
+monocle.position.set(0.2, 0.04, 0.5); head.add(monocle);
+const chain = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, 0.26, 6), monocleMat);
+chain.position.set(0.33, -0.1, 0.5); chain.rotation.z = 0.35; head.add(chain);
+// A sweat drop that runs down the side of the head while straining.
+const sweat = new THREE.Mesh(new THREE.SphereGeometry(0.07, 16, 16), new THREE.MeshPhysicalMaterial({ color: 0x9fd8ff, roughness: 0.05, transmission: 0.3, transparent: true, opacity: 0.9 }));
+sweat.scale.set(0.8, 1.3, 0.8); head.add(sweat);
+
+// Arms: fixed-length limbs on shoulder joints. Pointing straight forward they reach exactly
+// ARM_REACH in front of the shoulder, so the bot stands at arm's length from the face it pushes.
+const ARM_LENGTH = 0.46;
+function makeArm(side) {
+  const shoulder = new THREE.Group(); shoulder.position.set(side * 0.5, 0.58, 0.05); body.add(shoulder);
+  const upper = new THREE.Mesh(new THREE.CapsuleGeometry(0.075, ARM_LENGTH - 0.15, 6, 12), plastic(TEAL_DARK));
+  upper.position.y = -ARM_LENGTH / 2 + 0.04; shoulder.add(upper);
+  const hand = new THREE.Mesh(new THREE.SphereGeometry(0.12, 24, 24), plastic(LIGHT));
+  hand.position.y = -ARM_LENGTH; shoulder.add(hand);
+  return shoulder;
+}
+const armL = makeArm(-1), armR = makeArm(1);
+
+// ---------- Dust puffs kicked up by the feet while pushing
+const dust = [];
+for (let i = 0; i < 14; i++) {
+  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: puff, color: 0xa8ece2, transparent: true, opacity: 0, depthWrite: false }));
+  scene.add(s); dust.push({ s, born: -10 });
+}
+let nextDust = 0;
+function kickDust(at, now) {
+  const d = dust[nextDust++ % dust.length];
+  d.s.position.set(at.x + (Math.random() - 0.5) * 0.08, FLOOR + 0.03, at.z + (Math.random() - 0.5) * 0.08);
+  d.born = now; d.vx = (Math.random() - 0.5) * 0.12; d.vz = (Math.random() - 0.5) * 0.12;
+}
+
+// ---------- Where the bot is, relative to the cube
+// Contact: the cube's left face (-x), a little behind its front edge. The bot stands outside it,
+// facing +x (in the cube's frame), shoulders at arm's length plus its lean.
+const HALF = 1.0, CONTACT_Z = 0.72;
+const LEAN = 0.42;                                  // radians, into the push
+const SHOULDER_HEIGHT = (0.42 + 0.58) * BOT_SCALE;
+const REACH = (ARM_LENGTH + 0.12 + 0.31) * BOT_SCALE;   // arm + hand + half the torso depth
+const STAND_OFF = REACH + Math.sin(LEAN) * SHOULDER_HEIGHT * 0.9;
+const pushLocal = new THREE.Vector3(-HALF - STAND_OFF, 0, CONTACT_Z);
+const ORBIT_R = Math.hypot(pushLocal.x, pushLocal.z);
+const ORBIT_START = Math.atan2(pushLocal.x, pushLocal.z);    // angle measured as atan2(x, z)
+const orbitPoint = (angle, radius = ORBIT_R) => new THREE.Vector3(
+  cube.position.x + Math.sin(angle) * radius, FLOOR, cube.position.z + Math.cos(angle) * radius);
+
+// ---------- One cycle: brace, push (slowly, in surges), recover, trudge back round, get ready.
+const T = { brace: 0.9, push: 3.6, recover: 1.9, walk: 2.6 };
+const CYCLE = T.brace + T.push + T.recover + T.walk;
+const smooth = (t) => t * t * (3 - 2 * t);
+const lerp = THREE.MathUtils.lerp;
+let spins = 0, lastCycle = -1;
+const prevPos = new THREE.Vector3();
+let walkPhase = 0, sweatT = 0;
+
+// Pushing a heavy thing: it barely moves at first (static friction), then goes in surges.
+function effort(t) {
+  const start = t < 0.18 ? (t / 0.18) * (t / 0.18) * 0.06 : 0.06 + (t - 0.18) / 0.82 * 0.94;
+  const surge = Math.sin(t * Math.PI * 7) * 0.025 * Math.sin(t * Math.PI);
+  return Math.min(1, Math.max(0, start + surge));
+}
+
+function animate(now, dt) {
+  const cycleIndex = Math.floor(now / CYCLE);
+  const c = now - cycleIndex * CYCLE;
+  if (cycleIndex !== lastCycle) { if (lastCycle >= 0) spins++; lastCycle = cycleIndex; }
+  const base = spins * Math.PI / 2;
+
+  let cubeTurn = 0;            // 0..1 of this cycle's quarter turn
+  let angle = ORBIT_START;     // bot position on its orbit round the cube
+  let radius = ORBIT_R;
+  let mode = 'brace';
+  let k = 0;
+
+  if (c < T.brace) {
+    mode = 'brace'; k = c / T.brace;
+  } else if (c < T.brace + T.push) {
+    mode = 'push'; k = (c - T.brace) / T.push;
+    cubeTurn = effort(k);
+    angle = ORBIT_START + cubeTurn * Math.PI / 2;           // walks round with the face it pushes
+  } else if (c < T.brace + T.push + T.recover) {
+    mode = 'recover'; k = (c - T.brace - T.push) / T.recover;
+    cubeTurn = 1;
+    angle = ORBIT_START + Math.PI / 2;
+  } else {
+    mode = 'walk'; k = (c - T.brace - T.push - T.recover) / T.walk;
+    cubeTurn = 1;
+    // Back round the front, a little wider than the push so it clears the corner.
+    const w = smooth(k);
+    angle = ORBIT_START + Math.PI / 2 * (1 - w);
+    radius = ORBIT_R + 0.28 * Math.sin(Math.PI * w);
+  }
+  if (reduceMotion) { mode = 'idle'; cubeTurn = 0; angle = ORBIT_START; radius = ORBIT_R; }
+
+  const cubeAngle = base + cubeTurn * Math.PI / 2;
+  box.rotation.y = edges.rotation.y = cubeAngle;
+
+  // Position on the orbit (the orbit turns with the cube between cycles, so it starts where the
+  // new left face is).
+  const pos = orbitPoint(angle + base, radius);
+  const moved = prevPos.distanceTo(pos);
+  bot.position.copy(pos);
+  // Facing: into the face while bracing and pushing; at the viewer while recovering; along the
+  // path while walking back.
+  const faceIn = angle + base + Math.PI / 2 + Math.PI;     // perpendicular into the pushed face
+  let yaw = faceIn;
+  if (mode === 'recover') yaw = lerpAngle(faceIn, 0, smooth(Math.min(1, k * 2.5)));
+  if (mode === 'walk') {
+    const toward = Math.atan2(pos.x - prevPos.x, pos.z - prevPos.z);
+    yaw = moved > 1e-5 ? toward : bot.rotation.y;
+    if (k > 0.82) yaw = lerpAngle(toward, faceIn, smooth((k - 0.82) / 0.18));
+  }
+  bot.rotation.y = yaw;
+  prevPos.copy(pos);
+
+  // Pose
+  const straining = mode === 'push' || (mode === 'brace' && k > 0.5);
+  const lean = mode === 'push' ? LEAN : mode === 'brace' ? lerp(0, LEAN, smooth(Math.max(0, k * 2 - 1))) : 0;
+  body.rotation.x = lean + (straining ? Math.sin(now * 38) * 0.012 : 0);   // a little shake from the effort
+  body.position.y = 0.42 + (mode === 'brace' ? -Math.sin(k * Math.PI) * 0.06 : 0)
+    + (mode === 'recover' ? Math.abs(Math.sin(now * 9)) * 0.03 : Math.sin(now * 2.2) * 0.012);
+  // Arms: straight out against the face when pushing (counter the lean so they stay level).
+  const reach = -Math.PI / 2 - lean + 0.08;
+  if (mode === 'push' || (mode === 'brace' && k > 0.45)) {
+    const a = mode === 'push' ? 1 : smooth((k - 0.45) / 0.55);
+    armL.rotation.set(lerp(0.1, reach, a), 0, lerp(-0.15, 0.04, a));
+    armR.rotation.set(lerp(0.1, reach, a), 0, lerp(0.15, -0.04, a));
+  } else if (mode === 'recover') {
+    // Wipe the brow with the right hand, flop the left.
+    const wipe = k < 0.75 ? Math.sin(k / 0.75 * Math.PI) : 0;
+    armR.rotation.set(-2.6 * wipe, 0, 0.15 + Math.sin(now * 7) * 0.35 * wipe);
+    armL.rotation.set(0.1, 0, -0.2 - Math.sin(now * 9) * 0.05);
+  } else {
+    const swing = mode === 'walk' ? Math.sin(walkPhase) * 0.5 : 0;
+    armL.rotation.set(0.1 + swing, 0, -0.15);
+    armR.rotation.set(0.1 - swing, 0, 0.15);
+  }
+  // Legs: steps while moving; a braced stance (one foot back) while pushing.
+  if (moved > 1e-5) walkPhase += moved / BOT_SCALE * 5.5;
+  const stepping = mode === 'walk' || mode === 'push';
+  legs[0].rotation.x = stepping ? Math.sin(walkPhase) * (mode === 'push' ? 0.45 : 0.6) + (mode === 'push' ? -0.25 : 0) : 0;
+  legs[1].rotation.x = stepping ? -Math.sin(walkPhase) * (mode === 'push' ? 0.45 : 0.6) + (mode === 'push' ? -0.25 : 0) : 0;
+  if (mode === 'push' && Math.sin(walkPhase) * Math.sin(walkPhase - 0.3) < 0) kickDust(pos, now);
+
+  // Face
+  const blink = (now % 3.3) < 0.11;
+  const isHappy = mode === 'recover' && k > 0.35;
+  for (let i = 0; i < 2; i++) {
+    eyes[i].visible = !straining && !isHappy;
+    eyes[i].scale.y = blink ? 0.15 : 1;
+    happy[i].visible = isHappy;
+    squeeze[i].visible = straining;
+  }
+  smile.visible = !straining;
+  grit.visible = straining;
+  neck.rotation.x = mode === 'recover' ? -0.15 + Math.sin(now * 9) * 0.05 : straining ? -0.18 : 0;
+  // Sweat: appears with the effort, runs down the side of the head, then dries off.
+  sweatT = straining ? sweatT + dt : Math.max(0, sweatT - dt * 2);
+  const drip = (sweatT * 0.6) % 1;
+  sweat.visible = sweatT > 0.3;
+  sweat.position.set(0.58, 0.32 - drip * 0.55, 0.22);
+  antenna.rotation.z = straining ? Math.sin(now * 30) * 0.08 : Math.sin(now * 3) * 0.05;
+  antennaBall.material.emissiveIntensity = straining ? 1.6 : 1.0 + Math.sin(now * 4) * 0.35;
+  botShadow.position.set(pos.x, FLOOR + 0.003, pos.z);
+
+  // Dust fades and drifts.
+  for (const d of dust) {
+    const age = now - d.born;
+    if (age > 0.9) { d.s.material.opacity = 0; continue; }
+    d.s.position.x += d.vx * dt; d.s.position.z += d.vz * dt; d.s.position.y += dt * 0.08;
+    d.s.scale.setScalar(0.06 + age * 0.22);
+    d.s.material.opacity = 0.45 * (1 - age / 0.9);
+  }
+
+  // The cube's glow and sparkles.
+  const pulse = 1 + Math.sin(now * 1.6) * 0.12;
+  halo.scale.setScalar(2.4 * pulse); coreLight.intensity = 10 * pulse;
+  const p = sparkGeo.attributes.position;
+  for (let i = 0; i < SPARKS; i++) {
+    const s = sparkSeeds[i]; s.a += s.s * 0.01; s.y += 0.002; if (s.y > 1.7) s.y = -1.7;
+    p.setXYZ(i, Math.cos(s.a) * s.r, s.y, Math.sin(s.a) * s.r);
+  }
+  p.needsUpdate = true;
+}
+function lerpAngle(a, b, t) {
+  let d = ((b - a + Math.PI) % (Math.PI * 2)) - Math.PI;
+  if (d < -Math.PI) d += Math.PI * 2;
+  return a + d * t;
+}
+
+// ---------- Rendering, layout and the title above the cube
+const composer = new EffectComposer(renderer);
+composer.addPass(new RenderPass(scene, camera));
+const bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.85, 0.45, 0.78);
+composer.addPass(bloom);
+composer.addPass(new OutputPass());
+function layout() {
+  const w = window.innerWidth, h = window.innerHeight;
+  renderer.setSize(w, h, false); composer.setSize(w, h); bloom.resolution.set(w, h);
+  camera.aspect = w / h;
+  // Frame the cube and the bot's path (about 4.2 units wide) on any screen shape.
+  const fitWidth = 4.4 / camera.aspect / (2 * Math.tan(THREE.MathUtils.degToRad(17)));
+  const distance = Math.max(6.4, fitWidth);
+  // Low, near the bot's eye line, so the cube looms over it and looks heavy.
+  camera.position.set(-0.9, FLOOR + 0.55, distance);
+  camera.lookAt(-0.1, FLOOR + 1.05, 0);
+  camera.updateProjectionMatrix();
+}
+window.addEventListener('resize', layout); layout();
+const titleEl = document.getElementById('title'), topPoint = new THREE.Vector3();
+const clock = new THREE.Clock();
+prevPos.copy(orbitPoint(ORBIT_START));
+let animTime = 0;   // advances only while drawing, so a pause resumes where it stopped
+function frame() {
+  const delta = clock.getDelta();
+  if (!onScreen || document.hidden) {
+    requestAnimationFrame(frame);
+    return;
+  }
+  const dt = Math.min(0.05, delta);
+  animTime += dt;
+  const now = animTime;
+  animate(now, dt);
+  topPoint.set(cube.position.x, cube.position.y + 1.45, 0).project(camera);
+  titleEl.style.left = ((topPoint.x + 1) / 2 * window.innerWidth) + 'px';
+  titleEl.style.top = ((1 - topPoint.y) / 2 * window.innerHeight) + 'px';
+  composer.render();
+  requestAnimationFrame(frame);
+}
+frame();
+</script>
+</body>
+</html>

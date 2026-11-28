@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1190 300" width="1190" height="300">
+  <title>PersonaBot</title>
+  <defs>
+    <!-- In user space so the whole teal-to-violet run lands on "Bot", not across the full word. -->
+    <linearGradient id="wordmd" gradientUnits="userSpaceOnUse" x1="850" y1="0" x2="1042" y2="0"><stop offset="0" stop-color="#2DD4BF"/><stop offset="0.5" stop-color="#4F8CFF"/><stop offset="1" stop-color="#A78BFA"/></linearGradient>
+  </defs>
+  <g transform="translate(10 6)">
+  <defs><linearGradient id="bmdc" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#B6F4EC"/><stop offset="0.25" stop-color="#14B8A6"/><stop offset="1" stop-color="#0E8074"/></linearGradient></defs>
+  <ellipse cx="110" cy="276" rx="66" ry="8" fill="#000000" opacity="0.32"/>
+  <rect x="84" y="222" width="18" height="44" rx="9" fill="#0C7266"/>
+  <rect x="118" y="222" width="18" height="44" rx="9" fill="#0C7266"/>
+  <rect x="70" y="256" width="36" height="18" rx="9" fill="#0F2E2B"/>
+  <rect x="114" y="256" width="36" height="18" rx="9" fill="#0F2E2B"/>
+  <path d="M78 261 H90 M122 261 H134" stroke="#FFFFFF" stroke-opacity="0.35" stroke-width="3" stroke-linecap="round"/>
+  <path d="M70 174 Q48 196 52 220" fill="none" stroke="#0F8F81" stroke-width="16" stroke-linecap="round"/>
+  <rect x="62" y="144" width="96" height="90" rx="30" fill="url(#bmdc)"/>
+  <path d="M70 162 L96 150 L110 196 L124 150 L150 162 L150 214 Q150 230 134 230 L86 230 Q70 230 70 214 Z" fill="#0F2E2B" opacity="0.88"/>
+  <path d="M92 150 L110 196 L128 150 Z" fill="#E6FFFB"/>
+  <path d="M110 170 L96 162 L96 178 Z M110 170 L124 162 L124 178 Z" fill="#0F2E2B"/><circle cx="110" cy="170" r="5" fill="#0F2E2B"/>
+  <circle cx="110" cy="206" r="3.5" fill="#B6F4EC"/><circle cx="110" cy="219" r="3.5" fill="#B6F4EC"/>
+  <g transform="translate(22 200) rotate(-8) scale(0.56)">
+      <rect x="0" y="0" width="56" height="74" rx="10" fill="#E6FFFB" stroke="#0F2E2B" stroke-width="4"/>
+      <rect x="8" y="8" width="40" height="16" rx="4" fill="#0F2E2B"/>
+      <g fill="#14B8A6"><circle cx="16" cy="36" r="5"/><circle cx="28" cy="36" r="5"/><circle cx="40" cy="36" r="5"/>
+      <circle cx="16" cy="50" r="5"/><circle cx="28" cy="50" r="5"/><circle cx="40" cy="50" r="5"/>
+      <circle cx="16" cy="64" r="5"/><circle cx="28" cy="64" r="5"/><circle cx="40" cy="64" r="5"/></g>
+    </g>
+  <circle cx="52" cy="222" r="11" fill="#B6F4EC"/>
+  <path d="M150 174 Q178 168 190 140" fill="none" stroke="#0F8F81" stroke-width="16" stroke-linecap="round"/><circle cx="192" cy="134" r="11" fill="#B6F4EC"/>
+  
+  <defs>
+    <linearGradient id="hmdc" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#B6F4EC"/>
+      <stop offset="0.22" stop-color="#14B8A6"/>
+      <stop offset="1" stop-color="#0E8477"/>
+    </linearGradient>
+    <radialGradient id="smdc" cx="0.5" cy="0.35" r="0.8">
+      <stop offset="0" stop-color="#1A2340"/>
+      <stop offset="1" stop-color="#070B17"/>
+    </radialGradient>
+    <filter id="gmdc" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="4" result="b"/>
+      <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+  </defs>
+  <g transform="translate(8 0) scale(0.8)" opacity="1.0">
+    
+    <line x1="128" y1="58" x2="128" y2="32" stroke="#0F8A7C" stroke-width="8" stroke-linecap="round"/>
+    <circle cx="128" cy="28" r="11" fill="#B6F4EC" filter="url(#gmdc)"/>
+    <rect x="30" y="102" width="22" height="46" rx="11" fill="#109384"/>
+    <rect x="204" y="102" width="22" height="46" rx="11" fill="#109384"/>
+    <rect x="44" y="56" width="168" height="144" rx="44" fill="url(#hmdc)"/>
+    <path d="M70 70 Q128 58 186 70" stroke="#FFFFFF" stroke-opacity="0.45" stroke-width="6" fill="none" stroke-linecap="round"/>
+    <rect x="64" y="84" width="128" height="92" rx="30" fill="url(#smdc)"/>
+    <g fill="#B6F4EC" stroke="#B6F4EC" filter="url(#gmdc)">
+      <path d="M90 122 Q101 106 112 122" fill="none" stroke-width="8" stroke-linecap="round"/><path d="M144 122 Q155 106 166 122" fill="none" stroke-width="8" stroke-linecap="round"/>
+      <path d="M110 150 Q128 164 146 150" fill="none" stroke-width="7" stroke-linecap="round"/>
+    </g>
+    <circle cx="82" cy="150" r="8" fill="#FF7FB0" opacity="0.55"/>
+    <circle cx="174" cy="150" r="8" fill="#FF7FB0" opacity="0.55"/>
+    <circle cx="155" cy="118" r="20" fill="none" stroke="#F3F7FF" stroke-width="5"/><path d="M175 120 Q186 140 182 160" stroke="#F3F7FF" stroke-width="3" fill="none"/>
+  </g>
+  </g>
+  <defs><linearGradient id="bfmd" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#18213F"/><stop offset="1" stop-color="#0B1020"/></linearGradient><linearGradient id="bsmd" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#2DD4BF"/><stop offset="0.5" stop-color="#4F8CFF"/><stop offset="1" stop-color="#A78BFA"/></linearGradient></defs>
+  <path d="M352.0 58 H1082.0 A90.0 90.0 0 0 1 1082.0 238 H352.0 A90.0 90.0 0 0 1 264.25 168 L222 118 L265.26 124 A90.0 90.0 0 0 1 352.0 58 Z" fill="url(#bfmd)" stroke="url(#bsmd)" stroke-width="6" stroke-linejoin="round"/>
+  <text x="717" y="188" text-anchor="middle" font-family="Inter, 'Segoe UI', system-ui, sans-serif" font-size="112" font-weight="800" letter-spacing="-2" fill="#F3F7FF">Persona<tspan fill="url(#wordmd)">Bot</tspan></text>
+</svg>

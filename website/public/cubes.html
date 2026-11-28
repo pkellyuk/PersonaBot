@@ -1,0 +1,394 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PersonaBot — your bot, private</title>
+<meta name="description" content="PersonaBot: your own AI bot on your own PC. No cloud of ours, no access to your files, pay once and run forever.">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#05070f">
+<style>
+  :root { --bg: #05070f; --text: #F3F7FF; --muted: #A9B5CC; --green: #5CF2A6; --amber: #FFD24A; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+    font-family: Inter, "Segoe UI", system-ui, -apple-system, Roboto, sans-serif; }
+  #stage { position: fixed; inset: 0; }
+  canvas { display: block; width: 100%; height: 100%; touch-action: pan-y; cursor: grab; }
+  canvas.dragging { cursor: grabbing; }
+  .title { position: fixed; transform: translate(-50%, -100%); pointer-events: none; white-space: nowrap;
+    font-weight: 800; letter-spacing: .14em; font-size: clamp(18px, 3.2vw, 34px); text-align: center; }
+  .title.green { color: var(--green); text-shadow: 0 0 18px rgba(92, 242, 166, .65), 0 0 42px rgba(92, 242, 166, .35); }
+  .title.amber { color: var(--amber); text-shadow: 0 0 18px rgba(255, 210, 74, .6), 0 0 42px rgba(255, 210, 74, .3); }
+  .brand { position: fixed; z-index: 2; left: 50%; top: 22px; transform: translateX(-50%); font-weight: 800; font-size: 20px;
+    letter-spacing: .02em; opacity: .9; }
+  .brand span { background: linear-gradient(90deg, #4F8CFF, #A78BFA 55%, #F472B6); -webkit-background-clip: text;
+    background-clip: text; color: transparent; }
+  .hint { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); color: var(--muted); font-size: 13px;
+    opacity: .75; pointer-events: none; text-align: center; padding: 0 16px; }
+  /* The messages as real text, for search engines, screen readers and anyone without WebGL. */
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  #fallback { display: none; max-width: 760px; margin: 0 auto; padding: 80px 20px; }
+  #fallback h2 { letter-spacing: .12em; margin: 28px 0 8px; }
+  #fallback li { margin: 6px 0; color: var(--muted); }
+  #fallback strong { color: var(--text); }
+  body.no-webgl #fallback { display: block; }
+  body.no-webgl #stage, body.no-webgl .title, body.no-webgl .hint { display: none; }
+</style>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<div class="brand">Persona<span>Bot</span></div>
+<div id="stage" aria-hidden="true"></div>
+<div class="title green" id="title-green">YOUR BOT</div>
+<div class="title amber" id="title-amber">PRIVATE</div>
+<div class="hint">Drag a cube to turn it</div>
+
+<section id="fallback">
+  <h2 style="color: var(--green)">YOUR BOT</h2>
+  <ul id="list-green"></ul>
+  <h2 style="color: var(--amber)">PRIVATE</h2>
+  <ul id="list-amber"></ul>
+</section>
+<div class="sr" id="sr"></div>
+
+<script type="module">
+import * as THREE from 'three';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+
+// Each cube shows four messages on its side faces: a headline and a short line under it.
+const CUBES = [
+  {
+    key: 'green', title: 'YOUR BOT', color: 0x5CF2A6, core: 0xC8FFB0, glow: '#5CF2A6', ink: '#EFFFF6',
+    faces: [
+      ['YOUR DATA', 'YOUR PC', 'Chats and files stay on your machine'],
+      ['PAY ONCE', 'RUN FOREVER', 'One price. No subscription.'],
+      ['FREE', 'UPDATES', 'Every update included'],
+      ['COMPANION', 'APP (PRO)', 'Drive your bots from your phone']
+    ]
+  },
+  {
+    key: 'amber', title: 'PRIVATE', color: 0xFFD24A, core: 0xFFF1B8, glow: '#FFD24A', ink: '#FFFBEA',
+    faces: [
+      ['NO', 'CLOUD', 'No servers of ours. Your PC + your AI key.'],
+      ['NO ACCESS', 'TO YOUR FILES', 'Bots work in their own Linux machine'],
+      ['SMALL', 'INSTALL', 'One install. No dependency hunt.'],
+      ['NO', 'ACCOUNT', 'No sign-up. No tracking.']
+    ]
+  }
+];
+
+// Real text for screen readers, search engines and the no-WebGL fallback.
+for (const cube of CUBES) {
+  const list = document.getElementById('list-' + cube.key);
+  for (const [a, b, c] of cube.faces) {
+    const li = document.createElement('li');
+    li.innerHTML = `<strong>${a} ${b}</strong> — ${c}`;
+    list.appendChild(li);
+  }
+}
+document.getElementById('sr').textContent = CUBES.map(c => c.title + ': ' + c.faces.map(f => `${f[0]} ${f[1]} (${f[2]})`).join('; ')).join('. ');
+
+function webglAvailable() {
+  try {
+    const c = document.createElement('canvas');
+    return !!(window.WebGLRenderingContext && (c.getContext('webgl2') || c.getContext('webgl')));
+  } catch { return false; }
+}
+if (!webglAvailable()) {
+  document.body.classList.add('no-webgl');
+  throw new Error('WebGL unavailable; showing the text version.');
+}
+
+const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+const stage = document.getElementById('stage');
+const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.05;
+stage.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x05070f);
+scene.fog = new THREE.FogExp2(0x05070f, 0.035);
+const camera = new THREE.PerspectiveCamera(38, 1, 0.1, 100);
+scene.add(new THREE.AmbientLight(0x8090b0, 0.35));
+const rim = new THREE.DirectionalLight(0xffffff, 0.6);
+rim.position.set(-3, 5, 6);
+scene.add(rim);
+
+// --- Face textures: a tinted glass panel with glowing text, drawn once onto a canvas.
+function faceTexture(cube, face) {
+  const size = 1024;
+  const c = document.createElement('canvas');
+  c.width = c.height = size;
+  const g = c.getContext('2d');
+  g.fillStyle = 'rgba(4, 8, 16, 0.78)';
+  g.fillRect(0, 0, size, size);
+  const grad = g.createRadialGradient(size / 2, size / 2, size * 0.25, size / 2, size / 2, size * 0.75);
+  grad.addColorStop(0, hexA(cube.glow, 0.0));
+  grad.addColorStop(1, hexA(cube.glow, 0.22));
+  g.fillStyle = grad;
+  g.fillRect(0, 0, size, size);
+  g.strokeStyle = hexA(cube.glow, 0.9);
+  g.lineWidth = 14;
+  g.strokeRect(22, 22, size - 44, size - 44);
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  g.shadowColor = cube.glow;
+  g.shadowBlur = 24;
+  g.fillStyle = cube.ink;
+  const [line1, line2, caption] = face;
+  const font = (px) => `800 ${px}px Inter, "Segoe UI", system-ui, sans-serif`;
+  const fit = (text, px) => { g.font = font(px); while (g.measureText(text).width > size * 0.84 && px > 40) { px -= 4; g.font = font(px); } return px; };
+  const px = Math.min(fit(line1, 150), fit(line2, 150));
+  g.font = font(px);
+  g.fillText(line1, size / 2, size * 0.40);
+  g.fillText(line2, size / 2, size * 0.40 + px * 1.08);
+  g.shadowBlur = 12;
+  g.fillStyle = hexA(cube.ink, 0.85);
+  let cap = 46;
+  g.font = `500 ${cap}px Inter, "Segoe UI", system-ui, sans-serif`;
+  while (g.measureText(caption).width > size * 0.86 && cap > 26) { cap -= 2; g.font = `500 ${cap}px Inter, "Segoe UI", system-ui, sans-serif`; }
+  g.fillText(caption, size / 2, size * 0.80);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
+  return tex;
+}
+function capTexture(cube) {
+  const size = 512;
+  const c = document.createElement('canvas');
+  c.width = c.height = size;
+  const g = c.getContext('2d');
+  const grad = g.createRadialGradient(size / 2, size / 2, 10, size / 2, size / 2, size * 0.7);
+  grad.addColorStop(0, hexA(cube.glow, 0.35));
+  grad.addColorStop(1, hexA(cube.glow, 0.06));
+  g.fillStyle = grad;
+  g.fillRect(0, 0, size, size);
+  g.strokeStyle = hexA(cube.glow, 0.8);
+  g.lineWidth = 8;
+  g.strokeRect(12, 12, size - 24, size - 24);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+function hexA(hex, a) {
+  const n = parseInt(hex.slice(1), 16);
+  return `rgba(${n >> 16 & 255}, ${n >> 8 & 255}, ${n & 255}, ${a})`;
+}
+
+// A soft round sprite for the mist and the sparkles.
+const puff = (() => {
+  const c = document.createElement('canvas');
+  c.width = c.height = 128;
+  const g = c.getContext('2d');
+  const grad = g.createRadialGradient(64, 64, 0, 64, 64, 64);
+  grad.addColorStop(0, 'rgba(255,255,255,1)');
+  grad.addColorStop(0.35, 'rgba(255,255,255,0.45)');
+  grad.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = grad;
+  g.fillRect(0, 0, 128, 128);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+})();
+
+// --- Build the cubes. BoxGeometry face order: +x, -x, +y, -y, +z, -z.
+// Turning the cube by -90° about Y brings the next side to the front: +z, +x, -z, -x.
+const SIDE_ORDER = [4, 0, 5, 1];
+const built = CUBES.map((cube) => {
+  const group = new THREE.Group();
+  scene.add(group);
+  const materials = [];
+  const cap = capTexture(cube);
+  for (let i = 0; i < 6; i++) {
+    const side = SIDE_ORDER.indexOf(i);
+    const map = side >= 0 ? faceTexture(cube, cube.faces[side]) : cap;
+    materials.push(new THREE.MeshStandardMaterial({
+      map, emissiveMap: map, emissive: new THREE.Color(0xffffff), emissiveIntensity: 0.55,
+      transparent: true, opacity: 0.88, roughness: 0.25, metalness: 0.1, side: THREE.FrontSide, depthWrite: false
+    }));
+  }
+  const box = new THREE.Mesh(new THREE.BoxGeometry(2, 2, 2), materials);
+  box.renderOrder = 2;
+  group.add(box);
+
+  // Glass edges, so the cube reads as an object and not six floating panels.
+  const edges = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(2.01, 2.01, 2.01)),
+    new THREE.LineBasicMaterial({ color: cube.color, transparent: true, opacity: 0.9 }));
+  group.add(edges);
+
+  // The internal light: a glowing core that bloom spreads through the panels, plus a real light.
+  const core = new THREE.Mesh(new THREE.SphereGeometry(0.2, 32, 32),
+    new THREE.MeshBasicMaterial({ color: cube.core }));
+  core.renderOrder = 1;
+  group.add(core);
+  const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: puff, color: cube.color, transparent: true,
+    opacity: 0.5, blending: THREE.AdditiveBlending, depthWrite: false }));
+  halo.scale.setScalar(2.4);
+  group.add(halo);
+  const light = new THREE.PointLight(cube.color, 7, 6, 1.6);
+  group.add(light);
+
+  // Atmosphere: warm sparkles drifting up for "YOUR BOT", a slow yellow mist for "PRIVATE".
+  const mist = cube.key === 'amber';
+  const count = mist ? 260 : 90;
+  const positions = new Float32Array(count * 3);
+  const seeds = [];
+  for (let i = 0; i < count; i++) {
+    const r = mist ? 1.5 + Math.random() * 1.6 : 1.4 + Math.random() * 1.3;
+    const a = Math.random() * Math.PI * 2;
+    const y = (Math.random() - 0.5) * (mist ? 3.2 : 3.6);
+    seeds.push({ r, a, y, speed: (mist ? 0.06 : 0.12) * (0.5 + Math.random()), lift: mist ? 0.04 : 0.22 });
+    positions.set([Math.cos(a) * r, y, Math.sin(a) * r], i * 3);
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  const points = new THREE.Points(geometry, new THREE.PointsMaterial({
+    map: puff, color: cube.color, size: mist ? 0.55 : 0.16, transparent: true,
+    opacity: mist ? 0.11 : 0.75, depthWrite: false, blending: THREE.AdditiveBlending, sizeAttenuation: true
+  }));
+  group.add(points);
+
+  return { cube, group, box, edges, core, halo, light, points, seeds, mist,
+    title: document.getElementById('title-' + cube.key),
+    face: 0, angle: 0, from: 0, to: 0, tweenStart: 0, holdUntil: 0, dragging: false, resumeAt: 0 };
+});
+
+// --- Post-processing: bloom gives the internal lights their glow.
+const composer = new EffectComposer(renderer);
+composer.addPass(new RenderPass(scene, camera));
+const bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.95, 0.5, 0.5);
+composer.addPass(bloom);
+composer.addPass(new OutputPass());
+
+// --- Layout: side by side when wide, stacked when tall.
+let stacked = false;
+function layout() {
+  const w = window.innerWidth, h = window.innerHeight;
+  renderer.setSize(w, h, false);
+  composer.setSize(w, h);
+  bloom.resolution.set(w, h);
+  camera.aspect = w / h;
+  // Stacked on every screen: it reads better than side by side (13 Nov 2026).
+  stacked = true;
+  if (stacked) {
+    built[0].group.position.set(0, 1.75, 0);
+    built[1].group.position.set(0, -2.45, 0);
+    // The stack is limited by height, so the same distance fits every screen shape; wide
+    // screens go a touch further back to leave room for the brand above the first title.
+    camera.position.set(0, -0.35, w / h > 1.2 ? 14.6 : 13.5);
+  } else {
+    built[0].group.position.set(-2.1, -0.25, 0);
+    built[1].group.position.set(2.1, -0.25, 0);
+    camera.position.set(0, 0.5, 8.8);
+  }
+  camera.lookAt(0, stacked ? -0.35 : 0, 0);
+  camera.updateProjectionMatrix();
+}
+window.addEventListener('resize', layout);
+layout();
+
+// --- Rotation: hold each face long enough to read, then ease to the next. The two cubes are
+// out of step so one is always still.
+const HOLD = 2.8, TURN = 1.15;
+const ease = (t) => t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+const clock = new THREE.Clock();
+built[0].holdUntil = HOLD;
+built[1].holdUntil = HOLD + (HOLD + TURN) / 2;
+
+function step(item, now) {
+  if (item.dragging || reduceMotion) return;
+  if (now < item.resumeAt) return;
+  if (item.tweenStart) {
+    const t = Math.min(1, (now - item.tweenStart) / TURN);
+    item.angle = item.from + (item.to - item.from) * ease(t);
+    if (t >= 1) { item.tweenStart = 0; item.holdUntil = now + HOLD; }
+  } else if (now >= item.holdUntil) {
+    item.from = item.angle;
+    item.to = Math.round(item.angle / (Math.PI / 2)) * (Math.PI / 2) - Math.PI / 2;
+    item.tweenStart = now;
+  }
+}
+
+// --- Drag to turn; on release, settle on the nearest face and resume after a pause.
+const raycaster = new THREE.Raycaster();
+const pointer = new THREE.Vector2();
+let active = null, lastX = 0;
+renderer.domElement.addEventListener('pointerdown', (e) => {
+  pointer.set((e.clientX / window.innerWidth) * 2 - 1, -(e.clientY / window.innerHeight) * 2 + 1);
+  raycaster.setFromCamera(pointer, camera);
+  const hit = built.find((b) => raycaster.intersectObject(b.box, false).length > 0);
+  if (!hit) return;
+  active = hit; lastX = e.clientX;
+  hit.dragging = true; hit.tweenStart = 0;
+  renderer.domElement.classList.add('dragging');
+  renderer.domElement.setPointerCapture(e.pointerId);
+});
+renderer.domElement.addEventListener('pointermove', (e) => {
+  if (!active) return;
+  active.angle += (e.clientX - lastX) * 0.012;
+  lastX = e.clientX;
+});
+const release = () => {
+  if (!active) return;
+  const now = clock.getElapsedTime();
+  active.dragging = false;
+  active.from = active.angle;
+  active.to = Math.round(active.angle / (Math.PI / 2)) * (Math.PI / 2);
+  active.tweenStart = now;
+  active.resumeAt = 0;
+  active.holdUntil = now + TURN + 4;
+  renderer.domElement.classList.remove('dragging');
+  active = null;
+};
+renderer.domElement.addEventListener('pointerup', release);
+renderer.domElement.addEventListener('pointercancel', release);
+
+// --- Titles follow the top of each cube on screen.
+const top = new THREE.Vector3();
+function placeTitle(item) {
+  top.set(0, 1.55, 0);
+  item.group.localToWorld(top);
+  top.project(camera);
+  item.title.style.left = ((top.x + 1) / 2 * window.innerWidth) + 'px';
+  item.title.style.top = ((1 - top.y) / 2 * window.innerHeight) + 'px';
+}
+
+function frame() {
+  const now = clock.getElapsedTime();
+  for (const item of built) {
+    step(item, now);
+    item.box.rotation.y = item.edges.rotation.y = item.angle;
+    // A gentle bob and a breathing light.
+    item.group.position.y += Math.sin(now * 0.9 + (item.mist ? 1.3 : 0)) * 0.0016;
+    const pulse = 1 + Math.sin(now * (item.mist ? 1.1 : 1.6)) * 0.12;
+    item.halo.scale.setScalar(2.4 * pulse);
+    item.light.intensity = 10 * pulse;
+    const positions = item.points.geometry.attributes.position;
+    for (let i = 0; i < item.seeds.length; i++) {
+      const s = item.seeds[i];
+      s.a += s.speed * 0.01;
+      s.y += s.lift * 0.01;
+      if (s.y > 1.9) s.y = -1.9;
+      positions.setXYZ(i, Math.cos(s.a) * s.r, s.y + (item.mist ? Math.sin(now * 0.5 + i) * 0.15 : 0), Math.sin(s.a) * s.r);
+    }
+    positions.needsUpdate = true;
+    placeTitle(item);
+  }
+  composer.render();
+  requestAnimationFrame(frame);
+}
+// Draw the faces after the page font is ready, so the canvas text uses it.
+(document.fonts ? document.fonts.ready : Promise.resolve()).then(frame);
+</script>
+</body>
+</html>

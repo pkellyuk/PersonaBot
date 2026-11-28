@@ -1,0 +1,99 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-40 -6 336 268" width="336" height="268">
+  <title>PersonaBot</title>
+  <defs>
+    <linearGradient id="hml" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#CFE0FF"/>
+      <stop offset="0.22" stop-color="#4F8CFF"/>
+      <stop offset="1" stop-color="#3864B7"/>
+    </linearGradient>
+    <radialGradient id="sml" cx="0.5" cy="0.35" r="0.8">
+      <stop offset="0" stop-color="#1A2340"/>
+      <stop offset="1" stop-color="#070B17"/>
+    </radialGradient>
+    <filter id="gml" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="4" result="b"/>
+      <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+  </defs>
+  <g transform="translate(-34 18) scale(0.78)" opacity="0.9">
+    
+    <line x1="128" y1="58" x2="128" y2="32" stroke="#3B69BF" stroke-width="8" stroke-linecap="round"/>
+    <circle cx="128" cy="28" r="11" fill="#CFE0FF" />
+    <rect x="30" y="102" width="22" height="46" rx="11" fill="#3F70CC"/>
+    <rect x="204" y="102" width="22" height="46" rx="11" fill="#3F70CC"/>
+    <rect x="44" y="56" width="168" height="144" rx="44" fill="url(#hml)"/>
+    <path d="M70 70 Q128 58 186 70" stroke="#FFFFFF" stroke-opacity="0.45" stroke-width="6" fill="none" stroke-linecap="round"/>
+    <rect x="64" y="84" width="128" height="92" rx="30" fill="url(#sml)"/>
+    <g fill="#CFE0FF" stroke="#CFE0FF" >
+      <rect x="92" y="104" width="18" height="28" rx="9" stroke="none"/><rect x="146" y="104" width="18" height="28" rx="9" stroke="none"/>
+      <path d="M116 152 Q128 160 140 152" fill="none" stroke-width="7" stroke-linecap="round"/>
+    </g>
+    <circle cx="82" cy="150" r="8" fill="#FF7FB0" opacity="0.55"/>
+    <circle cx="174" cy="150" r="8" fill="#FF7FB0" opacity="0.55"/>
+    
+  </g>
+  <defs>
+    <linearGradient id="hmr" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFE7A0"/>
+      <stop offset="0.22" stop-color="#F5B21B"/>
+      <stop offset="1" stop-color="#B08013"/>
+    </linearGradient>
+    <radialGradient id="smr" cx="0.5" cy="0.35" r="0.8">
+      <stop offset="0" stop-color="#1A2340"/>
+      <stop offset="1" stop-color="#070B17"/>
+    </radialGradient>
+    <filter id="gmr" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="4" result="b"/>
+      <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+  </defs>
+  <g transform="translate(90 18) scale(0.78)" opacity="0.9">
+    
+    <line x1="128" y1="58" x2="128" y2="32" stroke="#B78514" stroke-width="8" stroke-linecap="round"/>
+    <circle cx="128" cy="28" r="11" fill="#FFE7A0" />
+    <rect x="30" y="102" width="22" height="46" rx="11" fill="#C48E15"/>
+    <rect x="204" y="102" width="22" height="46" rx="11" fill="#C48E15"/>
+    <rect x="44" y="56" width="168" height="144" rx="44" fill="url(#hmr)"/>
+    <path d="M70 70 Q128 58 186 70" stroke="#FFFFFF" stroke-opacity="0.45" stroke-width="6" fill="none" stroke-linecap="round"/>
+    <rect x="64" y="84" width="128" height="92" rx="30" fill="url(#smr)"/>
+    <g fill="#FFE7A0" stroke="#FFE7A0" >
+      <rect x="92" y="104" width="18" height="28" rx="9" stroke="none"/><rect x="146" y="104" width="18" height="28" rx="9" stroke="none"/>
+      <path d="M116 152 Q128 160 140 152" fill="none" stroke-width="7" stroke-linecap="round"/>
+    </g>
+    <circle cx="82" cy="150" r="8" fill="#FF7FB0" opacity="0.55"/>
+    <circle cx="174" cy="150" r="8" fill="#FF7FB0" opacity="0.55"/>
+    
+  </g>
+  <defs>
+    <linearGradient id="hmf" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#4F8CFF"/>
+      <stop offset="0.5" stop-color="#A78BFA"/>
+      <stop offset="1" stop-color="#F472B6"/>
+    </linearGradient>
+    <radialGradient id="smf" cx="0.5" cy="0.35" r="0.8">
+      <stop offset="0" stop-color="#1A2340"/>
+      <stop offset="1" stop-color="#070B17"/>
+    </radialGradient>
+    <filter id="gmf" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="4" result="b"/>
+      <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+  </defs>
+  <g transform="translate(0 0) scale(1.0)" opacity="1.0">
+    
+    <line x1="128" y1="58" x2="128" y2="32" stroke="#6845B8" stroke-width="8" stroke-linecap="round"/>
+    <circle cx="128" cy="28" r="11" fill="#E9E4FF" filter="url(#gmf)"/>
+    <rect x="30" y="102" width="22" height="46" rx="11" fill="#6F49C4"/>
+    <rect x="204" y="102" width="22" height="46" rx="11" fill="#6F49C4"/>
+    <rect x="44" y="56" width="168" height="144" rx="44" fill="url(#hmf)"/>
+    <path d="M70 70 Q128 58 186 70" stroke="#FFFFFF" stroke-opacity="0.45" stroke-width="6" fill="none" stroke-linecap="round"/>
+    <rect x="64" y="84" width="128" height="92" rx="30" fill="url(#smf)"/>
+    <g fill="#E9E4FF" stroke="#E9E4FF" filter="url(#gmf)">
+      <path d="M90 122 Q101 106 112 122" fill="none" stroke-width="8" stroke-linecap="round"/><path d="M144 122 Q155 106 166 122" fill="none" stroke-width="8" stroke-linecap="round"/>
+      <path d="M110 150 Q128 164 146 150" fill="none" stroke-width="7" stroke-linecap="round"/>
+    </g>
+    <circle cx="82" cy="150" r="8" fill="#FF7FB0" opacity="0.55"/>
+    <circle cx="174" cy="150" r="8" fill="#FF7FB0" opacity="0.55"/>
+    
+  </g>
+</svg>

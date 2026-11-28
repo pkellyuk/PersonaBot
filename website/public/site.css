@@ -1,0 +1,95 @@
+/* Shared by every page of personabot.uk: the font, the colours, the sparkly sky, the top menu, the
+   button, section headings, the card and the footer. Styles that only one page uses stay in that
+   page. Pages are a single column of sections with the same centred heading and the same card:
+   keep new things inside that pattern. */
+@font-face { font-family: Inter; font-style: normal; font-weight: 100 900; font-display: swap;
+  src: url(/fonts/inter-latin.woff2) format("woff2"); }
+:root {
+  --bg: #0B1020; --card: rgba(18, 26, 43, .80); --line: #2A3853; --text: #F3F7FF; --muted: #A9B5CC; --soft: #D6DEEE; --dim: #76839D;
+  --blue: #4F8CFF; --amber: #FBBF24; --green: #34D399; --pink: #F472B6; --violet: #A78BFA; --teal: #2DD4BF;
+  --brand: linear-gradient(90deg, #2DD4BF, #4F8CFF, #A78BFA);
+}
+* { box-sizing: border-box; }
+html { background: var(--bg); scroll-behavior: smooth; scroll-padding-top: 76px; }
+body { margin: 0; color: var(--text); background: transparent; font-family: Inter, "Segoe UI", system-ui, -apple-system, Roboto, sans-serif; line-height: 1.55; }
+main { max-width: 1040px; margin: 0 auto; padding: 44px 20px 8px; }
+@media (max-width: 520px) { main { padding-top: 36px; } }
+
+/* Sparkly purple mist behind the page: three slow-drifting violet glows and a canvas of
+   twinkling sparkles. Fixed behind everything; cards are translucent so it shows through. */
+.sky { position: fixed; inset: 0; z-index: -1; overflow: hidden; pointer-events: none; background: var(--bg); }
+.mist { position: absolute; width: 80vmax; height: 80vmax; border-radius: 50%; will-change: transform;
+  animation: drift 40s ease-in-out infinite alternate; }
+.mist.m1 { top: -32vmax; left: -28vmax; background: radial-gradient(circle, rgba(139, 92, 246, .42), rgba(139, 92, 246, .12) 38%, transparent 66%); }
+.mist.m2 { top: 18vh; right: -42vmax; background: radial-gradient(circle, rgba(192, 132, 252, .32), rgba(168, 85, 247, .10) 40%, transparent 66%);
+  animation-duration: 52s; animation-delay: -18s; }
+.mist.m3 { bottom: -46vmax; left: 4vw; background: radial-gradient(circle, rgba(99, 102, 241, .30), rgba(124, 58, 237, .10) 40%, transparent 66%);
+  animation-duration: 64s; animation-delay: -30s; }
+@keyframes drift { from { transform: translate(0, 0) scale(1); } to { transform: translate(7vmax, 5vmax) scale(1.18); } }
+#sparkles { position: absolute; inset: 0; width: 100%; height: 100%; }
+@media (prefers-reduced-motion: reduce) { .mist { animation: none; } html { scroll-behavior: auto; } }
+
+/* The top menu: sticky, translucent, the mascot's head as the mark. On phones the links fold into a menu. */
+.topbar { position: sticky; top: 0; z-index: 40; background: rgba(11, 16, 32, .72); border-bottom: 1px solid rgba(42, 56, 83, .7);
+  -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); }
+.topbar .inner { max-width: 1040px; margin: 0 auto; padding: 10px 20px; display: flex; align-items: center; gap: 18px; }
+.topbar .mark { display: flex; align-items: center; gap: 9px; color: var(--text); text-decoration: none; font-weight: 800; font-size: 18px; letter-spacing: -.01em; }
+.topbar .mark img { width: 30px; height: 30px; }
+.topbar .mark span b { background: var(--brand); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.topbar .nav-skills {
+  flex: none; padding: 6px 13px; border: 1px solid rgba(94, 234, 212, .65); border-radius: 999px;
+  background: #102a37; color: #c5fff5; font-size: 15px; font-weight: 750; text-decoration: none;
+  box-shadow: 0 0 15px rgba(45, 212, 191, .38), inset 0 0 9px rgba(45, 212, 191, .14);
+}
+.topbar .nav-skills:hover { background: #163c48; box-shadow: 0 0 20px rgba(45, 212, 191, .55); }
+.topbar .nav-skills:focus-visible { outline: 2px solid #c5fff5; outline-offset: 3px; }
+.topbar .links { display: flex; gap: 4px; margin-left: auto; align-items: center; }
+.topbar .links a:not(.button, .store-badge) { color: #C9D4E8; text-decoration: none; font-size: 15px; padding: 7px 11px; border-radius: 8px; }
+.topbar .links a:not(.button, .store-badge):hover { background: rgba(255, 255, 255, .06); color: #fff; }
+.topbar .links .button { margin-left: 8px; }
+.topbar details { display: none; position: relative; }
+.topbar summary { list-style: none; cursor: pointer; color: var(--text); font-size: 22px; line-height: 1; padding: 6px 10px; border-radius: 8px; border: 1px solid var(--line); }
+.topbar summary::-webkit-details-marker { display: none; }
+.topbar details[open] .drop { display: flex; }
+.topbar .drop { display: none; position: absolute; right: 0; top: calc(100% + 8px); flex-direction: column; min-width: 210px; padding: 8px;
+  background: #111A2C; border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 12px 30px rgba(0, 0, 0, .45); }
+.topbar .drop a { color: var(--text); text-decoration: none; padding: 9px 12px; border-radius: 8px; }
+.topbar .drop a:hover { background: #1C2A44; }
+.topbar .drop a.go { margin-top: 6px; border-top: 1px solid var(--line); border-radius: 0 0 8px 8px; padding-top: 12px; font-weight: 700; color: var(--teal); }
+@media (max-width: 980px) {
+  .topbar .links { display: none; }
+  .topbar details { display: block; margin-left: auto; }
+  .topbar .inner { gap: 10px; }
+}
+
+/* The one button: the wordmark's teal-blue-violet run. */
+.button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; padding: 13px 26px; border-radius: 999px;
+  font-weight: 700; font-size: 17px; line-height: 1.2; color: #06121F; text-decoration: none; background: linear-gradient(90deg, #2DD4BF, #4F8CFF 62%, #A78BFA);
+  box-shadow: 0 8px 28px rgba(79, 140, 255, .32); transition: transform .15s ease, box-shadow .15s ease; }
+.button:hover { transform: translateY(-1px); box-shadow: 0 12px 34px rgba(79, 140, 255, .48); }
+.button:focus-visible { outline: 3px solid #fff; outline-offset: 3px; }
+.button.small { padding: 8px 16px; font-size: 15px; box-shadow: none; }
+
+.store-badge { display: inline-flex; vertical-align: middle; max-width: 100%; border-radius: 6px; }
+.store-badge img { display: block; width: 200px; max-width: 100%; height: auto; }
+.store-badge:focus-visible { outline: 3px solid #fff; outline-offset: 3px; }
+.topbar .links .store-badge { margin-left: 8px; }
+.topbar .links .store-badge img { width: 144px; }
+
+/* The page you are on (or the section it belongs to), in the top menu. */
+.topbar .links a[aria-current]:not(.button) { color: #fff; background: rgba(255, 255, 255, .08); }
+.topbar .drop a[aria-current] { background: #1C2A44; }
+
+/* Every section after the hero. */
+.block { margin: 0 0 clamp(64px, 9vw, 104px); }
+.head { text-align: center; max-width: 720px; margin: 0 auto 30px; }
+.eyebrow { display: inline-block; margin: 0 0 10px; font-size: 13px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase;
+  background: var(--brand); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.head h2 { margin: 0 0 10px; font-size: clamp(27px, 4.2vw, 40px); font-weight: 800; line-height: 1.12; letter-spacing: -.025em; text-wrap: balance; }
+.head p { margin: 0; color: var(--muted); font-size: clamp(16px, 2vw, 18px); text-wrap: balance; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 16px; -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); }
+.card h3 { margin: 0 0 6px; font-size: 17px; letter-spacing: -.01em; }
+.card p { margin: 0; color: var(--muted); font-size: 15px; }
+
+footer { max-width: 1040px; margin: 0 auto; padding: 22px 20px 40px; color: var(--dim); font-size: 13px; text-align: center; border-top: 1px solid rgba(42, 56, 83, .6); }
+footer a { color: #A5C4FF; }

@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Security | PersonaBot</title>
+  <meta name="description" content="How PersonaBot protects Windows and Android companion connections, how remote access works, and how to report a security issue.">
+  <meta name="theme-color" content="#0B1020">
+  <link rel="canonical" href="https://personabot.uk/security.html">
+  <link rel="icon" href="/brand/mascot-icon-small.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/site.css?v=20261127c">
+  <style>
+    .security-nav { justify-content: space-between; flex-wrap: wrap; }
+    .security-nav > a:last-child, .security-page a { color: #A5C4FF; text-underline-offset: .2em; }
+    a:focus-visible { outline: 2px solid #5EEAD4; outline-offset: 4px; }
+    .security-page { max-width: 50rem; padding-bottom: clamp(2rem, 5vw, 4rem); }
+    .security-page h1 { margin: 0 0 .6rem; font-size: clamp(2.2rem, 7vw, 3.5rem); line-height: 1.12; letter-spacing: -.035em; }
+    .security-page .intro { margin: 0 0 1.7rem; color: var(--muted); font-size: 1.075rem; }
+    .security-page section { margin-top: 1rem; padding: clamp(1rem, 3vw, 1.5rem); }
+    .security-page h2 { margin: 0 0 .55rem; font-size: 1.3rem; line-height: 1.3; }
+    .security-page .card p, .security-page li { color: var(--soft); font-size: 1rem; line-height: 1.65; }
+    .security-page p + p, .security-page li + li { margin-top: .65rem; }
+    .security-page ul { margin: .75rem 0 0; padding-inline-start: 1.3rem; }
+    .security-page a { overflow-wrap: anywhere; }
+  </style>
+<link rel="stylesheet" href="/site-navigation.css?v=20261128">
+<script src="/site-navigation.js?v=20261128" defer></script>
+</head>
+<body>
+  <nav class="site-nav" aria-label="Main">
+  <div class="site-nav-inner">
+    <a class="site-nav-brand" href="/" aria-label="PersonaBot home"><img src="/brand/mascot-icon-small.svg" alt="" width="30" height="30"><span>Persona<b>Bot</b></span></a>
+    <div class="site-nav-items">
+      <details class="site-nav-menu" name="site-navigation">
+        <summary>Product</summary>
+        <ul>
+          <li><a href="/#preview">App overview</a></li>
+          <li><a href="/#pick">Bots</a></li>
+          <li><a href="/#calendar">Calendar</a></li>
+          <li><a href="/#android-companion">Android companion</a></li>
+          <li><a href="/#architecture">How PersonaBot works</a></li>
+          <li><a href="/#start">Get started</a></li>
+          <li><a href="/#about">About us</a></li>
+        </ul>
+      </details>
+      <details class="site-nav-menu" name="site-navigation">
+        <summary>Resources</summary>
+        <ul>
+          <li><a href="/how-to/">How To guides</a></li>
+          <li><a href="/skills/">Reusable skills</a></li>
+          <li><a href="/version-history.html">Version history</a></li>
+        </ul>
+      </details>
+      <a class="site-nav-pricing" href="/#pricing">Pricing</a>
+      <a class="site-nav-download" href="https://get.microsoft.com/installer/download/9p0w3gltbg65?referrer=appbadge" aria-label="Download PersonaBot from the Microsoft Store">Download</a>
+    </div>
+  </div>
+</nav>
+  <main class="security-page">
+    <h1>Security</h1>
+    <p class="intro">How PersonaBot protects your Android companion connection and gives you control over phone access.</p>
+
+    <section class="card" aria-labelledby="pairing">
+      <h2 id="pairing">Pairing a phone</h2>
+      <p>Turn on <strong>Phone access</strong> in PersonaBot on Windows, then pair your phone on the same Wi-Fi. The pairing code expires after two minutes and can be used for one approval attempt. You approve the phone on the PC.</p>
+      <p>After approval, the phone receives a random secret unique to that pairing. The phone encrypts its saved credential with Android Keystore. The PC stores a hash of the secret in a file protected by Windows Data Protection.</p>
+    </section>
+
+    <section class="card" aria-labelledby="connections">
+      <h2 id="connections">How each connection is checked</h2>
+      <p>The companion connects using TLS 1.2 or 1.3. It checks that the PC presents the same certificate it learned during pairing, using the certificate’s SHA-256 fingerprint. Only then does it send its secret inside the encrypted connection. The PC checks the secret against its list of approved phones before accepting requests.</p>
+      <p>A paired phone can view chats and bot screens, send instructions, and take control of a bot’s workspace. Approve phones you trust. If a phone is lost or no longer needs access, revoke it from <strong>Phone</strong> on Windows. This removes its credential and ends its active companion sessions.</p>
+    </section>
+
+    <section class="card" aria-labelledby="remote">
+      <h2 id="remote">Connecting away from home</h2>
+      <p><strong>Connect away from home</strong> is optional. When enabled, the address directory helps your phone find your PC’s current public address and port. Directory requests use HTTPS and separate credentials for publishing and lookup. Entries expire after three minutes without an update.</p>
+      <p>The phone connects directly to your PC and uses the same certificate and secret checks as on Wi-Fi. Your chats, screenshots and workspace controls travel over that direct encrypted connection.</p>
+      <p>Forwarding a port makes the PersonaBot listener reachable from the internet. A private VPN that reaches your home network can keep the listener private. If you turn off direct remote access, remove any manual port forwarding you set up for it.</p>
+      <p><a href="/companion-discovery.html">Set up the address directory for your Android companion</a>.</p>
+    </section>
+
+    <section class="card" aria-labelledby="workspace">
+      <h2 id="workspace">Your workspace and AI provider</h2>
+      <p>In a local setup, bots work in a separate Linux virtual machine and PersonaBot stores chat history on your PC. When PersonaBot calls your chosen AI provider, the request can include messages, relevant chat history, attachments or workspace screenshots. See the <a href="/privacy.html#app">privacy policy for how app data is handled</a>.</p>
+    </section>
+
+    <section class="card" aria-labelledby="report">
+      <h2 id="report">Report a security issue</h2>
+      <p>Email <a href="mailto:support@personabot.uk">support@personabot.uk</a> with the app version and a short description of what you observed. Keep pairing codes, API keys and personal data out of the report.</p>
+    </section>
+  </main>
+  <footer>© 2026 PersonaBot · <a href="/">Home</a> · <a href="/privacy.html">Privacy policy</a></footer>
+</body>
+</html>

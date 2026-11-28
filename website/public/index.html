@@ -1,0 +1,501 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PersonaBot — The Next Generation AI Worker</title>
+<meta name="description" content="PersonaBot: AI bots that each get their own computer — a private Linux desktop on your PC. No cloud, no subscription; bring a low-cost API key.">
+<meta property="og:title" content="PersonaBot — The Next Generation AI Worker">
+<meta property="og:description" content="Each bot gets its own computer. No cloud, no subscription.">
+<meta property="og:url" content="https://personabot.uk/">
+<meta name="theme-color" content="#0B1020">
+<meta property="og:image" content="https://personabot.uk/brand/png/mascot-logo@2x.png">
+<link rel="icon" href="brand/mascot-icon-small.svg" type="image/svg+xml">
+<link rel="icon" href="favicon.ico" sizes="16x16 32x32 48x48">
+<link rel="apple-touch-icon" href="brand/png/app-icon-256.png">
+<link rel="preload" href="fonts/inter-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="site.css?v=20261128c">
+<style>
+  /* The page is one column of sections, top to bottom: the hero (with the film), the app, the bots, getting
+     started, pricing, about. Every section below the hero is a .block with the same centred .head (a small
+     label, a heading, one line) and every box is the same card. Keep it that way: it is what stops the page
+     looking like a pile of separate things. Those shared pieces, the top menu and the sky are in site.css;
+     what follows is only what this page adds. */
+  /* The top of the page: badge, logo, tagline, introduction, the way in, and the film. All centred. */
+  .hero { text-align: center; margin: 0 0 clamp(64px, 9vw, 104px); }
+  .badge { display: inline-block; font-size: 13px; letter-spacing: .08em; text-transform: uppercase;
+    color: var(--amber); border: 1px solid #5b4a1c; background: #2a2210; padding: 4px 12px; border-radius: 999px; }
+  h1 { margin: 18px 0 14px; line-height: 0; }
+  h1 img { width: min(100%, 600px); height: auto; }
+  .tagline { margin: 0 0 14px; font-weight: 800; letter-spacing: -.02em; font-size: clamp(22px, 3.6vw, 34px); line-height: 1.15;
+    background: var(--brand); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  .lead { font-size: clamp(17px, 2.2vw, 21px); color: var(--muted); max-width: 840px; margin: 0 auto 22px; }
+  .lead strong { color: var(--text); font-weight: 600; }
+  .cta { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 12px 20px; margin: 0 0 34px; }
+  .cta p { margin: 0; color: var(--muted); font-size: 15px; }
+
+  /* The film (media/film-...): the promo, in the hero. A large play button sits on the poster until it starts;
+     without script the player's own controls do the job. */
+  .film { margin: 0; }
+  .film-frame { position: relative; border-radius: 18px; overflow: hidden; border: 1px solid var(--line); background: #05070f;
+    box-shadow: 0 0 0 4px rgba(79, 140, 255, .10), 0 24px 70px rgba(0, 0, 0, .5); }
+  .film video { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; background: #05070f; }
+  .film-play { position: absolute; inset: 0; display: grid; place-items: center; width: 100%; padding: 0; border: 0; cursor: pointer;
+    background: radial-gradient(circle, rgba(11, 16, 32, .30), rgba(11, 16, 32, 0) 55%); }
+  .film-play[hidden] { display: none; }
+  .film-play span { display: grid; place-items: center; width: clamp(64px, 11vw, 104px); aspect-ratio: 1; border-radius: 50%;
+    background: linear-gradient(135deg, #2DD4BF, #4F8CFF 55%, #A78BFA);
+    box-shadow: 0 10px 40px rgba(0, 0, 0, .55), 0 0 0 8px rgba(255, 255, 255, .14); transition: transform .15s ease; }
+  .film-play:hover span, .film-play:focus-visible span { transform: scale(1.07); }
+  .film-play:focus-visible { outline: 3px solid var(--teal); outline-offset: -3px; }
+  .film-play svg { width: 40%; height: 40%; margin-left: 9%; fill: #fff; }
+  .film figcaption { margin-top: 12px; font-size: 14px; color: var(--muted); }
+
+  /* The app: the same demo on the desktop and the phone, then the six things that make it different. */
+  .preview-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(215px, .34fr); align-items: stretch; gap: 14px; }
+  .preview-card { display: flex; flex-direction: column; margin: 0; overflow: hidden; }
+  .preview-screen { display: grid; place-items: center; flex: 1; padding: 12px; background: #080d1b; }
+  .preview-screen img { display: block; width: 100%; height: auto; border-radius: 8px; }
+  .preview-phone img { max-width: 235px; }
+  .preview-card figcaption { padding: 15px 17px; }
+  .preview-card .apk-link { display: inline-block; margin-top: 12px; font-weight: 600; }
+  .apk-link { color: #A5C4FF; text-underline-offset: .18em; }
+  .apk-link:hover { color: #fff; }
+  .points { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; margin-top: 14px; }
+  .point { padding: 18px 18px 17px; }
+  #architecture { scroll-margin-top: 86px; }
+  #architecture code { color: var(--text); overflow-wrap: anywhere; }
+  #architecture .point a { color: #A5C4FF; text-underline-offset: .18em; }
+  @media (max-width: 820px) { .points { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  @media (max-width: 620px) { .preview-grid { grid-template-columns: 1fr; } }
+  @media (max-width: 520px) { .points { grid-template-columns: 1fr; } }
+
+  /* Pick a bot (explore.js): the app's persona selector as a side menu, opening into example uses. Its look is
+     the app's: navy, a border in the bot's colour, avatar, coloured name, Linux user, a caret. */
+  .pb-explore { display: grid; grid-template-columns: 310px 1fr; gap: 18px; align-items: stretch; }
+  .pb-selector { position: sticky; top: 76px; z-index: 5; }
+  .pb-select { width: 100%; display: flex; align-items: center; gap: 12px; padding: 10px 12px; cursor: pointer;
+    background: #1B263B; color: var(--text); border: 1px solid var(--c); border-radius: 12px; font: inherit; text-align: left;
+    box-shadow: 0 0 0 4px color-mix(in srgb, var(--c) 16%, transparent), 0 12px 30px rgba(0, 0, 0, .4); transition: border-color .2s, box-shadow .2s; }
+  .pb-select .pb-name { color: var(--c); font-weight: 650; font-size: 19px; line-height: 1.2; }
+  .pb-user { font-size: 12px; color: #8E9AB3; }
+  .pb-words { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+  .pb-caret { color: #A9B5CC; transition: transform .2s; }
+  .pb-selector.open .pb-caret { transform: rotate(180deg); }
+  .pb-av { flex: none; display: block; }
+  .pb-list { display: none; flex-direction: column; gap: 4px; margin-top: 8px; padding: 8px; background: #111A2C;
+    border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 12px 30px rgba(0, 0, 0, .35); }
+  .pb-selector.open .pb-list { display: flex; }
+  .pb-list-head { font-weight: 600; padding: 2px 6px 6px; }
+  .pb-item { display: flex; gap: 10px; align-items: flex-start; padding: 7px; background: #162136; color: var(--text);
+    border: 1px solid transparent; border-radius: 9px; font: inherit; text-align: left; cursor: pointer; }
+  .pb-item:hover { background: #1C2A44; }
+  .pb-item.on { background: #253D65; }
+  .pb-item.new { border: 1px dashed #3A4A6B; }
+  .pb-item .pb-name { color: var(--c); font-weight: 600; font-size: 15px; }
+  .pb-tag { font-size: 12.5px; color: #A9B5CC; line-height: 1.35; }
+  .pb-uses { display: flex; flex-direction: column; gap: 2px; margin: 2px 0 6px 22px; padding-left: 12px; border-left: 2px solid var(--c); }
+  .pb-use { background: transparent; color: #C9D4E8; border: 0; border-radius: 7px; padding: 6px 10px; font: inherit; font-size: 14px; text-align: left; cursor: pointer; }
+  .pb-use:hover { background: #18243B; }
+  .pb-use.on { background: color-mix(in srgb, var(--c) 24%, #162136); color: #fff; font-weight: 600; }
+  .pb-list-foot { font-size: 12px; color: #76839D; padding: 8px 6px 2px; margin-top: 4px; border-top: 1px solid var(--line); }
+  .pb-panel { background: var(--card); border: 1px solid var(--line); border-top: 4px solid var(--c); border-radius: 16px; padding: 22px 24px;
+    min-height: 420px; display: flex; flex-direction: column; -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); }
+  .pb-panel-head { display: flex; gap: 14px; align-items: center; margin-bottom: 10px; }
+  .pb-panel-bot { color: var(--c); font-weight: 650; font-size: 14px; letter-spacing: .02em; }
+  .pb-panel h3 { margin: 0; font-size: clamp(21px, 2.6vw, 27px); line-height: 1.2; letter-spacing: -.02em; }
+  .pb-scene { color: var(--muted); margin: 0 0 18px; font-size: 16.5px; }
+  .pb-say { background: #0F172A; border: 1px solid var(--line); border-radius: 14px 14px 14px 4px; padding: 12px 16px; margin: 0 0 16px; }
+  .pb-say p { margin: 4px 0 0; font-size: 17px; }
+  .pb-label { font-size: 12px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--c); }
+  .pb-does ol { margin: 8px 0 0; padding-left: 22px; color: #D6DEEE; }
+  .pb-does li { margin: 4px 0; }
+  .pb-note { font-size: 13px; color: #76839D; margin: auto 0 0; padding-top: 18px; }
+  @media (max-width: 760px) {
+    .pb-explore { grid-template-columns: 1fr; }
+    .pb-selector { position: relative; top: 0; }
+    .pb-list { position: absolute; left: 0; right: 0; top: 100%; max-height: 70vh; overflow: auto; }
+    .pb-panel { min-height: 0; padding: 18px; }
+  }
+
+  /* Getting started: three numbered steps, then the AI provider we recommend for the second of them
+     (the same recommendation as the app: PersonaBot.Core/RecommendedProviders.cs). */
+  .how { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; counter-reset: step; }
+  .step { padding: 18px; }
+  .step::before { counter-increment: step; content: counter(step); display: inline-grid; place-items: center;
+    width: 28px; height: 28px; border-radius: 50%; background: var(--blue); color: #fff; font-weight: 700; font-size: 14px; margin-bottom: 10px; }
+  .step a { color: #A5C4FF; }
+  .skill-example { max-width: 700px; margin: 0 auto; padding: clamp(20px, 4vw, 32px); }
+  .skill-example p + p { margin-top: 12px; }
+  .skill-example a { color: #A5C4FF; font-weight: 600; }
+  .provider { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, .9fr); gap: 8px 28px; align-items: center; margin-top: 14px; padding: 22px 24px; }
+  .provider .tag { display: inline-block; margin-bottom: 8px; font-size: 12px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase;
+    color: var(--green); border: 1px solid #1f6b52; background: #0f2a22; padding: 3px 10px; border-radius: 999px; }
+  .provider h3 { font-size: 20px; }
+  .provider .why { margin-bottom: 14px; }
+  .provider dl { display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; margin: 0; padding: 14px 16px; font-size: 14px;
+    background: #0F172A; border: 1px solid var(--line); border-radius: 12px; }
+  .provider dt { color: var(--dim); }
+  .provider dd { margin: 0; font-family: Consolas, "Cascadia Mono", monospace; overflow-wrap: anywhere; }
+  .provider a.key { display: inline-block; background: var(--blue); color: #fff; text-decoration: none; font-weight: 600; font-size: 15px;
+    padding: 9px 16px; border-radius: 10px; }
+  .provider a.key:hover { background: #3D78F0; }
+  .provider .note { grid-column: 1 / -1; font-size: 13px; color: var(--dim); margin-top: 8px; }
+  .provider .note a { color: #A5C4FF; }
+  @media (max-width: 760px) {
+    .how { grid-template-columns: 1fr; }
+    .provider { grid-template-columns: 1fr; gap: 16px; padding: 18px; }
+    .provider dl { font-size: 13px; padding: 12px 13px; gap: 6px 10px; }
+  }
+
+  /* Pricing: one panel. Try it free, then pay once; underneath, where to get it. */
+  .deal { overflow: hidden; border-color: #3B5BA8; box-shadow: 0 0 0 4px rgba(79, 140, 255, .12); }
+  .deal-cols { display: grid; grid-template-columns: 1fr 1fr; }
+  .deal-col { padding: 26px 28px 24px; }
+  .deal-col + .deal-col { border-left: 1px solid var(--line); }
+  .deal .what { font-size: 13px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+  .deal .price { font-size: clamp(38px, 6vw, 54px); font-weight: 800; line-height: 1.1; margin: 6px 0 2px; letter-spacing: -.03em; }
+  .deal .price small { font-size: .42em; font-weight: 700; letter-spacing: -.01em; color: var(--muted); margin-left: 4px; }
+  .deal ul { margin: 14px 0 0; padding: 0; list-style: none; }
+  .deal li { padding: 5px 0 5px 26px; position: relative; color: var(--soft); }
+  .deal li::before { content: "✓"; position: absolute; left: 0; color: var(--green); font-weight: 700; }
+  .deal .fine { font-size: 13px; color: var(--dim); margin: 14px 0 0; }
+  .deal-get { display: flex; flex-wrap: wrap; align-items: center; gap: 18px 22px; padding: 22px 28px; border-top: 1px solid var(--line);
+    background: linear-gradient(135deg, rgba(22, 33, 58, .9), rgba(29, 22, 51, .9)); }
+  .deal-get .mascot { width: 84px; height: auto; flex: none; }
+  .deal-get > div { flex: 1 1 320px; min-width: 0; }
+  .deal-get .store-badge { flex: none; }
+  .deal-get p { margin: 10px 0 0; color: var(--muted); font-size: 15px; max-width: 640px; }
+  @media (max-width: 720px) {
+    .deal-cols { grid-template-columns: 1fr; }
+    .deal-col { padding: 22px 20px; }
+    .deal-col + .deal-col { border-left: 0; border-top: 1px solid var(--line); }
+    .deal-get { padding: 20px; gap: 16px; align-items: flex-start; }
+    .deal-get .mascot { width: 60px; }
+  }
+  @media (max-width: 520px) {
+    .deal-get .mascot { display: none; }
+  }
+
+  /* About us: two paragraphs, no box. */
+  .about { max-width: 720px; margin: 0 auto; }
+  .about p { color: var(--soft); margin: 0 0 14px; font-size: 17px; }
+  .about p:last-child { margin-bottom: 0; }
+
+  .calendar-overview { max-width: 680px; margin-inline: auto; padding: 18px 22px; text-align: center; }
+  .calendar-overview a { display: inline-block; margin-top: 10px; color: #A5C4FF; text-underline-offset: .18em; }
+</style>
+<link rel="stylesheet" href="/site-navigation.css?v=20261128">
+<script src="/site-navigation.js?v=20261128" defer></script>
+</head>
+<body>
+<div class="sky" aria-hidden="true">
+  <div class="mist m1"></div><div class="mist m2"></div><div class="mist m3"></div>
+  <canvas id="sparkles"></canvas>
+</div>
+<nav class="site-nav" aria-label="Main">
+  <div class="site-nav-inner">
+    <a class="site-nav-brand" href="/" aria-label="PersonaBot home"><img src="/brand/mascot-icon-small.svg" alt="" width="30" height="30"><span>Persona<b>Bot</b></span></a>
+    <div class="site-nav-items">
+      <details class="site-nav-menu" name="site-navigation">
+        <summary>Product</summary>
+        <ul>
+          <li><a href="#preview">App overview</a></li>
+          <li><a href="#pick">Bots</a></li>
+          <li><a href="#calendar">Calendar</a></li>
+          <li><a href="#android-companion">Android companion</a></li>
+          <li><a href="#architecture">How PersonaBot works</a></li>
+          <li><a href="#start">Get started</a></li>
+          <li><a href="#about">About us</a></li>
+        </ul>
+      </details>
+      <details class="site-nav-menu" name="site-navigation">
+        <summary>Resources</summary>
+        <ul>
+          <li><a href="/how-to/">How To guides</a></li>
+          <li><a href="/skills/">Reusable skills</a></li>
+          <li><a href="/version-history.html">Version history</a></li>
+        </ul>
+      </details>
+      <a class="site-nav-pricing" href="#pricing">Pricing</a>
+      <a class="site-nav-download" href="https://get.microsoft.com/installer/download/9p0w3gltbg65?referrer=appbadge" aria-label="Download PersonaBot from the Microsoft Store">Download</a>
+    </div>
+  </div>
+</nav>
+<main id="top">
+  <header class="hero">
+    <span class="badge">Windows desktop app</span>
+    <h1 data-bot-say="That's me! The flat version, anyway."><img src="brand/mascot-logo.svg" width="1190" height="300" alt="PersonaBot"></h1>
+    <p class="tagline" data-bot-say="That's us: the next generation AI worker. Each of us with our own computer.">The Next Generation AI Worker</p>
+    <p class="lead" data-bot-say="Every bot gets its own computer. If you can do it in a browser, I can learn it.">Your own AI bots — <strong>each with its own computer</strong>. A private Linux desktop runs on your PC, and your bots browse, click, type and get things done inside it, while you watch or take over. <strong>No cloud. No subscription.</strong> Just your PC and a low-cost API key.</p>
+    <div class="cta">
+      <a class="store-badge" href="https://get.microsoft.com/installer/download/9p0w3gltbg65?referrer=appbadge" target="_self" data-bot-say="A whole month free, then £9.99, once. That opens the Windows Store."><img src="https://get.microsoft.com/images/en-us%20dark.svg" width="200" alt="Download PersonaBot from the Microsoft Store"></a>
+      <p>30-day free trial · Then £9.99, once</p>
+    </div>
+    <figure class="film" id="film">
+      <div class="film-frame">
+        <video controls playsinline preload="none" poster="media/film-20261127/poster.jpg" width="1920" height="1080"
+          aria-label="The PersonaBot film: the bots and what they do, set to music. One minute 33 seconds.">
+          <source src="media/film-20261127/personabot-film-1080.mp4" type="video/mp4" media="(min-width: 700px)">
+          <source src="media/film-20261127/personabot-film-720.mp4" type="video/mp4">
+          <a href="media/film-20261127/personabot-film-720.mp4">Watch the PersonaBot film (MP4)</a>
+        </video>
+        <button class="film-play" type="button" aria-label="Play the PersonaBot film" hidden><span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3.5v17a1 1 0 0 0 1.5.86l14-8.5a1 1 0 0 0 0-1.72l-14-8.5A1 1 0 0 0 6 3.5z"/></svg></span></button>
+      </div>
+      <figcaption data-bot-say="That's all of us, in a minute and a half. Sound on!">The PersonaBot film · 1 min 33 s · sound on</figcaption>
+    </figure>
+  </header>
+
+  <section class="block" id="preview" aria-labelledby="preview-title">
+    <div class="head">
+      <span class="eyebrow">The app</span>
+      <h2 id="preview-title">See PersonaBot in action</h2>
+      <p>Follow the same task on your PC and phone. In this demo, Accountant puts together sales charts from sample data.</p>
+    </div>
+    <div class="preview-grid">
+      <figure class="preview-card card">
+        <div class="preview-screen">
+          <img src="media/preview-20261127/accountant-window.webp"
+            srcset="media/preview-20261127/accountant-window-small.webp 768w, media/preview-20261127/accountant-window.webp 1440w"
+            sizes="(max-width: 620px) calc(100vw - 66px), (max-width: 1040px) calc(75vw - 66px), 712px"
+            width="1440" height="890" alt="The PersonaBot window: the Accountant's Linux desktop with a sales spreadsheet and its bar and pie charts, the chat and its finished task list beside it" loading="lazy" decoding="async">
+        </div>
+        <figcaption><h3>Windows desktop</h3><p>Watch the bot work in its own Linux desktop and take over when you need to.</p></figcaption>
+      </figure>
+      <figure class="preview-card card">
+        <div class="preview-screen preview-phone">
+          <img src="media/preview-20261127/android-companion.webp" width="560" height="840"
+            alt="Android companion showing the same spreadsheet below its Take control and Guide Me buttons" loading="lazy" decoding="async">
+        </div>
+        <figcaption id="android-companion">
+          <h3>Android companion</h3>
+          <p>See the bot’s desktop and take control from your phone. Requires Android 8.0 or later and PersonaBot on Windows.</p>
+          <a class="apk-link" href="/downloads/personabot-android-companion-f142f00-chat-updates.apk" download>Download Android APK</a>
+          <p><a class="apk-link" href="/companion-discovery.html">Connect away from home</a></p>
+        </figcaption>
+      </figure>
+    </div>
+    <div class="points" aria-label="Why PersonaBot">
+      <div class="point card" data-bot-say="I work in my own machine. Your files stay yours; I can't even see them."><h3>It can't touch your PC</h3><p>Bots work in their own separate Linux machine — no access to your files, accounts or desktop.</p></div>
+      <div class="point card"><h3>Your PC, your data</h3><p>Your bot’s desktop and saved chats are on your PC in a local setup. Your chosen AI provider receives the information it needs to respond.</p></div>
+      <div class="point card"><h3>Work you can see</h3><p>Bots work on a real screen. Watch, point, draw, or take the controls.</p></div>
+      <div class="point card" data-bot-say="Draw on my screen and say 'this one'. I'll get it."><h3>Show, don't explain</h3><p>Pause any time, draw on the screen — "this button" — and the bot picks up your guidance.</p></div>
+      <div class="point card" data-bot-say="No monthly fee. You bring an API key, I bring the elbow grease."><h3>Nothing to rent</h3><p>No servers, no sign-up, no monthly fee. Bring an API key from the provider of your choice.</p></div>
+      <div class="point card" data-bot-say="Slow PC? I do the waiting, not you."><h3>Runs on any PC</h3><p>No special settings or hypervisor changes. If it's slow, the bot does the waiting, not you.</p></div>
+    </div>
+  </section>
+
+  <section class="block" id="pick" aria-labelledby="pick-title">
+    <div class="head">
+      <span class="eyebrow">The bots</span>
+      <h2 id="pick-title">Pick a bot. Give it a job.</h2>
+      <p>Each bot is its own persona: its own job, its own chats, its own account on the machine. Choose one to see what it could do for you.</p>
+    </div>
+    <div class="pb-explore" id="bots" aria-label="The bots and what they could do">
+      <div class="pb-selector">
+        <button class="pb-select" type="button" aria-expanded="false" aria-controls="pb-list"></button>
+        <div class="pb-list" id="pb-list"></div>
+      </div>
+      <article class="pb-panel" aria-live="polite"></article>
+    </div>
+    <noscript><p class="sub">Website Tester, Researcher, Admin Helper, Coder, Accountant, or make your own.</p></noscript>
+  </section>
+
+  <section class="block" id="calendar" aria-labelledby="calendar-title">
+    <div class="head">
+      <h2 id="calendar-title">Schedule work with Calendar</h2>
+      <p>Book a bot once or set it to repeat. Choose the bot, write the task and set the time, or ask the bot to book it from chat.</p>
+    </div>
+    <div class="calendar-overview card">
+      <p>Use the weekly view to see whatâ€™s planned. Keep PersonaBot open for on-time starts, then read the result in the assigned botâ€™s chat.</p>
+      <a href="/how-to/calendar.html">How to schedule bot work</a>
+    </div>
+  </section>
+
+  <section class="block" id="architecture" aria-labelledby="architecture-title">
+    <div class="head">
+      <h2 id="architecture-title">How PersonaBot works</h2>
+      <p>On Windows with a Debian or Ubuntu guest, your main Linux desktop and the bots’ workspaces run inside the same QEMU virtual machine on your PC.</p>
+    </div>
+    <div class="points">
+      <article class="point card">
+        <h3>A Linux user and folder for each bot</h3>
+        <p>A persona maps to a Linux user inside the VM. Accountant runs as <code>accountant</code>, with files in <code>/home/accountant</code> and attachments in <code>~/attachments</code>. Two chats with the same bot share its home folder. The main desktop runs under its own Linux login, with a separate home such as <code>/home/personabot</code>.</p>
+      </article>
+      <article class="point card">
+        <h3>A VNC desktop for each chat</h3>
+        <p>With private screens enabled, each chat can start its own TigerVNC (Xvnc) desktop on demand. It has its own windows and persistent Firefox profile, so tabs, cookies and logins stay separate across chats. You can switch chats and watch another desktop while work continues elsewhere. PersonaBot connects to those VNC servers through local-only ports on the Windows PC.</p>
+      </article>
+      <article class="point card">
+        <h3>The main display can use VirGL</h3>
+        <p>Your main Linux desktop is the VM’s primary display. On compatible PCs, <strong>Settings → Graphics</strong> lets it use VirtIO-GPU and VirGL to accelerate guest OpenGL with the host GPU. The guest and Windows can use the same GPU. PersonaBot falls back to basic graphics if the accelerated display fails its checks.</p>
+      </article>
+      <article class="point card">
+        <h3>Work together on the same display</h3>
+        <p>Leave a bot on its own desktop for background work, or choose <strong>Work on your display</strong> to bring it onto your main Linux desktop. Its next visual actions use the screen you see. Use the same button to send it back. Both displays are inside the VM, and your Windows desktop stays outside it.</p>
+      </article>
+      <article class="point card">
+        <h3>What the model sees</h3>
+        <p>PersonaBot sends the model the task and the context it needs, such as a screenshot, text from a page or a file you provide. The model can ask the app to click, type or run a guest tool. The VM runs on your PC, and an online model receives the data sent to it. See the <a href="/privacy.html">privacy policy</a> for details.</p>
+      </article>
+      <article class="point card">
+        <h3>Where the boundaries are</h3>
+        <p>The VM separates the Linux workspace from Windows. The bots share the guest operating system, and Linux permissions govern access to files inside it. Safe mode starts on and tells the assistant to treat source data and connected accounts as read-only. The permissions of signed-in accounts still apply. <a href="/safety.html">Read about Safe mode</a>.</p>
+      </article>
+    </div>
+  </section>
+
+  <section class="block" id="start" aria-labelledby="start-title">
+    <div class="head">
+      <span class="eyebrow">Get started</span>
+      <h2 id="start-title">How it works</h2>
+      <p>Three steps and you're running.</p>
+    </div>
+    <div class="how">
+      <div class="step card" data-bot-say="One install, and I come with my own Linux desktop."><h3>Install on your PC</h3><p>One install brings PersonaBot and its private Linux desktop.</p></div>
+      <div class="step card" data-bot-say="Any vision-capable model works. Pick a cheap one; I'm not fussy."><h3>Add an API key</h3><p>Use a low-cost vision-capable model from the provider you prefer. <a href="#providers">We recommend DeepSeek Flash.</a></p></div>
+      <div class="step card" data-bot-say="Tell me what you need. Watch, or grab the controls any time."><h3>Give it a job</h3><p>Choose a persona, say what you need, and watch it work — or step in. <a href="/skills/">Browse copy-and-paste skills.</a></p></div>
+    </div>
+    <div class="provider card" id="providers" data-bot-say="DeepSeek Flash: it can see my screen, and it costs very little. It's what we use ourselves.">
+      <div>
+        <span class="tag">Recommended AI provider</span>
+        <h3>DeepSeek Flash</h3>
+        <p class="why">Sees screenshots, costs very little, and it's what we use ourselves. PersonaBot works with any OpenAI-compatible provider whose model can see screenshots.</p>
+        <a class="key" href="https://platform.deepseek.com/api_keys" target="_blank" rel="noopener" data-bot-say="Get your key from DeepSeek, then paste it into PersonaBot.">Get a DeepSeek API key ↗</a>
+      </div>
+      <dl>
+        <dt>Provider</dt><dd>OpenAI-compatible</dd>
+        <dt>API base URL</dt><dd>https://api.deepseek.com</dd>
+        <dt>Model</dt><dd>deepseek-flash</dd>
+      </dl>
+      <p class="note">In the app, one click fills these in; you just paste the key. Pricing and terms are DeepSeek's. <a href="/privacy.html#app">How PersonaBot handles app data</a>.</p>
+    </div>
+  </section>
+
+  <section class="block" id="skills-in-action" aria-labelledby="skills-in-action-title">
+    <div class="head">
+      <h2 id="skills-in-action-title">Teach the bot a workflow once</h2>
+      <p>Save it as a skill so the bot can reuse it in future chats without figuring out the steps again.</p>
+    </div>
+    <div class="skill-example card">
+      <h3>Firefox with Marionette</h3>
+      <p>PersonaBot uses Marionette to find buttons and fields in the page’s structure and verify each action. It only falls back to vision when it needs to see the screen, such as to check a layout or handle a dialog outside the page. That means fewer screenshots to analyse during routine browser work.</p>
+      <p><a href="/skills/#firefox-marionette">Copy the Marionette skill</a></p>
+    </div>
+  </section>
+
+  <section class="block" id="pricing" aria-labelledby="pricing-title">
+    <div class="head">
+      <span class="eyebrow">Pricing</span>
+      <h2 id="pricing-title">Try it free. Then pay once.</h2>
+      <p>Try everything free for 30 days. If it earns its keep, pay once and it's yours.</p>
+    </div>
+    <div class="deal card">
+      <div class="deal-cols">
+        <div class="deal-col" data-bot-say="A whole month to try us all out. Every feature.">
+          <div class="what">Free trial</div>
+          <div class="price">30 days</div>
+          <ul>
+            <li>Every feature and every bot</li>
+            <li>Your own private Linux desktop</li>
+            <li>Make as many bots as you like</li>
+          </ul>
+        </div>
+        <div class="deal-col" data-bot-say="£9.99 on the Windows Store. Pay once. No subscription, ever.">
+          <div class="what">Then</div>
+          <div class="price">£9.99 <small>once</small></div>
+          <ul>
+            <li>Pay once: no subscription</li>
+            <li>Keeps working after the trial</li>
+          </ul>
+          <p class="fine">Your AI provider bills its own usage separately.</p>
+        </div>
+      </div>
+      <div class="deal-get" id="download">
+        <img class="mascot" src="brand/mascot.svg" width="220" height="290" alt="" loading="lazy">
+        <div>
+          <strong>Available on Windows Store</strong>
+          <p>The Windows app includes a 30-day free trial. You can pair it with the <a class="apk-link" href="#android-companion">Android companion</a>.</p>
+        </div>
+        <a class="store-badge" href="https://get.microsoft.com/installer/download/9p0w3gltbg65?referrer=appbadge" target="_self" data-bot-say="A whole month free, then £9.99, once. That opens the Windows Store."><img src="https://get.microsoft.com/images/en-us%20dark.svg" width="200" alt="Download PersonaBot from the Microsoft Store"></a>
+      </div>
+    </div>
+  </section>
+
+  <section class="block" id="about" aria-labelledby="about-title">
+    <div class="head">
+      <span class="eyebrow">About us</span>
+      <h2 id="about-title">If you can do it in a browser, a bot can learn it.</h2>
+    </div>
+    <div class="about">
+      <p>PersonaBot started with a simple question: what if your AI helpers had computers of their own? Not a chat window that tells you what to click, but a bot that sits at its own desktop, opens the browser, and gets on with the job while you watch.</p>
+      <p>We think the browser is the universal API. If a person can do it in a browser, a bot can learn to do it too, with no special integrations, no waiting for anyone to build a connector, and no handing your accounts to a cloud service.</p>
+    </div>
+  </section>
+</main>
+<footer>© 2026 PersonaBot · personabot.uk · <a href="/how-to/">How To</a> · <a href="/skills/">Skills</a> · <a href="/version-history.html">Version history</a> · <a href="/safety.html">Safety</a> · <a href="/terms.html">Terms of use</a> · <a href="/privacy.html">Privacy policy</a> · <a href="/security.html">Security</a></footer>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+} }
+</script>
+<script type="module" src="explore.js"></script>
+<script type="module" src="companion.js?v=20261127"></script>
+<script>
+// The film: a large play button over the poster. It starts the film and gets out of the way; when the film
+// ends, the poster and the button come back. While the film plays, its frame carries data-bot-quiet, which
+// sends the jetpack companion off to the side (companion.js). Without this script the player's own controls
+// still work. ?botdebug in the address logs what happens.
+(() =>
+{
+  const debug = new URLSearchParams(location.search).has('botdebug');
+  const log = (...args) => { if (debug) console.log('[film]', ...args); };
+  const frame = document.querySelector('.film-frame');
+  if (!frame)
+  {
+    log('no film on this page');
+    return;
+  }
+  const video = frame.querySelector('video');
+  const play = frame.querySelector('.film-play');
+  if (!video || !play)
+  {
+    log('the film has no video or no play button', { video: !!video, play: !!play });
+    return;
+  }
+
+  function showPoster()
+  {
+    log('showPoster: enter');
+    video.controls = false;
+    play.hidden = false;
+    frame.removeAttribute('data-bot-quiet');
+    log('showPoster: exit');
+  }
+
+  function start()
+  {
+    log('start: enter');
+    video.controls = true;
+    play.hidden = true;
+    const started = video.play();
+    if (started && typeof started.catch === 'function')
+    {
+      // Refused or failed to load: leave the player's own controls up, which show the state.
+      started.catch(error => log('start: play was refused', String(error)));
+    }
+    video.focus({ preventScroll: true });
+    log('start: exit', { source: video.currentSrc });
+  }
+
+  play.addEventListener('click', start);
+  video.addEventListener('play', () => { play.hidden = true; video.controls = true; frame.setAttribute('data-bot-quiet', ''); log('playing', video.currentSrc); });
+  video.addEventListener('pause', () => { frame.removeAttribute('data-bot-quiet'); log('paused at', video.currentTime); });
+  video.addEventListener('ended', () => { log('ended'); video.load(); showPoster(); });
+  showPoster();
+})();
+</script>
+<script src="site.js?v=20261127c" defer></script>
+</body>
+</html>

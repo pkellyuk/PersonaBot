@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <title>PersonaBot · Your own</title>
+  <defs>
+    <radialGradient id="bgyourown" cx="0.5" cy="0.4" r="0.75">
+      <stop offset="0" stop-color="#6F495D"/>
+      <stop offset="1" stop-color="#3F0D28"/>
+    </radialGradient>
+  </defs>
+  <rect width="256" height="256" rx="64" fill="url(#bgyourown)"/>
+  <g transform="translate(14 22) scale(0.89)">
+  <defs>
+    <linearGradient id="hyourown" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFD3EA"/>
+      <stop offset="0.22" stop-color="#F472B6"/>
+      <stop offset="1" stop-color="#AF5283"/>
+    </linearGradient>
+    <radialGradient id="syourown" cx="0.5" cy="0.35" r="0.8">
+      <stop offset="0" stop-color="#1A2340"/>
+      <stop offset="1" stop-color="#070B17"/>
+    </radialGradient>
+    <filter id="gyourown" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="4" result="b"/>
+      <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+  </defs>
+  <g transform="translate(0 0) scale(1.0)" opacity="1.0">
+    
+    <line x1="128" y1="58" x2="128" y2="32" stroke="#B75588" stroke-width="8" stroke-linecap="round"/>
+    <circle cx="128" cy="28" r="11" fill="#FFD3EA" filter="url(#gyourown)"/>
+    <rect x="30" y="102" width="22" height="46" rx="11" fill="#C35B91"/>
+    <rect x="204" y="102" width="22" height="46" rx="11" fill="#C35B91"/>
+    <rect x="44" y="56" width="168" height="144" rx="44" fill="url(#hyourown)"/>
+    <path d="M70 70 Q128 58 186 70" stroke="#FFFFFF" stroke-opacity="0.45" stroke-width="6" fill="none" stroke-linecap="round"/>
+    <rect x="64" y="84" width="128" height="92" rx="30" fill="url(#syourown)"/>
+    <g fill="#FFD3EA" stroke="#FFD3EA" filter="url(#gyourown)">
+      <path d="M101 102 L106 113 L117 118 L106 123 L101 134 L96 123 L85 118 L96 113 Z" stroke="none"/><path d="M155 102 L160 113 L171 118 L160 123 L155 134 L150 123 L139 118 L150 113 Z" stroke="none"/>
+      <path d="M110 150 Q128 164 146 150" fill="none" stroke-width="7" stroke-linecap="round"/>
+    </g>
+    <circle cx="82" cy="150" r="8" fill="#FF7FB0" opacity="0.55"/>
+    <circle cx="174" cy="150" r="8" fill="#FF7FB0" opacity="0.55"/>
+    <g transform="translate(176 160)">
+      <circle cx="26" cy="26" r="26" fill="#FFFFFF"/>
+      <path d="M26 14 V38 M14 26 H38" stroke="#F472B6" stroke-width="7" stroke-linecap="round"/>
+    </g>
+  </g>
+  </g>
+</svg>

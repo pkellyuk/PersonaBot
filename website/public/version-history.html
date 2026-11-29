@@ -15,6 +15,7 @@
     .release-list { display: grid; gap: 14px; }
     .release { padding: clamp(16px, 4vw, 26px); }
     .release h2 { margin: 0 0 6px; font-size: 1.35rem; letter-spacing: -.02em; }
+    .release .release-submitted { margin: 0 0 10px; }
     .release ul { margin: 0; padding-inline-start: 1.3em; color: var(--muted); }
     .release li + li { margin-top: .35em; }
   </style>
@@ -58,6 +59,16 @@
       <p>Release notes for the PersonaBot Windows desktop app on the Microsoft Store.</p>
     </header>
     <div class="release-list">
+      <article class="release card" id="version-1-0-3-0" aria-labelledby="release-103">
+        <h2 id="release-103">1.0.3.0</h2>
+        <p class="release-submitted">Submitted for Microsoft Store certification on <time datetime="2026-11-29">29 November 2026</time>.</p>
+        <ul>
+          <li>Chat screens and the main Linux display now identify themselves when you switch. A chat screen shows a waiting message until its desktop starts.</li>
+          <li>Bots stay on their own screens unless you invite them onto the main display. Guide Me follows the screen you’re viewing.</li>
+          <li>Chat screens reconnect more reliably after interruptions, and mouse input is steadier when control changes hands.</li>
+          <li>Recordings can store issue status and notes. The recording library can filter by issue status.</li>
+        </ul>
+      </article>
       <article class="release card" id="version-1-0-2-0" aria-labelledby="release-102">
         <h2 id="release-102">1.0.2.0</h2>
         <ul>

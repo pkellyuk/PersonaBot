@@ -3898,6 +3898,9 @@ O reparo não passou na verificação. O disco original foi mantido.</value>
   <data name="Stop recording" xml:space="preserve">
     <value>Parar a gravação</value>
   </data>
+  <data name="Stream replies" xml:space="preserve">
+    <value>Mostrar respostas em tempo real</value>
+  </data>
   <data name="Stop requested" xml:space="preserve">
     <value>Parar solicitado</value>
   </data>

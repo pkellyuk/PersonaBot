@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Text;
 using System.Text.Json;
 using System.Collections.Concurrent;
 using Automaton.AI.Interfaces;
@@ -9,6 +10,7 @@ using Automaton.Core.Services;
 using Automaton.Core.Services.RequestContext;
 using Automaton.Core.Services.TaskLists;
 using Automaton.Core.Services.Goals;
+using Automaton.Core.Streaming;
 using Microsoft.Extensions.Logging;
 
 namespace PersonaBot;
@@ -350,7 +352,7 @@ public sealed class TestingChat(Settings settings, GuestTools tools, IAIProvider
         _history[0] = new Message { Role = "system", Content = _profile.BuildSystemPrompt(Persona, _household, tools.UsesOwnScreen(Account), Skills) };
     }
     public async Task RunAsync(string prompt, Action<string, string> emit, CancellationToken token, byte[]? image = null, IReadOnlyList<ChatAttachment>? images = null,
-        string? goalId = null, bool fromVoice = false)
+        string? goalId = null, bool fromVoice = false, Func<bool>? streamReply = null)
     {
         // A goal stays active between runs, so the run records for itself which goals it is working on and how it ended.
         lock (_runGoals) _runGoals.Clear();
@@ -358,7 +360,7 @@ public sealed class TestingChat(Settings settings, GuestTools tools, IAIProvider
         if (goalId != null) WorkOn(goalId);
         try
         {
-            await RunCoreAsync(prompt, emit, token, image, images, goalId, fromVoice);
+            await RunCoreAsync(prompt, emit, token, image, images, goalId, fromVoice, streamReply);
             EndGoalWork(GoalRunState.Paused, _goalPauseReason ?? (goalId == null ? Loc.Text("The AI finished its reply with the goal still open.") : null));
         }
         catch (OperationCanceledException)
@@ -423,7 +425,7 @@ public sealed class TestingChat(Settings settings, GuestTools tools, IAIProvider
     }
 
     private async Task RunCoreAsync(string prompt, Action<string, string> emit, CancellationToken token, byte[]? image, IReadOnlyList<ChatAttachment>? images,
-        string? goalId, bool fromVoice)
+        string? goalId, bool fromVoice, Func<bool>? streamReply)
     {
         Trace.WriteLine($"TestingChat.RunAsync enter: chat {ChatId}, persona {Persona.Id}, {prompt?.Length ?? 0} chars, screenshot {(image == null ? "none" : image.Length + " bytes")}, {images?.Count ?? 0} images, {_history.Count} messages, model {settings.Model}");
         var runWatch = Stopwatch.StartNew();
@@ -470,7 +472,7 @@ public sealed class TestingChat(Settings settings, GuestTools tools, IAIProvider
             var safeModeEnabled = settings.SafeModeEnabled;
             var messages = BuildRequestMessages(safeModeEnabled, goalId, fromVoice && turn == 0);
             var requestWatch = Stopwatch.StartNew();
-            var response = await provider.GenerateResponseAsync(messages, Schemas, settings.Model, maxTokens: settings.EffectiveOutputTokens, cancellationToken: token);
+            var response = await GenerateReplyAsync(provider, messages, streamReply, token);
             Trace.WriteLine($"TestingChat.RunAsync: chat {ChatId} turn {turn + 1} reply in {requestWatch.ElapsedMilliseconds} ms: {response.Text?.Length ?? 0} chars, {response.ToolCalls.Count} tool call(s){(response.ToolCalls.Count > 0 ? " (" + string.Join(", ", response.ToolCalls.Select(c => c.Tool)) + ")" : "")}");
             await Control.WaitAsync(token);
             var assistant = new Message { Role = "assistant", Content = response.Text ?? "", Id = Guid.NewGuid().ToString() };
@@ -564,7 +566,7 @@ public sealed class TestingChat(Settings settings, GuestTools tools, IAIProvider
             emit("PersonaBot", Loc.Format("Goal paused after {0} model turns. Progress is saved in Goals.", maxTurns));
             return;
         }
-        await ReportAtLimitAsync(suppliedProvider, maxTurns, emit, token);
+        await ReportAtLimitAsync(suppliedProvider, maxTurns, emit, streamReply, token);
         emit("PersonaBot", Loc.Format(TurnLimitNote, maxTurns));
         Trace.WriteLine($"TestingChat.RunAsync exit: chat {ChatId} paused at the turn limit, {runWatch.ElapsedMilliseconds} ms");
     }
@@ -600,7 +602,8 @@ public sealed class TestingChat(Settings settings, GuestTools tools, IAIProvider
     /// its findings instead of stopping mid-step. The tools stay declared, because a history with tool calls
     /// needs them, but any the bot still asks for are not run.
     /// </summary>
-    private async Task ReportAtLimitAsync(IAIProvider? suppliedProvider, int maxTurns, Action<string, string> emit, CancellationToken token)
+    private async Task ReportAtLimitAsync(IAIProvider? suppliedProvider, int maxTurns, Action<string, string> emit,
+        Func<bool>? streamReply, CancellationToken token)
     {
         Trace.WriteLine($"TestingChat.ReportAtLimitAsync enter: maxTurns={maxTurns}");
         ReportActivity(Loc.Text("Writing up progress"));
@@ -609,7 +612,7 @@ public sealed class TestingChat(Settings settings, GuestTools tools, IAIProvider
         {
             var provider = suppliedProvider ?? new ProviderFactory(_logs, _http).CreateProvider("personabot", settings.CreateProviderConfig());
             await CompactAsync(provider, emit, force: false, token);
-            var response = await provider.GenerateResponseAsync(BuildRequestMessages(settings.SafeModeEnabled), Schemas, settings.Model, maxTokens: settings.EffectiveOutputTokens, cancellationToken: token);
+            var response = await GenerateReplyAsync(provider, BuildRequestMessages(settings.SafeModeEnabled), streamReply, token);
             var assistant = new Message { Role = "assistant", Content = response.Text ?? "", Id = Guid.NewGuid().ToString() };
             foreach (var call in response.ToolCalls)
                 assistant.Parts.Add(new MessagePart { Type = "tool", Tool = call.Tool, CallId = call.Id,
@@ -628,6 +631,45 @@ public sealed class TestingChat(Settings settings, GuestTools tools, IAIProvider
             Trace.TraceWarning($"TestingChat.ReportAtLimitAsync failed: {ex.GetType().Name}: {ex.Message}");
         }
     }
+    private ReplyDraft? _replyDraft;
+
+    public string? PartialReply => Volatile.Read(ref _replyDraft)?.Read();
+
+    private async Task<AIResponse> GenerateReplyAsync(IAIProvider provider, List<Message> messages, Func<bool>? streamReply,
+        CancellationToken token)
+    {
+        var draft = streamReply?.Invoke() == true ? new ReplyDraft() : null;
+        Volatile.Write(ref _replyDraft, draft);
+        try
+        {
+            return await provider.GenerateResponseAsync(messages, Schemas, settings.Model, maxTokens: settings.EffectiveOutputTokens,
+                cancellationToken: token, textDeltaCallback: draft == null ? null : draft.Append);
+        }
+        finally { Volatile.Write(ref _replyDraft, null); }
+    }
+
+    private sealed class ReplyDraft
+    {
+        private readonly InlineThinkStripper _stripper = new();
+        private readonly StringBuilder _text = new();
+
+        public void Append(string delta)
+        {
+            lock (_text)
+            {
+                var remaining = CompanionMessage.MaxTextLength - _text.Length;
+                if (remaining <= 0) return;
+                var visible = _stripper.Strip(delta);
+                _text.Append(visible.AsSpan(0, Math.Min(remaining, visible.Length)));
+            }
+        }
+
+        public string? Read()
+        {
+            lock (_text) return _text.Length > 0 ? _text.ToString() : null;
+        }
+    }
+
     private void RecordResult(ToolCallRequest call, ToolResult result)
     {
         var contextResult = ToolResultContextSanitizer.SanitizeForConversation(call.Tool, result);

@@ -3899,6 +3899,9 @@
   <data name="Stop recording" xml:space="preserve">
     <value>停止录制</value>
   </data>
+  <data name="Stream replies" xml:space="preserve">
+    <value>实时显示回复</value>
+  </data>
   <data name="Stop requested" xml:space="preserve">
     <value>已请求停止</value>
   </data>

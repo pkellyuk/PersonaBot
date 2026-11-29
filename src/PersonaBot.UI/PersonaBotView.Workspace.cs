@@ -756,6 +756,7 @@ public sealed partial class PersonaBotView
         var chatId = _chatStore?.ActiveId ?? chat.ChatId ?? "";
         var run = new ChatRun(_persona, _chatStore!, chatId, _chatStore?.Chats.FirstOrDefault(c => c.Id == chatId)?.Title ?? text,
             chat, CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token)) { GoalId = goalId };
+        if (_companionStreaming.TryGetValue(chatId, out var expires)) run.StreamRepliesUntil(expires);
         FollowActivity(run);
         var emit = RunEmitter(run);
         _current = run;
@@ -775,7 +776,7 @@ public sealed partial class PersonaBotView
             var (aiText, images) = files is not { Count: > 0 } || _vm == null ? (text, new List<Automaton.Core.Models.ChatAttachment>())
                 : await GuestAttachments.MaterializeAsync(_vm.Shell, files, text, SetStatus, run.Cancel.Token, chat.Account);
             System.Diagnostics.Trace.WriteLine($"PersonaBotView.StartRunAsync: running chat {chatId} as {run.Persona.Id}, {images.Count} attachment(s) on the guest");
-            await Task.Run(() => chat.RunAsync(aiText, emit, run.Cancel.Token, image, images, goalId, fromVoice));
+            await Task.Run(() => chat.RunAsync(aiText, emit, run.Cancel.Token, image, images, goalId, fromVoice, run.ShouldStreamReplies));
             replied = true;
             if (UsesHumanSpeech && !run.InBackground && !_guiding)
             {

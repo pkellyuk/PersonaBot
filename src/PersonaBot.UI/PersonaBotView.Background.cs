@@ -36,6 +36,10 @@ public sealed partial class PersonaBotView
         public TaskCompletionSource Finished { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public DateTime Started { get; } = DateTime.Now;
 
+        private long _streamRepliesUntil;
+        public bool ShouldStreamReplies() => Environment.TickCount64 < Volatile.Read(ref _streamRepliesUntil);
+        public void StreamRepliesUntil(long expires) => Volatile.Write(ref _streamRepliesUntil, expires);
+
         /// <summary>Which opening of the chat on screen it belongs to (PersonaBotView's chat generation).</summary>
         public int Generation { get; set; }
 

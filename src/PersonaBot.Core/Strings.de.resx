@@ -3898,6 +3898,9 @@ Die Reparatur wurde nicht überprüft, die Originalscheibe wurde beibehalten.</v
   <data name="Stop recording" xml:space="preserve">
     <value>Aufzeichnen des Stopps</value>
   </data>
+  <data name="Stream replies" xml:space="preserve">
+    <value>Antworten live anzeigen</value>
+  </data>
   <data name="Stop requested" xml:space="preserve">
     <value>Angefordertes Stoppen</value>
   </data>

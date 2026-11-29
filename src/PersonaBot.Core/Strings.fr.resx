@@ -3899,6 +3899,9 @@ moi</value>
   <data name="Stop recording" xml:space="preserve">
     <value>Arrêter l’enregistrement</value>
   </data>
+  <data name="Stream replies" xml:space="preserve">
+    <value>Afficher les réponses en direct</value>
+  </data>
   <data name="Stop requested" xml:space="preserve">
     <value>Arrêt demandé</value>
   </data>

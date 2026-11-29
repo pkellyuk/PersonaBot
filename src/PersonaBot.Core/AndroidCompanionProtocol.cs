@@ -7,6 +7,7 @@ public sealed record CompanionChat(CompanionChatKey Key, string Machine, string 
     DateTimeOffset Updated, string? RunStatus, bool Pinned);
 public sealed record CompanionMessage(string Role, string Text, DateTimeOffset Time, int? ImagePosition = null)
 {
+    public const int MaxTextLength = 12_000;
     public const int MaxImageBytes = 3_000_000;
 }
 public sealed record CompanionQueuedMessage(string Id, string Preview, bool HasAttachments);
@@ -50,7 +51,7 @@ public sealed record CompanionRequest(string Action, CompanionChatKey? Chat = nu
     Guid? GuideSession = null, Guid? GuideStep = null, IReadOnlyList<string>? Choices = null, bool FromVoice = false,
     DateOnly? CalendarWeek = null, int CalendarOffset = 0, string? RecordingId = null, int RecordingOffset = 0,
     DateTimeOffset? RecordingStartedAt = null, CompanionRecordingEdit? RecordingEdit = null,
-    CompanionRecordingQuery? RecordingQuery = null);
+    CompanionRecordingQuery? RecordingQuery = null, bool StreamReplies = false);
 public sealed record CompanionReply(string? Error = null, string? Pc = null, string? DeviceCode = null,
     IReadOnlyList<CompanionChat>? Chats = null, IReadOnlyList<CompanionMessage>? Messages = null,
     IReadOnlyList<CompanionMachine>? Machines = null, string? RunStatus = null, int? Earlier = null,
@@ -67,7 +68,8 @@ public sealed record CompanionReply(string? Error = null, string? Pc = null, str
     IReadOnlyList<long>? RecordingTimesMs = null, IReadOnlyList<byte[]?>? RecordingFrames = null,
     CompanionRecordingDetails? RecordingDetails = null, int? RecordingCount = null,
     int? RecordingStartPosition = null, IReadOnlyList<string?>? RecordingFrameLabels = null,
-    CompanionRecordingReview? RecordingReview = null, CompanionScreenIdentity? ScreenIdentity = null);
+    CompanionRecordingReview? RecordingReview = null, CompanionScreenIdentity? ScreenIdentity = null,
+    string? PartialReply = null);
 
 // One request and reply per authenticated connection. A screen request then uses the preview frame format.
 internal static class AndroidCompanionProtocol

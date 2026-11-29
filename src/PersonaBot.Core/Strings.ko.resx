@@ -3899,6 +3899,9 @@ Tiny Core의 데스크톱 설정을 복원했습니다.</value>
   <data name="Stop recording" xml:space="preserve">
     <value>녹화 중지</value>
   </data>
+  <data name="Stream replies" xml:space="preserve">
+    <value>답변 실시간 표시</value>
+  </data>
   <data name="Stop requested" xml:space="preserve">
     <value>중지 요청됨</value>
   </data>

@@ -7,6 +7,7 @@ public sealed partial class PersonaBotView
 {
     private readonly HashSet<Guid> _companionMessages = [];
     private readonly Queue<Guid> _companionMessageOrder = new();
+    private readonly Dictionary<string, long> _companionStreaming = new(StringComparer.Ordinal);
 
     public CompanionMachine? CompanionMachineInfo() => _machine is { } machine
         ? new(machine.Id, machine.Name, MachineState, _vm?.CpuCount, _vm?.MemoryMb,
@@ -28,10 +29,12 @@ public sealed partial class PersonaBotView
         }).ToArray();
     }
 
-    public CompanionReply CompanionHistory(CompanionChatKey key, int? before)
+    public CompanionReply CompanionHistory(CompanionChatKey key, int? before, bool streamReplies = false)
     {
         var project = ExistingCompanionProject(key);
         var run = CompanionRun(project, key.ChatId);
+        var wantsStream = streamReplies && !before.HasValue;
+        if (wantsStream) NoteCompanionStreaming(key.ChatId, run);
         var open = IsCompanionChatOpen(project, key.ChatId);
         var entries = run is { InBackground: true } ? run.Entries : open ? _entries : null;
         var queue = before.HasValue ? null : CompanionQueue(key.ChatId, open, run);
@@ -43,10 +46,23 @@ public sealed partial class PersonaBotView
         var start = Math.Max(0, end - 40);
         return new(Messages: entries.Skip(start).Take(end - start)
             .Select((entry, index) => new CompanionMessage(entry.Role,
-                entry.Text.Length > 12_000 ? entry.Text[..12_000] + "…" : entry.Text, entry.Time,
+                entry.Text.Length > CompanionMessage.MaxTextLength ? entry.Text[..CompanionMessage.MaxTextLength] + "…" : entry.Text, entry.Time,
                 entry.Image is { Length: > 0 and <= CompanionMessage.MaxImageBytes } ? start + index : null))
             .ToArray(), RunStatus: run == null ? null : RunStatus(run).Label, Earlier: start > 0 ? start : null, Queue: queue,
-            SupportsChatCommands: true, Activity: run?.Activity, HumanSpeech: UsesHumanSpeech, SupportsQueueImmediate: true);
+            SupportsChatCommands: true, Activity: run?.Activity, HumanSpeech: UsesHumanSpeech, SupportsQueueImmediate: true,
+            PartialReply: wantsStream && run is { Cancel.IsCancellationRequested: false, Chat.Control.IsPaused: false }
+                ? run.Chat.PartialReply : null);
+    }
+
+    private void NoteCompanionStreaming(string chatId, ChatRun? run = null)
+    {
+        var now = Environment.TickCount64;
+        foreach (var id in _companionStreaming.Where(item => now >= item.Value).Select(item => item.Key).ToArray())
+            _companionStreaming.Remove(id);
+        // The phone renews the request with its history poll. A closed or offline viewer stops requesting it.
+        var expires = now + 10_000;
+        _companionStreaming[chatId] = expires;
+        run?.StreamRepliesUntil(expires);
     }
 
     public async Task<CompanionReply> CompanionSpokenReplyAsync(CompanionChatKey key, DateTimeOffset time, CancellationToken token)
@@ -127,7 +143,7 @@ public sealed partial class PersonaBotView
     }
 
     public async Task SendFromCompanionAsync(CompanionChatKey key, string text, Guid messageId, CancellationToken token,
-        CompanionUpload? upload = null, bool fromVoice = false)
+        CompanionUpload? upload = null, bool fromVoice = false, bool streamReplies = false)
     {
         if (_companionMessages.Contains(messageId)) return;
         ChatAttachment? attachment = null;
@@ -142,6 +158,7 @@ public sealed partial class PersonaBotView
         }
         await OpenCompanionChatAsync(key, token);
         if (_companionMessages.Contains(messageId)) return;
+        if (streamReplies) NoteCompanionStreaming(key.ChatId, _current);
         RememberCompanionMessage(messageId);
         var files = attachment == null ? null : new[] { attachment };
         if (_run != null) _queue.Enqueue(text, files: files);

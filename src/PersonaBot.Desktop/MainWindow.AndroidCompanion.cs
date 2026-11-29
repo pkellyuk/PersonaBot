@@ -335,7 +335,7 @@ public sealed partial class MainWindow
                     request.MessageId is { } requestId && requestId != Guid.Empty:
                 return new(new(CreatedChat: target.CreateCompanionChat(machineId!, personaId, requestId)));
             case "history" when request.Chat is { } chat:
-                return new(target.CompanionHistory(chat, request.Before));
+                return new(target.CompanionHistory(chat, request.Before, request.StreamReplies));
             case "recording-list" when request.Chat is { } chat:
                 return new(await target.CompanionRecordingsAsync(chat, request.RecordingStartedAt, request.RecordingId, token));
             case "recording-search" when request.Chat is { } chat && request.RecordingQuery is { } query:
@@ -371,7 +371,7 @@ public sealed partial class MainWindow
                     ? new(new(MessageImage: image)) : new(new(Error: Loc.Text("This image is no longer available.")));
             case "send" when request.Chat is { } chat && request.Text is { Length: > 0 and <= 4000 } text &&
                     !string.IsNullOrWhiteSpace(text) && request.MessageId is { } messageId && messageId != Guid.Empty:
-                await target.SendFromCompanionAsync(chat, text.Trim(), messageId, token, request.Upload, request.FromVoice);
+                await target.SendFromCompanionAsync(chat, text.Trim(), messageId, token, request.Upload, request.FromVoice, request.StreamReplies);
                 return new(new());
             case "stop" when request.Chat is { } chat:
                 target.StopFromCompanion(chat);

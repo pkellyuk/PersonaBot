@@ -3898,6 +3898,9 @@ La riparazione non ha superato la verifica. Il disco originale è stato tenuto.<
   <data name="Stop recording" xml:space="preserve">
     <value>Smettere di registrare</value>
   </data>
+  <data name="Stream replies" xml:space="preserve">
+    <value>Mostra le risposte in tempo reale</value>
+  </data>
   <data name="Stop requested" xml:space="preserve">
     <value>Stop richiesto</value>
   </data>

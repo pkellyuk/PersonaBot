@@ -3899,6 +3899,9 @@ me</value>
   <data name="Stop recording" xml:space="preserve">
     <value>Stop recording</value>
   </data>
+  <data name="Stream replies" xml:space="preserve">
+    <value>Stream replies</value>
+  </data>
   <data name="Stop requested" xml:space="preserve">
     <value>Stop requested</value>
   </data>

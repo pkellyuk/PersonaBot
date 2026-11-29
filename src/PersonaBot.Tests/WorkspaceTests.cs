@@ -551,12 +551,60 @@ public sealed class WorkspaceTests
         chat.Control.Resume(); await run; Assert.True(emitted);
     }
 
-    private sealed class CallbackProvider(Func<List<Message>, int, Task<AIResponse>> callback) : IAIProvider
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task CompanionDraftsAreOptionalAndOnlyTheFinishedReplyEntersHistory(bool enabled, bool cancel)
+    {
+        await using var runtime = new QemuRuntime(Path.GetTempPath());
+        var tools = new GuestTools(new GuestComputer(runtime), runtime.Shell);
+        using var session = tools.Session;
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var pending = new TaskCompletionSource<AIResponse>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var provider = new CallbackProvider((_, _) => pending.Task.WaitAsync(timeout.Token), delta =>
+        {
+            Assert.Equal(enabled, delta != null);
+            delta?.Invoke("<th");
+            delta?.Invoke("ink>private");
+            delta?.Invoke("</think>First ");
+            delta?.Invoke("chunk");
+            started.SetResult();
+        });
+        using var chat = new TestingChat(new Settings { Model = "fixture" }, tools, provider);
+        var replies = new List<string>();
+        var run = chat.RunAsync("Test", (role, text) => { if (role == "PersonaBot") replies.Add(text); },
+            timeout.Token, streamReply: () => enabled);
+        await started.Task.WaitAsync(timeout.Token);
+        Assert.Equal(enabled ? "First chunk" : null, chat.PartialReply);
+        Assert.Empty(replies);
+        if (cancel)
+        {
+            timeout.Cancel();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => run);
+            Assert.Empty(replies);
+        }
+        else
+        {
+            pending.SetResult(new AIResponse { Text = "First chunk, then the rest." });
+            await run;
+            Assert.Equal("First chunk, then the rest.", Assert.Single(replies));
+        }
+        Assert.Null(chat.PartialReply);
+    }
+
+    private sealed class CallbackProvider(Func<List<Message>, int, Task<AIResponse>> callback,
+        Action<Action<string>?>? streaming = null) : IAIProvider
     {
         public string Id => "workspace-fixture";
         public int Calls { get; private set; }
         public Task<AIResponse> GenerateResponseAsync(List<Message> messages, Dictionary<string, JsonSchema> tools, string model,
             double? temperature = null, int? maxTokens = null, CancellationToken cancellationToken = default,
-            Action<string>? textDeltaCallback = null, RawStreamRecorder? rawStreamRecorder = null) => callback(messages, ++Calls);
+            Action<string>? textDeltaCallback = null, RawStreamRecorder? rawStreamRecorder = null)
+        {
+            streaming?.Invoke(textDeltaCallback);
+            return callback(messages, ++Calls);
+        }
     }
 }

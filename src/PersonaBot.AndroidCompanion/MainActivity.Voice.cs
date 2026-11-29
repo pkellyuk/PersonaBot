@@ -133,7 +133,8 @@ public sealed partial class MainActivity
                         return;
                     }
                     ShowVoiceState(Loc.Text("Live voice · Waiting for the bot"));
-                    var reply = await client.RequestAsync(new("send", chat.Key, Text: words, MessageId: Guid.NewGuid(), FromVoice: true), token);
+                    var reply = await client.RequestAsync(new("send", chat.Key, Text: words, MessageId: Guid.NewGuid(),
+                        FromVoice: true, StreamReplies: _streamReplies), token);
                     if (reply.Error is { } error) throw new InvalidOperationException(error);
                     var answer = await WaitForVoiceReplyAsync(client, chat.Key, words, before.Messages?.LastOrDefault()?.Time, token);
                     if (answer is not { } turn || string.IsNullOrWhiteSpace(turn.Message.Text))

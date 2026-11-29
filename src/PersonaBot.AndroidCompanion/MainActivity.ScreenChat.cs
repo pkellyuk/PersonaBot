@@ -104,7 +104,8 @@ public sealed partial class MainActivity
             HideKeyboard(composer);
             try
             {
-                var reply = await client.RequestAsync(new("send", chat.Key, Text: ComposerCommands.MessageText(message), MessageId: id), page);
+                var reply = await client.RequestAsync(new("send", chat.Key, Text: ComposerCommands.MessageText(message),
+                    MessageId: id, StreamReplies: _streamReplies), page);
                 if (page.IsCancellationRequested) return;
                 if (reply.Error is { } error) { ShowStatus(error); return; }
                 pending = null;

@@ -3899,6 +3899,9 @@ Tiny Core のデスクトップ設定を復元しました。</value>
   <data name="Stop recording" xml:space="preserve">
     <value>録画を停止</value>
   </data>
+  <data name="Stream replies" xml:space="preserve">
+    <value>返信を生成しながら表示</value>
+  </data>
   <data name="Stop requested" xml:space="preserve">
     <value>停止を要求しました</value>
   </data>

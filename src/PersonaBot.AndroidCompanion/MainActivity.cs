@@ -94,6 +94,7 @@ public sealed partial class MainActivity : Activity
     private TextView _connection = null!;
     private bool _screenControlsExpanded = true;
     private bool _chatHeaderExpanded = true;
+    private bool _streamReplies;
     private readonly Dictionary<CompanionChatKey, HistoryPosition> _historyPositions = [];
     private (CompanionChatKey Key, IReadOnlyList<CompanionMessage> Messages)? _chatPreview;
     private int _chatListOffset;
@@ -122,6 +123,7 @@ public sealed partial class MainActivity : Activity
             Enum.IsDefined(mode) ? mode : NavigationMode.Buttons;
         _screenControlsExpanded = _preferences.GetBoolean("screen-controls-expanded", true);
         _chatHeaderExpanded = _preferences.GetBoolean("chat-header-expanded", true);
+        _streamReplies = _preferences.GetBoolean("stream-replies", false);
         LoadPairings();
         _addingPc = savedInstanceState?.GetBoolean("adding-pc") == true;
         _tab = _addingPc || _client == null ? Tab.Settings : Tab.Chats;
@@ -323,6 +325,14 @@ public sealed partial class MainActivity : Activity
             AddSpaced(content, AppearanceSetting());
             AddSpaced(content, NavigationSetting());
             AddSpaced(content, MascotSetting());
+            var streaming = new Switch(this) { Text = Loc.Text("Stream replies"), Checked = _streamReplies };
+            streaming.SetTextColor(Ink);
+            streaming.CheckedChange += (_, change) =>
+            {
+                _streamReplies = change.IsChecked;
+                _preferences.Edit()!.PutBoolean("stream-replies", _streamReplies)!.Apply();
+            };
+            AddSpaced(content, Card(streaming));
         }
         var status = Label(_addingPc || _client == null ? Loc.Text("On Windows, open Phone and generate a pairing code.") : Loc.Format("Paired with {0}", PcName), 14, Muted);
         content.AddView(status);
@@ -537,6 +547,10 @@ public sealed partial class MainActivity : Activity
         SetChatHeader();
         var scroll = new ScrollView(this);
         var transcript = Column();
+        var partialText = Label("", 15);
+        var partialCard = Card(Label(chat.Persona, 12, Muted, bold: true), partialText);
+        partialCard.Visibility = ViewStates.Gone;
+        AddSpaced(transcript, partialCard);
         scroll.AddView(transcript);
         var transcriptLayer = new FrameLayout(this);
         transcriptLayer.AddView(scroll, new FrameLayout.LayoutParams(-1, -1));
@@ -772,6 +786,7 @@ public sealed partial class MainActivity : Activity
                 AddSpaced(transcript, card);
                 cards.Add((message, card));
             }
+            AddSpaced(transcript, partialCard);
             scroll.Post(() =>
             {
                 var target = anchor == null ? null : cards.FirstOrDefault(entry => entry.Message == anchor).Card;
@@ -781,7 +796,7 @@ public sealed partial class MainActivity : Activity
         }
 
         if (recent != null) Draw(savedPosition?.Offset);
-        _ = RefreshAsync(client, new("history", chat.Key), token, result =>
+        _ = RefreshAsync(client, new("history", chat.Key, StreamReplies: _streamReplies), token, result =>
         {
             runStatus = result.RunStatus;
             commandsAvailable = result.SupportsChatCommands;
@@ -794,7 +809,15 @@ public sealed partial class MainActivity : Activity
                 ? $"● {StateLabel(runStatus)}" : $"● {StateLabel(runStatus)} · {result.Activity}";
             queue(result.Queue, result.SupportsQueueImmediate);
             var messages = result.Messages ?? [];
-            if (recent != null && recent.SequenceEqual(messages)) return;
+            var text = _streamReplies ? result.PartialReply ?? "" : "";
+            if (recent != null && recent.SequenceEqual(messages))
+            {
+                if (partialText.Text == text) return;
+                var atEnd = Bottom() - scroll.ScrollY <= Dp(70);
+                ShowPartialReply(text);
+                if (atEnd) scroll.Post(() => scroll.ScrollTo(0, Bottom()));
+                return;
+            }
             var offset = recent == null ? savedPosition?.Offset :
                 transcript.Height - scroll.ScrollY - scroll.Height > Dp(70) ? scroll.ScrollY : (int?)null;
             if (recent != null && older.Count > 0 && messages.Count > 0)
@@ -802,8 +825,15 @@ public sealed partial class MainActivity : Activity
             if (older.Count == 0 && !loadingOlder) earlier = result.Earlier;
             recent = messages;
             _chatPreview = (chat.Key, messages.TakeLast(12).ToArray());
+            ShowPartialReply(text);
             Draw(offset);
-        }, status, TimeSpan.FromSeconds(2), unavailable: () => ShowBusy(false));
+        }, status, TimeSpan.FromSeconds(2), unavailable: () => { ShowBusy(false); ShowPartialReply(""); });
+
+        void ShowPartialReply(string text)
+        {
+            partialText.Text = text;
+            partialCard.Visibility = string.IsNullOrWhiteSpace(text) ? ViewStates.Gone : ViewStates.Visible;
+        }
         more.Click += (_, _) =>
         {
             var menu = new PopupMenu(this, more);
@@ -845,6 +875,7 @@ public sealed partial class MainActivity : Activity
             recent = null;
             images.Clear();
             queue(null, false);
+            ShowPartialReply("");
             _historyPositions.Remove(chat.Key);
             if (_chatPreview?.Key == chat.Key) _chatPreview = null;
             Draw(null);
@@ -877,7 +908,8 @@ public sealed partial class MainActivity : Activity
             HideKeyboard(composer);
             try
             {
-                var response = await client.RequestAsync(new("send", chat.Key, Text: ComposerCommands.MessageText(text), MessageId: id, Upload: upload), token);
+                var response = await client.RequestAsync(new("send", chat.Key, Text: ComposerCommands.MessageText(text),
+                    MessageId: id, Upload: upload, StreamReplies: _streamReplies), token);
                 if (token.IsCancellationRequested) return;
                 if (response.Error is { } error) { status.Text = error; return; }
                 _pending.Remove(chat.Key);

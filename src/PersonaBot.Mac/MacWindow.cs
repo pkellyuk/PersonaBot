@@ -9,7 +9,7 @@ namespace PersonaBot.Mac;
 
 public sealed class MacWindow : Window
 {
-    private readonly PersonaBotView _view;
+    private readonly VmWorkspace _view;
     private readonly MascotLayer _mascots = new();
     private readonly MascotCompanion _companion;
     private bool _allowClose;
@@ -26,9 +26,9 @@ public sealed class MacWindow : Window
         Background = new SolidColorBrush(Color.Parse("#0B1020"));
         // The bundle's .icns gives the Dock icon; this covers runs outside the .app (dotnet run).
         Icon = AppIcon.Load();
-        _view = new PersonaBotView(new MacPlatform(), preview);
+        _view = new VmWorkspace(() => new MacPlatform(), preview);
         HelperBotMode.Load(_view.SharedSettings);
-        _companion = new MascotCompanion(_mascots, this, () => _view.CurrentPersona, () => _view);
+        _companion = new MascotCompanion(_mascots, this, () => _view.ActiveView?.CurrentPersona, () => _view.ActiveView);
         Content = new Panel { Children = { _view, _mascots } };
         Opened += (_, _) =>
         {
@@ -42,6 +42,12 @@ public sealed class MacWindow : Window
         };
         AddHandler(KeyDownEvent, (_, args) =>
         {
+            if (args.Key == Key.Tab && args.KeyModifiers.HasFlag(KeyModifiers.Control))
+            {
+                _view.SelectNextTab(args.KeyModifiers.HasFlag(KeyModifiers.Shift));
+                args.Handled = true;
+                return;
+            }
             if (args.Key != Key.F1) return;
             if (args.KeyModifiers == KeyModifiers.Shift)
                 HelperBotMode.Set(HelperBotMode.Next(HelperBotMode.Current), _view.SharedSettings, save: !preview);
@@ -91,7 +97,7 @@ public sealed class MacWindow : Window
         _companion.Stop();
         try
         {
-            await MascotTour.RunAsync(_mascots, this, _view.CurrentPersona, _view.AllPersonas);
+            await MascotTour.RunAsync(_mascots, this, _view.ActiveView?.CurrentPersona, _view.ActiveView?.AllPersonas);
         }
         catch (Exception ex)
         {

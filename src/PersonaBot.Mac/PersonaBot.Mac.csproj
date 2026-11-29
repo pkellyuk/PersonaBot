@@ -14,6 +14,11 @@
     <!-- These are plain TCP protocols. Link without referencing the Windows host. -->
     <Compile Include="../PersonaBot.Desktop/QmpClient.cs" Link="Transport/QmpClient.cs" />
     <Compile Include="../PersonaBot.Desktop/GuestShell.cs" Link="Transport/GuestShell.cs" />
+    <Compile Include="../PersonaBot.Desktop/BotDisplay.cs" Link="Transport/BotDisplay.cs" />
+    <Compile Include="../PersonaBot.Desktop/RfbInput.cs" Link="Transport/RfbInput.cs" />
+    <Compile Include="../PersonaBot.Desktop/QemuFramebuffer.cs" Link="Transport/QemuFramebuffer.cs" />
+    <Compile Include="../PersonaBot.Desktop/CloudGuestRepair.cs" Link="Guest/CloudGuestRepair.cs" />
+    <Compile Include="../PersonaBot.Desktop/CloudSound.cs" Link="Guest/CloudSound.cs" />
     <EmbeddedResource Include="Guest/provision.sh" />
     <InternalsVisibleTo Include="PersonaBot.Mac.Tests" />
   </ItemGroup>

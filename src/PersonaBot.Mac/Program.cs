@@ -20,7 +20,9 @@ internal static class Program
             ? Path.GetFullPath(directory)
             : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Library", "Application Support", "PersonaBot");
         Settings.KeyStore = new KeychainKeyStore();
-        if (args.SequenceEqual(new[] { "--smoke-vm" }))
+        var paritySmoke = args.SequenceEqual(new[] { "--smoke-mac-parity" });
+        var vmSmoke = args.SequenceEqual(new[] { "--smoke-vm" });
+        if (vmSmoke || paritySmoke)
         {
             Settings.DataDirectory = Path.Combine(Settings.Root, "Smoke");
         }
@@ -34,9 +36,9 @@ internal static class Program
                 Console.WriteLine($"Architecture: {RuntimeInformation.ProcessArchitecture}\n.NET: {Environment.Version}\nLocalApplicationData: {Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData)}\nData: {Settings.Root}\nQEMU: {MacPlatform.FindQemu()}");
                 return 0;
             }
-            if (args.SequenceEqual(new[] { "--smoke-vm" }))
+            if (vmSmoke || paritySmoke)
             {
-                return MacSmokeCheck.RunAsync().GetAwaiter().GetResult() ? 0 : 1;
+                return MacSmokeCheck.RunAsync(paritySmoke).GetAwaiter().GetResult() ? 0 : 1;
             }
             if (args.SequenceEqual(new[] { "--smoke-keychain" }))
             {
@@ -44,7 +46,7 @@ internal static class Program
             }
             if (args.Length != 0 && !args.SequenceEqual(new[] { "--preview-vm" }))
             {
-                throw new ArgumentException("Use --diagnose, --smoke-vm, --smoke-keychain, --preview-vm, or no arguments.");
+                throw new ArgumentException("Use --diagnose, --smoke-vm, --smoke-mac-parity, --smoke-keychain, --preview-vm, or no arguments.");
             }
             MacApplication.Preview = args.Contains("--preview-vm");
             AppBuilder.Configure<MacApplication>().UsePlatformDetect().WithInterFont()

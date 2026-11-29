@@ -6,7 +6,7 @@ namespace PersonaBot.Mac;
 
 public static class MacSmokeCheck
 {
-    public static async Task<bool> RunAsync()
+    public static async Task<bool> RunAsync(bool parity = false)
     {
         MacLog.Write("MacSmokeCheck.RunAsync enter");
         Directory.CreateDirectory(Settings.Root);
@@ -23,6 +23,12 @@ public static class MacSmokeCheck
             var platform = new MacPlatform();
             var settings = new Settings { Model = "offline-fixture", QemuPath = MacPlatform.FindQemu(), CpuCount = 4, MemoryMb = 4096, DiskGb = 20 };
             var machine = new Machine { Id = Machine.OriginalId, Name = platform.OriginalMachine.Name, Distribution = platform.OriginalMachine.Distribution, Architecture = platform.OriginalMachine.Architecture, Folder = Settings.VmDirectory };
+            if (parity)
+            {
+                await CheckParityAsync(platform, settings, machine, Report, timeout.Token);
+                Report("SMOKE_PASS");
+                return true;
+            }
             await platform.PrepareAsync(settings, machine, Report, timeout.Token);
             await using var runtime = platform.CreateRuntime(settings, machine);
             await runtime.StartAsync(settings, timeout.Token);
@@ -96,6 +102,41 @@ public static class MacSmokeCheck
         finally
         {
             MacLog.Write("MacSmokeCheck.RunAsync exit");
+        }
+    }
+
+    private static async Task CheckParityAsync(MacPlatform platform, Settings settings, Machine original, Action<string> report, CancellationToken token)
+    {
+        var machines = new MachineStore(platform.OriginalMachine);
+        var debian = machines.Default;
+        Require(debian.Folder == original.Folder, "isolated Debian VM path");
+        var ubuntu = machines.All.FirstOrDefault(machine => machine.Distribution == "ubuntu-24.04")
+            ?? machines.Add("ubuntu-24.04", "aarch64");
+        Require(ubuntu.Folder != debian.Folder, "separate machine directories");
+        await Task.WhenAll(platform.PrepareAsync(settings, debian, report, token), platform.PrepareAsync(settings, ubuntu, report, token));
+        await using var first = platform.CreateRuntime(settings, debian);
+        await using var second = platform.CreateRuntime(settings, ubuntu);
+        await Task.WhenAll(first.StartAsync(settings, token), second.StartAsync(settings, token));
+        await Task.WhenAll(platform.AfterStartAsync(first, settings, report, token), platform.AfterStartAsync(second, settings, report, token));
+        var debianId = await first.Shell.ExecuteAsync(". /etc/os-release; echo \"GUEST_DISTRO=$ID:$VERSION_ID\"", token);
+        var ubuntuId = await second.Shell.ExecuteAsync(". /etc/os-release; echo \"GUEST_DISTRO=$ID:$VERSION_ID\"", token);
+        Require(debianId.Contains("GUEST_DISTRO=debian:13") && ubuntuId.Contains("GUEST_DISTRO=ubuntu:24.04"), "Debian and Ubuntu running concurrently");
+        report("Debian 13 and Ubuntu 24.04 ARM64 desktops are ready at the same time");
+
+        foreach (var (machine, runtime) in new[] { (debian, first), (ubuntu, second) })
+        {
+            var host = (IBotDisplayHost)runtime;
+            var tester = DefaultPersonas.All.First(persona => persona.Id == DefaultPersonas.WebsiteTesterId);
+            var account = GuestAccount.For(tester, platform.ProfileFor(machine)).ForChat("mac-parity-fixture");
+            var screen = await host.OpenBotDisplayAsync(account, report, token);
+            Require(screen.DisplayNumber > 0 && ReferenceEquals(screen, host.FindBotDisplay(account)), "chat screen assigned to its own display");
+            Require((await screen.CaptureAsync(token)).Length > 100, "chat screen capture");
+            var identity = await new AccountShell(runtime.Shell, account.OnDisplay(screen.DisplayNumber)).ExecuteAsync("printf 'CHAT_ACCOUNT=%s DISPLAY=%s\\n' \"$(id -un)\" \"$DISPLAY\"", token);
+            Require(identity.Contains($"CHAT_ACCOUNT={account.User} DISPLAY=:{screen.DisplayNumber}") &&
+                account.User != platform.ProfileFor(machine).DesktopUser, "separate chat Linux user");
+            await host.CloseBotDisplayAsync(account, token);
+            Require(host.FindBotDisplay(account) == null && (await runtime.CaptureAsync(token)).Length > 100, "main display remains live after closing chat display");
+            report($"{machine.Name}: chat display, account isolation and main display passed");
         }
     }
 

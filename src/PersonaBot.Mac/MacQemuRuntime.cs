@@ -5,7 +5,7 @@ using Automaton.Core.Services.ComputerUse;
 
 namespace PersonaBot.Mac;
 
-public sealed class MacQemuRuntime : IGuestRuntime
+public sealed partial class MacQemuRuntime : IGuestRuntime, IBotDisplayHost
 {
     private readonly string _directory;
     private readonly SemaphoreSlim _captureGate = new(1);
@@ -37,7 +37,7 @@ public sealed class MacQemuRuntime : IGuestRuntime
         TextRecognizer = new GuestTesseractRecognizer(Shell);
     }
 
-    public static IReadOnlyList<string> BuildArguments(Settings settings, string firmwareDirectory, int qmpPort, int shellPort, GuestResolution? resolution = null)
+    public static IReadOnlyList<string> BuildArguments(Settings settings, string firmwareDirectory, int qmpPort, int shellPort, GuestResolution? resolution = null, IReadOnlyList<int>? botPorts = null)
     {
         var screen = resolution ?? GuestResolution.Default;
         ArgumentNullException.ThrowIfNull(settings);
@@ -60,7 +60,7 @@ public sealed class MacQemuRuntime : IGuestRuntime
             "-drive", "file=seed.iso,format=raw,if=virtio,readonly=on",
             "-device", $"virtio-gpu-pci,xres={screen.Width},yres={screen.Height}", "-display", "none",
             "-device", "qemu-xhci", "-device", "usb-tablet", "-device", "usb-kbd",
-            "-device", "virtio-rng-pci", "-nic", "user,model=virtio-net-pci",
+            "-device", "virtio-rng-pci", "-nic", "user,model=virtio-net-pci" + (botPorts == null ? "" : BotDisplays.Forwards(botPorts)),
             "-qmp", $"tcp:127.0.0.1:{qmpPort},server=on,wait=off", "-monitor", "none",
             "-serial", "file:guest-boot.log", "-device", "virtio-serial-pci",
             "-chardev", $"socket,id=shell,host=127.0.0.1,port={shellPort},server=on,wait=off",
@@ -95,13 +95,19 @@ public sealed class MacQemuRuntime : IGuestRuntime
         {
             shellPort = AvailablePort();
         }
+        var ports = new HashSet<int> { qmpPort, shellPort };
+        while (_botPorts.Count < BotDisplays.Count)
+        {
+            var port = AvailablePort();
+            if (ports.Add(port)) _botPorts.Add(port);
+        }
         CpuCount = settings.CpuCount;
         MemoryMb = settings.MemoryMb;
         var info = new ProcessStartInfo(settings.QemuPath)
         {
             WorkingDirectory = _directory, UseShellExecute = false, RedirectStandardError = true
         };
-        foreach (var arg in BuildArguments(settings, MacVmImage.FirmwareDirectory(settings.QemuPath), qmpPort, shellPort, new GuestResolution(ScreenBounds.Width, ScreenBounds.Height)))
+        foreach (var arg in BuildArguments(settings, MacVmImage.FirmwareDirectory(settings.QemuPath), qmpPort, shellPort, new GuestResolution(ScreenBounds.Width, ScreenBounds.Height), _botPorts))
         {
             info.ArgumentList.Add(arg);
         }
@@ -136,7 +142,7 @@ public sealed class MacQemuRuntime : IGuestRuntime
                 var bootOutput = ReadBootLog(bootLog);
                 if (GuestNames.SaysProvisionFailed(bootOutput))
                 {
-                    throw new IOException(Loc.Format("Debian desktop provisioning failed. Check Vm/guest-boot.log for {0} and the preceding package error.", GuestNames.ProvisionFailed));
+                    throw new IOException(Loc.Format("Linux desktop provisioning failed. Check the machine's guest-boot.log for {0} and the preceding package error.", GuestNames.ProvisionFailed));
                 }
                 if (GuestNames.SaysBootReady(bootOutput))
                 {
@@ -249,6 +255,7 @@ public sealed class MacQemuRuntime : IGuestRuntime
         MacLog.Write("MacQemuRuntime.DisposeAsync enter");
         try
         {
+            await DisposeBotDisplaysAsync();
             if (_process is { HasExited: false })
             {
                 using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));

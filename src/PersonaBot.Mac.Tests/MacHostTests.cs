@@ -50,7 +50,7 @@ public sealed class MacHostTests
         Assert.DoesNotContain("WantedBy=multi-user.target", script);
         Assert.Contains("WantedBy=graphical.target", script);
         Assert.Contains(GuestNames.ProvisionFailed, script);
-        Assert.DoesNotContain("MOZ_DISABLE", script.Replace("MOZ_DISABLE_AUTO_SAFE_MODE=1 firefox-esr", "firefox-esr", StringComparison.Ordinal));
+        Assert.DoesNotContain("MOZ_DISABLE", script.Replace("MOZ_DISABLE_AUTO_SAFE_MODE=1 \"$browser\"", "\"$browser\"", StringComparison.Ordinal));
         Assert.DoesNotContain("security.sandbox.content.level", script);
     }
 

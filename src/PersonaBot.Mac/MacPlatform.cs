@@ -35,7 +35,17 @@ public sealed class MacPlatform : IPersonaBotPlatform
     public GuestProfile ProfileFor(Machine machine)
     {
         ArgumentNullException.ThrowIfNull(machine);
-        return Profile;
+        return new GuestProfile
+        {
+            MachineDescription = $"PersonaBot runs your tools in {machine.Name}, a separate ARM64 QEMU VM with an IceWM desktop and Firefox. No host folders or host tools are shared.",
+            DesktopUser = machine.DesktopUser,
+            DesktopHome = machine.DesktopHome,
+            DesktopBrowserProfile = GuestNames.BrowserProfile(machine.DesktopHome),
+            AccountStyle = Profile.AccountStyle,
+            PackageHint = Profile.PackageHint,
+            ReopenNote = Profile.ReopenNote,
+            TesterUser = "tester"
+        };
     }
 
     public Task PrepareAsync(Settings settings, Machine machine, Action<string> status, CancellationToken token)
@@ -43,8 +53,9 @@ public sealed class MacPlatform : IPersonaBotPlatform
         ArgumentNullException.ThrowIfNull(machine);
         ArgumentNullException.ThrowIfNull(settings);
         ArgumentNullException.ThrowIfNull(status);
-        ValidateMachine(settings);
-        return MacVmImage.PrepareAsync(settings, status, token);
+        var resources = settings.ForMachine(machine);
+        ValidateMachine(resources);
+        return MacVmImage.PrepareAsync(machine, resources, status, token);
     }
 
     public IGuestRuntime CreateRuntime(Settings settings, Machine machine)
@@ -61,7 +72,8 @@ public sealed class MacPlatform : IPersonaBotPlatform
     public string? CannotRun(Machine machine)
     {
         ArgumentNullException.ThrowIfNull(machine);
-        return machine.IsOriginal ? null : Loc.Format("{0} can't run on the Mac yet: adding machines comes in the next update.", machine.Name);
+        return MacVmImage.Supports(machine.Distribution, machine.Architecture) ? null
+            : Loc.Format("{0} is not supported on this Mac. Choose an ARM64 Debian or Ubuntu computer.", machine.Name);
     }
 
     public bool HasHypervisor => true;
@@ -79,11 +91,10 @@ public sealed class MacPlatform : IPersonaBotPlatform
 
     public string? HypervisorAdvice => null;
 
-    /// <summary>The Mac runs only its built-in Debian until its cloud runtime is shared (DISTROS.md §4).</summary>
     public bool CanInstall(CatalogueEntry entry)
     {
         ArgumentNullException.ThrowIfNull(entry);
-        return false;
+        return entry.Offered && MacVmImage.Supports(entry.Distribution, entry.Architecture);
     }
 
     public bool SupportsResolutions => true;
@@ -100,11 +111,11 @@ public sealed class MacPlatform : IPersonaBotPlatform
         ArgumentNullException.ThrowIfNull(settings);
         ArgumentNullException.ThrowIfNull(status);
         MacLog.Write("MacPlatform.AfterStartAsync enter");
-        status(Loc.Text("Checking the Debian desktop and Firefox…"));
+        status(Loc.Text("Checking the Linux desktop and Firefox…"));
         var result = await runtime.Shell.ExecuteAsync($"test -f {GuestNames.ProvisionedMarker} && DISPLAY=:0 xdotool search --onlyvisible --class firefox", token);
         if (!result.TrimEnd().EndsWith("Exit code: 0", StringComparison.Ordinal))
         {
-            throw new IOException(Loc.Text("The Debian desktop is not ready. Check Vm/guest-boot.log and Vm/qemu.log."));
+            throw new IOException(Loc.Text("The Linux desktop is not ready. Check the machine's guest-boot.log and qemu.log."));
         }
         // The session sets 1280 × 800 at boot; any other machine size is applied here.
         var mode = $"{runtime.ScreenBounds.Width}x{runtime.ScreenBounds.Height}";

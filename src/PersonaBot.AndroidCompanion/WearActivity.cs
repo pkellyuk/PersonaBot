@@ -15,7 +15,7 @@ using OperationCanceledException = System.OperationCanceledException;
 namespace PersonaBot;
 
 [Activity(Label = "PersonaBot", Theme = "@style/PersonaBotTheme", Exported = false)]
-public sealed class WearActivity : Activity
+public sealed partial class WearActivity : Activity
 {
     private const int MicrophoneRequest = 41, DictationRequest = 42;
     private static readonly Color Background = Color.Rgb(12, 18, 31);
@@ -28,7 +28,8 @@ public sealed class WearActivity : Activity
     private MascotAvatar _robot = null!;
     private MascotSpeechBubble _bubble = null!;
     private TextView _destination = null!;
-    private Button _live = null!, _screen = null!;
+    private Button _live = null!, _screen = null!, _voices = null!;
+    private FrameLayout _root = null!;
     private View _home = null!, _shotPage = null!;
     private ImageView _image = null!;
     private Bitmap? _shot;
@@ -44,9 +45,11 @@ public sealed class WearActivity : Activity
         Loc.Configure(null);
         _link = new(this);
         _speech = new(this);
+        using (var preferences = GetSharedPreferences(VoicePreferences, FileCreationMode.Private)!)
+            _replyVoice = preferences.GetString(ReplyVoiceKey, null);
         Window?.AddFlags(WindowManagerFlags.Fullscreen);
-        var root = new FrameLayout(this);
-        root.SetBackgroundColor(Background);
+        _root = new FrameLayout(this);
+        _root.SetBackgroundColor(Background);
 
         var column = new LinearLayout(this) { Orientation = Orientation.Vertical };
         column.SetGravity(GravityFlags.CenterHorizontal);
@@ -97,17 +100,20 @@ public sealed class WearActivity : Activity
         controls.SetGravity(GravityFlags.Center);
         _live = Control("Live", "Start live voice");
         _screen = Control("Screen", "Take a VM screenshot");
+        _voices = Control("Voices", "Choose a reply voice");
         _live.Click += (_, _) =>
         {
             if (_work != null) { _work.Cancel(); return; }
             StartVoice(live: true);
         };
         _screen.Click += (_, _) => StartOperation(ShowScreenshotAsync);
-        controls.AddView(_live, new LinearLayout.LayoutParams(0, Dp(44), 1) { RightMargin = Dp(4) });
-        controls.AddView(_screen, new LinearLayout.LayoutParams(0, Dp(44), 1) { LeftMargin = Dp(4) });
+        _voices.Click += (_, _) => StartOperation(ShowVoicePickerAsync, quiet: true);
+        controls.AddView(_live, new LinearLayout.LayoutParams(0, Dp(44), 1) { RightMargin = Dp(3) });
+        controls.AddView(_screen, new LinearLayout.LayoutParams(0, Dp(44), 1) { RightMargin = Dp(3) });
+        controls.AddView(_voices, new LinearLayout.LayoutParams(0, Dp(44), 1));
         column.AddView(controls, new LinearLayout.LayoutParams(-1, -2) { TopMargin = Dp(3) });
         _home = column;
-        root.AddView(_home);
+        _root.AddView(_home);
 
         var screenshot = new FrameLayout(this) { Visibility = ViewStates.Gone };
         screenshot.SetBackgroundColor(Color.Black);
@@ -125,8 +131,8 @@ public sealed class WearActivity : Activity
             BottomMargin = Dp(10)
         });
         _shotPage = screenshot;
-        root.AddView(screenshot);
-        SetContentView(root);
+        _root.AddView(screenshot);
+        SetContentView(_root);
         Say("Tap me to talk, or choose Live.");
         StartOperation(RefreshTargetAsync, quiet: true);
     }
@@ -206,7 +212,7 @@ public sealed class WearActivity : Activity
         if (_work != null) return;
         using var work = new CancellationTokenSource();
         _work = work;
-        _robot.Enabled = _screen.Enabled = false;
+        _robot.Enabled = _screen.Enabled = _voices.Enabled = false;
         _live.Enabled = !quiet;
         _live.Text = quiet ? "Live" : "Stop";
         _live.ContentDescription = quiet ? "Start live voice" : "Stop waiting or end live voice";
@@ -231,7 +237,7 @@ public sealed class WearActivity : Activity
                 _robot.Flight = 0;
                 _live.Text = "Live";
                 _live.ContentDescription = "Start live voice";
-                _live.Enabled = _robot.Enabled = _screen.Enabled = true;
+                _live.Enabled = _robot.Enabled = _screen.Enabled = _voices.Enabled = true;
             }
         }
     }
@@ -278,7 +284,7 @@ public sealed class WearActivity : Activity
             Say(answer.Text is { Length: > 0 } text ? text : "The reply is in the chat on your phone.", reply: true);
             if (answer.Spoken is { Length: > 0 } spoken)
             {
-                try { await _speech.SpeakAsync(spoken, token); }
+                try { await _speech.SpeakAsync(spoken, token, _replyVoice); }
                 catch (Exception error) when (error is InvalidOperationException or Java.Lang.Exception ||
                     error is OperationCanceledException && !token.IsCancellationRequested)
                 {
@@ -310,10 +316,6 @@ public sealed class WearActivity : Activity
 
     private async Task<string> ListenAsync(CancellationToken token)
     {
-        if ((OperatingSystem.IsAndroidVersionAtLeast(31) && SpeechRecognizer.IsOnDeviceRecognitionAvailable(this)) ||
-            SpeechRecognizer.IsRecognitionAvailable(this))
-            return await _speech.ListenAsync(token);
-
         using var intent = new Intent(RecognizerIntent.ActionRecognizeSpeech);
         intent.PutExtra(RecognizerIntent.ExtraLanguageModel, RecognizerIntent.LanguageModelFreeForm);
         intent.PutExtra(RecognizerIntent.ExtraMaxResults, 1);
@@ -324,7 +326,13 @@ public sealed class WearActivity : Activity
             StartActivityForResult(intent, DictationRequest);
             return await result.Task.WaitAsync(TimeSpan.FromMinutes(1), token);
         }
-        catch (ActivityNotFoundException) { throw new InvalidOperationException("Speech recognition is unavailable on this watch."); }
+        catch (ActivityNotFoundException)
+        {
+            if ((OperatingSystem.IsAndroidVersionAtLeast(31) && SpeechRecognizer.IsOnDeviceRecognitionAvailable(this)) ||
+                SpeechRecognizer.IsRecognitionAvailable(this))
+                return await _speech.ListenAsync(token);
+            throw new InvalidOperationException("Speech recognition is unavailable on this watch.");
+        }
         catch (TimeoutException) { return ""; }
         finally { _systemDictation = null; }
     }

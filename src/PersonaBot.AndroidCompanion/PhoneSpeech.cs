@@ -6,6 +6,8 @@ using Android.Speech.Tts;
 
 namespace PersonaBot;
 
+internal sealed record ReplyVoice(string Name, string LanguageTag, string Language, bool Online);
+
 internal sealed class PhoneSpeech(Context context) : IDisposable
 {
     private TextToSpeech? _engine;
@@ -54,21 +56,50 @@ internal sealed class PhoneSpeech(Context context) : IDisposable
         public SpeechRecognizerError Code { get; } = code;
     }
 
-    public async Task SpeakAsync(string text, CancellationToken token)
+    private async Task<(TextToSpeech Engine, Speaker Speaker)> GetEngineAsync(CancellationToken token)
     {
-        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
-        deadline.CancelAfter(TimeSpan.FromMinutes(3));
+        token.ThrowIfCancellationRequested();
         if (_engine == null)
         {
             _speaker = new Speaker();
             _engine = new TextToSpeech(context, _speaker);
         }
-        var engine = _engine;
-        var speaker = _speaker!;
+        if (await _speaker!.Initialized.Task.WaitAsync(token) != OperationResult.Success)
+            throw new InvalidOperationException(Loc.Text("Android text-to-speech isn’t available on this phone."));
+        return (_engine, _speaker);
+    }
+
+    private static IEnumerable<Voice> AvailableVoices(TextToSpeech engine) =>
+        (engine.Voices ?? []).Where(voice => voice.Features?.Contains("notInstalled") != true);
+
+    public async Task<ReplyVoice[]> GetVoicesAsync(CancellationToken token)
+    {
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+        deadline.CancelAfter(TimeSpan.FromSeconds(10));
+        var (engine, _) = await GetEngineAsync(deadline.Token);
+        var voices = new List<ReplyVoice>();
+        foreach (var voice in AvailableVoices(engine))
+        {
+            if (voice.Name is { Length: > 0 } name && voice.Locale is { } locale)
+                voices.Add(new ReplyVoice(name, locale.ToLanguageTag(), locale.DisplayName, voice.IsNetworkConnectionRequired));
+        }
+        return voices.ToArray();
+    }
+
+    public async Task SpeakAsync(string text, CancellationToken token, string? voiceName = null, bool preview = false)
+    {
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+        deadline.CancelAfter(preview ? TimeSpan.FromSeconds(15) : TimeSpan.FromMinutes(3));
+        var (engine, speaker) = await GetEngineAsync(deadline.Token);
+        var originalVoice = voiceName == null ? null : engine.Voice ?? engine.DefaultVoice;
         try
         {
-            if (await speaker.Initialized.Task.WaitAsync(deadline.Token) != OperationResult.Success)
-                throw new InvalidOperationException(Loc.Text("Android text-to-speech isn’t available on this phone."));
+            if (voiceName != null)
+            {
+                var voice = AvailableVoices(engine).FirstOrDefault(candidate => candidate.Name == voiceName);
+                if ((voice == null || engine.SetVoice(voice) != OperationResult.Success) && preview)
+                    throw new InvalidOperationException("This voice isn’t available on the watch.");
+            }
             engine.SetOnUtteranceProgressListener(speaker);
             // Avoid engine-dependent limits and split on word boundaries where possible.
             var remaining = text.Trim();
@@ -90,6 +121,7 @@ internal sealed class PhoneSpeech(Context context) : IDisposable
         {
             speaker.Clear();
             engine.Stop();
+            if (originalVoice != null) engine.SetVoice(originalVoice);
         }
     }
 

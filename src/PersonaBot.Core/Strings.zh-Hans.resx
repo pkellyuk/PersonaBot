@@ -5703,4 +5703,16 @@
   <data name="📷 Snapshot" xml:space="preserve">
     <value>📷 截图</value>
   </data>
+  <data name="{0} Chat Screen" xml:space="preserve">
+    <value>{0} 的聊天屏幕</value>
+  </data>
+  <data name="Ask the bot to open an app to start the screen" xml:space="preserve">
+    <value>请机器人打开一个应用即可启动屏幕</value>
+  </data>
+  <data name="{0} Screen" xml:space="preserve">
+    <value>{0} 的屏幕</value>
+  </data>
+  <data name="Any issue status" xml:space="preserve">
+    <value>任意状态</value>
+  </data>
 </root>

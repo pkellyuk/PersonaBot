@@ -15,7 +15,7 @@ namespace PersonaBot;
 /// </summary>
 internal sealed class QemuFramebuffer(bool swapRedAndBlue = false) : IAsyncDisposable
 {
-    private readonly TcpClient _client = new() { NoDelay = true };
+    private readonly TcpClient _client = new() { NoDelay = true, SendTimeout = 5000 };
     private NetworkStream? _stream;
     private byte[] _pixels = [];
     private byte[] _rectangle = [];
@@ -25,12 +25,12 @@ internal sealed class QemuFramebuffer(bool swapRedAndBlue = false) : IAsyncDispo
     /// <summary>The negotiated connection, for a client that only sends input on it (<see cref="RfbInput"/>).</summary>
     internal Stream Stream => _stream ?? throw new InvalidOperationException("QEMU's framebuffer isn't connected.");
 
-    public async Task ConnectAsync(int port, CancellationToken token)
+    public async Task ConnectAsync(int port, CancellationToken token, TimeSpan? connectTimeout = null)
     {
         System.Diagnostics.Trace.WriteLine($"QemuFramebuffer.ConnectAsync enter: loopback port {port}");
         var watch = System.Diagnostics.Stopwatch.StartNew();
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
-        timeout.CancelAfter(TimeSpan.FromSeconds(15));
+        timeout.CancelAfter(connectTimeout ?? TimeSpan.FromSeconds(15));
         token = timeout.Token;
         await _client.ConnectAsync(IPAddress.Loopback, port, token);
         _stream = _client.GetStream();

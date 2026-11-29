@@ -14,6 +14,8 @@ public sealed partial class PersonaBotView
         var tools = _tools;
         var lease = new CancellationTokenSource();
         _phoneControl = lease;
+        _pointerGesture?.Writer.TryComplete();
+        _pendingHover = null;
         tools.PhoneHasControl = true;
         const string taken = "The person is controlling the desktop from their phone. Your mouse and keyboard are paused until they give control back.";
         _chat?.QueueInstruction(taken);

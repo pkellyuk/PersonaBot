@@ -5703,4 +5703,16 @@ Click to open its chat.</value>
   <data name="📷 Snapshot" xml:space="preserve">
     <value>📷 Snapshot</value>
   </data>
+  <data name="{0} Chat Screen" xml:space="preserve">
+    <value>{0} Chat Screen</value>
+  </data>
+  <data name="Ask the bot to open an app to start the screen" xml:space="preserve">
+    <value>Ask the bot to open an app to start the screen</value>
+  </data>
+  <data name="{0} Screen" xml:space="preserve">
+    <value>{0} Screen</value>
+  </data>
+  <data name="Any issue status" xml:space="preserve">
+    <value>Any issue status</value>
+  </data>
 </root>

@@ -26,20 +26,138 @@ public sealed partial class PersonaBotView
     private CancellationTokenSource? _viewCancel;
     private bool _openingBotScreen;
 
+    /// <summary>
+    /// The open chat has a screen of its own that hasn't started yet (its bot starts it with its first guest tool). A
+    /// holding screen shows instead of the main display, so the person can't take the main display for this chat's.
+    /// </summary>
+    private bool _holdingChatScreen;
+
+    private Border? _chatScreenHolding;
+    private readonly TextBlock _chatScreenHoldingTitle = new()
+    {
+        FontSize = 22, FontWeight = Avalonia.Media.FontWeight.SemiBold, HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Center,
+        TextAlignment = Avalonia.Media.TextAlignment.Center, TextWrapping = Avalonia.Media.TextWrapping.Wrap
+    };
+
+    /// <summary>The name a bot's chat screen goes by on screen: "Researcher Chat Screen".</summary>
+    private string ChatScreenName() => Loc.Format("{0} Chat Screen", _persona.Name);
+
+    /// <summary>The name the main display goes by on screen: its desktop user's, "alex Screen".</summary>
+    private string MainScreenName() => Loc.Format("{0} Screen", CurrentProfile.DesktopUser);
+
     /// <summary>Cancelled when the view switches to another screen, and when the app closes.</summary>
     private CancellationToken ViewToken() => (_viewCancel ??= CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token)).Token;
 
     private GuestAccount CurrentScreenAccount() => GuestAccount.For(_persona, CurrentProfile).ForChat(_chatStore?.ActiveId);
 
+    /// <summary>
+    /// Shows the open chat's screen: its own screen when it is running, the holding screen when it has one that hasn't
+    /// started yet, otherwise the main display (where this chat's bot works).
+    /// </summary>
     private void ShowCurrentChatScreen()
     {
-        if (_vm is not IBotDisplayHost host || _tools == null) return;
+        Trace.WriteLine($"PersonaBotView.ShowCurrentChatScreen enter: chat {_chatStore?.ActiveId ?? "none"}, bot screen on show={_botScreen != null}, holding={_holdingChatScreen}");
+        if (_vm is not IBotDisplayHost host || _tools == null)
+        {
+            Trace.WriteLine($"PersonaBotView.ShowCurrentChatScreen exit: no bot screens here (bot display host={_vm is IBotDisplayHost}, tools={_tools != null})");
+            return;
+        }
         try
         {
             var account = CurrentScreenAccount();
-            ShowScreen(_tools.UsesOwnScreen(account) ? host.FindBotDisplay(account) : null);
+            if (!_tools.UsesOwnScreen(account))
+            {
+                ShowScreen(null);
+                Trace.WriteLine($"PersonaBotView.ShowCurrentChatScreen exit: {account.User} works on the main display");
+                return;
+            }
+            if (host.FindBotDisplay(account) is { } running)
+            {
+                ShowScreen(running);
+                Trace.WriteLine($"PersonaBotView.ShowCurrentChatScreen exit: {account.User}'s chat screen :{running.DisplayNumber} is running");
+                return;
+            }
+            ShowHoldingChatScreen();
+            Trace.WriteLine($"PersonaBotView.ShowCurrentChatScreen exit: {account.User}'s chat screen hasn't started, holding screen shown");
         }
-        catch (ArgumentException) { ShowScreen(null); }
+        catch (ArgumentException ex)
+        {
+            Trace.TraceWarning($"PersonaBotView.ShowCurrentChatScreen: the open bot {_persona.Id} has no account here, showing the main display: {ex.Message}");
+            ShowScreen(null);
+        }
+    }
+
+    /// <summary>The holding screen, which covers the desktop picture while the open chat's own screen hasn't started.</summary>
+    private Control BuildChatScreenHolding()
+    {
+        if (_chatScreenHolding != null) return _chatScreenHolding;
+        Trace.WriteLine("PersonaBotView.BuildChatScreenHolding: building the holding screen (hidden until needed)");
+        var hint = new TextBlock
+        {
+            // A chat reply alone doesn't start it: the bot's first guest tool does (GuestTools.OwnScreens).
+            Text = Loc.Text("Ask the bot to open an app to start the screen"), FontSize = 14, Foreground = Brush(UiKit.Muted),
+            HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Center, TextAlignment = Avalonia.Media.TextAlignment.Center,
+            TextWrapping = Avalonia.Media.TextWrapping.Wrap
+        };
+        var stack = new StackPanel
+        {
+            Spacing = 10, Margin = new Avalonia.Thickness(24),
+            HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Center, VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center,
+            Children = { _chatScreenHoldingTitle, hint }
+        };
+        // It takes the pointer too, so nothing reaches the desktop picture underneath.
+        _chatScreenHolding = new Border { Background = Brush("#0B1020"), Child = stack, IsVisible = false };
+        return _chatScreenHolding;
+    }
+
+    /// <summary>Shows or hides the holding screen, named for the open bot.</summary>
+    private void SetChatScreenHolding(bool holding)
+    {
+        if (holding)
+        {
+            _chatScreenHoldingTitle.Text = ChatScreenName();
+            _chatScreenHoldingTitle.Foreground = Brush(_persona.Colour);
+        }
+        if (_holdingChatScreen != holding) Trace.WriteLine($"PersonaBotView.SetChatScreenHolding: {(holding ? $"holding screen for {_persona.Id}" : "holding screen hidden")}");
+        _holdingChatScreen = holding;
+        if (_chatScreenHolding != null) _chatScreenHolding.IsVisible = holding;
+    }
+
+    /// <summary>
+    /// Puts the holding screen on show: the open chat has a screen of its own that hasn't started. Nothing from the main
+    /// display is streamed or drawn, and the person's mouse and keyboard have nowhere to go until the screen starts.
+    /// </summary>
+    private void ShowHoldingChatScreen()
+    {
+        Trace.WriteLine($"PersonaBotView.ShowHoldingChatScreen enter: running={_vm != null}, already holding={_holdingChatScreen}, bot screen on show={_botScreen != null}");
+        if (_vm == null)
+        {
+            Trace.WriteLine("PersonaBotView.ShowHoldingChatScreen exit: no machine");
+            return;
+        }
+        if (_holdingChatScreen)
+        {
+            // Another chat (perhaps another bot's) without a running screen: only the name changes.
+            SetChatScreenHolding(true);
+            Trace.WriteLine("PersonaBotView.ShowHoldingChatScreen exit: already holding, name refreshed");
+            return;
+        }
+        // A held drag belongs to the screen it started on.
+        _pointerGesture?.Writer.TryComplete();
+        _pendingHover = null;
+        if (_botScreen == null) _mainHumanComputer = _humanComputer;
+        _viewCancel?.Cancel();
+        _viewCancel = null;
+        _botScreen = null;
+        _humanComputer = null;
+        SetChatScreenHolding(true);
+        UpdateGuideScreen(announce: false);
+        _screen.AnnounceScreen(null);
+        _screen.ClearAiMarks();
+        _screen.ClearTags();
+        UpdateDesktopCursor();
+        UpdateToolbarLooks();
+        Trace.WriteLine("PersonaBotView.ShowHoldingChatScreen exit: holding screen on show");
     }
 
     private async Task ReleaseChatScreenAsync(string chatId)
@@ -82,12 +200,12 @@ public sealed partial class PersonaBotView
         var can = _vm is IBotDisplayHost;
         var own = OpenBotHasOwnScreen;
         _botScreenButton.IsVisible = _vm == null || can;
-        _botScreenButton.IsEnabled = (own || _botScreen != null) && !_booting && !_closing && !_openingBotScreen && !_frozen;
+        _botScreenButton.IsEnabled = (own || _botScreen != null || _holdingChatScreen) && !_booting && !_closing && !_openingBotScreen && !_frozen;
         // Always labelled, even when the rest of the toolbar is icons only: an unlabelled monitor was missed
         // (15 Nov 2026). The label names the screen on show, not the one a click goes to (Operator, 15 Nov 2026);
-        // the tooltip says what a click does.
+        // the tooltip says what a click does. The holding screen stands for this chat's screen until it starts.
         _ = iconsOnly;
-        if (_botScreen != null)
+        if (_botScreen != null || _holdingChatScreen)
             UiKit.Look(_botScreenButton, UiIcons.Screens, Loc.Text("Chat's screen"), iconOnly: false, "#7DD3FC", tip: Loc.Text("You are looking at this chat's screen. Click to switch to the machine's main display."));
         else
             UiKit.Look(_botScreenButton, UiIcons.Screens, Loc.Text("Main display"), iconOnly: false,
@@ -156,9 +274,9 @@ public sealed partial class PersonaBotView
             Trace.WriteLine($"PersonaBotView.ToggleBotScreenAsync: skipped (running={_vm != null}, booting={_booting}, closing={_closing}, opening={_openingBotScreen}, frozen={_frozen})");
             return;
         }
-        if (_botScreen != null)
+        if (_botScreen != null || _holdingChatScreen)
         {
-            Trace.WriteLine("PersonaBotView.ToggleBotScreenAsync: back to the main display");
+            Trace.WriteLine($"PersonaBotView.ToggleBotScreenAsync: back to the main display (from the holding screen={_holdingChatScreen})");
             ShowScreen(null);
             SetStatus(Loc.Text("Showing the main display."));
             return;
@@ -203,19 +321,24 @@ public sealed partial class PersonaBotView
     /// <summary>Puts a bot's screen, or the main display (null), on show: the picture, the person's input and the overlays.</summary>
     private void ShowScreen(IGuestScreen? bot)
     {
-        if (_vm == null || ReferenceEquals(bot, _botScreen))
+        // From the holding screen even the main display (null, like the holding screen's own _botScreen) is a change.
+        if (_vm == null || (ReferenceEquals(bot, _botScreen) && !_holdingChatScreen))
         {
             Trace.WriteLine($"PersonaBotView.ShowScreen: nothing to do (running={_vm != null}, already on show={ReferenceEquals(bot, _botScreen)})");
             return;
         }
-        Trace.WriteLine($"PersonaBotView.ShowScreen enter: {(bot == null ? "main display" : "a bot's screen")}");
+        Trace.WriteLine($"PersonaBotView.ShowScreen enter: {(bot == null ? "main display" : "a bot's screen")}, from the holding screen={_holdingChatScreen}");
         // A held drag belongs to the screen it started on.
         _pointerGesture?.Writer.TryComplete();
         _pendingHover = null;
-        if (_botScreen == null) _mainHumanComputer = _humanComputer;
+        // The holding screen has no input of its own: the main display's was kept when it took over.
+        if (_botScreen == null && !_holdingChatScreen) _mainHumanComputer = _humanComputer;
         _viewCancel?.Cancel();
         _viewCancel = null;
         _botScreen = bot;
+        SetChatScreenHolding(false);
+        // Whichever screen comes on show says whose it is, for a couple of seconds.
+        _screen.AnnounceScreen(bot == null ? MainScreenName() : ChatScreenName());
         // A guide looks where the person looks.
         UpdateGuideScreen(announce: false);
         IGuestScreen source = bot ?? (IGuestScreen)_vm;
@@ -392,10 +515,12 @@ public sealed partial class PersonaBotView
     /// <summary>The machine is stopping: its bot screens go with it.</summary>
     private void ForgetBotScreen()
     {
-        Trace.WriteLine($"PersonaBotView.ForgetBotScreen: bot screen on show={_botScreen != null}, bot screens opened={_botHumanComputers.Count}");
+        Trace.WriteLine($"PersonaBotView.ForgetBotScreen: bot screen on show={_botScreen != null}, holding={_holdingChatScreen}, bot screens opened={_botHumanComputers.Count}");
         _viewCancel?.Cancel();
         _viewCancel = null;
         _botScreen = null;
+        SetChatScreenHolding(false);
+        _screen.AnnounceScreen(null);
         _mainHumanComputer = null;
         _botHumanComputers.Clear();
     }

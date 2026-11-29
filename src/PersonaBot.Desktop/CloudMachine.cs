@@ -452,6 +452,29 @@ public sealed class CloudRuntime : IGuestRuntime, IGuestDisplayStream, IQmpRunti
         // display, so the screen the app and the tools hold keeps working.
         screen.Revive = async reviveToken =>
         {
+            var probe = await Shell.ExecuteAsync(BotDisplays.ProbeScript(number), reviveToken);
+            if (probe.Contains(BotDisplays.ListeningMarker, StringComparison.Ordinal))
+            {
+                // The desktop itself responded inside Linux. Repair only the host-side forward.
+                var hostEndpoint = $"tcp:127.0.0.1:{_botDisplayPorts[number - 1]}";
+                var guestEndpoint = $"{BotDisplays.GuestAddress}:{BotDisplays.GuestPort(number)}";
+                reviveToken.ThrowIfCancellationRequested();
+                using var repair = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+                try
+                {
+                    await Qmp.ExecuteAsync("human-monitor-command",
+                        new Dictionary<string, object> { ["command-line"] = $"hostfwd_remove {hostEndpoint}" }, repair.Token);
+                    await Qmp.ExecuteAsync("human-monitor-command",
+                        new Dictionary<string, object> { ["command-line"] = $"hostfwd_add {hostEndpoint}-{guestEndpoint}" }, repair.Token);
+                }
+                catch (OperationCanceledException ex) when (repair.IsCancellationRequested)
+                {
+                    throw new IOException($"Timed out restoring the port forward to chat display :{number}.", ex);
+                }
+                MachineDiary.Write(_machine.Folder, _machine.Id, "chat display", $"display :{number} answered inside Linux; refreshed the loopback forward");
+                return;
+            }
+            MachineDiary.Write(_machine.Folder, _machine.Id, "chat display", $"display :{number} did not answer inside Linux; checking its server");
             Trace.WriteLine($"CloudRuntime: starting {account.User}'s display :{number} again");
             var again = await Shell.ExecuteAsync(BotDisplays.StartScript(account, number, size, desktop), reviveToken);
             if (!again.Contains(BotDisplays.ReadyMarker, StringComparison.Ordinal) || again.Contains(BotDisplays.FailedMarker, StringComparison.Ordinal))

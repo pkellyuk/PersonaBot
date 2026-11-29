@@ -30,9 +30,12 @@ public sealed partial class PersonaBotView
         AutomationProperties.SetName(search, Loc.Text("Search recordings"));
         var category = RecordingCategoryPicker(Loc.Text("All categories"));
         var priority = RecordingPriorityPicker(Loc.Text("Any priority"));
+        // In RecordingIssueFilter's order: any, each status, then recordings that have none.
+        var issueStatus = RecordingPicker(Loc.Text("Issue status"),
+            [Loc.Text("Any issue status"), .. Enum.GetValues<RecordingIssueStatus>().Select(RecordingIssueStatusLabel), Loc.Text("No issue status")]);
         var kind = RecordingPicker(Loc.Text("Media type"), [Loc.Text("All media"), Loc.Text("Screenshots"), Loc.Text("Videos")]);
         var sort = RecordingPicker(Loc.Text("Sort"), [Loc.Text("Newest first"), Loc.Text("Oldest first"), Loc.Text("Highest priority"), Loc.Text("Lowest priority"), Loc.Text("Category")]);
-        var filters = new WrapPanel { ItemSpacing = 8, LineSpacing = 6, Children = { category, priority, kind, sort } };
+        var filters = new WrapPanel { ItemSpacing = 8, LineSpacing = 6, Children = { category, priority, issueStatus, kind, sort } };
         var count = GoalText("", 12, muted: true);
         var classify = UiKit.TextButton(Loc.Text("Classify uncategorized screenshots"));
         ToolTip.SetTip(classify, Loc.Text("Send uncategorized screenshots and their capture details from this chat to the configured AI model."));
@@ -110,12 +113,13 @@ public sealed partial class PersonaBotView
             RecordingCategory? selectedCategory = category.SelectedIndex <= 0 ? null : (RecordingCategory)(category.SelectedIndex - 1);
             int? selectedPriority = priority.SelectedIndex <= 0 ? null : priority.SelectedIndex - 1;
             RecordingKind? selectedKind = kind.SelectedIndex <= 0 ? null : (RecordingKind)(kind.SelectedIndex - 1);
+            var selectedIssue = (RecordingIssueFilter)Math.Max(0, issueStatus.SelectedIndex);
             var order = (RecordingSort)sort.SelectedIndex;
             try
             {
                 await Task.Delay(150, request.Token);
                 var matches = await Task.Run(() => RecordingBrowse.Find(store.List(null, int.MaxValue, chatId: chatId),
-                    query, selectedCategory, selectedPriority, selectedKind, order, request.Token), request.Token);
+                    query, selectedCategory, selectedPriority, selectedKind, selectedIssue, order, request.Token), request.Token);
                 if (request.IsCancellationRequested || _chatStore?.ActiveId != chatId) return;
                 var selectedId = (rows.SelectedItem as Recording)?.Id;
                 matchedFrames = matches.ToDictionary(match => match.Recording.Id, match => match.Frame);
@@ -179,7 +183,7 @@ public sealed partial class PersonaBotView
         void OnSelectionChanged(object? sender, SelectionChangedEventArgs args) => PreviewSelection();
         rows.SelectionChanged += OnSelectionChanged;
         search.TextChanged += (_, _) => Refresh();
-        foreach (var filter in new[] { category, priority, kind, sort }) filter.SelectionChanged += (_, _) => Refresh();
+        foreach (var filter in new[] { category, priority, issueStatus, kind, sort }) filter.SelectionChanged += (_, _) => Refresh();
         main.AttachedToVisualTree += (_, _) =>
         {
             _refreshRecordingLibrary = Refresh;

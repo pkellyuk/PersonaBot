@@ -116,7 +116,20 @@ public sealed class RecordingTests
                 reloadedStore.List(null, chatId: chat).Where(item => item.Id == live.Id)
                     .Select(item => (item.Classification, item.IssueStatus, item.IssueNotes, item.Summary)).Single());
             Assert.Equal(shot.Id, Assert.Single(RecordingBrowse.Find(reloadedStore.List(null, chatId: chat), "phone width",
-                null, null, null, RecordingSort.Newest, CancellationToken.None)).Recording.Id);
+                null, null, null, RecordingIssueFilter.Any, RecordingSort.Newest, CancellationToken.None)).Recording.Id);
+
+            // The library's issue-status filter: each status, and recordings without one.
+            var visible = reloadedStore.List(null, chatId: chat);
+            string[] Ids(RecordingIssueFilter filter) => RecordingBrowse.Find(visible, "", null, null, null, filter,
+                RecordingSort.Newest, CancellationToken.None).Select(row => row.Recording.Id).ToArray();
+            Assert.Equal(new[] { shot.Id }, Ids(RecordingIssueFilter.Open));
+            Assert.Equal(new[] { live.Id }, Ids(RecordingIssueFilter.InProgress));
+            Assert.Empty(Ids(RecordingIssueFilter.Closed));
+            Assert.Empty(Ids(RecordingIssueFilter.NoStatus));
+            Assert.Equal(2, Ids(RecordingIssueFilter.Any).Length);
+            // A search narrows within the filter: the notes match "phone width", but not while only in-progress issues show.
+            Assert.Empty(RecordingBrowse.Find(visible, "phone width", null, null, null, RecordingIssueFilter.InProgress,
+                RecordingSort.Newest, CancellationToken.None));
 
             reloadedStore.SaveDetails(saved, classification, RecordingIssueStatus.Closed, "");
             saved = reloadedStore.Get(shot.Id)!;
@@ -131,6 +144,26 @@ public sealed class RecordingTests
             store.Delete(shot.Id);
             store.Delete(live.Id);
         }
+    }
+
+    [Fact]
+    public void TheIssueStatusFilterFollowsTheStatusesOrder()
+    {
+        // The library's picker lists "any", then each status in RecordingIssueStatus's order, then "no status".
+        Assert.Equal(Enum.GetNames<RecordingIssueStatus>(), Enum.GetNames<RecordingIssueFilter>()[1..^1]);
+        Assert.Equal(RecordingIssueFilter.Any, default(RecordingIssueFilter));
+        foreach (var status in Enum.GetValues<RecordingIssueStatus>())
+        {
+            var filter = (RecordingIssueFilter)((int)status + 1);
+            Assert.True(RecordingBrowse.Keeps(filter, status));
+            Assert.False(RecordingBrowse.Keeps(filter, null));
+            Assert.True(RecordingBrowse.Keeps(RecordingIssueFilter.Any, status));
+            Assert.False(RecordingBrowse.Keeps(RecordingIssueFilter.NoStatus, status));
+        }
+        Assert.True(RecordingBrowse.Keeps(RecordingIssueFilter.NoStatus, null));
+        Assert.Throws<ArgumentOutOfRangeException>(() => RecordingBrowse.Keeps((RecordingIssueFilter)99, null));
+        Assert.Throws<ArgumentOutOfRangeException>(() => RecordingBrowse.Find([], "", null, null, null, (RecordingIssueFilter)99,
+            RecordingSort.Newest, CancellationToken.None));
     }
 
     [Fact]
@@ -149,10 +182,15 @@ public sealed class RecordingTests
             store.SetClassification(high.Id, new RecordingClassification(RecordingCategory.UiIssue, 9));
             var visible = store.List(null, chatId: chat);
             var ordered = RecordingBrowse.Find(visible, "checkout", RecordingCategory.UiIssue, null,
-                RecordingKind.Screenshot, RecordingSort.HighestPriority, CancellationToken.None);
+                RecordingKind.Screenshot, RecordingIssueFilter.Any, RecordingSort.HighestPriority, CancellationToken.None);
             Assert.Equal(new[] { high.Id, low.Id }, ordered.Select(row => row.Recording.Id));
             Assert.Equal(high.Id, Assert.Single(RecordingBrowse.Find(visible, "UI Issue", null, 9, null,
-                RecordingSort.Newest, CancellationToken.None)).Recording.Id);
+                RecordingIssueFilter.Any, RecordingSort.Newest, CancellationToken.None)).Recording.Id);
+            // Neither has an issue status yet, so only "no status" keeps them.
+            Assert.Equal(2, RecordingBrowse.Find(visible, "", null, null, null, RecordingIssueFilter.NoStatus,
+                RecordingSort.Newest, CancellationToken.None).Count);
+            Assert.Empty(RecordingBrowse.Find(visible, "", null, null, null, RecordingIssueFilter.Open,
+                RecordingSort.Newest, CancellationToken.None));
             Assert.Throws<ArgumentOutOfRangeException>(() => new RecordingClassification(RecordingCategory.UiIssue, 11));
         }
         finally

@@ -81,7 +81,7 @@ public sealed class GuestProfile
             AccountStyle = GuestAccountStyle.Debian, DesktopUser = GuestNames.CheckUser(desktopUser ?? GuestNames.DesktopUser), DesktopHome = "/home/" + (desktopUser ?? GuestNames.DesktopUser), DesktopBrowserProfile = GuestNames.BrowserProfile("/home/" + (desktopUser ?? GuestNames.DesktopUser)),
             TesterUser = "tester",
             PackageHint = "Install software with `sudo apt-get update` and `sudo apt-get install -y --no-install-recommends <package>`, in a terminal window on the desktop so the person can watch. " +
-                "The desktop the person watches is display :0, and PersonaBot starts it. When the person asks for a different desktop, switch it in a terminal window: " +
+                "The machine's main display is display :0, and PersonaBot starts it. When the person asks for a different desktop there, switch it in a terminal window: " +
                 "`sudo personabot-set-desktop` shows the one in use and the choices (icewm, kde for KDE Plasma, xfce, gnome), with the packages each needs; install those with --no-install-recommends, " +
                 "then run `sudo personabot-set-desktop kde` (or xfce, gnome, or icewm to go back). The screen restarts and Firefox reopens, so tell the person first, then call cu_grid to look again. " +
                 "GNOME draws without a graphics card here, so it is the slowest: say so when asked for it. Never install, enable or start a login screen (sddm, gdm3, lightdm): PersonaBot keeps them switched off, because one would take display :0."
@@ -234,8 +234,10 @@ public sealed class GuestProfile
                 "your terminal window and `personabot-browser` open on it, and the person watches it. It starts empty: open your Firefox with `personabot-browser [url]` when you need the web. " +
                 "The machine's main display (:0) is the person's own desktop, not yours: don't open windows on it, and don't run personabot-set-desktop, which changes the main display only. " +
                 "You can move between the two with cu_switch_screen, and the person's view moves with you: screen=\"own\" to work on (and show them) your screen, " +
-                "screen=\"main\" to work on the main display alongside their windows. Do it when they ask (\"show me your desktop\", \"do it on my screen\") or when the job needs the other screen, " +
-                "and say so. On the main display, leave their windows as they are unless the task needs them.\n");
+                "screen=\"main\" to work on the main display alongside their windows. Always work on your own screen unless the person specifically invites you onto theirs " +
+                "(\"do it on my screen\"): never move to the main display by yourself, even when something you need is open there. Show them your own screen whenever they ask " +
+                "(\"show me your desktop\"). When a job they invited you to do on the main display is done, go back to your own screen with screen=\"own\" and say so. " +
+                "On the main display, leave their windows as they are unless the task needs them.\n");
             if (others.Count > 0)
             {
                 builder.Append("Other bots live in this computer too, each with its own Linux user, screen, chats and files. Leave their files and work alone:\n");

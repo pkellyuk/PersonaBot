@@ -23,7 +23,7 @@ internal sealed class RfbInput : IGuestInput, IAsyncDisposable
     private readonly object _gate = new();
     private int _buttons;
     private ScreenPoint _pointer;
-    private bool _broken;
+    private volatile bool _broken;
     private bool _disposed;
 
     /// <summary>
@@ -73,6 +73,9 @@ internal sealed class RfbInput : IGuestInput, IAsyncDisposable
         if (!reconnect) input.Drain(stream);
         return input;
     }
+
+    /// <summary>Reconnect on the next input after the display connection has been repaired.</summary>
+    internal void InvalidateConnection() => _broken = true;
 
     /// <summary>
     /// Reads and drops what the server sends (a bell, the clipboard), so nothing waits unread on this input-only

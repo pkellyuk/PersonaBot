@@ -247,8 +247,8 @@ public sealed partial class PersonaBotView
     /// </summary>
     private void UpdateDesktopCursor()
     {
-        // A bot's own screen always draws its cursor into the picture.
-        var own = PersonCanUseDesktop && (_botScreen != null || _vm?.DrawsOwnCursor == true);
+        // A bot's own screen always draws its cursor into the picture. The holding screen has no cursor of its own.
+        var own = PersonCanUseDesktop && !_holdingChatScreen && (_botScreen != null || _vm?.DrawsOwnCursor == true);
         // The blue AI pointer marks where the bots point, so it shows while they can use the desktop (Control off
         // or shared); with Control on the pointer is the person's alone and the marker would be a stranger there.
         _screen.ShowAiPointer = _phoneControl == null && !BotsMustNotTouch;

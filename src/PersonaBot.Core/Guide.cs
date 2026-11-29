@@ -273,7 +273,7 @@ public static class GuideRules
             ? "The person is looking at their own desktop (the main display). Your screenshots, cu_find_text, cu_tags and guide_point now all use that screen, not yours. " +
               "To show them your own screen instead (they ask to see your desktop), call cu_switch_screen with screen=\"own\"."
             : $"The person is looking at your own screen ({botName}'s). Your screenshots, cu_find_text, cu_tags and guide_point use it. " +
-              "To go back to their desktop, call cu_switch_screen with screen=\"main\".";
+              "Guide them on this screen: don't move them back to their own desktop unless they ask you to (then call cu_switch_screen with screen=\"main\").";
     }
 
     /// <summary>

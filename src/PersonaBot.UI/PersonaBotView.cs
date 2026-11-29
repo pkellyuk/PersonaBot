@@ -357,7 +357,7 @@ public sealed partial class PersonaBotView : UserControl
             _tools.ControlTakenBack += (reason, chat) => Dispatcher.UIThread.Post(() => NoteControlTakenBack(reason, chat));
             _screen.AnnotatingChanged -= OnAnnotatingChanged;
             _screen.AnnotatingChanged += OnAnnotatingChanged;
-            _tools.MarksChanged += (marks, replace) => Dispatcher.UIThread.Post(() => { if (_botScreen == null) _screen.ShowAiMarks(marks, replace); });
+            _tools.MarksChanged += (marks, replace) => Dispatcher.UIThread.Post(() => { if (_botScreen == null && !_holdingChatScreen) _screen.ShowAiMarks(marks, replace); });
             ConnectBotScreens(_tools);
             // cu_snapshot and cu_record save to the timeline under the desktop.
             InitializeRecordings(_tools);
@@ -367,13 +367,13 @@ public sealed partial class PersonaBotView : UserControl
             _computer.PointerClicked += point => TrackCompanionPointer(mainPointerScreen, point, click: true);
             _computer.PointerMoved += point => Dispatcher.UIThread.Post(() =>
             {
-                if (_frozen || _botScreen != null) return;
+                if (_frozen || _botScreen != null || _holdingChatScreen) return;
                 _screen.SetAiPointer(point);
                 NoteAiAction("move", point);
             });
             _computer.PointerClicked += point => Dispatcher.UIThread.Post(() =>
             {
-                if (_botScreen != null) return;
+                if (_botScreen != null || _holdingChatScreen) return;
                 _screen.ShowClick(point, ai: true);
                 NoteAiAction("click", point);
             });
@@ -411,6 +411,8 @@ public sealed partial class PersonaBotView : UserControl
             }
             StartClipboard();
             InitializeBookings();
+            // The chat that opens with the machine shows its own screen, or the holding screen until that starts.
+            ShowCurrentChatScreen();
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
         {
@@ -441,6 +443,7 @@ public sealed partial class PersonaBotView : UserControl
         {
             _booting = false;
             UpdateVmButtons();
+            UpdateToolbarLooks();
             System.Diagnostics.Trace.WriteLine($"PersonaBotView.BootAsync exit: running={_vm != null}, lease held={_machineLease != null}");
         }
     }
@@ -454,6 +457,12 @@ public sealed partial class PersonaBotView : UserControl
         if (vm == null)
         {
             System.Diagnostics.Trace.WriteLine("PersonaBotView.RefreshScreenAsync: no machine, no feed to start");
+            return;
+        }
+        if (_holdingChatScreen)
+        {
+            // Nothing streams under the holding screen: leaving it starts the feed of whatever replaces it.
+            System.Diagnostics.Trace.WriteLine("PersonaBotView.RefreshScreenAsync: the holding screen is on show, no feed to start");
             return;
         }
         System.Diagnostics.Trace.WriteLine($"PersonaBotView.RefreshScreenAsync enter: source={(_botScreen == null ? "main display" : "a bot's screen")}, frozen={_frozen}");

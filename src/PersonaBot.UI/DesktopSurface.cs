@@ -62,6 +62,41 @@ public sealed class DesktopSurface : Control, IDisposable
         InvalidateVisual();
     }
 
+    /// <summary>How long a screen's name stays up in full when the view moves to that screen.</summary>
+    public static readonly TimeSpan ScreenNameHold = TimeSpan.FromSeconds(2);
+
+    /// <summary>How long a screen's name then takes to fade away.</summary>
+    public static readonly TimeSpan ScreenNameFade = TimeSpan.FromMilliseconds(500);
+
+    private string? _screenName;
+    private long _screenNameShown;
+
+    /// <summary>The screen name being announced, while it is still up; null when there is none.</summary>
+    public string? AnnouncedScreen => _screenName;
+
+    /// <summary>
+    /// Announces the screen now on show ("Helper Frank Chat Screen", "alex Screen"): its name, large, in the picture's
+    /// top-left corner for <see cref="ScreenNameHold"/>, then fading away, so it can't be mistaken for another screen
+    /// whatever desktop runs there. Null takes a name still up down at once. It is never part of a captured frame.
+    /// </summary>
+    public void AnnounceScreen(string? name)
+    {
+        var next = string.IsNullOrWhiteSpace(name) ? null : name.Trim();
+        Trace.WriteLine($"DesktopSurface.AnnounceScreen: {(_screenName == null ? "none" : $"\"{_screenName}\"")} -> {(next == null ? "none" : $"\"{next}\"")}");
+        _screenName = next;
+        _screenNameShown = Stopwatch.GetTimestamp();
+        if (next != null) _animation.Start();
+        InvalidateVisual();
+    }
+
+    /// <summary>A screen name's opacity <paramref name="elapsed"/> after it went up: 1 while held, then fading to 0, when it is gone.</summary>
+    public static double ScreenNameOpacity(TimeSpan elapsed)
+    {
+        if (elapsed <= ScreenNameHold) return 1;
+        if (elapsed >= ScreenNameHold + ScreenNameFade) return 0;
+        return 1 - (elapsed - ScreenNameHold) / ScreenNameFade;
+    }
+
     private bool _showAiPointer;
 
     /// <summary>
@@ -183,7 +218,17 @@ public sealed class DesktopSurface : Control, IDisposable
     public DesktopSurface()
     {
         Focusable = true; ClipToBounds = true; Cursor = new Cursor(StandardCursorType.Arrow);
-        _animation.Tick += (_, _) => { _ripples.RemoveAll(r => Stopwatch.GetElapsedTime(r.Started).TotalMilliseconds >= 500); if (_ripples.Count == 0) _animation.Stop(); InvalidateVisual(); };
+        _animation.Tick += (_, _) =>
+        {
+            _ripples.RemoveAll(r => Stopwatch.GetElapsedTime(r.Started).TotalMilliseconds >= 500);
+            if (_screenName != null && ScreenNameOpacity(Stopwatch.GetElapsedTime(_screenNameShown)) <= 0)
+            {
+                Trace.WriteLine($"DesktopSurface: the screen name \"{_screenName}\" has faded");
+                _screenName = null;
+            }
+            if (_ripples.Count == 0 && _screenName == null) _animation.Stop();
+            InvalidateVisual();
+        };
     }
     public void ShowClick(ScreenPoint point, bool ai)
     {
@@ -422,13 +467,28 @@ public sealed class DesktopSurface : Control, IDisposable
             var color = Color.Parse(ripple.Ai ? "#4F8CFF" : "#FBBF24");
             using (context.PushOpacity(1 - progress)) context.DrawEllipse(null, new Pen(new SolidColorBrush(color), 2.5), ToView(ripple.Point, Bounds.Size, _guestSize), 5 + progress * 28, 5 + progress * 28);
         }
-        if (_tagStatus is { Length: > 0 } status)
+        // Corner labels stack down from the picture's top-left: the screen's name while it's up, then the tag status.
+        var labelTop = rect.Y + 8;
+        if (_screenName is { } name && ScreenNameOpacity(Stopwatch.GetElapsedTime(_screenNameShown)) is var opacity and > 0)
         {
-            var line = new FormattedText(status, System.Globalization.CultureInfo.CurrentCulture, FlowDirection.LeftToRight, new Typeface("Inter", FontStyle.Normal, FontWeight.SemiBold), 12, Brushes.White);
-            context.DrawRectangle(new SolidColorBrush(Colors.Black, 0.6), null, new RoundedRect(new Rect(rect.X + 8, rect.Y + 8, line.Width + 14, line.Height + 8), 5));
-            context.DrawText(line, new Point(rect.X + 15, rect.Y + 12));
+            using (context.PushOpacity(opacity)) labelTop = DrawCornerLabel(context, name, rect.X + 12, rect.Y + 12, 26) + 8;
         }
+        if (_tagStatus is { Length: > 0 } status) DrawCornerLabel(context, status, rect.X + 8, labelTop, 12);
         if (ShowAiPointer) Pointer(context, ToView(_ai, Bounds.Size, _guestSize), "AI", "#4F8CFF", rect);
+    }
+
+    /// <summary>
+    /// A line of white text on a dark rounded label at (<paramref name="x"/>, <paramref name="top"/>), its padding and
+    /// corners in proportion to <paramref name="fontSize"/> (12 gives the tag status line); returns the label's bottom edge.
+    /// </summary>
+    private static double DrawCornerLabel(DrawingContext context, string text, double x, double top, double fontSize)
+    {
+        var line = new FormattedText(text, System.Globalization.CultureInfo.CurrentCulture, FlowDirection.LeftToRight, new Typeface("Inter", FontStyle.Normal, FontWeight.SemiBold), fontSize, Brushes.White);
+        var scale = fontSize / 12;
+        var box = new Rect(x, top, line.Width + 14 * scale, line.Height + 8 * scale);
+        context.DrawRectangle(new SolidColorBrush(Colors.Black, 0.6), null, new RoundedRect(box, 5 * scale));
+        context.DrawText(line, new Point(x + 7 * scale, top + 4 * scale));
+        return box.Bottom;
     }
     /// <summary>
     /// One bot mark, in guest pixels. Line widths are divided by the view's scale so marks stay as bold on

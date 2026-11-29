@@ -70,6 +70,11 @@ public static class BotDisplays
         return string.Concat(hostPorts.Select((port, index) => $",hostfwd=tcp:127.0.0.1:{port}-{GuestAddress}:{GuestPort(index + 1)}"));
     }
 
+    internal const string ListeningMarker = "PERSONABOT_RFB_LISTENING";
+
+    internal static string ProbeScript(int number) =>
+        $"if timeout 2 bash -c 'exec 3<>/dev/tcp/{GuestAddress}/{GuestPort(number)}; IFS= read -r version <&3; [ \"$version\" = \"RFB 003.008\" ]' 2>/dev/null; then echo {ListeningMarker}; fi";
+
     /// <summary>The desktops a bot display can run: those of the main display (<see cref="CloudGuestRepair.Desktops"/>).</summary>
     public static (string Name, string Title, string Program, string Command, string Environment, string Packages) Desktop(string name)
     {
@@ -260,13 +265,14 @@ public static class BotDisplays
 
 /// <summary>
 /// One running bot display, as the app sees it: a screen the computer-use tools can be given, with a live
-/// stream for the viewer. Every capture, stream and input channel has its own RFB connection.
+/// stream for the viewer. Captures and streams have separate RFB connections from desktop input.
 /// </summary>
 public sealed class BotDisplayScreen : IBotScreen, IGuestDisplayStream, IAsyncDisposable
 {
     private readonly int _port;
     private readonly SemaphoreSlim _captureGate = new(1);
-    private readonly List<RfbInput> _inputs = [];
+    private readonly object _inputGate = new();
+    private RfbInput? _desktopInput;
     private QemuFramebuffer? _capture;
     private bool _disposed;
 
@@ -300,9 +306,6 @@ public sealed class BotDisplayScreen : IBotScreen, IGuestDisplayStream, IAsyncDi
     private readonly SemaphoreSlim _reviveGate = new(1);
     private long _revivedAt;
 
-    /// <summary>How many times in a row the picture stream reconnects before it gives up.</summary>
-    private const int StreamRetries = 6;
-
     /// <summary>
     /// Opens and negotiates a new RFB connection to the display. If that fails, the display's server is started
     /// again (once at a time, and at most every few seconds) and the connection tried once more.
@@ -326,6 +329,7 @@ public sealed class BotDisplayScreen : IBotScreen, IGuestDisplayStream, IAsyncDi
                 Trace.WriteLine($"BotDisplayScreen.ConnectAsync: reviving :{Number}");
                 var watch = Stopwatch.StartNew();
                 await Revive!(token);
+                Volatile.Read(ref _desktopInput)?.InvalidateConnection();
                 Interlocked.Exchange(ref _revivedAt, Environment.TickCount64);
                 Trace.WriteLine($"BotDisplayScreen.ConnectAsync: :{Number} revived in {watch.ElapsedMilliseconds}ms");
             }
@@ -342,7 +346,12 @@ public sealed class BotDisplayScreen : IBotScreen, IGuestDisplayStream, IAsyncDi
     private async Task<QemuFramebuffer> OpenAsync(CancellationToken token)
     {
         var connection = new QemuFramebuffer();
-        try { await connection.ConnectAsync(_port, token); }
+        try { await connection.ConnectAsync(_port, token, TimeSpan.FromSeconds(5)); }
+        catch (OperationCanceledException ex) when (!token.IsCancellationRequested)
+        {
+            await connection.DisposeAsync();
+            throw new IOException($"The connection to chat display :{Number} timed out during its handshake.", ex);
+        }
         catch (Exception ex)
         {
             Trace.TraceWarning($"BotDisplayScreen.OpenAsync: :{Number} on port {_port} failed: {ex.GetType().Name}: {ex.Message}");
@@ -375,8 +384,7 @@ public sealed class BotDisplayScreen : IBotScreen, IGuestDisplayStream, IAsyncDi
     }
 
     /// <summary>
-    /// The live picture. A dropped connection (the display's server restarted, or QEMU's forward closed) is opened
-    /// again, starting the server if need be, so the view carries on; it gives up after several failures in a row.
+    /// The live picture. Keep reconnecting with backoff while this display is being watched.
     /// </summary>
     public async IAsyncEnumerable<GuestDisplayFrame> StreamDisplayAsync([EnumeratorCancellation] CancellationToken token)
     {
@@ -385,23 +393,34 @@ public sealed class BotDisplayScreen : IBotScreen, IGuestDisplayStream, IAsyncDi
         Trace.WriteLine($"BotDisplayScreen.StreamDisplayAsync enter: :{Number}");
         while (!token.IsCancellationRequested)
         {
-            var display = await ConnectAsync(token);
-            Trace.WriteLine($"BotDisplayScreen.StreamDisplayAsync: streaming :{Number} (failures so far {failures})");
+            QemuFramebuffer display;
+            try { display = await ConnectAsync(token); }
+            catch (Exception ex) when (!token.IsCancellationRequested &&
+                ex is IOException or System.Net.Sockets.SocketException or TimeoutException or OperationCanceledException)
+            {
+                Trace.WriteLine($"BotDisplayScreen.StreamDisplayAsync: :{Number} connection failed ({ex.Message}); reconnecting");
+                await Task.Delay(TimeSpan.FromMilliseconds(300 * Math.Min(++failures, 10)), token);
+                continue;
+            }
             try
             {
                 var incremental = false;
                 while (!token.IsCancellationRequested)
                 {
                     GuestDisplayFrame frame;
-                    try { frame = await display.ReadFrameAsync(incremental, token); }
-                    catch (Exception ex) when (ex is IOException or System.Net.Sockets.SocketException or EndOfStreamException or ObjectDisposedException)
+                    try
                     {
-                        if (++failures > StreamRetries)
-                        {
-                            Trace.TraceError($"BotDisplayScreen.StreamDisplayAsync: :{Number} gave up after {StreamRetries} reconnects: {ex.Message}");
-                            throw new IOException(Loc.Format("Display :{0} keeps dropping its connection: {1}", Number, ex.Message), ex);
-                        }
-                        Trace.WriteLine($"BotDisplayScreen.StreamDisplayAsync: :{Number} dropped ({ex.Message}); reconnecting ({failures}/{StreamRetries})");
+                        using var frameTimeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+                        frameTimeout.CancelAfter(TimeSpan.FromSeconds(incremental ? 75 : 10));
+                        frame = await display.ReadFrameAsync(incremental, frameTimeout.Token);
+                    }
+                    catch (Exception ex) when (!token.IsCancellationRequested &&
+                        ex is IOException or System.Net.Sockets.SocketException or OperationCanceledException)
+                    {
+                        failures++;
+                        if (failures == 6)
+                            Trace.TraceWarning(Loc.Format("Display :{0} keeps dropping its connection: {1}", Number, ex.Message));
+                        Trace.WriteLine($"BotDisplayScreen.StreamDisplayAsync: :{Number} dropped ({ex.Message}); reconnecting");
                         break;
                     }
                     failures = 0;
@@ -410,22 +429,24 @@ public sealed class BotDisplayScreen : IBotScreen, IGuestDisplayStream, IAsyncDi
                 }
             }
             finally { await display.DisposeAsync(); }
-            if (!token.IsCancellationRequested) await Task.Delay(TimeSpan.FromMilliseconds(300 * failures), token);
+            if (!token.IsCancellationRequested) await Task.Delay(TimeSpan.FromMilliseconds(300 * Math.Min(failures, 10)), token);
         }
         Trace.WriteLine($"BotDisplayScreen.StreamDisplayAsync exit: :{Number} stream cancelled");
     }
 
     public IGuestInput CreateInput()
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
-        Trace.WriteLine($"BotDisplayScreen.CreateInput enter: :{Number}");
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
-        var token = timeout.Token;
-        var input = Task.Run(() => RfbInput.ConnectAsync(OpenInputStreamAsync, token), token).GetAwaiter().GetResult();
-        int inputCount;
-        lock (_inputs) { _inputs.Add(input); inputCount = _inputs.Count; }
-        Trace.WriteLine($"BotDisplayScreen.CreateInput exit: :{Number} now has {inputCount} input connections");
-        return input;
+        lock (_inputGate)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            if (_desktopInput != null) return _desktopInput;
+            // Xvnc assigns the pointer to one connection while a button is held.
+            // The person and the bot share that connection and serialize gestures through RunControl.
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+            var token = timeout.Token;
+            _desktopInput = Task.Run(() => RfbInput.ConnectAsync(OpenInputStreamAsync, token), token).GetAwaiter().GetResult();
+            return _desktopInput;
+        }
     }
 
     // A lost connection ends the phone's lease. Retrying it could start a new desktop during a handoff.
@@ -443,12 +464,16 @@ public sealed class BotDisplayScreen : IBotScreen, IGuestDisplayStream, IAsyncDi
 
     public async ValueTask DisposeAsync()
     {
-        if (_disposed) return;
-        _disposed = true;
-        RfbInput[] inputs;
-        lock (_inputs) { inputs = [.. _inputs]; _inputs.Clear(); }
-        Trace.WriteLine($"BotDisplayScreen.DisposeAsync enter: :{Number}, {inputs.Length} inputs, capture={_capture != null}");
-        foreach (var input in inputs) await input.DisposeAsync();
+        RfbInput? input;
+        lock (_inputGate)
+        {
+            if (_disposed) return;
+            _disposed = true;
+            input = _desktopInput;
+            _desktopInput = null;
+        }
+        Trace.WriteLine($"BotDisplayScreen.DisposeAsync enter: :{Number}, input={input != null}, capture={_capture != null}");
+        if (input != null) await input.DisposeAsync();
         if (_capture != null) await _capture.DisposeAsync();
         Trace.WriteLine($"BotDisplayScreen.DisposeAsync exit: :{Number}");
     }

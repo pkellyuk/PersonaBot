@@ -153,6 +153,28 @@ public sealed class OwnScreenTests
         Assert.Contains("cu_switch_screen", Ubuntu.BuildSystemPrompt(DefaultPersonas.All.Single(p => p.Id == "researcher"), DefaultPersonas.All, ownScreen: true));
     }
 
+    [Theory]
+    [InlineData("website-tester")]
+    [InlineData("researcher")]
+    public void ABotWithItsOwnScreenStaysThereUnlessInvitedOntoThePersons(string persona)
+    {
+        // 29 Nov 2026: allowed to move "when the job needs the other screen", and told the person watches display :0,
+        // the Website Tester kept moving the person's view to the main display.
+        var prompt = Ubuntu.BuildSystemPrompt(DefaultPersonas.All.Single(p => p.Id == persona), DefaultPersonas.All, ownScreen: true)
+            .ReplaceLineEndings(" ");
+        Assert.Contains("Always work on your own screen unless the person specifically invites you onto theirs", prompt);
+        Assert.Contains("never move to the main display by yourself", prompt);
+        Assert.Contains("go back to your own screen with screen=\"own\"", prompt);
+        Assert.DoesNotContain("when the job needs the other screen", prompt);
+        Assert.DoesNotContain("The desktop the person watches is display :0", prompt);
+        Assert.Contains("The machine's main display is display :0", prompt);
+
+        var tool = new SwitchScreenTool().Description;
+        Assert.Contains("only when the person specifically invites you", tool);
+        Assert.Contains("never move there by yourself", tool);
+        Assert.DoesNotContain("something already open there", tool);
+    }
+
     [Fact]
     public void TheTestersFirstAccountCopiesTheDesktopUsersFilesAndLoginsOnceAndLeavesTheOriginals()
     {

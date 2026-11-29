@@ -31,7 +31,8 @@ public sealed partial class PersonaBotView
     public bool Guiding => _guiding;
 
     /// <summary>Guide Me can start: a machine is up, its chats are open, and nothing is being switched or closed.</summary>
-    public bool CanGuide => _tools != null && _chatStore != null && _humanComputer != null && !_booting && !_closing && !_switchingChat;
+    // The holding screen has no input of its own, but the machine is up, so a guide can still start from it.
+    public bool CanGuide => _tools != null && _chatStore != null && (_humanComputer != null || _holdingChatScreen) && !_booting && !_closing && !_switchingChat;
 
     /// <summary>A point on the desktop (guest screen pixels) in <paramref name="to"/>'s coordinates, or null when the desktop isn't showing.</summary>
     public Point? GuestToVisual(double x, double y, Visual to)
@@ -106,7 +107,9 @@ public sealed partial class PersonaBotView
             Trace.TraceWarning("PersonaBotView.StartGuideAsync exit: no chat to guide in");
             return false;
         }
-        if (useMainDisplay && _botScreen != null) ShowScreen(null);
+        // A guide shows the person their own desktop when asked to, or when this chat's screen hasn't started (as it
+        // did before the holding screen), so the person sees what the guide points at.
+        if ((useMainDisplay && _botScreen != null) || _holdingChatScreen) ShowScreen(null);
         if (recent == null) _chatStore.Rename(chatId, GuideRules.ChatTitle(question));
         else _chat.QueueInstruction("The person pressed Guide Me again with a new request. This is the same guide chat as before, so use what you already know about them and what they were doing.");
         RefreshChatList();

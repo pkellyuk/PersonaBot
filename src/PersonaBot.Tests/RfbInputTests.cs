@@ -175,8 +175,10 @@ public sealed class RfbInputTests
     public void AControlCharacterInTextIsRefused() =>
         Assert.Throws<ArgumentException>(() => new RfbInput(new MemoryStream()).TypeText("\u0007", null));
 
-    [Fact]
-    public async Task ConnectsToAServerOfItsOwnAndSendsInput()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SendsAPressAndReleaseToTheSameConnection(bool sharedDesktop)
     {
         using var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
@@ -197,15 +199,36 @@ public sealed class RfbInputTests
             BinaryPrimitives.WriteUInt16BigEndian(init.AsSpan(2), 800);
             await stream.WriteAsync(init, token);
             await stream.ReadExactlyAsync(new byte[32], token); // Pixel format and encodings.
-            var message = new byte[6];
+            var message = new byte[18];
             await stream.ReadExactlyAsync(message, token);
             return message;
         }, token);
 
-        await using var input = await RfbInput.ConnectAsync(((IPEndPoint)listener.LocalEndpoint).Port, token);
-        input.MoveTo(new(640, 400));
+        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        if (sharedDesktop)
+        {
+            var persona = DefaultPersonas.All.Single(p => p.Id == "researcher");
+            var account = GuestAccount.For(persona, GuestProfile.QemuTinyCore);
+            await using var screen = new BotDisplayScreen(account, 1, port, GuestResolution.Default);
+            var operatorInput = screen.CreateInput();
+            var botInput = screen.CreateInput();
+            Assert.Same(operatorInput, botInput);
+            operatorInput.MoveTo(new(640, 400));
+            operatorInput.Button(MouseButton.Left, true);
+            botInput.Button(MouseButton.Left, false);
+            AssertPackets(await server);
+        }
+        else
+        {
+            await using var input = await RfbInput.ConnectAsync(port, token);
+            input.MoveTo(new(640, 400));
+            input.Button(MouseButton.Left, true);
+            input.Button(MouseButton.Left, false);
+            AssertPackets(await server);
+        }
 
-        Assert.Equal(new byte[] { 5, 0, 2, 128, 1, 144 }, await server);
+        static void AssertPackets(byte[] messages) =>
+            Assert.Equal(new byte[] { 5, 0, 2, 128, 1, 144, 5, 1, 2, 128, 1, 144, 5, 0, 2, 128, 1, 144 }, messages);
     }
 
     private static (int Buttons, int X, int Y)[] Pointers(MemoryStream sent)

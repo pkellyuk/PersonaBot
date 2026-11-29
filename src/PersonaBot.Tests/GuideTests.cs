@@ -212,6 +212,17 @@ public sealed class GuideTests
     }
 
     [Fact]
+    public void AGuideFollowsThePersonToTheBotsScreenRatherThanMovingThemBack()
+    {
+        // 29 Nov 2026: told how to "go back to their desktop", a guide kept switching the person off its screen.
+        var onBotScreen = GuideRules.ScreenNote(mainDisplay: false, "Website Tester");
+        Assert.Contains("Guide them on this screen", onBotScreen);
+        Assert.Contains("unless they ask you to", onBotScreen);
+        Assert.DoesNotContain("To go back to their desktop", onBotScreen);
+        Assert.Contains("they ask to see your desktop", GuideRules.ScreenNote(mainDisplay: true, "Website Tester"));
+    }
+
+    [Fact]
     public async Task AGuideStartsOnTheMainDisplay() =>
         Assert.True(await WithTools(tools => Task.FromResult(tools.GuideOnMainDisplay)));
 

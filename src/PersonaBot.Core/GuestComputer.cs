@@ -70,10 +70,13 @@ public sealed class GuestComputer : IComputerScreen, IComputerInput
         MoveTo(point);
         for (var i = 0; i < Math.Clamp(count, 1, 3); i++)
         {
-            _input.Button(button, true);
-            PointerClicked?.Invoke(_pointer);
-            Thread.Sleep(40);
-            _input.Button(button, false);
+            try
+            {
+                _input.Button(button, true);
+                PointerClicked?.Invoke(_pointer);
+                Thread.Sleep(40);
+            }
+            finally { _input.Button(button, false); }
             Thread.Sleep(70);
         }
         System.Diagnostics.Trace.WriteLine($"GuestComputer.Click exit: at {_pointer.X},{_pointer.Y}");
@@ -83,9 +86,9 @@ public sealed class GuestComputer : IComputerScreen, IComputerInput
     {
         System.Diagnostics.Trace.WriteLine($"GuestComputer.Drag enter: {button} from {from.X},{from.Y} to {to.X},{to.Y}");
         MoveTo(from);
-        _input.Button(button, true);
         try
         {
+            _input.Button(button, true);
             for (var i = 1; i <= 20; i++)
             {
                 MoveTo(new ScreenPoint(from.X + (to.X - from.X) * i / 20, from.Y + (to.Y - from.Y) * i / 20));
@@ -104,10 +107,10 @@ public sealed class GuestComputer : IComputerScreen, IComputerInput
     {
         System.Diagnostics.Trace.WriteLine($"GuestComputer.PointerGestureAsync enter: {button} from {from.X},{from.Y}");
         MoveTo(from);
-        _input.Button(button, true);
-        PointerClicked?.Invoke(_pointer);
         try
         {
+            _input.Button(button, true);
+            PointerClicked?.Invoke(_pointer);
             // Give the emulated USB device a poll even for a very quick click.
             await Task.Delay(40, token);
             await foreach (var point in positions.WithCancellation(token)) MoveTo(point);

@@ -23,6 +23,16 @@ public sealed class PointerGestureTests
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => task);
         Assert.Equal("Left:False", runtime.Input.Events.Last());
     }
+    [Fact]
+    public async Task AClickNotificationFailureStillReleasesTheGuestButton()
+    {
+        var runtime = new Runtime();
+        var computer = new GuestComputer(runtime);
+        computer.PointerClicked += _ => throw new InvalidOperationException();
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            computer.PointerGestureAsync(new(20, 30), MouseButton.Left, Positions(), CancellationToken.None));
+        Assert.Equal(new[] { "move:20,30", "Left:True", "Left:False" }, runtime.Input.Events);
+    }
     private static async IAsyncEnumerable<ScreenPoint> Positions()
     {
         yield return new(40, 50); await Task.Yield(); yield return new(1500, 900);

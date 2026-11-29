@@ -141,6 +141,34 @@ public sealed class QemuFramebufferTests
         await server;
     }
 
+    [Fact]
+    public async Task ChatDisplayKeepsRetryingAfterAFailedConnectionAndRepair()
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var token = timeout.Token;
+        var server = Task.Run(async () =>
+        {
+            using (await listener.AcceptTcpClientAsync(token)) { }
+            using var peer = await listener.AcceptTcpClientAsync(token);
+            var stream = peer.GetStream();
+            await HandshakeAsync(stream, 1, 1, token);
+            await stream.ReadExactlyAsync(new byte[10], token);
+            await RectangleAsync(stream, 1, 1, 0, new byte[] { 0, 0, 255, 0 }, token);
+        }, token);
+        var persona = DefaultPersonas.All.Single(p => p.Id == "researcher");
+        var account = GuestAccount.For(persona, GuestProfile.QemuTinyCore);
+        await using var screen = new BotDisplayScreen(account, 1, ((IPEndPoint)listener.LocalEndpoint).Port, GuestResolution.Default)
+        {
+            Revive = _ => Task.FromException(new IOException("The first forwarding repair failed"))
+        };
+        await using var frames = screen.StreamDisplayAsync(token).GetAsyncEnumerator(token);
+        Assert.True(await frames.MoveNextAsync());
+        Assert.Equal(new byte[] { 0, 0, 255, 0 }, frames.Current.Pixels.ToArray());
+        await server;
+    }
+
     private static async Task HandshakeAsync(NetworkStream stream, int width, int height, CancellationToken token, bool readNegotiation = true, bool swapRedAndBlue = false)
     {
         // Fragment the greeting to exercise stream reads rather than assuming packet boundaries.

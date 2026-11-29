@@ -143,6 +143,7 @@ public sealed partial class PersonaBotView
         var stage = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*") };
         stage.Children.Add(BuildBotTimeline());
         Grid.SetColumn(_screen, 1); stage.Children.Add(_screen);
+        var holding = BuildChatScreenHolding(); Grid.SetColumn(holding, 1); stage.Children.Add(holding);
         var splash = BuildSplash(); Grid.SetColumn(splash, 1); stage.Children.Add(splash);
         var recordings = BuildTimelineStrip();
         var stageAndRecordings = new Grid { RowDefinitions = new RowDefinitions("*,Auto"), ClipToBounds = true };
@@ -454,6 +455,8 @@ public sealed partial class PersonaBotView
         }
         _frozen = frozen;
         if (!frozen) RestoreLiveDisplayFrame();
+        // A frozen view doesn't follow the bot: its screen may have started meanwhile.
+        if (!frozen && _holdingChatScreen) ShowCurrentChatScreen();
         UpdateToolbarLooks();
         _attach.IsEnabled = frozen && _pauseReady;
         _desktopState.Text = frozen ? Loc.Text("FROZEN") : _pauseReady ? Loc.Text("AI PAUSED · LIVE") : Loc.TextFor("desktop state", "LIVE");
@@ -482,6 +485,8 @@ public sealed partial class PersonaBotView
         _frozen = false; _pauseReady = false;
         RefreshGoalBar();
         RestoreLiveDisplayFrame();
+        // A frozen view doesn't follow the bot: its screen may have started meanwhile.
+        if (_holdingChatScreen) ShowCurrentChatScreen();
         _attach.IsEnabled = false; UpdateToolbarLooks();
         _desktopState.Text = Loc.TextFor("desktop state", "LIVE"); _desktopState.Foreground = Brush("#34D399");
         UpdateDesktopHint();
@@ -545,27 +550,29 @@ public sealed partial class PersonaBotView
 
     private async Task ManualAsync(Action<GuestComputer> action, bool hover = false)
     {
-        if (_humanComputer == null || _screen.Annotating || _closing) return;
+        if (_humanComputer is not { } computer || _screen.Annotating || _closing) return;
         if (!PersonCanUseDesktop) { if (!hover) NudgeTakeControl(); return; }
+        var chat = _chat;
         if (hover) { if (!await _manualInput.WaitAsync(0)) return; }
         else await _manualInput.WaitAsync();
         try
         {
             if (_pausePending && _pauseCompletion != null) await _pauseCompletion.Task;
-            if (_closing) return;
-            // A pointer movement is too brief (and too frequent) to disable Send for: that made it flicker.
-            if (!hover) _send.IsEnabled = false;
-            var execute = () => Task.Run(() => { if (!_closing) action(_humanComputer); }, _lifetime.Token);
-            if (_chat != null) await _chat.Control.OperatorActAsync(execute, _lifetime.Token);
-            else await execute();
-            if (!hover) _chat?.NotifyOperatorInteraction();
+            Task Execute()
+            {
+                if (_closing || !PersonCanUseDesktop || !ReferenceEquals(computer, _humanComputer) || !ReferenceEquals(chat, _chat))
+                    return Task.CompletedTask;
+                return Task.Run(() => action(computer), _lifetime.Token);
+            }
+            if (chat != null) await chat.Control.OperatorActAsync(Execute, _lifetime.Token);
+            else await Execute();
+            if (!hover) chat?.NotifyOperatorInteraction();
         }
         catch (OperationCanceledException) { }
         catch (Exception ex) { System.Diagnostics.Trace.TraceWarning($"PersonaBotView.ManualAsync: the person's input failed (hover={hover}): {ex.Message}"); SetStatus(Loc.Format("Guest input: {0}", ex.Message)); }
         finally
         {
             _manualInput.Release();
-            if (!hover) { _pause.IsEnabled = _freeze.IsEnabled = _chat != null && !_pausePending && !_closing; UpdateSendEnabled(); }
         }
     }
 
@@ -675,9 +682,9 @@ public sealed partial class PersonaBotView
             await RunComposerCommandAsync(command.Command, command.Argument);
             return;
         }
-        if (_chat == null || _preview || _switchingChat || _pausePending || _manualInput.CurrentCount == 0)
+        if (_chat == null || !ComposerReady || _pausePending)
         {
-            System.Diagnostics.Trace.WriteLine($"PersonaBotView.SendAsync: not sent (chat={_chat != null}, preview={_preview}, switching chat={_switchingChat}, pause pending={_pausePending}, input busy={_manualInput.CurrentCount == 0})");
+            System.Diagnostics.Trace.WriteLine($"PersonaBotView.SendAsync: not sent (composer ready={ComposerReady}, pause pending={_pausePending})");
             return;
         }
         if (string.IsNullOrWhiteSpace(_prompt.Text) && _attachment == null && _files.Count == 0 && !_screen.HasAnnotations)

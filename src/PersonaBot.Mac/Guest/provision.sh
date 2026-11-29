@@ -93,6 +93,11 @@ EOF
 chmod 755 /usr/local/sbin/personabot-reserve-display
 /usr/local/sbin/personabot-reserve-display
 systemctl mask getty@tty1.service
+if [[ -e /etc/personabot/gnome-default || -L /etc/personabot/gnome-default ]]; then
+    backup=$(mktemp -d /etc/personabot/gnome-startup-backup.XXXXXX)
+    mv -- /etc/personabot/gnome-default "$backup/gnome-default"
+    echo "PersonaBot moved the GNOME startup override to $backup" > /dev/ttyAMA0
+fi
 cat > /etc/systemd/system/personabot-desktop.service <<'EOF'
 [Unit]
 Description=PersonaBot isolated Linux testing desktop

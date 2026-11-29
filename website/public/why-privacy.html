@@ -67,20 +67,20 @@
   <main class="privacy-page">
     <header class="privacy-hero head card">
       <img src="/brand/mascot-icon-small.svg" width="64" height="64" alt="">
-      <h1>Why PersonaBot for Privacy?</h1>
+      <h1 data-bot-say="The Linux workspace and saved chats live on your PC in a local setup.">Why PersonaBot for Privacy?</h1>
       <p>Your bots work in a Linux workspace on your PC. In a local setup, your saved chats and settings live on your device. You choose which services to connect.</p>
     </header>
 
     <div class="privacy-promises">
-      <section class="privacy-promise card" aria-labelledby="privacy-email">
+      <section class="privacy-promise card" aria-labelledby="privacy-email" data-bot-say="I don’t need your email or a PersonaBot account to get started.">
         <h2 id="privacy-email">Your email address stays yours</h2>
         <p>PersonaBot never asks for your email address to set up or use the app. Open it and get to work without a PersonaBot account or online sign-up. Microsoft handles the Store purchase using your Microsoft account.</p>
       </section>
-      <section class="privacy-promise card" aria-labelledby="privacy-price">
+      <section class="privacy-promise card" aria-labelledby="privacy-price" data-bot-say="Thirty days to try it, then one purchase if you want to keep it.">
         <h2 id="privacy-price">Try it free. Buy it once.</h2>
         <p>PersonaBot has no subscription. Try the Windows app for 30 days, then make a one-time purchase if you want to keep it. You choose your AI provider, which may charge separately for usage. <a href="/#pricing">See pricing</a>.</p>
       </section>
-      <section class="privacy-promise discovery card" aria-labelledby="privacy-discovery">
+      <section class="privacy-promise discovery card" aria-labelledby="privacy-discovery" data-bot-say="The optional service gives the phone an address. Your chats and screen go straight to the PC.">
         <h2 id="privacy-discovery">Your phone can find your PC without an account</h2>
         <p>On the same Wi-Fi network, your phone connects straight to your Windows PC. If you choose to connect away from home, the optional discovery service tells your paired phone where to find it.</p>
         <p>The service uses a random pairing ID and separate credentials for publishing and looking up the address. It handles the public IP address and port and can see the IP addresses that connect to it. The address record stays in memory and expires three minutes after the last update. The service requires no name, email address or device name.</p>
@@ -89,10 +89,17 @@
     </div>
 
     <section class="privacy-providers" aria-labelledby="privacy-providers">
-      <h2 id="privacy-providers">You choose the AI provider</h2>
+      <h2 id="privacy-providers" data-bot-say="You pick the model provider. Its privacy policy applies to the context sent for your task.">You choose the AI provider</h2>
       <p>When you choose an online model, PersonaBot sends it the context it needs for the task. That can include prompts, attachments and screenshots. Your provider’s privacy policy applies to that data. <a href="/privacy.html">Read the full PersonaBot privacy policy</a>.</p>
     </section>
   </main>
   <footer>© 2026 PersonaBot · <a href="/#architecture">How PersonaBot works</a> · <a href="/privacy.html">Privacy policy</a> · <a href="/security.html">Security</a></footer>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+} }
+</script>
+<script type="module" src="/companion.js?v=20261129"></script>
 </body>
 </html>

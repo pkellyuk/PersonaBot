@@ -187,9 +187,34 @@ function onPointer(e) {
   pointer.movedAt = state.time; pointer.away = false; pointer.touch = e.pointerType !== 'mouse';
   if (!pointer.seen) { pointer.seen = true; log('first pointer', e.pointerType); }
 }
-addEventListener('pointermove', onPointer, { passive: true });
-addEventListener('pointerdown', onPointer, { passive: true });
-document.documentElement.addEventListener('pointerleave', () => { pointer.away = true; log('pointer left the page'); });
+let pendingTap = null;
+const TAP_SLOP = 14;
+const isTapPosition = e => pendingTap?.id === e.pointerId &&
+  Math.hypot(e.clientX - pendingTap.x, e.clientY - pendingTap.y) <= TAP_SLOP;
+addEventListener('pointerdown', e => {
+  if (e.pointerType === 'mouse') { onPointer(e); return; }
+  pendingTap = e.isPrimary ? { id: e.pointerId, x: e.clientX, y: e.clientY } : null;
+}, { passive: true });
+addEventListener('pointermove', e => {
+  if (e.pointerType === 'mouse') { onPointer(e); return; }
+  if (pendingTap?.id === e.pointerId && !isTapPosition(e)) pendingTap = null;
+}, { passive: true });
+addEventListener('pointerup', e => {
+  if (pendingTap?.id !== e.pointerId) return;
+  if (isTapPosition(e)) onPointer(e);
+  pendingTap = null;
+}, { passive: true });
+addEventListener('pointercancel', e => {
+  if (pendingTap?.id === e.pointerId) pendingTap = null;
+}, { passive: true });
+addEventListener('scroll', () => {
+  pendingTap = null;
+  if (pointer.touch) pointer.away = true;
+}, { passive: true });
+document.documentElement.addEventListener('pointerleave', e => {
+  // Touch pointers leave after an ordinary release. Keep that tap on screen long enough to comment.
+  if (e.pointerType === 'mouse' && !pointer.touch) pointer.away = true;
+});
 document.addEventListener('visibilitychange', () => { if (!document.hidden) last = performance.now(); });
 
 // ---------- The thing he talks about: the nearest data-bot-say element within reach of the cursor
@@ -215,16 +240,16 @@ function findTarget() {
   }
   return best;
 }
-function setTarget(el) {
-  if (el === state.target) return;
+function setTarget(el, message) {
+  if (el === state.target && message === state.said) return;
   state.target?.classList.remove('pb-pointed');
   state.target = el;
   state.targetSince = state.time;
-  if (!el) { say(''); return; }
-  el.classList.add('pb-pointed');
-  say(el.getAttribute('data-bot-say') || '');
+  el?.classList.add('pb-pointed');
+  say(message);
+  if (!message) return;
   showFace('happy', 0.7);
-  log('pointing at', el.getAttribute('data-bot-say'));
+  log('pointing at', message);
 }
 
 // ---------- Speech bubble
@@ -248,7 +273,7 @@ function placeBubble() {
   const w = bubble.offsetWidth, h = bubble.offsetHeight;
   const headTop = state.y - 1.45 * pxPerUnit, feet = state.y + CENTRE * pxPerUnit;
   const above = headTop - h - 16 > 6;
-  const top = above ? headTop - h - 16 : feet + 14;
+  const top = Math.max(6, Math.min(innerHeight - h - 6, above ? headTop - h - 16 : feet + 14));
   const left = Math.max(8, Math.min(innerWidth - w - 8, state.x - w * 0.35));
   bubble.style.transform = `translate3d(${left}px, ${top}px, 0)`;
   const tail = bubble.querySelector('svg');
@@ -289,7 +314,11 @@ function step(dt) {
   // While something on the page asks for quiet (data-bot-quiet: the film has it while it plays), he says
   // nothing and waits off the right-hand edge, so he is never in front of it. He flies back afterwards.
   const quiet = !!document.querySelector('[data-bot-quiet]');
-  setTarget(quiet ? null : findTarget());
+  const tapActive = pointer.touch && !pointer.away && !quiet;
+  const target = quiet ? null : findTarget();
+  const message = target?.getAttribute('data-bot-say') ??
+    (tapActive ? 'Tap a card or heading and I’ll tell you what it does.' : '');
+  setTarget(target, message);
   const idle = t - pointer.movedAt > 4;
 
   // Where to be: beside the cursor, on the side with more room (with a little hysteresis); docked when it's gone.
@@ -326,7 +355,7 @@ function step(dt) {
 
   // Turning, leaning, banking, bobbing, flames.
   const ease = (rate) => 1 - Math.exp(-dt * rate);
-  const pointAt = state.target ? nearestPoint(state.target) : null;
+  const pointAt = tapActive ? pointer : state.target ? nearestPoint(state.target) : null;
   let yawGoal = 0.6 * -state.side;
   if (pointAt) yawGoal = Math.sign(pointAt.x - state.x) * 0.55;
   else if (Math.abs(state.vx) > 180) yawGoal = Math.sign(state.vx) * Math.min(1.1, Math.abs(state.vx) / 700);

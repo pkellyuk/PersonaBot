@@ -58,7 +58,7 @@
 <main id="top">
   <header class="guide-head">
     <p class="crumb"><a href="/how-to/">How To</a> ›</p>
-    <h1>Schedule bot work with Calendar</h1>
+    <h1 data-bot-say="Give me a job and book a time for it.">Schedule bot work with Calendar</h1>
     <p class="standfirst">Give a bot instructions and a time to run them. PersonaBot’s built-in Calendar starts the work in the assigned bot’s chat when the booking is due.</p>
   </header>
 
@@ -67,34 +67,34 @@
       <h2 id="book">Book time on Windows</h2>
       <ol class="steps">
         <li class="card">
-          <h3>Open the weekly calendar</h3>
+          <h3 data-bot-say="Pick a time in the week grid or use Book time.">Open the weekly calendar</h3>
           <p>Select <strong>Calendar</strong> in the workspace toolbar. The week shows bookings for all your bots. Choose <strong>Book time</strong> or click a time in the week grid.</p>
         </li>
         <li class="card">
-          <h3>Choose the bot, task and time</h3>
+          <h3 data-bot-say="Tell me what to do, when to start and what result to leave in chat.">Choose the bot, task and time</h3>
           <p>Pick the bot and give the booking a short title. Add instructions that say what to do and what result to leave in chat. Set the start, duration and whether the booking repeats. Repeat options include daily, weekdays, weekly and a custom interval.</p>
         </li>
         <li class="card">
-          <h3>Save or choose another slot</h3>
+          <h3 data-bot-say="If a desktop booking overlaps, look for one of the free times offered.">Save or choose another slot</h3>
           <p>Leave <strong>Needs the desktop</strong> selected for work that uses the Linux desktop, such as browsing. PersonaBot refuses overlapping desktop bookings and offers free times if it finds any. Select <strong>Book</strong> to save.</p>
         </li>
       </ol>
     </section>
 
     <section aria-labelledby="ask">
-      <h2 id="ask">Ask a bot to book its own work</h2>
+      <h2 id="ask" data-bot-say="You can ask me in chat to book a task for myself.">Ask a bot to book its own work</h2>
       <p>You can also ask in chat. Give the bot the task, start time, duration and repeat pattern, then check the result in Calendar.</p>
       <div class="say"><span class="label">You say</span><q>Book 30 minutes every weekday at 09:00 to review the inbox and leave a summary of messages that need a reply. This uses the desktop.</q><button class="copy" type="button" hidden>Copy</button></div>
     </section>
 
     <section aria-labelledby="run">
-      <h2 id="run">What happens when a booking is due</h2>
+      <h2 id="run" data-bot-say="Keep the PC app running for on-time starts. I leave the result in my chat.">What happens when a booking is due</h2>
       <p>Keep PersonaBot running and its Linux workspace ready for on-time starts. If a bot is already working, the booking waits until the workspace is free. A booking missed while PersonaBot was closed can run when the app next opens.</p>
       <p>Look in the assigned bot’s chat for the scheduled instruction and its reply. To change or remove a booking, open it in Calendar. Editing a repeating booking changes the whole series.</p>
     </section>
 
     <section aria-labelledby="phone">
-      <h2 id="phone">Check bookings on Android</h2>
+      <h2 id="phone" data-bot-say="The phone shows the paired PC’s weekly bookings in the PC’s time zone.">Check bookings on Android</h2>
       <p>In an Android companion build with calendar support, connect to an updated, paired Windows app and open <strong>Calendar</strong>. Browse the PC’s bookings week by week and tap a booking to read its instructions. Times are shown in the Windows PC’s time zone. Use Windows or ask the bot in chat to change a booking.</p>
       <p>The Android APK currently linked on the homepage predates the Calendar view. <a href="/companion-discovery.html">See how the companion connects</a>.</p>
     </section>
@@ -109,7 +109,7 @@
   "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
 } }
 </script>
-<script type="module" src="/companion.js?v=20261127"></script>
+<script type="module" src="/companion.js?v=20261129"></script>
 <script src="/site.js?v=20261127c" defer></script>
 <script src="/how-to/how-to.js?v=20261127c" defer></script>
 </body>

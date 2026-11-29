@@ -79,6 +79,8 @@
       <ApplicationDisplayVersion>$(AutomatonBuildId)</ApplicationDisplayVersion>
       <ApplicationVersion Condition="'$(AutomatonCommitSeconds)' != ''">$([MSBuild]::Subtract($(AutomatonCommitSeconds), 1600000000))</ApplicationVersion>
       <ApplicationVersion Condition="'$(AutomatonCommitSeconds)' == ''">1</ApplicationVersion>
+      <!-- Keep Play Store version codes unique across the phone and watch releases. -->
+      <ApplicationVersion Condition="'$(ApplicationId)' == 'com.personabot.companion' and '$(PersonaBotWearOs)' == 'true'">$([MSBuild]::Add($(ApplicationVersion), 1000000000))</ApplicationVersion>
     </PropertyGroup>
 
     <ItemGroup>

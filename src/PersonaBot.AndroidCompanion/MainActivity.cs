@@ -102,6 +102,12 @@ public sealed partial class MainActivity : Activity
     protected override void OnCreate(global::Android.OS.Bundle? savedInstanceState)
     {
         base.OnCreate(savedInstanceState);
+        if (WearLink.IsWatch(this))
+        {
+            StartActivity(new Intent(this, typeof(WearActivity)));
+            Finish();
+            return;
+        }
         // The phone's language, or the one chosen for this app in Android's per-app language settings (Android
         // recreates the activity when either changes). .NET does not always report it, so it is read from Android.
         var language = Resources?.Configuration?.Locales.Get(0)?.ToLanguageTag();
@@ -199,6 +205,7 @@ public sealed partial class MainActivity : Activity
     protected override void OnStart()
     {
         base.OnStart();
+        if (_pageHost == null) return;
         _mascotForeground = true;
         Show(_tab);
         _ = OpenNotificationChatAsync(Intent);
@@ -206,6 +213,7 @@ public sealed partial class MainActivity : Activity
 
     protected override void OnStop()
     {
+        if (_pageHost == null) { base.OnStop(); return; }
         EndPhoneGuide();
         _mascotForeground = false;
         StopMascotFlight();

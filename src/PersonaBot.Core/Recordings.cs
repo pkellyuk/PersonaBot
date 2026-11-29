@@ -6,17 +6,6 @@ using Automaton.Core.Services.ComputerUse;
 
 namespace PersonaBot;
 
-/// <summary>A screenshot (one frame) or a screen recording (frames over time).</summary>
-public enum RecordingKind
-{
-    Screenshot,
-    Video
-}
-
-public enum RecordingCategory { Uncategorized, UiIssue, FunctionalIssue, ObservedError }
-
-public enum RecordingIssueStatus { Open, InProgress, Closed }
-
 public readonly record struct RecordingClassification
 {
     private static readonly Dictionary<string, RecordingCategory> Categories =
@@ -42,13 +31,7 @@ public readonly record struct RecordingClassification
     };
 
     /// <summary>The category as the person reads it. <see cref="Label"/> stays English: it is what the bots' tools accept and report.</summary>
-    public static string DisplayLabel(RecordingCategory category) => category switch
-    {
-        RecordingCategory.UiIssue => Loc.Text("UI Issue"),
-        RecordingCategory.FunctionalIssue => Loc.Text("Functional Issue"),
-        RecordingCategory.ObservedError => Loc.Text("Observed Error"),
-        _ => Loc.Text("Uncategorized")
-    };
+    public static string DisplayLabel(RecordingCategory category) => RecordingDetailsLabels.Category(category);
 
     internal static RecordingClassification Parse(JsonElement args)
     {
@@ -129,7 +112,8 @@ public sealed class RecordingStore
     public static string Directory => Path.Combine(Settings.Root, "Recordings");
 
     /// <summary>The newest recordings, oldest first (the timeline's order), for one persona or for everyone.</summary>
-    public IReadOnlyList<Recording> List(string? personaId, int limit = 200, string? projectId = null, string? chatId = null)
+    public IReadOnlyList<Recording> List(string? personaId, int limit = 200, string? projectId = null, string? chatId = null,
+        (DateTimeOffset StartedAt, string Id)? before = null)
     {
         if (limit < 1)
         {
@@ -141,8 +125,10 @@ public sealed class RecordingStore
             WHERE (@Persona IS NULL OR PersonaId = @Persona)
               AND (@Project IS NULL OR ChatId IN (SELECT Id FROM Threads WHERE ProjectId = @Project))
               AND (@Chat IS NULL OR ChatId = @Chat)
+              AND (@Before IS NULL OR StartedAt < @Before OR (StartedAt = @Before AND Id < @BeforeId))
             ORDER BY StartedAt DESC, Id DESC LIMIT @Limit", ChatStore.P("@Persona", personaId), ChatStore.P("@Chat", chatId),
-            ChatStore.P("@Project", projectId), ChatStore.P("@Limit", limit));
+            ChatStore.P("@Project", projectId), ChatStore.P("@Limit", limit),
+            ChatStore.P("@Before", before?.StartedAt.ToString("O", CultureInfo.InvariantCulture)), ChatStore.P("@BeforeId", before?.Id));
         var list = rows.Select(Read).Reverse().ToList();
         Trace.WriteLine($"RecordingStore.List exit: {list.Count} recordings ({list.Count(r => r.IsLive)} live)");
         return list;
@@ -191,21 +177,31 @@ public sealed class RecordingStore
     {
         if (issueStatus is { } status && !Enum.IsDefined(status)) throw new ArgumentOutOfRangeException(nameof(issueStatus));
         ArgumentNullException.ThrowIfNull(issueNotes);
+        WriteDetails(original.Id, null, new CompanionRecordingEdit(
+            classification.Category != original.Classification.Category ? classification.Category : null,
+            classification.Priority != original.Classification.Priority ? classification.Priority : null,
+            issueStatus != original.IssueStatus, issueStatus, issueNotes != original.IssueNotes ? issueNotes : null));
+    }
+
+    public void SaveDetailsForChat(string chatId, string id, CompanionRecordingEdit edit) => WriteDetails(id, chatId, edit);
+
+    private void WriteDetails(string id, string? chatId, CompanionRecordingEdit edit)
+    {
+        if (edit.Category is { } category && !Enum.IsDefined(category) || edit.Priority is < 0 or > 10 ||
+            edit.Status is { } status && !Enum.IsDefined(status))
+            throw new ArgumentException(Loc.Text("Invalid companion request."));
         var updated = _db.Execute("""
             UPDATE PersonaBotRecordings
             SET Category = COALESCE(@Category, Category),
                 Priority = COALESCE(@Priority, Priority),
                 IssueStatus = CASE WHEN @StatusChanged THEN @IssueStatus ELSE IssueStatus END,
                 IssueNotes = COALESCE(@IssueNotes, IssueNotes)
-            WHERE Id = @Id
+            WHERE Id = @Id AND (@Chat IS NULL OR ChatId = @Chat)
             """,
-            ChatStore.P("@Category", classification.Category != original.Classification.Category ? classification.Category.ToString() : null),
-            ChatStore.P("@Priority", classification.Priority != original.Classification.Priority ? classification.Priority : (int?)null),
-            ChatStore.P("@StatusChanged", issueStatus != original.IssueStatus),
-            ChatStore.P("@IssueStatus", issueStatus?.ToString()),
-            ChatStore.P("@IssueNotes", issueNotes != original.IssueNotes ? issueNotes : null),
-            ChatStore.P("@Id", original.Id));
-        if (updated == 0) throw new ArgumentException(Loc.Text("This recording has been removed."), nameof(original));
+            ChatStore.P("@Category", edit.Category?.ToString()), ChatStore.P("@Priority", edit.Priority),
+            ChatStore.P("@StatusChanged", edit.ChangeStatus), ChatStore.P("@IssueStatus", edit.Status?.ToString()),
+            ChatStore.P("@IssueNotes", edit.Notes), ChatStore.P("@Id", id), ChatStore.P("@Chat", chatId));
+        if (updated == 0) throw new ArgumentException(Loc.Text("This recording has been removed."));
     }
 
     /// <summary>Updates only a recording in the calling chat, optionally requiring the classification seen before review.</summary>

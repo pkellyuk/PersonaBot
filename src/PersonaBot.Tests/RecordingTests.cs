@@ -89,6 +89,50 @@ public sealed class RecordingTests
     }
 
     [Fact]
+    public void AChatRecordingPageRemainsStableAfterItsCursorIsDeleted()
+    {
+        var store = new RecordingStore();
+        var chat = Guid.NewGuid().ToString("N");
+        var first = store.AddScreenshot(Jpeg, "first", "You", null, chat);
+        var second = store.AddScreenshot(Jpeg, "second", "You", null, chat);
+        var other = store.AddScreenshot(Jpeg, "another chat", "You", null, "other-" + chat);
+        try
+        {
+            var newest = Assert.Single(store.List(null, limit: 1, chatId: chat));
+            var older = newest.Id == first.Id ? second : first;
+            store.Delete(newest.Id);
+            var next = Assert.Single(store.List(null, limit: 1, chatId: chat, before: (newest.StartedAt, newest.Id)));
+            Assert.Equal(older.Id, next.Id);
+        }
+        finally
+        {
+            foreach (var item in new[] { first, second, other })
+                if (store.Get(item.Id) != null) store.Delete(item.Id);
+        }
+    }
+
+    [Fact]
+    public void CompanionRecordingEditsAreScopedToTheChatAndPreserveUntouchedFields()
+    {
+        var store = new RecordingStore();
+        var chat = Guid.NewGuid().ToString("N");
+        var shot = store.AddScreenshot(Jpeg, "Sample", "You", null, chat);
+        try
+        {
+            var edit = new CompanionRecordingEdit(RecordingCategory.UiIssue, 8, true, RecordingIssueStatus.Open, "Keep this note");
+            Assert.Throws<ArgumentException>(() => store.SaveDetailsForChat("other-" + chat, shot.Id, edit));
+            store.SaveDetailsForChat(chat, shot.Id, edit);
+            store.SaveDetailsForChat(chat, shot.Id, new(null, null, true, null, null));
+            var saved = Assert.IsType<Recording>(store.Get(shot.Id));
+            Assert.Null(saved.IssueStatus);
+            Assert.Equal(new RecordingClassification(RecordingCategory.UiIssue, 8), saved.Classification);
+            Assert.Equal("Keep this note", saved.IssueNotes);
+            Assert.Throws<ArgumentException>(() => store.SaveDetailsForChat(chat, shot.Id, edit with { Priority = 11 }));
+        }
+        finally { store.Delete(shot.Id); }
+    }
+
+    [Fact]
     public void IssueStatusAndNotesPersistIndependentlyOfClassificationAndVideoCompletion()
     {
         var store = new RecordingStore();

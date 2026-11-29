@@ -50,11 +50,13 @@ internal sealed class CompanionClient(string code, CompanionDirectoryAccess? dir
     }
 
     public async IAsyncEnumerable<byte[]> FramesAsync(CompanionRequest request,
-        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken token)
+        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken token,
+        Action<CompanionScreenIdentity?>? screenIdentity = null)
     {
         using var session = await OpenAsync(token);
         var response = await SendAsync(session.Stream, request, token);
         if (response.Error is { } error) throw new InvalidOperationException(error);
+        screenIdentity?.Invoke(response.ScreenIdentity);
         while (!token.IsCancellationRequested)
         {
             using var read = CancellationTokenSource.CreateLinkedTokenSource(token);
@@ -197,7 +199,7 @@ internal sealed class CompanionClient(string code, CompanionDirectoryAccess? dir
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
         deadline.CancelAfter(TimeSpan.FromSeconds(request.Action == "pair" ? 105 : 24));
-        await AndroidCompanionProtocol.WriteAsync(secure, request, request.Upload == null
+        await AndroidCompanionProtocol.WriteAsync(secure, request, request.Upload == null && request.RecordingEdit == null
             ? AndroidCompanionProtocol.MaxRequestBytes : AndroidCompanionProtocol.MaxUploadRequestBytes, deadline.Token);
         return await AndroidCompanionProtocol.ReadAsync<CompanionReply>(secure, AndroidCompanionProtocol.MaxReplyBytes, deadline.Token);
     }

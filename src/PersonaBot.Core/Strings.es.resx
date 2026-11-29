@@ -427,6 +427,9 @@ La reparación no superó la verificación. Se conservó el disco original.</val
   <data name="BOTS AT WORK" xml:space="preserve">
     <value>BOTS TRABAJANDO</value>
   </data>
+  <data name="Back" xml:space="preserve">
+    <value>Atrás</value>
+  </data>
   <data name="Back from settings" xml:space="preserve">
     <value>Volver de los ajustes</value>
   </data>
@@ -763,6 +766,9 @@ La reparación no superó la verificación. Se conservó el disco original.</val
   <data name="Classified {0} of {1} screenshots. {2} skipped." xml:space="preserve">
     <value>Se clasificaron {0} de {1} capturas de pantalla. {2} omitidas.</value>
   </data>
+  <data name="Classify" xml:space="preserve">
+    <value>Clasificar</value>
+  </data>
   <data name="Classify uncategorized screenshots" xml:space="preserve">
     <value>Clasificar capturas sin categoría</value>
   </data>
@@ -846,6 +852,9 @@ La reparación no superó la verificación. Se conservó el disco original.</val
   </data>
   <data name="Collapse VM controls" xml:space="preserve">
     <value>Contraer los controles de la MV</value>
+  </data>
+  <data name="Collapse chat header" xml:space="preserve">
+    <value>Contraer el encabezado del chat</value>
   </data>
   <data name="Collapse mini chat" xml:space="preserve">
     <value>Contraer el minichat</value>
@@ -994,11 +1003,20 @@ La reparación no superó la verificación. Se conservó el disco original.</val
   <data name="Could not load earlier messages." xml:space="preserve">
     <value>No se pudieron cargar los mensajes anteriores.</value>
   </data>
+  <data name="Could not load recordings. Check your connection to the PC." xml:space="preserve">
+    <value>No se pudieron cargar las grabaciones. Comprueba la conexión con el PC.</value>
+  </data>
   <data name="Could not load recordings. {0}" xml:space="preserve">
     <value>No se pudieron cargar las grabaciones. {0}</value>
   </data>
   <data name="Could not load the calendar." xml:space="preserve">
     <value>No se pudo cargar el calendario.</value>
+  </data>
+  <data name="Could not load this frame." xml:space="preserve">
+    <value>No se pudo cargar este fotograma.</value>
+  </data>
+  <data name="Could not load this recording." xml:space="preserve">
+    <value>No se pudo cargar esta grabación.</value>
   </data>
   <data name="Could not look up the PC’s remote address." xml:space="preserve">
     <value>No se pudo consultar la dirección remota del PC.</value>
@@ -1026,6 +1044,9 @@ La reparación no superó la verificación. Se conservó el disco original.</val
   </data>
   <data name="Could not restore remote access. Check the directory settings." xml:space="preserve">
     <value>No se pudo restaurar el acceso remoto. Revisa los ajustes del directorio.</value>
+  </data>
+  <data name="Could not save recording details." xml:space="preserve">
+    <value>No se pudieron guardar los detalles de la grabación.</value>
   </data>
   <data name="Could not save the paired phone list." xml:space="preserve">
     <value>No se pudo guardar la lista de teléfonos vinculados.</value>
@@ -1536,6 +1557,9 @@ La reparación no superó la verificación. Se conservó el disco original.</val
   </data>
   <data name="Expand VM controls" xml:space="preserve">
     <value>Expandir los controles de la MV</value>
+  </data>
+  <data name="Expand chat header" xml:space="preserve">
+    <value>Expandir el encabezado del chat</value>
   </data>
   <data name="Expand mini chat" xml:space="preserve">
     <value>Expandir el minichat</value>
@@ -2255,6 +2279,12 @@ me</value>
   <data name="Loading image…" xml:space="preserve">
     <value>Cargando imagen…</value>
   </data>
+  <data name="Loading recordings…" xml:space="preserve">
+    <value>Cargando grabaciones…</value>
+  </data>
+  <data name="Loading recording…" xml:space="preserve">
+    <value>Cargando grabación…</value>
+  </data>
   <data name="Loading…" xml:space="preserve">
     <value>Cargando…</value>
   </data>
@@ -2509,6 +2539,9 @@ me</value>
   </data>
   <data name="No plan yet" xml:space="preserve">
     <value>Aún sin plan</value>
+  </data>
+  <data name="No recordings in this chat." xml:space="preserve">
+    <value>No hay grabaciones en este chat.</value>
   </data>
   <data name="No recordings match." xml:space="preserve">
     <value>Ninguna grabación coincide.</value>
@@ -3071,8 +3104,20 @@ me</value>
   <data name="Recording by {0} · {1:dddd d MMM, HH:mm:ss}" xml:space="preserve">
     <value>Grabación · autor: {0} · {1:dddd d MMM, HH:mm:ss}</value>
   </data>
+  <data name="Recording actions" xml:space="preserve">
+    <value>Acciones de grabación</value>
+  </data>
   <data name="Recording by {0}, {1:d MMM HH:mm:ss}" xml:space="preserve">
     <value>Grabación (autor: {0}), {1:d MMM HH:mm:ss}</value>
+  </data>
+  <data name="Recording details" xml:space="preserve">
+    <value>Detalles de la grabación</value>
+  </data>
+  <data name="Recording in progress" xml:space="preserve">
+    <value>Grabación en curso</value>
+  </data>
+  <data name="Recording position" xml:space="preserve">
+    <value>Posición de reproducción</value>
   </data>
   <data name="Recording the desktop to the timeline: press ■ Stop when done." xml:space="preserve">
     <value>Grabando el escritorio en la línea de tiempo: presiona ■ Detener cuando termines.</value>
@@ -3289,6 +3334,9 @@ me</value>
   </data>
   <data name="Resume goal" xml:space="preserve">
     <value>Reanudar objetivo</value>
+  </data>
+  <data name="Retry" xml:space="preserve">
+    <value>Reintentar</value>
   </data>
   <data name="Retry image" xml:space="preserve">
     <value>Reintentar imagen</value>
@@ -4649,6 +4697,9 @@ me</value>
   <data name="This display is not available. Start the VM or open the chat’s desktop on the PC." xml:space="preserve">
     <value>Esta pantalla no está disponible. Inicia la MV o abre el escritorio del chat en el PC.</value>
   </data>
+  <data name="This frame is unavailable." xml:space="preserve">
+    <value>Este fotograma no está disponible.</value>
+  </data>
   <data name="This frame isn't tagged yet." xml:space="preserve">
     <value>Este fotograma aún no está etiquetado.</value>
   </data>
@@ -4822,6 +4873,9 @@ me</value>
   </data>
   <data name="Update PersonaBot on the PC to use the helper." xml:space="preserve">
     <value>Actualiza PersonaBot en el PC para usar el ayudante.</value>
+  </data>
+  <data name="Update PersonaBot on your PC to view recordings here." xml:space="preserve">
+    <value>Actualiza PersonaBot en tu PC para ver las grabaciones aquí.</value>
   </data>
   <data name="Update PersonaBot on your PC to view the calendar." xml:space="preserve">
     <value>Actualiza PersonaBot en tu PC para ver el calendario.</value>
@@ -5714,5 +5768,8 @@ Haz clic para abrir su chat.</value>
   </data>
   <data name="Any issue status" xml:space="preserve">
     <value>Cualquier estado</value>
+  </data>
+  <data name="Filters" xml:space="preserve">
+    <value>Filtros</value>
   </data>
 </root>

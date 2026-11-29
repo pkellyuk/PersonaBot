@@ -2,14 +2,6 @@ using System.Diagnostics;
 
 namespace PersonaBot;
 
-public enum RecordingSort { Newest, Oldest, HighestPriority, LowestPriority, Category }
-
-/// <summary>
-/// Which recordings the issue-status filter keeps: all of them, those at one status, or those with none. Open,
-/// InProgress and Closed follow <see cref="RecordingIssueStatus"/>'s order, after Any.
-/// </summary>
-public enum RecordingIssueFilter { Any, Open, InProgress, Closed, NoStatus }
-
 public static class RecordingBrowse
 {
     /// <summary>Whether a recording with <paramref name="status"/> passes <paramref name="filter"/>.</summary>

@@ -192,6 +192,11 @@ public sealed partial class PersonaBotView
         return _vm;
     }
 
+    public CompanionScreenIdentity CompanionScreenOwner(IGuestScreen screen, CompanionChatKey? key) =>
+        key != null && !ReferenceEquals(screen, _vm)
+            ? new(CompanionPersona(key).Name, true)
+            : new(CurrentProfile.DesktopUser, false);
+
     private Persona CompanionPersona(CompanionChatKey key) =>
         _machine?.Id == key.MachineId && Household.FirstOrDefault(persona => persona.Id == key.PersonaId) is { } persona
             ? persona : throw new InvalidOperationException(Loc.Text("This persona is no longer available."));

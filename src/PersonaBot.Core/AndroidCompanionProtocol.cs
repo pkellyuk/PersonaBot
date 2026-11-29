@@ -14,6 +14,16 @@ public enum BookingRepeat { None, Daily, Weekdays, Weekly, Interval }
 public sealed record CompanionBooking(string Title, string? Persona, string? Colour, DateTime Start, DateTime End,
     bool NeedsDesktop, BookingRepeat Repeat, int RepeatMinutes, string Instructions);
 public sealed record CompanionCalendarWeek(DateOnly Start, IReadOnlyList<CompanionBooking> Bookings, int? NextOffset);
+public sealed record CompanionRecording(string Id, bool IsVideo, bool IsLive, DateTimeOffset StartedAt,
+    DateTimeOffset? EndedAt, string MadeBy, string Reason, string? Summary, RecordingCategory Category = RecordingCategory.Uncategorized,
+    int Priority = 0, RecordingIssueStatus? IssueStatus = null, int MatchFrame = 0, byte[]? Thumbnail = null);
+public sealed record CompanionRecordingQuery(string Search = "", RecordingCategory? Category = null, int? Priority = null,
+    RecordingKind? Kind = null, RecordingIssueFilter Status = RecordingIssueFilter.Any, RecordingSort Sort = RecordingSort.Newest);
+public sealed record CompanionRecordingReview(bool Running, int Reviewed, int Total, int Classified, int Skipped,
+    bool Cancelled = false, string? Error = null);
+public sealed record CompanionRecordingDetails(RecordingCategory Category, int Priority, RecordingIssueStatus? Status, string Notes);
+public sealed record CompanionRecordingEdit(RecordingCategory? Category, int? Priority,
+    bool ChangeStatus, RecordingIssueStatus? Status, string? Notes);
 public sealed record CompanionInput(string Kind, double X = 0, double Y = 0, int Buttons = 0, int Scroll = 0,
     string? Text = null);
 public sealed record CompanionSuggestion(string Say, string? Question, IReadOnlyList<string> Options);
@@ -31,13 +41,16 @@ public sealed record CompanionUpload(string Name, byte[] Data)
     public const int MaximumBytes = 3_000_000;
 }
 public sealed record CompanionMachine(string Id, string Name, string State, int? Cpus, int? MemoryMb, string? Display);
+public sealed record CompanionScreenIdentity(string Owner, bool IsChatScreen);
 public sealed record CompanionBot(string Id, string Name, string? Avatar = null, string? Colour = null, string? Tagline = null);
 public sealed record CompanionRequest(string Action, CompanionChatKey? Chat = null, string? MachineId = null,
     string? Text = null, Guid? MessageId = null, string? DeviceName = null, int? Before = null,
     string? PersonaId = null, string? QueueId = null, int? ImagePosition = null, DateTimeOffset? MessageTime = null,
     string? GoalId = null, string? Value = null, CompanionUpload? Upload = null,
     Guid? GuideSession = null, Guid? GuideStep = null, IReadOnlyList<string>? Choices = null, bool FromVoice = false,
-    DateOnly? CalendarWeek = null, int CalendarOffset = 0);
+    DateOnly? CalendarWeek = null, int CalendarOffset = 0, string? RecordingId = null, int RecordingOffset = 0,
+    DateTimeOffset? RecordingStartedAt = null, CompanionRecordingEdit? RecordingEdit = null,
+    CompanionRecordingQuery? RecordingQuery = null);
 public sealed record CompanionReply(string? Error = null, string? Pc = null, string? DeviceCode = null,
     IReadOnlyList<CompanionChat>? Chats = null, IReadOnlyList<CompanionMessage>? Messages = null,
     IReadOnlyList<CompanionMachine>? Machines = null, string? RunStatus = null, int? Earlier = null,
@@ -49,7 +62,12 @@ public sealed record CompanionReply(string? Error = null, string? Pc = null, str
     CompanionChatPreferences? ChatPreferences = null, bool SupportsHelper = false,
     CompanionSuggestion? Suggestion = null, CompanionGuideState? Guide = null,
     bool HumanSpeech = false, string? SpokenReply = null, bool SupportsQueueImmediate = false,
-    CompanionCalendarWeek? Calendar = null, bool SupportsCalendar = false);
+    CompanionCalendarWeek? Calendar = null, bool SupportsCalendar = false,
+    IReadOnlyList<CompanionRecording>? Recordings = null, bool HasMoreRecordings = false,
+    IReadOnlyList<long>? RecordingTimesMs = null, IReadOnlyList<byte[]?>? RecordingFrames = null,
+    CompanionRecordingDetails? RecordingDetails = null, int? RecordingCount = null,
+    int? RecordingStartPosition = null, IReadOnlyList<string?>? RecordingFrameLabels = null,
+    CompanionRecordingReview? RecordingReview = null, CompanionScreenIdentity? ScreenIdentity = null);
 
 // One request and reply per authenticated connection. A screen request then uses the preview frame format.
 internal static class AndroidCompanionProtocol

@@ -88,10 +88,12 @@ public sealed partial class MainActivity : Activity
     private VpsTouchpadView? _screen;
     private (CompanionChatKey? Chat, string Machine, byte[] Jpeg)? _lastScreen;
     private FrameLayout _pageHost = null!;
+    private LinearLayout _appHeader = null!;
     private LinearLayout _body = null!;
     private LinearLayout _nav = null!;
     private TextView _connection = null!;
     private bool _screenControlsExpanded = true;
+    private bool _chatHeaderExpanded = true;
     private readonly Dictionary<CompanionChatKey, HistoryPosition> _historyPositions = [];
     private (CompanionChatKey Key, IReadOnlyList<CompanionMessage> Messages)? _chatPreview;
     private int _chatListOffset;
@@ -119,6 +121,7 @@ public sealed partial class MainActivity : Activity
         _navigation = Enum.TryParse<NavigationMode>(_preferences.GetString("navigation", null), out var mode) &&
             Enum.IsDefined(mode) ? mode : NavigationMode.Buttons;
         _screenControlsExpanded = _preferences.GetBoolean("screen-controls-expanded", true);
+        _chatHeaderExpanded = _preferences.GetBoolean("chat-header-expanded", true);
         LoadPairings();
         _addingPc = savedInstanceState?.GetBoolean("adding-pc") == true;
         _tab = _addingPc || _client == null ? Tab.Settings : Tab.Chats;
@@ -126,6 +129,7 @@ public sealed partial class MainActivity : Activity
         root.SetBackgroundColor(Canvas);
         root.SetFitsSystemWindows(true);
         var header = new LinearLayout(this);
+        _appHeader = header;
         header.SetGravity(GravityFlags.CenterVertical);
         header.SetPadding(Dp(16), Dp(10), Dp(16), Dp(10));
         var logo = new ImageView(this);
@@ -196,8 +200,7 @@ public sealed partial class MainActivity : Activity
                 _keyboardOpen = keyboard;
                 _screenChatImeChanged?.Invoke();
             }
-            var headerVisibility = _keyboardOpen && _tab == Tab.Screen ? ViewStates.Gone : ViewStates.Visible;
-            if (header.Visibility != headerVisibility) header.Visibility = headerVisibility;
+            UpdateHeaderVisibility();
             UpdateNavigationVisibility();
         };
     }
@@ -259,6 +262,7 @@ public sealed partial class MainActivity : Activity
         if (tab != Tab.Settings) _addingPc = false;
         _settingsButton.Text = tab == Tab.Settings ? "‹" : "⚙";
         _settingsButton.ContentDescription = tab == Tab.Settings ? Loc.Text("Back from settings") : Loc.Text("Settings");
+        UpdateHeaderVisibility();
         UpdateNavigationVisibility();
         _body.RemoveAllViews();
         _nav.RemoveAllViews();
@@ -281,6 +285,14 @@ public sealed partial class MainActivity : Activity
         body.SetPadding(Dp(14), Dp(12), Dp(14), Dp(10));
         body.SetBackgroundColor(Canvas);
         return body;
+    }
+
+    private void UpdateHeaderVisibility()
+    {
+        var hide = (_tab == Tab.Screen && _keyboardOpen) ||
+            (_tab == Tab.Chats && _client != null && _selected != null && !_chatHeaderExpanded);
+        var visibility = hide ? ViewStates.Gone : ViewStates.Visible;
+        if (_appHeader.Visibility != visibility) _appHeader.Visibility = visibility;
     }
 
     private void RenderPage(Tab tab, CancellationToken token)
@@ -477,7 +489,8 @@ public sealed partial class MainActivity : Activity
         var toolbar = new LinearLayout(this);
         toolbar.SetGravity(GravityFlags.CenterVertical);
         toolbar.AddView(back, new LinearLayout.LayoutParams(Dp(44), Dp(44)) { RightMargin = Dp(6) });
-        toolbar.AddView(BotPicker(chat), new LinearLayout.LayoutParams(Dp(46), Dp(46)) { RightMargin = Dp(8) });
+        var bot = BotPicker(chat);
+        toolbar.AddView(bot, new LinearLayout.LayoutParams(Dp(46), Dp(46)) { RightMargin = Dp(8) });
         var identity = Column();
         var chatTitle = Label(chat.Title, 18, bold: true);
         chatTitle.SetMaxLines(2);
@@ -487,15 +500,41 @@ public sealed partial class MainActivity : Activity
         chatContext.SetSingleLine(true);
         chatContext.Ellipsize = TextUtils.TruncateAt.End;
         identity.AddView(chatContext);
+        var compactStatus = Label("", 12, Muted);
+        compactStatus.SetSingleLine(true);
+        compactStatus.Ellipsize = TextUtils.TruncateAt.End;
+        identity.AddView(compactStatus);
         toolbar.AddView(identity, new LinearLayout.LayoutParams(0, -2, 1));
         var more = ActionButton("⋯");
         more.ContentDescription = Loc.Text("Chat actions");
         toolbar.AddView(more, new LinearLayout.LayoutParams(Dp(44), Dp(44)) { LeftMargin = Dp(6) });
+        var fold = ActionButton("");
+        fold.SetPadding(0, 0, 0, 0);
+        toolbar.AddView(fold, new LinearLayout.LayoutParams(Dp(44), Dp(44)) { LeftMargin = Dp(6) });
         _body.AddView(toolbar);
         var status = Label(Loc.Text("Loading chat…"), 13, Muted);
         status.SetMaxLines(2);
         var activity = Card(status);
         AddSpaced(_body, activity);
+        void UpdateCompactStatus()
+        {
+            var text = status.Text;
+            compactStatus.Visibility = !_chatHeaderExpanded && !string.IsNullOrEmpty(text) && text != Loc.Text("Ready")
+                ? ViewStates.Visible : ViewStates.Gone;
+            compactStatus.SetTextColor(new Color(status.CurrentTextColor));
+            compactStatus.Text = text;
+        }
+        void SetChatHeader()
+        {
+            var visibility = _chatHeaderExpanded ? ViewStates.Visible : ViewStates.Gone;
+            bot.Visibility = chatContext.Visibility = more.Visibility = activity.Visibility = visibility;
+            chatTitle.SetMaxLines(_chatHeaderExpanded ? 2 : 1);
+            fold.Text = _chatHeaderExpanded ? "⌃" : "⌄";
+            fold.ContentDescription = _chatHeaderExpanded ? Loc.Text("Collapse chat header") : Loc.Text("Expand chat header");
+            UpdateCompactStatus();
+        }
+        status.TextChanged += (_, _) => UpdateCompactStatus();
+        SetChatHeader();
         var scroll = new ScrollView(this);
         var transcript = Column();
         scroll.AddView(transcript);
@@ -612,6 +651,16 @@ public sealed partial class MainActivity : Activity
         };
 
         int Bottom() => Math.Max(0, transcript.Height - scroll.Height);
+        var keepAtBottom = false;
+        fold.Click += (_, _) =>
+        {
+            if (token.IsCancellationRequested) return;
+            keepAtBottom = scroll.ScrollY >= Bottom() - Dp(12);
+            _chatHeaderExpanded = !_chatHeaderExpanded;
+            _preferences.Edit()!.PutBoolean("chat-header-expanded", _chatHeaderExpanded)!.Apply();
+            SetChatHeader();
+            UpdateHeaderVisibility();
+        };
 
         void UpdateArrows()
         {
@@ -682,7 +731,15 @@ public sealed partial class MainActivity : Activity
         };
         nextMessage.LongClick += (_, press) => { press.Handled = true; scroll.ScrollTo(0, Bottom()); };
         scroll.ScrollChange += (_, _) => UpdateArrows();
-        scroll.LayoutChange += (_, _) => UpdateArrows();
+        scroll.LayoutChange += (_, _) =>
+        {
+            if (keepAtBottom)
+            {
+                keepAtBottom = false;
+                scroll.ScrollTo(0, Bottom());
+            }
+            UpdateArrows();
+        };
 
         void Draw(int? offset, CompanionMessage? anchor = null, int anchorOffset = 0)
         {
@@ -757,6 +814,8 @@ public sealed partial class MainActivity : Activity
             items.Add(0, 4, 3, Loc.Text("Slash commands"));
             items.Add(0, 5, 4, Loc.Text("Response settings"))!.SetEnabled(commandsAvailable);
             items.Add(0, 6, 5, Loc.Text("Manage chat"))!.SetEnabled(commandsAvailable);
+            items.Add(0, 7, 6, Loc.Text("Recordings"));
+            items.Add(0, 8, 7, Loc.Text("Clear chat"))!.SetEnabled(commandsAvailable && send.Enabled);
             menu.MenuItemClick += (_, item) =>
             {
                 switch (item.Item!.ItemId)
@@ -772,6 +831,8 @@ public sealed partial class MainActivity : Activity
                             OpenChat(updated);
                         else { _selected = null; Show(Tab.Chats); }
                     }); break;
+                    case 7: ShowRecordings(client, chat, token); break;
+                    case 8: _ = SubmitChatCommandAsync(client, chat, "/clear", null, Guid.NewGuid(), send, status, token, ResetHistory); break;
                 }
             };
             menu.Show();
@@ -783,6 +844,7 @@ public sealed partial class MainActivity : Activity
             earlier = null;
             recent = null;
             images.Clear();
+            queue(null, false);
             _historyPositions.Remove(chat.Key);
             if (_chatPreview?.Key == chat.Key) _chatPreview = null;
             Draw(null);
@@ -913,9 +975,10 @@ public sealed partial class MainActivity : Activity
                 });
             dialog.Show();
         };
-        var actions = new LinearLayout(this);
+        var actions = new LinearLayout(this) { BaselineAligned = false };
         actions.AddView(select, new LinearLayout.LayoutParams(0, Dp(44), 1) { RightMargin = Dp(6) });
-        var bar = new LinearLayout(this);
+        actions.SetGravity(GravityFlags.CenterVertical);
+        var bar = new LinearLayout(this) { BaselineAligned = false };
         bar.SetGravity(GravityFlags.End | GravityFlags.CenterVertical);
         bar.SetPadding(Dp(8), Dp(4), Dp(8), Dp(4));
         bar.AddView(actions, new LinearLayout.LayoutParams(0, -2, 1));
@@ -935,7 +998,20 @@ public sealed partial class MainActivity : Activity
         helperControls.SetPadding(Dp(8), 0, Dp(8), 0);
         var helper = token.IsCancellationRequested || _helperMode == HelperMode.Off ? null : new ScreenHelper(this, client, viewer, helperControls, token);
         if (helper != null) content.AddView(helperControls);
-        content.AddView(viewer, new LinearLayout.LayoutParams(-1, 0, 1));
+        var display = new FrameLayout(this);
+        display.AddView(viewer, new FrameLayout.LayoutParams(-1, -1));
+        var screenName = Label("", 20, Ink, bold: true);
+        screenName.SetMaxLines(2);
+        screenName.Ellipsize = TextUtils.TruncateAt.End;
+        screenName.SetPadding(Dp(12), Dp(7), Dp(12), Dp(7));
+        screenName.Background = Shape(Color.Argb(235, Surface.R, Surface.G, Surface.B), Line);
+        screenName.Visibility = ViewStates.Gone;
+        screenName.AccessibilityLiveRegion = AccessibilityLiveRegion.Polite;
+        display.AddView(screenName, new FrameLayout.LayoutParams(-2, -2, GravityFlags.Top | GravityFlags.Start)
+        {
+            LeftMargin = Dp(12), RightMargin = Dp(12), TopMargin = Dp(12)
+        });
+        content.AddView(display, new LinearLayout.LayoutParams(-1, 0, 1));
         AddScreenChat(layer, client, _selected, token);
         var expanded = _screenControlsExpanded || _phoneGuide != null;
         SetControls();
@@ -960,7 +1036,7 @@ public sealed partial class MainActivity : Activity
             }
             return;
         }
-        _ = ViewScreenAsync(client, viewer, status, control, helper, token);
+        _ = ViewScreenAsync(client, viewer, status, screenName, control, helper, token);
 
         void SetControls()
         {
@@ -974,9 +1050,10 @@ public sealed partial class MainActivity : Activity
         }
     }
 
-    private async Task ViewScreenAsync(CompanionClient client, VpsTouchpadView viewer, TextView status,
+    private async Task ViewScreenAsync(CompanionClient client, VpsTouchpadView viewer, TextView status, TextView screenName,
         ScreenControl control, ScreenHelper? helper, CancellationToken token)
     {
+        (string Machine, CompanionChatKey? Chat, string Label)? lastAnnounced = null;
         try
         {
             while (!token.IsCancellationRequested)
@@ -991,7 +1068,10 @@ public sealed partial class MainActivity : Activity
                     var target = _useMainDisplay ? null : _selected;
                     var machine = target?.Key.MachineId ?? _mainDisplay ?? _machines.FirstOrDefault(item => item.State == "Running")?.Id;
                     if (machine == null) throw new InvalidOperationException(Loc.Text("Open a VM on the PC first."));
-                    await foreach (var jpeg in client.FramesAsync(new("screen", target?.Key, machine, Value: CompanionPointer.Mode), token))
+                    CompanionScreenIdentity? identity = null;
+                    var firstFrame = true;
+                    await foreach (var jpeg in client.FramesAsync(new("screen", target?.Key, machine, Value: CompanionPointer.Mode),
+                                       token, connected => identity = connected))
                     {
                         if (CompanionPointer.IsPacket(jpeg))
                         {
@@ -1008,6 +1088,18 @@ public sealed partial class MainActivity : Activity
                         viewer.SetPicture(bitmap, bitmap.Width, bitmap.Height);
                         control.SetDisplay(target?.Key, machine, overview.SupportsScreenControl);
                         helper?.SetDisplay(target?.Key, machine, overview.SupportsHelper);
+                        if (!firstFrame) continue;
+                        firstFrame = false;
+                        var chatScreen = identity?.IsChatScreen ?? (target != null);
+                        var owner = identity?.Owner ?? (chatScreen ? target?.Persona : null);
+                        var label = string.IsNullOrWhiteSpace(owner) ? Loc.Text("Main display")
+                            : chatScreen ? Loc.Format("{0} Chat Screen", owner) : Loc.Format("{0} Screen", owner);
+                        var route = (machine, chatScreen ? target?.Key : null, label);
+                        if (lastAnnounced != route)
+                        {
+                            lastAnnounced = route;
+                            AnnounceScreenName(screenName, label);
+                        }
                     }
                 }
                 catch (Exception ex) when (IsConnectionFailure(ex) || ex is InvalidOperationException)
@@ -1016,6 +1108,8 @@ public sealed partial class MainActivity : Activity
                     control.Disconnect();
                     helper?.Disconnect();
                     viewer.ClearPicture();
+                    screenName.Animate()?.Cancel();
+                    screenName.Visibility = ViewStates.Gone;
                     UpdatePcPicker(Loc.Text("Offline"));
                     status.Text = ConnectionProblem(ex, Loc.Text("Connection lost. Reconnecting…"));
                 }
@@ -1023,6 +1117,17 @@ public sealed partial class MainActivity : Activity
             }
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        finally { screenName.Animate()?.Cancel(); }
+    }
+
+    private static void AnnounceScreenName(TextView name, string title)
+    {
+        name.Animate()?.Cancel();
+        name.Text = title;
+        name.Alpha = 1;
+        name.Visibility = ViewStates.Visible;
+        name.Animate()?.Alpha(0)?.SetStartDelay(2000)?.SetDuration(500)?.WithEndAction(
+            new Java.Lang.Runnable(() => name.Visibility = ViewStates.Gone))?.Start();
     }
 
     private async Task RefreshAsync(CompanionClient client, CompanionRequest request, CancellationToken token,

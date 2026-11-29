@@ -402,18 +402,13 @@ public sealed partial class PersonaBotView
         UiKit.QuietButtons(actionBar);
         var image = new Image { Stretch = Stretch.Uniform };
         // xidentify: what the local model saw in the frame on screen.
-        var tagsByFrame = RecordingTags.Read(recording).GroupBy(f => f.Frame).ToDictionary(g => g.Key, g => g.Last().Tags);
+        var tagsByFrame = RecordingTags.Read(recording).GroupBy(f => f.Frame).ToDictionary(g => g.Key, g => g.Last());
         var seen = new TextBlock { FontSize = 12, Foreground = Brush("#F59E0B"), TextWrapping = TextWrapping.Wrap, IsVisible = tagsByFrame.Count > 0 };
         info.Children.Add(seen);
         void ShowSeen(int frameIndex)
         {
             if (tagsByFrame.Count == 0) return;
-            var tags = tagsByFrame.TryGetValue(frameIndex, out var found) ? found : [];
-            var objects = tags.Where(t => t.Kind == "object").GroupBy(t => t.Label).Select(g => g.Count() > 1 ? $"{g.Key} ×{g.Count()}" : g.Key);
-            var controls = tags.Count(t => t.Kind == "ui");
-            seen.Text = tagsByFrame.ContainsKey(frameIndex)
-                ? Loc.Format("Seen here: {0} · {1} controls", string.Join(", ", objects.DefaultIfEmpty(Loc.Text("no objects"))), controls)
-                : Loc.Text("This frame isn't tagged yet.");
+            seen.Text = RecordingFrameLabel(tagsByFrame.GetValueOrDefault(frameIndex));
         }
         string? shownPath = null;
         DispatcherTimer? playback = null;
@@ -493,6 +488,15 @@ public sealed partial class PersonaBotView
             image.Source = null;
         };
         return content;
+    }
+
+    private static string RecordingFrameLabel(FrameTags? frame)
+    {
+        if (frame == null) return Loc.Text("This frame isn't tagged yet.");
+        var objects = frame.Tags.Where(tag => tag.Kind == "object").GroupBy(tag => tag.Label)
+            .Select(group => group.Count() > 1 ? $"{group.Key} ×{group.Count()}" : group.Key);
+        return Loc.Format("Seen here: {0} · {1} controls", string.Join(", ", objects.DefaultIfEmpty(Loc.Text("no objects"))),
+            frame.Tags.Count(tag => tag.Kind == "ui"));
     }
 
     /// <summary>

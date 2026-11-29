@@ -88,17 +88,21 @@ public sealed class AndroidCompanionTests
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         var token = deadline.Token;
         var screen = new IdleScreen();
+        var identity = new CompanionScreenIdentity("Researcher", true);
         var click = new CompanionPointer(.48f, .72f, .48f, .72f, 3);
         var clicked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         try
         {
             await using var host = new AndroidCompanionHost(IPAddress.Loopback, 0, folder.FullName, new DpapiKeyStore(),
-                (_, _) => Task.FromResult(true), (request, _) => Task.FromResult(new AndroidCompanionHost.Response(new(), screen,
+                (_, _) => Task.FromResult(true), (request, _) => Task.FromResult(new AndroidCompanionHost.Response(new(ScreenIdentity: identity), screen,
                     Pointer: request.Value == CompanionPointer.Mode ? () => clicked.Task.IsCompletedSuccessfully ? click : null : null)));
             var pair = await new CompanionClient(host.Offer()).RequestAsync(new("pair", DeviceName: "Test phone"), token);
             var client = new CompanionClient(Assert.IsType<string>(pair.DeviceCode));
-            await using var frames = client.FramesAsync(new("screen", Value: CompanionPointer.Mode), token).GetAsyncEnumerator();
+            CompanionScreenIdentity? announced = null;
+            await using var frames = client.FramesAsync(new("screen", Value: CompanionPointer.Mode), token,
+                value => announced = value).GetAsyncEnumerator();
             Assert.True(await frames.MoveNextAsync());
+            Assert.Equal(identity, announced);
             Assert.False(CompanionPointer.IsPacket(frames.Current));
             clicked.SetResult();
             Assert.True(await frames.MoveNextAsync());

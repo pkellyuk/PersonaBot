@@ -278,12 +278,7 @@ public sealed partial class PersonaBotView
         return edit;
     }
 
-    private static string RecordingIssueStatusLabel(RecordingIssueStatus status) => status switch
-    {
-        RecordingIssueStatus.Open => Loc.TextFor("issue status", "Open"),
-        RecordingIssueStatus.InProgress => Loc.Text("In progress"),
-        _ => Loc.Text("Closed")
-    };
+    private static string RecordingIssueStatusLabel(RecordingIssueStatus status) => RecordingDetailsLabels.Status(status);
 
     private static ComboBox RecordingCategoryPicker(string? any = null) => RecordingPicker(Loc.Text("Category"),
         (any == null ? Array.Empty<string>() : [any]).Concat(Enum.GetValues<RecordingCategory>().Select(RecordingClassification.DisplayLabel)).ToArray());

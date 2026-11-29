@@ -35,14 +35,15 @@ public sealed partial class PersonaBotView
         return new ContextMenu { ItemsSource = items };
     }
 
-    private async Task OpenRecordingFolderAsync(Recording recording)
+    private async Task<bool> OpenRecordingFolderAsync(Recording recording)
     {
         ArgumentNullException.ThrowIfNull(recording);
         Trace.WriteLine($"PersonaBotView.OpenRecordingFolderAsync enter: {recording.Folder}");
         var launcher = TopLevel.GetTopLevel(this)?.Launcher;
         if (launcher == null) Trace.TraceWarning("PersonaBotView.OpenRecordingFolderAsync: no launcher, folder not opened");
-        if (launcher != null) await launcher.LaunchDirectoryInfoAsync(new DirectoryInfo(recording.Folder));
-        Trace.WriteLine($"PersonaBotView.OpenRecordingFolderAsync exit: launched={launcher != null}");
+        var launched = launcher != null && await launcher.LaunchDirectoryInfoAsync(new DirectoryInfo(recording.Folder));
+        Trace.WriteLine($"PersonaBotView.OpenRecordingFolderAsync exit: launched={launched}");
+        return launched;
     }
 
     /// <summary>Puts a recorded frame on the next message, to show the bot or ask about it.</summary>

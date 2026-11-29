@@ -336,6 +336,22 @@ public sealed partial class MainWindow
                 return new(new(CreatedChat: target.CreateCompanionChat(machineId!, personaId, requestId)));
             case "history" when request.Chat is { } chat:
                 return new(target.CompanionHistory(chat, request.Before));
+            case "recording-list" when request.Chat is { } chat:
+                return new(await target.CompanionRecordingsAsync(chat, request.RecordingStartedAt, request.RecordingId, token));
+            case "recording-search" when request.Chat is { } chat && request.RecordingQuery is { } query:
+                return new(await target.SearchCompanionRecordingsAsync(chat, query, request.RecordingId, token));
+            case "recording-timeline" or "recording-frames" when request.Chat is { } chat &&
+                    request.RecordingId is { Length: > 0 and <= 128 } id && !string.IsNullOrWhiteSpace(id):
+                return new(await target.CompanionRecordingAsync(chat, id,
+                    request.Action == "recording-frames" ? request.RecordingOffset : null, token, request.ImagePosition));
+            case "recording-delete" or "recording-folder" when request.Chat is { } chat &&
+                    request.RecordingId is { Length: > 0 and <= 128 } id && !string.IsNullOrWhiteSpace(id):
+                return new(await target.ManageCompanionRecordingAsync(chat, id, request.Action == "recording-delete", token));
+            case "recording-review-start" or "recording-review-status" or "recording-review-cancel" when request.Chat is { } chat:
+                return new(target.CompanionReview(chat, request.Action));
+            case "recording-edit" when request.Chat is { } chat && request.RecordingEdit is { } edit &&
+                    request.RecordingId is { Length: > 0 and <= 128 } id && !string.IsNullOrWhiteSpace(id):
+                return new(await target.SaveCompanionRecordingAsync(chat, id, edit, token));
             case "spoken-reply" when request.Chat is { } chat && request.MessageTime is { } time:
                 return new(await target.CompanionSpokenReplyAsync(chat, time, token));
             case "chat-command" when request.Chat is { } chat && request.Text is { Length: > 0 and <= 4_000 } command &&
@@ -362,7 +378,8 @@ public sealed partial class MainWindow
                 return new(new());
             case "screen":
                 return target.CompanionScreen(request.Chat) is { } screen
-                    ? new(new(), screen, Pointer: request.Value == CompanionPointer.Mode ? () => target.ReadCompanionPointer(screen) : null)
+                    ? new(new(ScreenIdentity: target.CompanionScreenOwner(screen, request.Chat)), screen,
+                        Pointer: request.Value == CompanionPointer.Mode ? () => target.ReadCompanionPointer(screen) : null)
                     : new(new(Error: Loc.Text("This display is not available. Start the VM or open the chat’s desktop on the PC.")));
             default:
                 return new(new(Error: Loc.Text("Invalid companion request.")));

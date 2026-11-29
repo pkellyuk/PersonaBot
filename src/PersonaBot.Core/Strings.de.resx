@@ -427,6 +427,9 @@ Die Reparatur wurde nicht überprüft, die Originalscheibe wurde beibehalten.</v
   <data name="BOTS AT WORK" xml:space="preserve">
     <value>BODEN BEI DER ARBEIT</value>
   </data>
+  <data name="Back" xml:space="preserve">
+    <value>Zurück</value>
+  </data>
   <data name="Back from settings" xml:space="preserve">
     <value>Zurück aus den Einstellungen</value>
   </data>
@@ -763,6 +766,9 @@ Die Reparatur wurde nicht überprüft, die Originalscheibe wurde beibehalten.</v
   <data name="Classified {0} of {1} screenshots. {2} skipped." xml:space="preserve">
     <value>Klassifiziertes {0} von {1} Screenshots. {2} übersprungen.</value>
   </data>
+  <data name="Classify" xml:space="preserve">
+    <value>Klassifizieren</value>
+  </data>
   <data name="Classify uncategorized screenshots" xml:space="preserve">
     <value>Klassifizieren Sie nicht kategorisierte Screenshots</value>
   </data>
@@ -846,6 +852,9 @@ Die Reparatur wurde nicht überprüft, die Originalscheibe wurde beibehalten.</v
   </data>
   <data name="Collapse VM controls" xml:space="preserve">
     <value>Collapse VM-Kontrollen</value>
+  </data>
+  <data name="Collapse chat header" xml:space="preserve">
+    <value>Chat-Kopfbereich einklappen</value>
   </data>
   <data name="Collapse mini chat" xml:space="preserve">
     <value>Collapse Mini-Chat</value>
@@ -994,11 +1003,20 @@ Die Reparatur wurde nicht überprüft, die Originalscheibe wurde beibehalten.</v
   <data name="Could not load earlier messages." xml:space="preserve">
     <value>Frühere Nachrichten konnten nicht geladen werden.</value>
   </data>
+  <data name="Could not load recordings. Check your connection to the PC." xml:space="preserve">
+    <value>Aufnahmen konnten nicht geladen werden. Prüfe die Verbindung zum PC.</value>
+  </data>
   <data name="Could not load recordings. {0}" xml:space="preserve">
     <value>Es konnten keine Aufnahmen geladen werden. {0}</value>
   </data>
   <data name="Could not load the calendar." xml:space="preserve">
     <value>Der Kalender konnte nicht geladen werden.</value>
+  </data>
+  <data name="Could not load this frame." xml:space="preserve">
+    <value>Dieses Bild konnte nicht geladen werden.</value>
+  </data>
+  <data name="Could not load this recording." xml:space="preserve">
+    <value>Diese Aufnahme konnte nicht geladen werden.</value>
   </data>
   <data name="Could not look up the PC’s remote address." xml:space="preserve">
     <value>Konnte die Remote-Adresse des PCs nicht nachschlagen.</value>
@@ -1026,6 +1044,9 @@ Die Reparatur wurde nicht überprüft, die Originalscheibe wurde beibehalten.</v
   </data>
   <data name="Could not restore remote access. Check the directory settings." xml:space="preserve">
     <value>Fernzugriff konnte nicht wiederhergestellt werden. Überprüfen Sie die Verzeichniseinstellungen.</value>
+  </data>
+  <data name="Could not save recording details." xml:space="preserve">
+    <value>Die Aufnahmedetails konnten nicht gespeichert werden.</value>
   </data>
   <data name="Could not save the paired phone list." xml:space="preserve">
     <value>Konnte die gepaarte telefonliste nicht speichern.</value>
@@ -1536,6 +1557,9 @@ Die Reparatur wurde nicht überprüft, die Originalscheibe wurde beibehalten.</v
   </data>
   <data name="Expand VM controls" xml:space="preserve">
     <value>VM-Kontrollen erweitern</value>
+  </data>
+  <data name="Expand chat header" xml:space="preserve">
+    <value>Chat-Kopfbereich ausklappen</value>
   </data>
   <data name="Expand mini chat" xml:space="preserve">
     <value>Erweitern Sie Mini-Chat</value>
@@ -2254,6 +2278,12 @@ Die Reparatur wurde nicht überprüft, die Originalscheibe wurde beibehalten.</v
   <data name="Loading image…" xml:space="preserve">
     <value>Ladebild...</value>
   </data>
+  <data name="Loading recordings…" xml:space="preserve">
+    <value>Aufnahmen werden geladen …</value>
+  </data>
+  <data name="Loading recording…" xml:space="preserve">
+    <value>Aufnahme wird geladen …</value>
+  </data>
   <data name="Loading…" xml:space="preserve">
     <value>Beladung...</value>
   </data>
@@ -2508,6 +2538,9 @@ Die Reparatur wurde nicht überprüft, die Originalscheibe wurde beibehalten.</v
   </data>
   <data name="No plan yet" xml:space="preserve">
     <value>Noch kein Plan</value>
+  </data>
+  <data name="No recordings in this chat." xml:space="preserve">
+    <value>Keine Aufnahmen in diesem Chat.</value>
   </data>
   <data name="No recordings match." xml:space="preserve">
     <value>Keine Aufnahmen stimmen überein.</value>
@@ -3070,8 +3103,20 @@ Die Reparatur wurde nicht überprüft, die Originalscheibe wurde beibehalten.</v
   <data name="Recording by {0} · {1:dddd d MMM, HH:mm:ss}" xml:space="preserve">
     <value>Aufnahme von {0} · {1:dddd d MMM, HH:mm:ss}</value>
   </data>
+  <data name="Recording actions" xml:space="preserve">
+    <value>Aufnahmeaktionen</value>
+  </data>
   <data name="Recording by {0}, {1:d MMM HH:mm:ss}" xml:space="preserve">
     <value>Aufnahme von {0}, {1:d MMM HH:mm:ss}</value>
+  </data>
+  <data name="Recording details" xml:space="preserve">
+    <value>Aufnahmedetails</value>
+  </data>
+  <data name="Recording in progress" xml:space="preserve">
+    <value>Aufnahme läuft</value>
+  </data>
+  <data name="Recording position" xml:space="preserve">
+    <value>Wiedergabeposition</value>
   </data>
   <data name="Recording the desktop to the timeline: press ■ Stop when done." xml:space="preserve">
     <value>Aufzeichnen des Desktops auf die Timeline: Drücken Sie ■ Stoppen Sie, wenn Sie fertig sind.</value>
@@ -3288,6 +3333,9 @@ Die Reparatur wurde nicht überprüft, die Originalscheibe wurde beibehalten.</v
   </data>
   <data name="Resume goal" xml:space="preserve">
     <value>Ziel fortsetzen</value>
+  </data>
+  <data name="Retry" xml:space="preserve">
+    <value>Erneut versuchen</value>
   </data>
   <data name="Retry image" xml:space="preserve">
     <value>Wiederholbild</value>
@@ -4648,6 +4696,9 @@ Die Reparatur wurde nicht überprüft, die Originalscheibe wurde beibehalten.</v
   <data name="This display is not available. Start the VM or open the chat’s desktop on the PC." xml:space="preserve">
     <value>Starten sie die vm oder öffnen sie den desktop des chats auf dem pc.</value>
   </data>
+  <data name="This frame is unavailable." xml:space="preserve">
+    <value>Dieses Bild ist nicht verfügbar.</value>
+  </data>
   <data name="This frame isn't tagged yet." xml:space="preserve">
     <value>Dieser Frame ist noch nicht getaggt.</value>
   </data>
@@ -4821,6 +4872,9 @@ Die Reparatur wurde nicht überprüft, die Originalscheibe wurde beibehalten.</v
   </data>
   <data name="Update PersonaBot on the PC to use the helper." xml:space="preserve">
     <value>Aktualisieren Sie PersonaBot auf dem PC, um den Helfer zu verwenden.</value>
+  </data>
+  <data name="Update PersonaBot on your PC to view recordings here." xml:space="preserve">
+    <value>Aktualisiere PersonaBot auf deinem PC, um hier Aufnahmen anzusehen.</value>
   </data>
   <data name="Update PersonaBot on your PC to view the calendar." xml:space="preserve">
     <value>Aktualisiere PersonaBot auf deinem PC, um den Kalender anzuzeigen.</value>
@@ -5708,5 +5762,8 @@ Ihre Steuerung ist ausgeschaltet, so dass nur ich den Desktop verwenden kann. {1
   </data>
   <data name="Any issue status" xml:space="preserve">
     <value>Jeder Status</value>
+  </data>
+  <data name="Filters" xml:space="preserve">
+    <value>Filter</value>
   </data>
 </root>

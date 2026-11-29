@@ -20,6 +20,7 @@ public sealed partial class PersonaBotView
     private readonly TextBox _personPasswordAgain = new() { PasswordChar = '●', PlaceholderText = Loc.Text("The same password again") };
     private bool _personUserEdited;
     private bool _personFormWired;
+    private IGuestRuntime? _personAccountRuntime;
 
     /// <summary>Asked once per run of the app, however many machine tabs are open.</summary>
     private static bool _personPromptShown;
@@ -151,8 +152,11 @@ public sealed partial class PersonaBotView
     /// </summary>
     private async Task ApplyPersonAccountAsync(CancellationToken token)
     {
+        var runtime = _vm;
+        if (runtime == null || !ReferenceEquals(runtime, _personAccountRuntime) || _closing)
+            return;
         var account = PersonAccounts.Load();
-        if (account == null || _vm == null || CurrentProfile.AccountStyle != GuestAccountStyle.Debian)
+        if (account == null || CurrentProfile.AccountStyle != GuestAccountStyle.Debian)
         {
             Trace.WriteLine($"PersonaBotView.ApplyPersonAccountAsync: nothing to do (account={account != null}, vm={_vm != null}, style={CurrentProfile.AccountStyle})");
             return;
@@ -160,7 +164,7 @@ public sealed partial class PersonaBotView
         Trace.WriteLine($"PersonaBotView.ApplyPersonAccountAsync enter: {account.LinuxUser}");
         try
         {
-            var output = await _vm.Shell.ExecuteAsync(PersonAccounts.GuestScript(account), token);
+            var output = await runtime.Shell.ExecuteAsync(PersonAccounts.GuestScript(account), token);
             Trace.WriteLine($"PersonaBotView.ApplyPersonAccountAsync exit: {output.Trim()}");
             var ready = output.Contains($"PERSONABOT_PERSON_ACCOUNT {account.LinuxUser} ready", StringComparison.Ordinal);
             Trace.WriteLine($"PersonaBotView.ApplyPersonAccountAsync: {account.LinuxUser} ready={ready}");

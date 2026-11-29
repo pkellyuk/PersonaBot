@@ -1,12 +1,19 @@
 using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Interactivity;
 using Avalonia.Media;
+using Avalonia.Threading;
+using PersonaBot.Mascot;
 
 namespace PersonaBot.Mac;
 
 public sealed class MacWindow : Window
 {
     private readonly PersonaBotView _view;
+    private readonly MascotLayer _mascots = new();
+    private readonly MascotCompanion _companion;
     private bool _allowClose;
+    private bool _tourRunning;
 
     public MacWindow(bool preview = false)
     {
@@ -20,13 +27,35 @@ public sealed class MacWindow : Window
         // The bundle's .icns gives the Dock icon; this covers runs outside the .app (dotnet run).
         Icon = AppIcon.Load();
         _view = new PersonaBotView(new MacPlatform(), preview);
+        HelperBotMode.Load(_view.SharedSettings);
+        _companion = new MascotCompanion(_mascots, this, () => _view.CurrentPersona, () => _view);
+        Content = new Panel { Children = { _view, _mascots } };
+        Opened += (_, _) =>
+        {
+            HelperBotMode.Changed += OnHelperModeChanged;
+            ApplyHelperMode();
+        };
+        Closed += (_, _) =>
+        {
+            HelperBotMode.Changed -= OnHelperModeChanged;
+            _companion.Stop();
+        };
+        AddHandler(KeyDownEvent, (_, args) =>
+        {
+            if (args.Key != Key.F1) return;
+            if (args.KeyModifiers == KeyModifiers.Shift)
+                HelperBotMode.Set(HelperBotMode.Next(HelperBotMode.Current), _view.SharedSettings, save: !preview);
+            else if (args.KeyModifiers == KeyModifiers.None)
+                _ = RunMascotTourAsync();
+            else return;
+            args.Handled = true;
+        }, RoutingStrategies.Tunnel);
         _view.ShutdownCompleted += () =>
         {
             MacLog.Write("MacWindow shutdown completed");
             _allowClose = true;
             Close();
         };
-        Content = _view;
         Closing += (_, args) =>
         {
             if (_allowClose)
@@ -41,5 +70,37 @@ public sealed class MacWindow : Window
             }
         };
         MacLog.Write("MacWindow.ctor exit");
+    }
+
+    private void OnHelperModeChanged(string mode) => Dispatcher.UIThread.Post(ApplyHelperMode);
+
+    private void ApplyHelperMode()
+    {
+        var mode = HelperBotMode.Current;
+        _mascots.Quiet = _companion.Quiet = mode == HelperBotMode.Quiet;
+        if (mode == HelperBotMode.Off)
+            _companion.Stop();
+        else if (IsVisible && !_view.IsClosing && !_tourRunning)
+            _companion.Start();
+    }
+
+    private async Task RunMascotTourAsync()
+    {
+        if (_tourRunning || _view.IsClosing) return;
+        _tourRunning = true;
+        _companion.Stop();
+        try
+        {
+            await MascotTour.RunAsync(_mascots, this, _view.CurrentPersona, _view.AllPersonas);
+        }
+        catch (Exception ex)
+        {
+            MacLog.Write("Mascot tour failed: " + ex);
+        }
+        finally
+        {
+            _tourRunning = false;
+            ApplyHelperMode();
+        }
     }
 }

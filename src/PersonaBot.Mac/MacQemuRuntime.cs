@@ -144,7 +144,7 @@ public sealed class MacQemuRuntime : IGuestRuntime
                 }
                 await Task.Delay(1000, bootTimeout.Token);
             }
-            await Transport.ConnectAsync(shellPort, bootTimeout.Token);
+            await ConnectGuestConsoleAsync(shellPort, bootTimeout.Token);
             DisplayReady?.Invoke();
             MacLog.Write($"MacQemuRuntime.StartAsync exit: guest ready after {watch.Elapsed.TotalSeconds:F1}s");
         }
@@ -157,6 +157,29 @@ public sealed class MacQemuRuntime : IGuestRuntime
         {
             await DisposeAsync();
             throw;
+        }
+    }
+
+    private async Task ConnectGuestConsoleAsync(int port, CancellationToken token)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            ThrowIfExited();
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+            deadline.CancelAfter(TimeSpan.FromSeconds(20));
+            try
+            {
+                await Transport.ConnectAsync(port, deadline.Token);
+                return;
+            }
+            catch (Exception ex) when (!token.IsCancellationRequested &&
+                ex is OperationCanceledException or IOException or SocketException)
+            {
+                if (attempt == 3)
+                    throw new IOException(Loc.Text("Debian's desktop started, but the guest console did not respond after three attempts. Check Vm/guest-boot.log."), ex);
+                MacLog.Write($"Guest console attempt {attempt} failed; reconnecting");
+                await Task.Delay(1000, token);
+            }
         }
     }
 

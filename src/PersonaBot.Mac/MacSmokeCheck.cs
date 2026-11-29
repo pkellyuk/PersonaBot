@@ -42,7 +42,9 @@ public static class MacSmokeCheck
             Require(web.Contains("Example Domain") && Success(web), "public HTTPS");
             var computer = new GuestComputer(runtime);
             await tools.ExecuteAsync("cu_begin", "{\"reason\":\"Mac offline smoke test\"}", timeout.Token);
-            computer.Click(new ScreenPoint(640, 400));
+            var focus = await runtime.Shell.ExecuteAsync("window=$(xdotool search --onlyvisible --class firefox | head -n 1); test -n \"$window\" && xdotool windowactivate --sync \"$window\" && xdotool getactivewindow getwindowname", timeout.Token);
+            Require(Success(focus), "focus Firefox");
+            Report("Firefox window focused: " + focus.Split('\n')[0].Trim());
             computer.PressKeys("ctrl+l");
             computer.TypeText("https://example.com\n");
             var title = "";
@@ -54,6 +56,12 @@ public static class MacSmokeCheck
                 {
                     break;
                 }
+            }
+            if (!title.Contains("Example Domain", StringComparison.Ordinal))
+            {
+                var diagnosticFrame = await runtime.CaptureAsync(timeout.Token);
+                await File.WriteAllBytesAsync(Path.Combine(Settings.Root, "navigation-timeout.png"), diagnosticFrame, timeout.Token);
+                Report("Firefox navigation timed out; active window title: " + title.Split('\n')[0].Trim());
             }
             Require(title.Contains("Example Domain"), "typed URL and Firefox title");
             await Task.Delay(1500, timeout.Token);

@@ -55,7 +55,7 @@ cat > /usr/local/bin/personabot-desktop <<'EOF'
 set -euo pipefail
 export DISPLAY=:0 LANG=C.UTF-8
 icewm-session &
-firefox-esr --no-remote --profile /home/personabot/.mozilla/firefox/personabot about:blank &
+MOZ_DISABLE_AUTO_SAFE_MODE=1 firefox-esr --no-remote --profile /home/personabot/.mozilla/firefox/personabot about:blank &
 wait
 EOF
 cat > /usr/local/bin/personabot-session <<'EOF'
@@ -83,6 +83,16 @@ echo 'PersonaBot Firefox startup timed out' > /dev/ttyAMA0
 exit 1
 EOF
 chmod 755 /usr/local/bin/personabot-session /usr/local/bin/personabot-desktop
+cat > /usr/local/sbin/personabot-reserve-display <<'EOF'
+#!/bin/sh
+for unit in sddm gdm gdm3 lightdm lxdm xdm slim nodm; do
+    systemctl mask "$unit.service" >/dev/null 2>&1 || :
+    systemctl --no-block stop "$unit.service" >/dev/null 2>&1 || :
+done
+EOF
+chmod 755 /usr/local/sbin/personabot-reserve-display
+/usr/local/sbin/personabot-reserve-display
+systemctl mask getty@tty1.service
 cat > /etc/systemd/system/personabot-desktop.service <<'EOF'
 [Unit]
 Description=PersonaBot isolated Linux testing desktop
@@ -92,6 +102,7 @@ ConditionPathExists=/opt/personabot/provisioned
 [Service]
 Type=simple
 Environment=DISPLAY=:0
+ExecStartPre=/usr/local/sbin/personabot-reserve-display
 # Access control is local to the guest; the X server never listens on TCP.
 ExecStart=/usr/bin/xinit /usr/local/bin/personabot-session -- /usr/lib/xorg/Xorg :0 vt1 -ac -s 0 -nolisten tcp -noreset
 Restart=on-failure
@@ -103,5 +114,6 @@ WantedBy=graphical.target
 EOF
 systemctl daemon-reload
 systemctl enable personabot-desktop.service
+systemctl set-default graphical.target
 touch /opt/personabot/provisioned
 echo 'PersonaBot provisioning exit; cloud-init will reboot into the desktop kernel' > /dev/ttyAMA0

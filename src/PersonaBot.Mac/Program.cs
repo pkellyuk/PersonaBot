@@ -93,6 +93,7 @@ public sealed class MacApplication : Application
     public override void Initialize()
     {
         MacLog.Write("MacApplication.Initialize enter");
+        Name = Brand.Name;
         RequestedThemeVariant = Avalonia.Styling.ThemeVariant.Dark;
         Styles.Add(new FluentTheme());
         UiKit.StyleMenus(this);

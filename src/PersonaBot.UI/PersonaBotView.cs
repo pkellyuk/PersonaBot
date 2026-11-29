@@ -49,6 +49,7 @@ public sealed partial class PersonaBotView : UserControl
 
     /// <summary>Raised when the view has shut down safely and the host may close.</summary>
     public event Action? ShutdownCompleted;
+    public Settings SharedSettings => _settings;
 
     public PersonaBotView(IPersonaBotPlatform platform, bool preview = false, string? machineId = null, bool machineTabs = false, Settings? sharedSettings = null)
     {
@@ -332,6 +333,7 @@ public sealed partial class PersonaBotView : UserControl
             System.Diagnostics.Trace.WriteLine($"PersonaBotView.BootAsync: guest started, restored={_vm.Restored}; running after-start steps");
             await StartupStageAsync(Loc.Text("Checking the desktop"), TimeSpan.FromMinutes(2),
                 ct => _platform.AfterStartAsync(_vm, machineSettings, SetStatus, ct), startupToken);
+            _personAccountRuntime = started;
             System.Diagnostics.Trace.WriteLine("PersonaBotView.BootAsync: applying the person's account");
             await StartupStageAsync(Loc.Text("Checking your Linux account"), TimeSpan.FromSeconds(30), ApplyPersonAccountAsync, startupToken);
             // The desktop may have come up at another size than asked (a mode the guest's display lacks).

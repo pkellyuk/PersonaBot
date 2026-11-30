@@ -5772,4 +5772,64 @@ Click to open its chat.</value>
   <data name="Filters" xml:space="preserve">
     <value>Filters</value>
   </data>
+  <data name="Activity log" xml:space="preserve">
+    <value>Activity log</value>
+  </data>
+  <data name="Success" xml:space="preserve">
+    <value>Success</value>
+  </data>
+  <data name="Failure" xml:space="preserve">
+    <value>Failure</value>
+  </data>
+  <data name="Needs attention" xml:space="preserve">
+    <value>Needs attention</value>
+  </data>
+  <data name="All statuses" xml:space="preserve">
+    <value>All statuses</value>
+  </data>
+  <data name="Search bots, chats, or actions…" xml:space="preserve">
+    <value>Search bots, chats, or actions…</value>
+  </data>
+  <data name="Scheduled task" xml:space="preserve">
+    <value>Scheduled task</value>
+  </data>
+  <data name="Open chat" xml:space="preserve">
+    <value>Open chat</value>
+  </data>
+  <data name="Could not load activity." xml:space="preserve">
+    <value>Could not load activity.</value>
+  </data>
+  <data name="Update PersonaBot on your PC to view activity." xml:space="preserve">
+    <value>Update PersonaBot on your PC to view activity.</value>
+  </data>
+  <data name="Run history" xml:space="preserve">
+    <value>Run history</value>
+  </data>
+  <data name="No runs yet." xml:space="preserve">
+    <value>No runs yet.</value>
+  </data>
+  <data name="Could not load run history." xml:space="preserve">
+    <value>Could not load run history.</value>
+  </data>
+  <data name="Edit booking" xml:space="preserve">
+    <value>Edit booking</value>
+  </data>
+  <data name="Update PersonaBot on your PC to view run history." xml:space="preserve">
+    <value>Update PersonaBot on your PC to view run history.</value>
+  </data>
+  <data name="Run now" xml:space="preserve">
+    <value>Run now</value>
+  </data>
+  <data name="Run requested. Follow it in Activity." xml:space="preserve">
+    <value>Run requested. Follow it in Activity.</value>
+  </data>
+  <data name="This booking is already running." xml:space="preserve">
+    <value>This booking is already running.</value>
+  </data>
+  <data name="This booking is already running or no longer available." xml:space="preserve">
+    <value>This booking is already running or no longer available.</value>
+  </data>
+  <data name="Could not start the booking." xml:space="preserve">
+    <value>Could not start the booking.</value>
+  </data>
 </root>

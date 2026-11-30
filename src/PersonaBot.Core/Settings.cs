@@ -110,6 +110,12 @@ public sealed class Settings
     public double CalendarWindowX { get; set; } = .5;
     public double CalendarWindowY { get; set; } = .1;
 
+    /// <summary>Activity log geometry. Until moved or resized, it opens with the calendar's layout.</summary>
+    public double? ActivityWindowWidth { get; set; }
+    public double? ActivityWindowHeight { get; set; }
+    public double? ActivityWindowX { get; set; }
+    public double? ActivityWindowY { get; set; }
+
     /// <summary>The floating VM window (machines and snapshots).</summary>
     public double VmWindowWidth { get; set; } = 720;
     public double VmWindowHeight { get; set; } = 640;

@@ -5772,4 +5772,64 @@ Tiny Core のデスクトップ設定を復元しました。</value>
   <data name="Filters" xml:space="preserve">
     <value>フィルター</value>
   </data>
+  <data name="Activity log" xml:space="preserve">
+    <value>アクティビティログ</value>
+  </data>
+  <data name="Success" xml:space="preserve">
+    <value>成功</value>
+  </data>
+  <data name="Failure" xml:space="preserve">
+    <value>失敗</value>
+  </data>
+  <data name="Needs attention" xml:space="preserve">
+    <value>要確認</value>
+  </data>
+  <data name="All statuses" xml:space="preserve">
+    <value>すべての状態</value>
+  </data>
+  <data name="Search bots, chats, or actions…" xml:space="preserve">
+    <value>ボット、チャット、操作を検索…</value>
+  </data>
+  <data name="Scheduled task" xml:space="preserve">
+    <value>スケジュール済みタスク</value>
+  </data>
+  <data name="Open chat" xml:space="preserve">
+    <value>チャットを開く</value>
+  </data>
+  <data name="Could not load activity." xml:space="preserve">
+    <value>アクティビティを読み込めませんでした。</value>
+  </data>
+  <data name="Update PersonaBot on your PC to view activity." xml:space="preserve">
+    <value>アクティビティを表示するには、PC の PersonaBot を更新してください。</value>
+  </data>
+  <data name="Run history" xml:space="preserve">
+    <value>実行履歴</value>
+  </data>
+  <data name="No runs yet." xml:space="preserve">
+    <value>実行履歴はまだありません。</value>
+  </data>
+  <data name="Could not load run history." xml:space="preserve">
+    <value>実行履歴を読み込めませんでした。</value>
+  </data>
+  <data name="Edit booking" xml:space="preserve">
+    <value>予約を編集</value>
+  </data>
+  <data name="Update PersonaBot on your PC to view run history." xml:space="preserve">
+    <value>実行履歴を表示するには、PC の PersonaBot を更新してください。</value>
+  </data>
+  <data name="Run now" xml:space="preserve">
+    <value>今すぐ実行</value>
+  </data>
+  <data name="Run requested. Follow it in Activity." xml:space="preserve">
+    <value>実行をリクエストしました。アクティビティで確認できます。</value>
+  </data>
+  <data name="This booking is already running." xml:space="preserve">
+    <value>この予約はすでに実行中です。</value>
+  </data>
+  <data name="This booking is already running or no longer available." xml:space="preserve">
+    <value>この予約はすでに実行中か、利用できなくなりました。</value>
+  </data>
+  <data name="Could not start the booking." xml:space="preserve">
+    <value>予約を開始できませんでした。</value>
+  </data>
 </root>

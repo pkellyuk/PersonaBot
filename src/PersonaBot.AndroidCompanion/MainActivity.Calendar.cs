@@ -91,7 +91,7 @@ public sealed partial class MainActivity
                         AddSpaced(bookings, Label(day.ToString("dddd, d MMMM", Loc.Culture), 15, bold: true), 12);
                         lastDay = day;
                     }
-                    AddSpaced(bookings, CalendarBookingCard(booking, token), 4);
+                        AddSpaced(bookings, CalendarBookingCard(booking, client, token), 4);
                 }
                 nextOffset = page.NextOffset;
                 status.Text = offset == 0 && page.Bookings.Count == 0 ? Loc.Text("No bookings this week.") : "";
@@ -123,7 +123,7 @@ public sealed partial class MainActivity
         return $"{week.ToString(week.Year == end.Year ? "d MMM" : "d MMM yyyy", Loc.Culture)} – {end.ToString("d MMM yyyy", Loc.Culture)}";
     }
 
-    private View CalendarBookingCard(CompanionBooking booking, CancellationToken token)
+    private View CalendarBookingCard(CompanionBooking booking, CompanionClient client, CancellationToken token)
     {
         var when = $"{booking.Start.ToString("t", Loc.Culture)}–{booking.End.ToString(
             booking.Start.Date == booking.End.Date ? "t" : "g", Loc.Culture)}";
@@ -139,8 +139,6 @@ public sealed partial class MainActivity
             (booking.NeedsDesktop ? Loc.Text(" · uses the desktop") : Loc.Text(" · no desktop")) + repeat;
         var card = Card(Label(booking.Title, 16, bold: true),
             Label(info, 13, booking.Colour is { } colour ? PersonaColour(colour) : Muted));
-        if (string.IsNullOrWhiteSpace(booking.Instructions)) return card;
-
         card.Clickable = true;
         card.Focusable = true;
         card.Click += (_, _) =>
@@ -149,8 +147,25 @@ public sealed partial class MainActivity
             var details = Column();
             details.SetPadding(Dp(18), 0, Dp(18), Dp(12));
             details.AddView(Label(info, 14, Muted));
-            AddSpaced(details, Label(Loc.Text("Instructions"), 15, bold: true));
-            details.AddView(Label(booking.Instructions, 15, selectable: true));
+            var runNow = ActionButton(Loc.Text("Run now"), primary: true);
+            var runStatus = Label("", 14, Muted);
+            runNow.Visibility = booking.SupportsRunNow && booking.BookingId != null ? ViewStates.Visible : ViewStates.Gone;
+            runStatus.Visibility = ViewStates.Gone;
+            AddSpaced(details, runNow, 6);
+            details.AddView(runStatus);
+            AddSpaced(details, Label(Loc.Text("Run history"), 15, bold: true));
+            var rows = Column();
+            details.AddView(rows);
+            var status = Label("", 14, Muted);
+            details.AddView(status);
+            var more = ActionButton(Loc.Text("Load more"));
+            more.Visibility = ViewStates.Gone;
+            AddSpaced(details, more, 6);
+            if (!string.IsNullOrWhiteSpace(booking.Instructions))
+            {
+                AddSpaced(details, Label(Loc.Text("Instructions"), 15, bold: true));
+                details.AddView(Label(booking.Instructions, 15, selectable: true));
+            }
             var scroll = new ScrollView(this);
             scroll.AddView(details);
             using var builder = Dialog();
@@ -158,9 +173,82 @@ public sealed partial class MainActivity
             builder.SetView(scroll);
             builder.SetPositiveButton(Loc.Text("Done"), (_, _) => { });
             var dialog = builder.Create()!;
+            var lifetime = CancellationTokenSource.CreateLinkedTokenSource(token);
+            var stop = lifetime.Token;
             var registration = token.Register(() => RunOnUiThread(dialog.Dismiss));
-            dialog.DismissEvent += (_, _) => registration.Dispose();
+            dialog.DismissEvent += (_, _) => { registration.Dispose(); lifetime.Cancel(); lifetime.Dispose(); };
+            var offset = 0;
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            var loading = false;
+            more.Click += async (_, _) => await LoadRunsAsync();
+            runNow.Click += async (_, _) =>
+            {
+                if (stop.IsCancellationRequested) return;
+                runNow.Enabled = false;
+                runStatus.Visibility = ViewStates.Visible;
+                runStatus.Text = Loc.Text("Loading…");
+                try
+                {
+                    var reply = await client.RequestAsync(new("calendar-run-now", BookingId: booking.BookingId), stop);
+                    if (!stop.IsCancellationRequested)
+                        runStatus.Text = reply.Error ?? reply.Notice ?? Loc.Text("Could not start the booking.");
+                }
+                catch (Exception ex) when (IsConnectionFailure(ex))
+                {
+                    if (!stop.IsCancellationRequested) runStatus.Text = Loc.Text("Could not start the booking.");
+                }
+                finally { if (!stop.IsCancellationRequested) runNow.Enabled = true; }
+            };
             dialog.Show();
+            _ = LoadRunsAsync();
+
+            async Task LoadRunsAsync()
+            {
+                if (loading || stop.IsCancellationRequested) return;
+                if (booking.BookingId == null)
+                {
+                    status.Text = Loc.Text("Update PersonaBot on your PC to view run history.");
+                    return;
+                }
+                loading = true;
+                more.Visibility = ViewStates.Gone;
+                status.Visibility = ViewStates.Visible;
+                status.Text = Loc.Text("Loading…");
+                try
+                {
+                    var reply = await client.RequestAsync(new("calendar-runs", CalendarOffset: offset, BookingId: booking.BookingId), stop);
+                    if (stop.IsCancellationRequested) return;
+                    if (!reply.SupportsActivityLog)
+                    {
+                        status.Text = Loc.Text("Update PersonaBot on your PC to view run history.");
+                        return;
+                    }
+                    if (reply.ActivityLog is not { } page)
+                    {
+                        ShowError(reply.Error ?? Loc.Text("Could not load run history."));
+                        return;
+                    }
+                    foreach (var run in page.Items.Where(run => seen.Add(run.Id)))
+                        AddSpaced(rows, ActivityCard(run, client, stop, bookingHistory: true), 6);
+                    offset += page.Items.Count;
+                    status.Text = Loc.Text("No runs yet.");
+                    status.Visibility = offset == 0 ? ViewStates.Visible : ViewStates.Gone;
+                    more.Text = Loc.Text("Load more");
+                    more.Visibility = page.HasMore ? ViewStates.Visible : ViewStates.Gone;
+                }
+                catch (Exception ex) when (IsConnectionFailure(ex))
+                {
+                    if (!stop.IsCancellationRequested) ShowError(Loc.Text("Could not load run history."));
+                }
+                finally { loading = false; }
+            }
+
+            void ShowError(string text)
+            {
+                status.Text = text;
+                more.Text = Loc.Text("Try again");
+                more.Visibility = ViewStates.Visible;
+            }
         };
         return card;
     }

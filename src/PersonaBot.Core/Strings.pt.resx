@@ -5766,4 +5766,64 @@ O reparo não passou na verificação. O disco original foi mantido.</value>
   <data name="Filters" xml:space="preserve">
     <value>Filtros</value>
   </data>
+  <data name="Activity log" xml:space="preserve">
+    <value>Registo de atividade</value>
+  </data>
+  <data name="Success" xml:space="preserve">
+    <value>Sucesso</value>
+  </data>
+  <data name="Failure" xml:space="preserve">
+    <value>Falha</value>
+  </data>
+  <data name="Needs attention" xml:space="preserve">
+    <value>Requer atenção</value>
+  </data>
+  <data name="All statuses" xml:space="preserve">
+    <value>Todos os estados</value>
+  </data>
+  <data name="Search bots, chats, or actions…" xml:space="preserve">
+    <value>Pesquisar bots, conversas ou ações…</value>
+  </data>
+  <data name="Scheduled task" xml:space="preserve">
+    <value>Tarefa agendada</value>
+  </data>
+  <data name="Open chat" xml:space="preserve">
+    <value>Abrir conversa</value>
+  </data>
+  <data name="Could not load activity." xml:space="preserve">
+    <value>Não foi possível carregar a atividade.</value>
+  </data>
+  <data name="Update PersonaBot on your PC to view activity." xml:space="preserve">
+    <value>Atualize o PersonaBot no PC para ver a atividade.</value>
+  </data>
+  <data name="Run history" xml:space="preserve">
+    <value>Histórico de execuções</value>
+  </data>
+  <data name="No runs yet." xml:space="preserve">
+    <value>Ainda não há execuções.</value>
+  </data>
+  <data name="Could not load run history." xml:space="preserve">
+    <value>Não foi possível carregar o histórico de execuções.</value>
+  </data>
+  <data name="Edit booking" xml:space="preserve">
+    <value>Editar reserva</value>
+  </data>
+  <data name="Update PersonaBot on your PC to view run history." xml:space="preserve">
+    <value>Atualize o PersonaBot no PC para ver o histórico de execuções.</value>
+  </data>
+  <data name="Run now" xml:space="preserve">
+    <value>Executar agora</value>
+  </data>
+  <data name="Run requested. Follow it in Activity." xml:space="preserve">
+    <value>Execução solicitada. Acompanhe em Atividade.</value>
+  </data>
+  <data name="This booking is already running." xml:space="preserve">
+    <value>Esta reserva já está em execução.</value>
+  </data>
+  <data name="This booking is already running or no longer available." xml:space="preserve">
+    <value>Esta reserva já está em execução ou já não está disponível.</value>
+  </data>
+  <data name="Could not start the booking." xml:space="preserve">
+    <value>Não foi possível iniciar a reserva.</value>
+  </data>
 </root>

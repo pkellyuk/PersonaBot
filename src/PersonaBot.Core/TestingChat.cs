@@ -355,10 +355,12 @@ public sealed class TestingChat(Settings settings, GuestTools tools, IAIProvider
         // A goal stays active between runs, so the run records for itself which goals it is working on and how it ended.
         lock (_runGoals) _runGoals.Clear();
         _goalPauseReason = null;
+        RunNeedsAttention = false;
         if (goalId != null) WorkOn(goalId);
         try
         {
             await RunCoreAsync(prompt, emit, token, image, images, goalId, fromVoice);
+            RunNeedsAttention |= _goalPauseReason != null;
             EndGoalWork(GoalRunState.Paused, _goalPauseReason ?? (goalId == null ? Loc.Text("The AI finished its reply with the goal still open.") : null));
         }
         catch (OperationCanceledException)
@@ -375,6 +377,7 @@ public sealed class TestingChat(Settings settings, GuestTools tools, IAIProvider
     }
 
     private string? _goalPauseReason;
+    public bool RunNeedsAttention { get; private set; }
     private readonly HashSet<string> _runGoals = new(StringComparer.Ordinal);
     private static readonly HashSet<string> GoalReadingTools = new(StringComparer.Ordinal) { "get_goals", "goal_status", "goal_journal", "delete_goals" };
 
@@ -438,6 +441,7 @@ public sealed class TestingChat(Settings settings, GuestTools tools, IAIProvider
             try
             {
                 var goal = goalService.GetGoal(goalCaller!, goalId!);
+                if (goal.Status == GoalStatus.Blocked) RunNeedsAttention = true;
                 return goal.Status switch
                 {
                     GoalStatus.Active => null,
@@ -564,6 +568,7 @@ public sealed class TestingChat(Settings settings, GuestTools tools, IAIProvider
             emit("PersonaBot", Loc.Format("Goal paused after {0} model turns. Progress is saved in Goals.", maxTurns));
             return;
         }
+        RunNeedsAttention = true;
         await ReportAtLimitAsync(suppliedProvider, maxTurns, emit, token);
         emit("PersonaBot", Loc.Format(TurnLimitNote, maxTurns));
         Trace.WriteLine($"TestingChat.RunAsync exit: chat {ChatId} paused at the turn limit, {runWatch.ElapsedMilliseconds} ms");

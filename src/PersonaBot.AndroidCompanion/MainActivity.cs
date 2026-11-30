@@ -22,13 +22,14 @@ namespace PersonaBot;
     Theme = "@style/PersonaBotTheme", WindowSoftInputMode = SoftInput.AdjustResize)]
 public sealed partial class MainActivity : Activity
 {
-    private enum Tab { Chats, Screen, Calendar, Settings }
+    private enum Tab { Chats, Screen, Calendar, Activity, Settings }
     private const int PairingQrPicker = 1;
 
     private static string TabLabel(Tab tab) => tab switch
     {
         Tab.Screen => Loc.Text("Screen"),
         Tab.Calendar => Loc.Text("Calendar"),
+        Tab.Activity => Loc.Text("Activity"),
         Tab.Settings => Loc.Text("Settings"),
         _ => Loc.Text("Chats")
     };
@@ -270,6 +271,8 @@ public sealed partial class MainActivity : Activity
         foreach (var item in DisplayTabs)
         {
             var button = ActionButton(TabLabel(item), primary: tab == item);
+            button.SetSingleLine();
+            button.SetAutoSizeTextTypeUniformWithConfiguration(10, 14, 1, (int)global::Android.Util.ComplexUnitType.Sp);
             var slot = new LinearLayout.LayoutParams(0, Dp(46), 1) { LeftMargin = Dp(3), RightMargin = Dp(3) };
             _nav.AddView(button, slot);
             button.Click += (_, _) => Show(item);
@@ -310,6 +313,7 @@ public sealed partial class MainActivity : Activity
         }
         else if (tab == Tab.Screen) ShowScreen(_client, token);
         else if (tab == Tab.Calendar) ShowCalendar(_client, token);
+        else if (tab == Tab.Activity) ShowActivityLog(_client, token);
         else if (_selected == null) ShowChats(_client, token);
         else ShowChat(_client, _selected, token);
     }

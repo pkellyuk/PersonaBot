@@ -20,6 +20,7 @@ public sealed partial class PersonaBotView
     private PersonaCalendar? _calendar;
     private readonly Grid _floatLayer = new();
     private FloatingWindow? _calendarWindow;
+    private bool _calendarOverviewOpen;
 
     /// <summary>
     /// Shows the calendar, or a booking, in its floating window (a dialog on a phone, which has no room
@@ -76,7 +77,7 @@ public sealed partial class PersonaBotView
                     DateTime.SpecifyKind(booking.Start, DateTimeKind.Unspecified),
                     DateTime.SpecifyKind(booking.End, DateTimeKind.Unspecified),
                     booking.NeedsDesktop, booking.Repeat, booking.RepeatMinutes,
-                    CalendarPreview(booking.Instructions, 4_000));
+                    CalendarPreview(booking.Instructions, 4_000), booking.TaskId, SupportsRunNow: true);
             }).ToArray();
             int? next = offset + page.Length < bookings.Count ? offset + page.Length : null;
             return new(Calendar: new(DateOnly.FromDateTime(start), page, next));
@@ -90,8 +91,13 @@ public sealed partial class PersonaBotView
     private static string CalendarPreview(string text, int maximum) =>
         text.Length > maximum ? text[..maximum] + "…" : text;
 
+    private static string BookingFailureText(string title, string error) =>
+        $"{title} · {Loc.Text("The run failed.")} {error}";
+
     private async void ShowCalendarPanel()
     {
+        _calendarOverviewOpen = true;
+        var week = _calendarWeek;
         Trace.WriteLine($"PersonaBotView.ShowCalendarPanel enter: week of {_calendarWeek:yyyy-MM-dd}");
         if (Calendar == null)
         {
@@ -102,16 +108,24 @@ public sealed partial class PersonaBotView
         IReadOnlyList<Booking> bookings;
         try
         {
-            bookings = await Calendar.ListAsync(_calendarWeek, _calendarWeek.AddDays(7));
+            bookings = await Calendar.ListAsync(week, week.AddDays(7));
         }
         catch (Exception ex) when (ex is IOException or InvalidOperationException or ArgumentException or Microsoft.Data.Sqlite.SqliteException)
         {
+            if (!_calendarOverviewOpen || week != _calendarWeek) return;
             Trace.TraceWarning($"PersonaBotView.ShowCalendarPanel: calendar could not be read, {ex.GetType().Name}: {ex.Message}");
             ShowInCalendarWindow(Loc.Text("Calendar"), new TextBlock { Text = Loc.Format("The calendar could not be read: {0}", ex.Message), TextWrapping = TextWrapping.Wrap });
             return;
         }
+        if (!_calendarOverviewOpen || week != _calendarWeek) return;
         var content = new StackPanel { Spacing = 12 };
         content.Children.Add(CalendarToolbar());
+        foreach (var booking in bookings.Where(booking => !string.IsNullOrWhiteSpace(booking.LastRunError)).DistinctBy(booking => booking.TaskId))
+            content.Children.Add(new TextBlock
+            {
+                Text = BookingFailureText(booking.Title, CalendarPreview(booking.LastRunError!, 500)),
+                Foreground = Brush("#F87171"), TextWrapping = TextWrapping.Wrap
+            });
         content.Children.Add(PersonaLegend());
         if (!_platform.PreferCompactLayout) content.Children.Add(WeekGrid(bookings));
         content.Children.Add(Agenda(bookings));
@@ -263,7 +277,7 @@ public sealed partial class PersonaBotView
             BorderBrush = Brush(colour), BorderThickness = new Thickness(booking.NeedsDesktop ? 0 : 1)
         };
         ToolTip.SetTip(block, Loc.Format("{0}: {1}\n{2:ddd d MMM HH:mm}–{3:HH:mm}{4}{5}\n{6}", persona?.Name, booking.Title, booking.Start, booking.End, (booking.NeedsDesktop ? Loc.Text(" · uses the desktop") : Loc.Text(" · no desktop")), RepeatText(booking.Repeat, booking.RepeatMinutes), booking.Instructions));
-        block.PointerPressed += (_, e) => { e.Handled = true; ShowBookingEditor(booking, booking.Start); };
+        block.PointerPressed += (_, e) => { e.Handled = true; ShowBookingDetails(booking); };
         return block;
     }
 
@@ -289,10 +303,97 @@ public sealed partial class PersonaBotView
             });
             var button = new Button { Content = row, HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Left, Padding = new Thickness(6, 4), Background = Brush("#162136") };
             var chosen = booking;
-            button.Click += (_, _) => ShowBookingEditor(chosen, chosen.Start);
+            button.Click += (_, _) => ShowBookingDetails(chosen);
             list.Children.Add(button);
         }
         return list;
+    }
+
+    private void ShowBookingDetails(Booking booking)
+    {
+        _calendarOverviewOpen = false;
+        var runNow = UiKit.TextButton(Loc.Text("Run now"), ButtonKind.Primary, UiIcons.Play);
+        var runStatus = new TextBlock { IsVisible = false, TextWrapping = TextWrapping.Wrap };
+        var actions = new WrapPanel
+        {
+            ItemSpacing = 8,
+            Children =
+            {
+                Button(Loc.Text("Back to calendar"), ShowCalendarPanel),
+                runNow,
+                Button(Loc.Text("Edit booking"), () => ShowBookingEditor(booking, booking.Start))
+            }
+        };
+        var rows = new StackPanel { Spacing = 6 };
+        var status = new TextBlock { Foreground = Brush("#A9B5CC"), TextWrapping = TextWrapping.Wrap };
+        var more = UiKit.TextButton(Loc.Text("Load more"));
+        var details = new StackPanel
+        {
+            Spacing = 8,
+            Children =
+            {
+                actions,
+                new TextBlock { Text = booking.Title, FontSize = 19, FontWeight = FontWeight.SemiBold, TextWrapping = TextWrapping.Wrap },
+                new TextBlock { Text = booking.Start.ToString("g", Loc.Culture), Foreground = Brush("#A9B5CC") },
+                runStatus,
+                Label(Loc.Text("Run history")), rows, status, more,
+                new Expander { Header = Loc.Text("Instructions"), Content = new SelectableTextBlock
+                    { Text = booking.Instructions, TextWrapping = TextWrapping.Wrap } }
+            }
+        };
+        var offset = 0;
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var closed = false;
+        details.DetachedFromVisualTree += (_, _) => closed = true;
+        runNow.Click += async (_, _) =>
+        {
+            runNow.IsEnabled = false;
+            runStatus.Foreground = Brush("#A9B5CC");
+            runStatus.Text = Loc.Text("Loading…");
+            runStatus.IsVisible = true;
+            try
+            {
+                var reply = await RunCalendarBookingNowAsync(booking.TaskId, _lifetime.Token);
+                if (closed) return;
+                runStatus.Text = reply.Error ?? reply.Notice;
+                runStatus.Foreground = Brush(reply.Error == null ? "#A9B5CC" : "#F87171");
+            }
+            catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
+            finally { if (!closed) runNow.IsEnabled = true; }
+        };
+        more.Click += async (_, _) => await LoadRunsAsync();
+        ShowInCalendarWindow(Loc.Text("Calendar · Booking"), details);
+        _ = LoadRunsAsync();
+
+        async Task LoadRunsAsync()
+        {
+            more.IsVisible = false;
+            status.IsVisible = true;
+            status.Text = Loc.Text("Loading…");
+            try
+            {
+                var page = await Task.Run(() => ActivityLog.ReadBookingRuns(booking.TaskId, offset));
+                if (closed) return;
+                var projects = page.Items.Where(item => item.ChatAvailable)
+                    .Select(item => (item.PersonaId, item.ProjectId)).Distinct()
+                    .Where(scope => ActivityMachineId(scope.PersonaId, scope.ProjectId) != null).ToHashSet();
+                foreach (var run in page.Items.Where(run => seen.Add(run.Id)))
+                    rows.Children.Add(ActivityRow(run, projects.Contains((run.PersonaId, run.ProjectId)), bookingHistory: true));
+                offset += page.Items.Count;
+                status.Text = Loc.Text("No runs yet.");
+                status.IsVisible = offset == 0;
+                more.Content = Loc.Text("Load more");
+                more.IsVisible = page.HasMore;
+            }
+            catch (Exception ex) when (ex is IOException or InvalidOperationException or Microsoft.Data.Sqlite.SqliteException)
+            {
+                if (closed) return;
+                Trace.TraceWarning($"Calendar run history could not be read: {ex.Message}");
+                status.Text = Loc.Text("Could not load run history.");
+                more.Content = Loc.Text("Try again");
+                more.IsVisible = true;
+            }
+        }
     }
 
     private static string RepeatText(BookingRepeat repeat, int repeatMinutes = 30) => repeat switch
@@ -318,6 +419,7 @@ public sealed partial class PersonaBotView
             Trace.WriteLine("PersonaBotView.ShowBookingEditor: no calendar yet, not shown");
             return;
         }
+        _calendarOverviewOpen = false;
         Trace.WriteLine($"PersonaBotView.ShowBookingEditor enter: {existing?.TaskId ?? "new"} at {start:yyyy-MM-dd HH:mm}");
         var personas = Household.ToList();
         var persona = new ComboBox { ItemsSource = personas.Select(p => p.Name).ToList(), HorizontalAlignment = HorizontalAlignment.Stretch };

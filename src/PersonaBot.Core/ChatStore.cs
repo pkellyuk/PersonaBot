@@ -220,11 +220,16 @@ public sealed class ChatStore
         return chat;
     }
 
-    public static SavedChat CreateFromCompanion(string projectId, string projectName, Guid requestId)
+    public static SavedChat CreateFromCompanion(string projectId, string projectName, Guid requestId) =>
+        CreateInactive(projectId, projectName, new SavedChat { Id = requestId.ToString("N") });
+
+    internal static SavedChat CreateForBooking(string projectId, string projectName, string title) =>
+        CreateInactive(projectId, projectName, new SavedChat { Title = title, Renamed = true });
+
+    private static SavedChat CreateInactive(string projectId, string projectName, SavedChat chat)
     {
         var store = new ChatStore(projectId, projectName);
-        var id = requestId.ToString("N");
-        var chat = new SavedChat { Id = id };
+        var id = chat.Id;
         store._db.ExecuteInTransaction((_, _) =>
         {
             store.EnsureProject();
@@ -240,8 +245,8 @@ public sealed class ChatStore
     private void InsertChat(SavedChat chat, DateTime now)
     {
         _db.SaveThread(chat.Id, _projectId, chat.Title, StateId(chat.Id), false, now, now);
-        _db.Execute("INSERT INTO PersonaBotChats (ThreadId, ProjectId, UpdatedAt) VALUES (@Id, @Project, @Now)",
-            P("@Id", chat.Id), P("@Project", _projectId), P("@Now", now.ToString("O")));
+        _db.Execute("INSERT INTO PersonaBotChats (ThreadId, ProjectId, UpdatedAt, Renamed) VALUES (@Id, @Project, @Now, @Renamed)",
+            P("@Id", chat.Id), P("@Project", _projectId), P("@Now", now.ToString("O")), P("@Renamed", chat.Renamed ? 1 : 0));
     }
 
     /// <summary>Saves a chat's content. Any VM checkpoint on <paramref name="state"/> is ignored here.</summary>

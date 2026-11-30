@@ -12,8 +12,40 @@ public sealed record CompanionMessage(string Role, string Text, DateTimeOffset T
 public sealed record CompanionQueuedMessage(string Id, string Preview, bool HasAttachments);
 public enum BookingRepeat { None, Daily, Weekdays, Weekly, Interval }
 public sealed record CompanionBooking(string Title, string? Persona, string? Colour, DateTime Start, DateTime End,
-    bool NeedsDesktop, BookingRepeat Repeat, int RepeatMinutes, string Instructions);
+    bool NeedsDesktop, BookingRepeat Repeat, int RepeatMinutes, string Instructions, string? BookingId = null,
+    bool SupportsRunNow = false);
 public sealed record CompanionCalendarWeek(DateOnly Start, IReadOnlyList<CompanionBooking> Bookings, int? NextOffset);
+public enum ActivityStatus { Success, Failure, NeedsAttention, InProgress }
+public sealed record ActivityLogQuery(ActivityStatus? Status = null, string Search = "", int Count = 40)
+{
+    public const int PageSize = 40;
+    public const int MaxCount = 400;
+    public const int MaxSearchLength = 160;
+}
+public sealed record ActivityLogItem(string Id, string PersonaId, string Persona, string? ProjectId, string? ChatId,
+    string? ChatTitle, string Title, string? Detail, DateTimeOffset StartedAt, DateTimeOffset? FinishedAt, ActivityStatus Status,
+    bool Scheduled, bool ChatAvailable, CompanionChatKey? Chat = null);
+public sealed record ActivityLogPage(IReadOnlyList<ActivityLogItem> Items, bool HasMore);
+
+public static class ActivityLogLabels
+{
+    public static string Status(ActivityStatus? status) => status switch
+    {
+        ActivityStatus.Success => Loc.Text("Success"),
+        ActivityStatus.Failure => Loc.Text("Failure"),
+        ActivityStatus.NeedsAttention => Loc.Text("Needs attention"),
+        ActivityStatus.InProgress => Loc.Text("In progress"),
+        _ => Loc.Text("All statuses")
+    };
+
+    public static string Colour(ActivityStatus status) => status switch
+    {
+        ActivityStatus.Success => "#34D399",
+        ActivityStatus.Failure => "#F87171",
+        ActivityStatus.NeedsAttention => "#FBBF24",
+        _ => "#83B2FF"
+    };
+}
 public sealed record CompanionRecording(string Id, bool IsVideo, bool IsLive, DateTimeOffset StartedAt,
     DateTimeOffset? EndedAt, string MadeBy, string Reason, string? Summary, RecordingCategory Category = RecordingCategory.Uncategorized,
     int Priority = 0, RecordingIssueStatus? IssueStatus = null, int MatchFrame = 0, byte[]? Thumbnail = null);
@@ -50,7 +82,7 @@ public sealed record CompanionRequest(string Action, CompanionChatKey? Chat = nu
     Guid? GuideSession = null, Guid? GuideStep = null, IReadOnlyList<string>? Choices = null, bool FromVoice = false,
     DateOnly? CalendarWeek = null, int CalendarOffset = 0, string? RecordingId = null, int RecordingOffset = 0,
     DateTimeOffset? RecordingStartedAt = null, CompanionRecordingEdit? RecordingEdit = null,
-    CompanionRecordingQuery? RecordingQuery = null);
+    CompanionRecordingQuery? RecordingQuery = null, ActivityLogQuery? ActivityLogQuery = null, string? BookingId = null);
 public sealed record CompanionReply(string? Error = null, string? Pc = null, string? DeviceCode = null,
     IReadOnlyList<CompanionChat>? Chats = null, IReadOnlyList<CompanionMessage>? Messages = null,
     IReadOnlyList<CompanionMachine>? Machines = null, string? RunStatus = null, int? Earlier = null,
@@ -67,7 +99,8 @@ public sealed record CompanionReply(string? Error = null, string? Pc = null, str
     IReadOnlyList<long>? RecordingTimesMs = null, IReadOnlyList<byte[]?>? RecordingFrames = null,
     CompanionRecordingDetails? RecordingDetails = null, int? RecordingCount = null,
     int? RecordingStartPosition = null, IReadOnlyList<string?>? RecordingFrameLabels = null,
-    CompanionRecordingReview? RecordingReview = null, CompanionScreenIdentity? ScreenIdentity = null);
+    CompanionRecordingReview? RecordingReview = null, CompanionScreenIdentity? ScreenIdentity = null,
+    ActivityLogPage? ActivityLog = null, bool SupportsActivityLog = false);
 
 // One request and reply per authenticated connection. A screen request then uses the preview frame format.
 internal static class AndroidCompanionProtocol

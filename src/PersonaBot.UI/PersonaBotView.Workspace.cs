@@ -73,6 +73,7 @@ public sealed partial class PersonaBotView
         foreach (var (icon, label, tip, action) in new (string, string, string, Action)[]
         {
             (UiIcons.Calendar, Loc.Text("Calendar"), Loc.Text("The bots' calendar: what is planned and when"), ShowCalendarPanel),
+            (UiIcons.Report, Loc.Text("Activity"), Loc.Text("Activity log"), ShowActivityLog),
             (UiIcons.Goals, Loc.Text("Goals"), Loc.Text("View AI goals for this chat"), ShowGoalsBoard),
             (UiIcons.Machine, Loc.Text("VM"), Loc.Text("Machines and snapshots: start, switch, add or restore a Linux computer"), ShowVmWindow),
             (UiIcons.Settings, Loc.Text("Settings"), Loc.Text("Provider, model, machine and app settings"), ShowSettingsPanel)
@@ -756,6 +757,8 @@ public sealed partial class PersonaBotView
         var chatId = _chatStore?.ActiveId ?? chat.ChatId ?? "";
         var run = new ChatRun(_persona, _chatStore!, chatId, _chatStore?.Chats.FirstOrDefault(c => c.Id == chatId)?.Title ?? text,
             chat, CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token)) { GoalId = goalId };
+        // The calendar already records scheduled runs, including failures before a chat opens.
+        var activityId = ended == null ? StartActivityLog(run, text) : null;
         FollowActivity(run);
         var emit = RunEmitter(run);
         _current = run;
@@ -809,21 +812,24 @@ public sealed partial class PersonaBotView
             emit("Error", ex.Message);
             if (!run.InBackground) ShowActivity(Loc.Text("Something went wrong; see the chat."));
         }
+        // Let the last posted reply land before classifying the result, on screen or in the background.
+        await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+        var needsAttention = replied && (chat.RunNeedsAttention || BotNewsFor(run.LastReply).Kind == BotNewsKind.NeedsYou);
+        var outcome = failure != null ? BookingOutcome.Failed : cancelled ? BookingOutcome.Stopped
+            : needsAttention ? BookingOutcome.NeedsAttention : BookingOutcome.Succeeded;
+        if (activityId != null) FinishActivityLog(activityId, outcome, failure ?? run.LastReply);
+        ended?.Invoke(outcome, failure ?? run.LastReply);
         // Carried on in the background: it finishes there (saved, and news), and the view on screen is left alone.
         if (run.InBackground)
         {
             run.Finished.TrySetResult();
             NotifyRunChanged(run);
-            // Its last messages are posted to the UI thread: let them land in its record first.
-            await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
-            ended?.Invoke(failure != null ? BookingOutcome.Failed : cancelled ? BookingOutcome.Stopped : BookingOutcome.Succeeded, failure ?? run.LastReply);
             FinishBackground(run, replied, cancelled, failure);
             System.Diagnostics.Trace.WriteLine($"PersonaBotView.StartRunAsync exit: {run.Persona.Id} finished in the background");
             return;
         }
         // Finished on screen.
         {
-            ended?.Invoke(failure != null ? BookingOutcome.Failed : cancelled ? BookingOutcome.Stopped : BookingOutcome.Succeeded, failure ?? run.LastReply);
             if (run.Cancel.IsCancellationRequested == false) ShowActivity(Loc.Text("Done. Waiting for your next message."));
             run.Cancel.Dispose();
             if (ReferenceEquals(_run, run.Cancel)) _run = null;

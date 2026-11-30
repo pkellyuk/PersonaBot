@@ -147,6 +147,24 @@ public static class PersonaBotDatabase
                     DurationMinutes INTEGER NOT NULL,
                     NeedsDesktop INTEGER NOT NULL DEFAULT 1
                 )");
+            db.Execute("""
+                CREATE TABLE IF NOT EXISTS PersonaBotActivityLog (
+                    Id TEXT PRIMARY KEY,
+                    PersonaId TEXT NOT NULL,
+                    PersonaName TEXT NOT NULL,
+                    ProjectId TEXT NOT NULL,
+                    ChatId TEXT NOT NULL,
+                    ChatTitle TEXT NOT NULL,
+                    Title TEXT NOT NULL,
+                    Detail TEXT,
+                    Status INTEGER NOT NULL,
+                    StartedAt TEXT NOT NULL,
+                    FinishedAt TEXT,
+                    OwnerPid INTEGER NOT NULL,
+                    OwnerStarted INTEGER NOT NULL
+                )
+                """);
+            db.Execute("CREATE INDEX IF NOT EXISTS idx_personabot_activity_status_started ON PersonaBotActivityLog(Status, StartedAt DESC)");
             // Machines (DISTROS.md §3): each distribution and architecture installed, with its folder and screen size.
             db.Execute(@"
                 CREATE TABLE IF NOT EXISTS PersonaBotMachines (

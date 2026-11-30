@@ -386,11 +386,11 @@ public partial class CalendarService
     }
 
     /// <summary>
-    /// Records a task fire: increments RunCount, sets LastRunAt to now and LastRunError
+    /// Records a task fire: increments RunCount for scheduled occurrences, sets LastRunAt to now and LastRunError
     /// (null clears it). Unlike <see cref="RecordWatchRunAsync"/> this never touches NextRunAt —
     /// recurring task scheduling is derived from LastRunAt + interval, not a stored NextRunAt.
     /// </summary>
-    public Task RecordTaskRunAsync(string taskId, string? error)
+    public Task RecordTaskRunAsync(string taskId, string? error, bool countTowardSchedule = true)
     {
         if (string.IsNullOrWhiteSpace(taskId))
         {
@@ -404,12 +404,13 @@ public partial class CalendarService
 
             db.Execute(@"
                 UPDATE CalendarTasks
-                SET RunCount = RunCount + 1,
+                SET RunCount = RunCount + @Count,
                     LastRunAt = @LastRunAt,
                     LastRunError = @LastRunError,
                     UpdatedAt = @UpdatedAt
                 WHERE Id = @Id",
                 new SqliteParameter("@Id", taskId),
+                new SqliteParameter("@Count", countTowardSchedule ? 1 : 0),
                 new SqliteParameter("@LastRunAt", now.ToString("O")),
                 new SqliteParameter("@LastRunError", (object?)error ?? DBNull.Value),
                 new SqliteParameter("@UpdatedAt", now.ToString("O")));

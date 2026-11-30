@@ -23,6 +23,7 @@ public sealed class CalendarSchedulerService
     private readonly IRemoteConversationService? _runner;
     private readonly InboxService? _inbox;
     private readonly IHostedWork? _workHost;
+    private readonly Func<CalendarTask, string?, string?>? _resolveRunTarget;
     private readonly string _owner = $"{Environment.MachineName}:{Environment.ProcessId}";
     private readonly object _sync = new();
     private readonly Dictionary<string, CancellationTokenSource> _running = new();
@@ -39,17 +40,22 @@ public sealed class CalendarSchedulerService
     /// <summary>(taskId, statusText) progress text for a run in this process.</summary>
     public event Action<string, string>? TaskStatusChanged;
 
+    /// <summary>Raised after a run has been recorded and its schedule updated.</summary>
+    public event Action<CalendarTask, CalendarRun>? RunCompleted;
+
     public CalendarSchedulerService(CalendarService calendarService, IRemoteConversationService? remoteConversationService, InboxService? inboxService = null)
         : this(calendarService, remoteConversationService, inboxService, null)
     {
     }
 
-    public CalendarSchedulerService(CalendarService calendarService, IRemoteConversationService? remoteConversationService, InboxService? inboxService, IHostedWork? workHost)
+    public CalendarSchedulerService(CalendarService calendarService, IRemoteConversationService? remoteConversationService, InboxService? inboxService, IHostedWork? workHost,
+        Func<CalendarTask, string?, string?>? resolveRunTarget = null)
     {
         _calendar = calendarService ?? throw new ArgumentNullException(nameof(calendarService));
         _runner = remoteConversationService;
         _inbox = inboxService;
         _workHost = workHost;
+        _resolveRunTarget = resolveRunTarget;
     }
 
     /// <summary>False when no conversation runner was supplied, in which case nothing can execute.</summary>
@@ -137,20 +143,20 @@ public sealed class CalendarSchedulerService
     }
 
     /// <summary>Runs the task immediately, regardless of its schedule. False when the scheduler cannot run it now.</summary>
-    public Task<bool> RunNowAsync(string taskId)
+    public Task<bool> RunNowAsync(string taskId, bool manualRetry = false)
     {
-        if (_workHost == null) return RunNowCoreAsync(taskId);
+        if (_workHost == null) return RunNowCoreAsync(taskId, manualRetry);
         var result = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         if (!_workHost.TryRun("calendar run now", async token =>
         {
-            try { token.ThrowIfCancellationRequested(); result.TrySetResult(await RunNowCoreAsync(taskId, token).ConfigureAwait(false)); }
+            try { token.ThrowIfCancellationRequested(); result.TrySetResult(await RunNowCoreAsync(taskId, manualRetry, token).ConfigureAwait(false)); }
             catch (OperationCanceledException ex) { result.TrySetCanceled(ex.CancellationToken); }
             catch (Exception ex) { result.TrySetException(ex); }
         })) result.TrySetResult(false);
         return result.Task;
     }
 
-    private async Task<bool> RunNowCoreAsync(string taskId, CancellationToken hostToken = default)
+    private async Task<bool> RunNowCoreAsync(string taskId, bool manualRetry, CancellationToken hostToken = default)
     {
         if (string.IsNullOrWhiteSpace(taskId))
         {
@@ -171,7 +177,7 @@ public sealed class CalendarSchedulerService
             return false;
         }
 
-        var started = await StartRunAsync(task, DateTime.UtcNow, hostToken).ConfigureAwait(false);
+        var started = await StartRunAsync(task, DateTime.UtcNow, hostToken, manualRetry).ConfigureAwait(false);
         AutomatonDebug.Log($"CalendarSchedulerService.RunNowAsync: Exit - id={taskId} started={started}");
         return started;
     }
@@ -363,7 +369,7 @@ public sealed class CalendarSchedulerService
         }
     }
 
-    private async Task<bool> StartRunAsync(CalendarTask task, DateTime due, CancellationToken token)
+    private async Task<bool> StartRunAsync(CalendarTask task, DateTime due, CancellationToken token, bool manualRetry = false)
     {
         token.ThrowIfCancellationRequested();
         AutomatonDebug.Log($"CalendarSchedulerService.StartRunAsync: Entry - id={task.Id}, due={due:O}");
@@ -411,7 +417,7 @@ public sealed class CalendarSchedulerService
             try
             {
                 using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(hostToken, cts.Token);
-                await ExecuteAsync(task, run, target, lifetime.Token).ConfigureAwait(false);
+                await ExecuteAsync(task, run, target, lifetime.Token, manualRetry).ConfigureAwait(false);
             }
             catch (Exception ex)
             {
@@ -515,7 +521,7 @@ public sealed class CalendarSchedulerService
         }
     }
 
-    private async Task ExecuteAsync(CalendarTask task, CalendarRun run, string? target, CancellationToken token)
+    private async Task ExecuteAsync(CalendarTask task, CalendarRun run, string? target, CancellationToken token, bool manualRetry)
     {
         AutomatonDebug.Log($"CalendarSchedulerService.ExecuteAsync: Entry - id={task.Id}, runId={run.Id}, target={target}");
         await _calendar.SaveRunAsync(run).ConfigureAwait(false);
@@ -524,6 +530,16 @@ public sealed class CalendarSchedulerService
 
         try
         {
+            if (_resolveRunTarget != null)
+            {
+                token.ThrowIfCancellationRequested();
+                target = _resolveRunTarget(task, target);
+                if (run.SessionId != target)
+                {
+                    run.SessionId = target;
+                    await _calendar.SaveRunAsync(run).ConfigureAwait(false);
+                }
+            }
             if (target == null)
             {
                 throw new CalendarNeedsInputException("Choose an existing chat for this task.");
@@ -596,7 +612,7 @@ public sealed class CalendarSchedulerService
             run.MessageId = last?.Id;
             run.Outcome = "Succeeded";
         }
-        catch (CalendarTurnBusyException ex)
+        catch (CalendarTurnBusyException ex) when (!manualRetry)
         {
             // Not a run at all: the chat was busy. The row goes, the schedule stays exactly where
             // it was, and the next poll tries again once the conversation is free. Recording this
@@ -605,10 +621,16 @@ public sealed class CalendarSchedulerService
             await _calendar.DeleteRunAsync(run.Id).ConfigureAwait(false);
             return;
         }
+        catch (CalendarTurnBusyException ex)
+        {
+            // A manual request has no poll to pick it up again. Keep the reason visible in its history.
+            run.Outcome = "Needs input";
+            run.Summary = ex.Message;
+        }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
             run.Outcome = "Stopped";
-            run.Summary = "Run stopped. The schedule is paused to prevent an automatic retry.";
+            run.Summary = manualRetry ? "Run stopped." : "Run stopped. The schedule is paused to prevent an automatic retry.";
         }
         catch (CalendarNeedsInputException ex)
         {
@@ -634,10 +656,12 @@ public sealed class CalendarSchedulerService
 
         await _calendar.SaveRunAsync(run).ConfigureAwait(false);
         var succeeded = run.Outcome == "Succeeded";
-        await _calendar.RecordTaskRunAsync(task.Id, succeeded ? null : run.Summary).ConfigureAwait(false);
+        // A manual retry is an extra attempt. Only a successful one-off consumes its pending booking.
+        var updateSchedule = !manualRetry || (succeeded && latest.TaskType == CalendarTaskType.OneOff);
+        await _calendar.RecordTaskRunAsync(task.Id, succeeded ? null : run.Summary, countTowardSchedule: updateSchedule).ConfigureAwait(false);
 
         // The LLM may also have completed or cancelled it (stop condition met); only advance a pending schedule.
-        if (latest.Status == CalendarTaskStatus.Pending)
+        if (updateSchedule && latest.Status == CalendarTaskStatus.Pending)
         {
             if (!succeeded)
             {
@@ -660,6 +684,7 @@ public sealed class CalendarSchedulerService
             AutomatonDebug.Log($"CalendarSchedulerService.ExecuteAsync: task {task.Id} is {latest.Status} after the run; not rescheduling");
         }
 
+        RunCompleted?.Invoke(latest, run);
         await NotifyAsync(task, latest, run, target).ConfigureAwait(false);
         AutomatonDebug.Log($"CalendarSchedulerService.ExecuteAsync: Exit - id={task.Id} runId={run.Id}");
     }

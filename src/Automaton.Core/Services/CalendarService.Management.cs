@@ -392,7 +392,7 @@ public partial class CalendarService
             AutomatonDebug.Log($"CalendarService.SaveRunAsync: Entry - runId={run.Id}, taskId={run.TaskId}, outcome={run.Outcome}");
             Database.Execute(@"INSERT INTO CalendarRuns(Id,TaskId,SessionId,ScheduledAt,StartedAt,FinishedAt,Outcome,Summary,MessageId)
                 VALUES(@Id,@TaskId,@SessionId,@ScheduledAt,@StartedAt,@FinishedAt,@Outcome,@Summary,@MessageId)
-                ON CONFLICT(Id) DO UPDATE SET FinishedAt=@FinishedAt,Outcome=@Outcome,Summary=@Summary,MessageId=@MessageId",
+                ON CONFLICT(Id) DO UPDATE SET SessionId=@SessionId,FinishedAt=@FinishedAt,Outcome=@Outcome,Summary=@Summary,MessageId=@MessageId",
                 P("Id", run.Id),
                 P("TaskId", run.TaskId),
                 P("SessionId", run.SessionId),

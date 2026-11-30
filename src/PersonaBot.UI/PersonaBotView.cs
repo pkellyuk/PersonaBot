@@ -350,7 +350,7 @@ public sealed partial class PersonaBotView : UserControl
             _tools.PersonaForChat = chat => _background.FirstOrDefault(r => r.ChatId == chat)?.Persona.Id ?? _persona.Id;
             _tools.CalendarChanged += () => Dispatcher.UIThread.Post(() =>
             {
-                if (_calendarWindow?.IsOpen == true) ShowCalendarPanel();
+                if (_calendarOverviewOpen && _calendarWindow?.IsOpen == true) ShowCalendarPanel();
             });
             _tools.PersonHasControl = BotsMustNotTouch;
             // What the open bot's AI is doing off the desktop, for the bot on screen to act out.

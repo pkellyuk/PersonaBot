@@ -19,13 +19,25 @@ public sealed partial class PersonaBotView
         return Household.SelectMany(persona =>
         {
             var project = CompanionProjectId(persona);
-            return ChatStore.ListExisting(project).Select(chat =>
-            {
-                var run = CompanionRun(project, chat.Id);
-                return new CompanionChat(new(_machine.Id, persona.Id, chat.Id), _machine.Name, persona.Name, chat.Title,
-                    persona.Colour, chat.Updated, run == null ? null : RunStatus(run).Label, chat.Pinned);
-            });
+            return ChatStore.ListExisting(project).Select(chat => DescribeCompanionChat(persona, project, chat));
         }).ToArray();
+    }
+
+    public CompanionChat ReadCompanionChat(CompanionChatKey key)
+    {
+        var persona = CompanionPersona(key);
+        var project = CompanionProjectId(persona);
+        var chat = ChatStore.ListExisting(project).FirstOrDefault(item => item.Id == key.ChatId)
+            ?? throw new InvalidOperationException(Loc.Text("This chat is no longer available."));
+        return DescribeCompanionChat(persona, project, chat);
+    }
+
+    private CompanionChat DescribeCompanionChat(Persona persona, string project, SavedChat chat)
+    {
+        var machine = _machine!;
+        var run = CompanionRun(project, chat.Id);
+        return new(new(machine.Id, persona.Id, chat.Id), machine.Name, persona.Name, chat.Title, persona.Colour,
+            chat.Updated, run == null ? null : RunStatus(run).Label, chat.Pinned);
     }
 
     public CompanionReply CompanionHistory(CompanionChatKey key, int? before)

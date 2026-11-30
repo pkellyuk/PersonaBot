@@ -5772,4 +5772,64 @@
   <data name="Filters" xml:space="preserve">
     <value>筛选</value>
   </data>
+  <data name="Activity log" xml:space="preserve">
+    <value>活动日志</value>
+  </data>
+  <data name="Success" xml:space="preserve">
+    <value>成功</value>
+  </data>
+  <data name="Failure" xml:space="preserve">
+    <value>失败</value>
+  </data>
+  <data name="Needs attention" xml:space="preserve">
+    <value>需要处理</value>
+  </data>
+  <data name="All statuses" xml:space="preserve">
+    <value>所有状态</value>
+  </data>
+  <data name="Search bots, chats, or actions…" xml:space="preserve">
+    <value>搜索机器人、聊天或操作…</value>
+  </data>
+  <data name="Scheduled task" xml:space="preserve">
+    <value>计划任务</value>
+  </data>
+  <data name="Open chat" xml:space="preserve">
+    <value>打开聊天</value>
+  </data>
+  <data name="Could not load activity." xml:space="preserve">
+    <value>无法加载活动。</value>
+  </data>
+  <data name="Update PersonaBot on your PC to view activity." xml:space="preserve">
+    <value>请更新电脑上的 PersonaBot 以查看活动。</value>
+  </data>
+  <data name="Run history" xml:space="preserve">
+    <value>运行历史</value>
+  </data>
+  <data name="No runs yet." xml:space="preserve">
+    <value>暂无运行记录。</value>
+  </data>
+  <data name="Could not load run history." xml:space="preserve">
+    <value>无法加载运行历史。</value>
+  </data>
+  <data name="Edit booking" xml:space="preserve">
+    <value>编辑预订</value>
+  </data>
+  <data name="Update PersonaBot on your PC to view run history." xml:space="preserve">
+    <value>请更新电脑上的 PersonaBot 以查看运行历史。</value>
+  </data>
+  <data name="Run now" xml:space="preserve">
+    <value>立即运行</value>
+  </data>
+  <data name="Run requested. Follow it in Activity." xml:space="preserve">
+    <value>已请求运行。请在活动中查看进度。</value>
+  </data>
+  <data name="This booking is already running." xml:space="preserve">
+    <value>此预订正在运行。</value>
+  </data>
+  <data name="This booking is already running or no longer available." xml:space="preserve">
+    <value>此预订正在运行或已不可用。</value>
+  </data>
+  <data name="Could not start the booking." xml:space="preserve">
+    <value>无法启动此预订。</value>
+  </data>
 </root>

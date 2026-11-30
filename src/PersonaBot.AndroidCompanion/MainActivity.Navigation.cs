@@ -14,7 +14,7 @@ public sealed partial class MainActivity
         NavigationMode.Both => Loc.Text("Both"),
         _ => Loc.Text("Buttons")
     };
-    private static readonly Tab[] DisplayTabs = [Tab.Chats, Tab.Screen, Tab.Calendar];
+    private static readonly Tab[] DisplayTabs = [Tab.Chats, Tab.Screen, Tab.Calendar, Tab.Activity];
 
     private NavigationMode _navigation;
     private Button _screensMenu = null!;

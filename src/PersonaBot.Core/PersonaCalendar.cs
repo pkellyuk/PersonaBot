@@ -26,6 +26,7 @@ public sealed record Booking
 
     public BookingRepeat Repeat { get; init; } = BookingRepeat.None;
     public int RepeatMinutes { get; init; } = 30;
+    public string? LastRunError { get; init; }
 
     public DateTime End => Start.AddMinutes(DurationMinutes);
 
@@ -99,7 +100,8 @@ public sealed class PersonaCalendar
             {
                 TaskId = task.Id, PersonaId = (string)extra["PersonaId"]!, Title = task.Title, Instructions = task.Description ?? "",
                 Start = task.DueDate.Date + time, DurationMinutes = Convert.ToInt32(extra["DurationMinutes"]),
-                NeedsDesktop = Convert.ToInt64(extra["NeedsDesktop"]) != 0, Repeat = RepeatOf(task), RepeatMinutes = task.Recurrence == RecurrenceType.Minutely ? task.RecurrenceInterval : 30
+                NeedsDesktop = Convert.ToInt64(extra["NeedsDesktop"]) != 0, Repeat = RepeatOf(task), RepeatMinutes = task.Recurrence == RecurrenceType.Minutely ? task.RecurrenceInterval : 30,
+                LastRunError = task.LastRunError
             };
             if (booking.Repeat == BookingRepeat.Interval)
             {
@@ -135,7 +137,8 @@ public sealed class PersonaCalendar
         {
             TaskId = task.Id, PersonaId = (string)extra["PersonaId"]!, Title = task.Title, Instructions = task.Description ?? "",
             Start = task.DueDate.Date + time, DurationMinutes = Convert.ToInt32(extra["DurationMinutes"]),
-            NeedsDesktop = Convert.ToInt64(extra["NeedsDesktop"]) != 0, Repeat = RepeatOf(task), RepeatMinutes = task.Recurrence == RecurrenceType.Minutely ? task.RecurrenceInterval : 30
+            NeedsDesktop = Convert.ToInt64(extra["NeedsDesktop"]) != 0, Repeat = RepeatOf(task), RepeatMinutes = task.Recurrence == RecurrenceType.Minutely ? task.RecurrenceInterval : 30,
+            LastRunError = task.LastRunError
         };
         Trace.WriteLine($"PersonaCalendar.GetAsync exit: {taskId} at {booking.Start:yyyy-MM-dd HH:mm}");
         return booking;

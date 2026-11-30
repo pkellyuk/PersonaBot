@@ -310,7 +310,42 @@ public sealed partial class MainWindow
                 : new CompanionReply(Error: Loc.Text("The calendar opens once PersonaBot has started."));
             return new(calendar with { SupportsCalendar = true });
         }
+        if (request.Action == "calendar-run-now")
+            return new(_view.ActiveView is { } calendarView
+                ? await calendarView.RunCalendarBookingNowAsync(request.BookingId, token)
+                : new CompanionReply(Error: Loc.Text("The calendar opens once PersonaBot has started.")));
         var views = _view.CompanionViews();
+        if (request.Action is "activity-log" or "calendar-runs")
+        {
+            var history = request.Action == "calendar-runs";
+            try
+            {
+                var page = await Task.Run(() => history
+                    ? ActivityLog.ReadBookingRuns(request.BookingId, request.CalendarOffset)
+                    : ActivityLog.Read(request.ActivityLogQuery ?? new()), token);
+                token.ThrowIfCancellationRequested();
+                var machines = page.Items.Where(item => item.ChatAvailable)
+                    .Select(item => (item.PersonaId, item.ProjectId)).Distinct()
+                    .ToDictionary(scope => scope, scope => views.Select(view => view.ActivityMachineId(scope.PersonaId, scope.ProjectId))
+                        .FirstOrDefault(machine => machine != null));
+                var items = page.Items.Select(item => item with
+                {
+                    StartedAt = history ? item.StartedAt.ToLocalTime() : item.StartedAt,
+                    Chat = item.ChatAvailable && item.ChatId is { } chat && machines.GetValueOrDefault((item.PersonaId, item.ProjectId)) is { } machine
+                        ? new CompanionChatKey(machine, item.PersonaId, chat) : null
+                }).ToArray();
+                return new(new(ActivityLog: page with { Items = items }, SupportsActivityLog: true));
+            }
+            catch (ArgumentException ex)
+            {
+                return new(new(Error: ex.Message, SupportsActivityLog: true));
+            }
+            catch (Exception ex) when (ex is Microsoft.Data.Sqlite.SqliteException or IOException or InvalidOperationException)
+            {
+                Trace.TraceWarning($"Companion activity log could not be read: {ex.Message}");
+                return new(new(Error: history ? Loc.Text("Could not load run history.") : Loc.Text("Could not load activity."), SupportsActivityLog: true));
+            }
+        }
         if (request.Action == "overview")
             return new(new(Pc: Environment.MachineName, Chats: views.SelectMany(view => view.CompanionChats()).Take(500).ToArray(),
                 Machines: views.Select(view => view.CompanionMachineInfo()).OfType<CompanionMachine>().ToArray(),
@@ -336,6 +371,8 @@ public sealed partial class MainWindow
                 return new(new(CreatedChat: target.CreateCompanionChat(machineId!, personaId, requestId)));
             case "history" when request.Chat is { } chat:
                 return new(target.CompanionHistory(chat, request.Before));
+            case "chat-details" when request.Chat is { } chat:
+                return new(new(Chats: [target.ReadCompanionChat(chat)]));
             case "recording-list" when request.Chat is { } chat:
                 return new(await target.CompanionRecordingsAsync(chat, request.RecordingStartedAt, request.RecordingId, token));
             case "recording-search" when request.Chat is { } chat && request.RecordingQuery is { } query:

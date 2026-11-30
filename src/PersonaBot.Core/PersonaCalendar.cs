@@ -27,6 +27,7 @@ public sealed record Booking
     public BookingRepeat Repeat { get; init; } = BookingRepeat.None;
     public int RepeatMinutes { get; init; } = 30;
     public string? LastRunError { get; init; }
+    public DateTime? OriginalStart { get; init; }
 
     public DateTime End => Start.AddMinutes(DurationMinutes);
 
@@ -84,8 +85,8 @@ public sealed class PersonaCalendar
         Trace.WriteLine($"PersonaCalendar.ListAsync enter: {from:yyyy-MM-dd HH:mm} to {to:yyyy-MM-dd HH:mm}");
         var extras = _db.Query("SELECT TaskId, PersonaId, DurationMinutes, NeedsDesktop FROM PersonaBotBookings")
             .ToDictionary(r => (string)r["TaskId"]!, r => r);
-        // Automaton filters by due date; a day either side catches entries that cross midnight.
-        var tasks = await _calendar.ListTasksAsync(from.Date.AddDays(-1), to.Date.AddDays(1));
+        // An exception may move a run into this window from outside it.
+        var tasks = await _calendar.ListAllAsync();
         var result = new List<Booking>();
         var badTimes = 0;
         foreach (var task in tasks)
@@ -96,24 +97,12 @@ public sealed class PersonaCalendar
                 badTimes++;
                 continue;
             }
-            var booking = new Booking
+            var booking = ReadBooking(task, extra, time);
+            foreach (var occurrence in OccurrencesInRange(booking, from, to, task.Schedule.OccurrenceChanges, task.EndAfter, task.EndDate))
             {
-                TaskId = task.Id, PersonaId = (string)extra["PersonaId"]!, Title = task.Title, Instructions = task.Description ?? "",
-                Start = task.DueDate.Date + time, DurationMinutes = Convert.ToInt32(extra["DurationMinutes"]),
-                NeedsDesktop = Convert.ToInt64(extra["NeedsDesktop"]) != 0, Repeat = RepeatOf(task), RepeatMinutes = task.Recurrence == RecurrenceType.Minutely ? task.RecurrenceInterval : 30,
-                LastRunError = task.LastRunError
-            };
-            if (booking.Repeat == BookingRepeat.Interval)
-            {
-                var skip = Math.Max(0L, (long)Math.Floor(((from - booking.Start).TotalMinutes - booking.DurationMinutes) / booking.RepeatMinutes));
-                var first = booking with { Start = booking.Start.AddMinutes(skip * booking.RepeatMinutes) };
-                foreach (var occurrence in Occurrences(first, to))
-                {
-                    if (occurrence.End > from && occurrence.Start < to) result.Add(occurrence);
-                    if (result.Count > 100000) throw new ArgumentException(Loc.Text("Choose a shorter calendar range for minute-based repeats."));
-                }
+                result.Add(occurrence);
+                if (result.Count > 100000) throw new ArgumentException(Loc.Text("Choose a shorter calendar range for minute-based repeats."));
             }
-            else if (booking.End > from && booking.Start < to) result.Add(booking);
         }
         if (badTimes > 0) Trace.TraceWarning($"PersonaCalendar.ListAsync: skipped {badTimes} task(s) with an unreadable due time");
         Trace.WriteLine($"PersonaCalendar.ListAsync exit: {result.Count} bookings of {tasks.Count} calendar tasks ({extras.Count} PersonaBot bookings)");
@@ -121,7 +110,9 @@ public sealed class PersonaCalendar
     }
 
     /// <summary>One booking by its id, as it was set up (a repeating one at its first time); null when there's no such booking.</summary>
-    public async Task<Booking?> GetAsync(string taskId)
+    public async Task<Booking?> GetAsync(string taskId) => (await ReadDefinitionAsync(taskId))?.Booking;
+
+    private async Task<(Booking Booking, CalendarTask Task)?> ReadDefinitionAsync(string taskId)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(taskId);
         Trace.WriteLine($"PersonaCalendar.GetAsync enter: {taskId}");
@@ -133,16 +124,18 @@ public sealed class PersonaCalendar
             Trace.WriteLine($"PersonaCalendar.GetAsync exit: {taskId} not found (extras={extra != null}, task={task != null})");
             return null;
         }
-        var booking = new Booking
-        {
-            TaskId = task.Id, PersonaId = (string)extra["PersonaId"]!, Title = task.Title, Instructions = task.Description ?? "",
-            Start = task.DueDate.Date + time, DurationMinutes = Convert.ToInt32(extra["DurationMinutes"]),
-            NeedsDesktop = Convert.ToInt64(extra["NeedsDesktop"]) != 0, Repeat = RepeatOf(task), RepeatMinutes = task.Recurrence == RecurrenceType.Minutely ? task.RecurrenceInterval : 30,
-            LastRunError = task.LastRunError
-        };
+        var booking = ReadBooking(task, extra, time);
         Trace.WriteLine($"PersonaCalendar.GetAsync exit: {taskId} at {booking.Start:yyyy-MM-dd HH:mm}");
-        return booking;
+        return (booking, task);
     }
+
+    private static Booking ReadBooking(CalendarTask task, Dictionary<string, object?> extra, TimeSpan time) => new()
+    {
+        TaskId = task.Id, PersonaId = (string)extra["PersonaId"]!, Title = task.Title, Instructions = task.Description ?? "",
+        Start = task.DueDate.Date + time, DurationMinutes = Convert.ToInt32(extra["DurationMinutes"]),
+        NeedsDesktop = Convert.ToInt64(extra["NeedsDesktop"]) != 0, Repeat = RepeatOf(task), RepeatMinutes = task.Recurrence == RecurrenceType.Minutely ? task.RecurrenceInterval : 30,
+        LastRunError = task.LastRunError
+    };
 
     /// <summary>Books time for a persona; refused with <see cref="BookingClashException"/> when it would share the desktop.</summary>
     public async Task<Booking> CreateAsync(Booking booking)
@@ -161,31 +154,158 @@ public sealed class PersonaCalendar
     }
 
     /// <summary>Changes a booking (all its occurrences when it repeats); the same clash rule applies.</summary>
-    public async Task<Booking> UpdateAsync(Booking booking)
+    public Task<Booking> UpdateAsync(Booking booking) => UpdateAsync(booking, previous: null);
+
+    private async Task<Booking> UpdateAsync(Booking booking, CalendarTask? previous)
     {
         ArgumentNullException.ThrowIfNull(booking);
         ArgumentException.ThrowIfNullOrWhiteSpace(booking.TaskId);
         Trace.WriteLine($"PersonaCalendar.UpdateAsync enter: {booking.TaskId}");
         var persona = Validate(booking);
-        var existing = await _calendar.GetTaskAsync(booking.TaskId);
+        var existing = previous ?? (await ReadDefinitionAsync(booking.TaskId))?.Task;
         if (existing == null)
         {
             Trace.TraceWarning($"PersonaCalendar.UpdateAsync: {booking.TaskId} no longer exists");
             throw new ArgumentException(Loc.Text("That calendar entry no longer exists."));
         }
-        await RefuseClashAsync(booking, ignoreTaskId: booking.TaskId);
+        var revision = existing.UpdatedAt.ToString("O");
+        var previousStart = existing.DueDate.Date + TimeSpan.ParseExact(existing.DueTime!, @"hh\:mm", CultureInfo.InvariantCulture);
+        var sameCadence = RepeatOf(existing) == booking.Repeat &&
+            (booking.Repeat != BookingRepeat.Interval || existing.RecurrenceInterval == booking.RepeatMinutes);
+        var changes = sameCadence ? ShiftChanges(existing.Schedule.OccurrenceChanges, previousStart, booking.Start, booking.Repeat) : null;
+        existing.Schedule.OccurrenceChanges = changes;
+        if (sameCadence && existing.EndDate is { } endDate)
+            existing.EndDate = endDate.AddDays((booking.Start.Date - previousStart.Date).Days);
+        await RefuseClashAsync(booking, ignoreTaskId: booking.TaskId, changes: changes);
         var task = ToTask(booking, persona, existing);
-        await _calendar.SaveDefinitionAsync(task, reschedule: true);
+        await _calendar.SaveDefinitionAsync(task, reschedule: true, expectedUpdatedAt: revision);
         SaveExtras(task.Id, booking);
         Trace.WriteLine($"PersonaCalendar.UpdateAsync exit: {booking.TaskId} {booking.Start:yyyy-MM-dd HH:mm} {booking.DurationMinutes}m, repeat {booking.Repeat}");
         return booking;
     }
 
-    public async Task DeleteAsync(string taskId)
+    public async Task MoveAsync(Booking occurrence, DateTime start, bool wholeSeries)
+    {
+        if (occurrence.Repeat != BookingRepeat.None && !wholeSeries)
+        {
+            await ChangeOccurrenceAsync(occurrence, start);
+            return;
+        }
+
+        var (booking, task) = await ReadDefinitionAsync(occurrence.TaskId)
+            ?? throw new InvalidOperationException(Loc.Text("That calendar entry no longer exists."));
+        RequireOccurrence(occurrence, booking, task);
+        if (booking.Repeat == BookingRepeat.Weekdays && start.DayOfWeek is DayOfWeek.Saturday or DayOfWeek.Sunday)
+            throw new ArgumentException(Loc.Text("Choose a weekday for the series."));
+        var shifted = booking with { Start = booking.Start + (start - occurrence.Start) };
+        await UpdateAsync(shifted, task);
+    }
+
+    public Task DeleteOccurrenceAsync(Booking occurrence) => RemoveAsync(occurrence, wholeSeries: false);
+    public Task DeleteSeriesAsync(Booking occurrence) => RemoveAsync(occurrence, wholeSeries: true);
+
+    private async Task RemoveAsync(Booking occurrence, bool wholeSeries)
+    {
+        var (series, task) = await ReadDefinitionAsync(occurrence.TaskId)
+            ?? throw new InvalidOperationException(Loc.Text("That calendar entry no longer exists."));
+        RequireOccurrence(occurrence, series, task);
+        if (series.Repeat != BookingRepeat.None && !wholeSeries)
+            await ChangeOccurrenceAsync(occurrence, replacement: null, series, task);
+        else
+            await DeleteAsync(task.Id, task.UpdatedAt.ToString("O"));
+    }
+
+    private async Task ChangeOccurrenceAsync(Booking occurrence, DateTime? replacement)
+    {
+        var (series, task) = await ReadDefinitionAsync(occurrence.TaskId)
+            ?? throw new InvalidOperationException(Loc.Text("That calendar entry no longer exists."));
+        await ChangeOccurrenceAsync(occurrence, replacement, series, task);
+    }
+
+    private async Task ChangeOccurrenceAsync(Booking occurrence, DateTime? replacement, Booking series, CalendarTask task)
+    {
+        var original = RequireOccurrence(occurrence, series, task);
+        var revision = task.UpdatedAt.ToString("O");
+        var changes = task.Schedule.OccurrenceChanges ??= [];
+
+        if (series.Repeat == BookingRepeat.None)
+            throw new InvalidOperationException(Loc.Text("That calendar entry changed. Refresh the calendar and try again."));
+        var previousDue = CalendarSchedule.NextRunUtc(task);
+        if (replacement is { } start)
+        {
+            var moved = series with { Start = start, Repeat = BookingRepeat.None };
+            Validate(moved);
+            if ((await ListAsync(start, moved.End)).Any(item => item.TaskId == series.TaskId && (item.OriginalStart ?? item.Start) != original && item.Start == start))
+                throw new ArgumentException(Loc.Text("This series already has an entry at that time."));
+            await RefuseClashAsync(moved, occurrence.TaskId, original);
+        }
+
+        if (replacement == original) changes.Remove(original);
+        else changes[original] = replacement is { } newStart ? DateTime.SpecifyKind(newStart, DateTimeKind.Unspecified) : null;
+        if (changes.Count == 0) task.Schedule.OccurrenceChanges = null;
+        // Recalculate from now, retaining an earlier due slot if the scheduler has not run it yet.
+        var now = DateTime.UtcNow;
+        var floor = previousDue is { } due && due <= now ? due.AddTicks(-1) : now;
+        task.Schedule.NextOverrideUtc = null;
+        task.NextRunAt = CalendarSchedule.NextAfter(task, floor);
+        await _calendar.SaveDefinitionAsync(task, reschedule: false, expectedUpdatedAt: revision);
+    }
+
+    private static DateTime RequireOccurrence(Booking occurrence, Booking series, CalendarTask task)
+    {
+        var original = DateTime.SpecifyKind(occurrence.OriginalStart ?? occurrence.Start, DateTimeKind.Unspecified);
+        var current = task.Schedule.OccurrenceChanges?.TryGetValue(original, out var replacement) == true ? replacement : original;
+        if (series.Repeat != occurrence.Repeat || current != occurrence.Start ||
+            !OccurrencesInRange(series, original, original.AddMinutes(1), null, task.EndAfter, task.EndDate).Any(item => item.Start == original))
+            throw new InvalidOperationException(Loc.Text("That calendar entry changed. Refresh the calendar and try again."));
+        return original;
+    }
+
+    private static Dictionary<DateTime, DateTime?>? ShiftChanges(Dictionary<DateTime, DateTime?>? changes,
+        DateTime oldStart, DateTime newStart, BookingRepeat repeat)
+    {
+        if (changes is not { Count: > 0 }) return null;
+        if (repeat != BookingRepeat.Weekdays)
+        {
+            var delta = newStart - oldStart;
+            return changes.ToDictionary(change => change.Key + delta, change => change.Value + delta);
+        }
+
+        // Match weekdays by their position in the series, including when the move crosses a weekend.
+        var oldFirst = NextWeekday(oldStart.Date);
+        var newFirst = NextWeekday(newStart.Date);
+        var direction = newFirst < oldFirst ? -1 : 1;
+        var shift = 0;
+        for (var day = oldFirst; day != newFirst; shift += direction) day = StepWeekday(day, direction);
+        var shifted = new Dictionary<DateTime, DateTime?>();
+        foreach (var (original, replacement) in changes)
+        {
+            var date = original.Date.AddDays(shift / 5 * 7);
+            for (var remaining = shift % 5; remaining != 0; remaining -= direction)
+                date = StepWeekday(date, direction);
+            var key = date + newStart.TimeOfDay;
+            shifted.Add(key, replacement + (key - original));
+        }
+        return shifted;
+
+        static DateTime NextWeekday(DateTime date) => date.DayOfWeek is DayOfWeek.Saturday or DayOfWeek.Sunday
+            ? StepWeekday(date, 1) : date;
+
+        static DateTime StepWeekday(DateTime date, int direction)
+        {
+            do { date = date.AddDays(direction); }
+            while (date.DayOfWeek is DayOfWeek.Saturday or DayOfWeek.Sunday);
+            return date;
+        }
+    }
+
+    public Task DeleteAsync(string taskId) => DeleteAsync(taskId, expectedUpdatedAt: null);
+
+    private async Task DeleteAsync(string taskId, string? expectedUpdatedAt)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(taskId);
         Trace.WriteLine($"PersonaCalendar.DeleteAsync enter: {taskId}");
-        await _calendar.DeleteTaskAsync(taskId, onlyIfIdle: true);
+        await _calendar.DeleteTaskAsync(taskId, onlyIfIdle: true, expectedUpdatedAt: expectedUpdatedAt);
         _db.Execute("DELETE FROM PersonaBotBookings WHERE TaskId = @Id", ChatStore.P("@Id", taskId));
         Trace.WriteLine($"PersonaCalendar.DeleteAsync exit: {taskId}");
     }
@@ -218,19 +338,29 @@ public sealed class PersonaCalendar
         return slots;
     }
 
-    private async Task RefuseClashAsync(Booking booking, string? ignoreTaskId)
+    private async Task RefuseClashAsync(Booking booking, string? ignoreTaskId, DateTime? ignoreOccurrence = null,
+        Dictionary<DateTime, DateTime?>? changes = null)
     {
         if (!booking.NeedsDesktop)
         {
             Trace.WriteLine($"PersonaCalendar.RefuseClashAsync: {booking.PersonaId}'s booking doesn't need the desktop");
             return;
         }
-        var window = booking.Repeat == BookingRepeat.None ? booking.DurationMinutes : RepeatCheckWindow.TotalMinutes;
-        var others = (await ListAsync(booking.Start.AddDays(-1), booking.Start.AddMinutes(window).AddDays(1)))
-            .Where(b => b.NeedsDesktop && b.TaskId != ignoreTaskId).OrderBy(b => b.Start).ToList();
+        var now = DateTime.Now;
+        var from = booking.Repeat == BookingRepeat.None || booking.Start > now ? booking.Start : now;
+        if (changes != null)
+            from = changes.Values.OfType<DateTime>().Where(time => time >= now && time < from).DefaultIfEmpty(from).Min();
+        var until = booking.Repeat == BookingRepeat.None ? booking.End : from + RepeatCheckWindow;
+        var others = (await ListAsync(from, until))
+            .Where(b => b.NeedsDesktop && (b.TaskId != ignoreTaskId ||
+                (ignoreOccurrence.HasValue && (b.OriginalStart ?? b.Start) != ignoreOccurrence))).OrderBy(b => b.Start).ToList();
         var index = 0;
-        foreach (var occurrence in Occurrences(booking, booking.Start.AddMinutes(window)))
+        Booking? previous = null;
+        foreach (var occurrence in OccurrencesInRange(booking, from, until, changes).OrderBy(item => item.Start))
         {
+            if (previous?.Overlaps(occurrence) == true)
+                throw new ArgumentException(Loc.Text("This series already has an entry at that time."));
+            previous = occurrence;
             while (index < others.Count && others[index].End <= occurrence.Start) index++;
             var clash = others.Skip(index).TakeWhile(b => b.Start < occurrence.End).FirstOrDefault(occurrence.Overlaps);
             if (clash == null) continue;
@@ -240,6 +370,39 @@ public sealed class PersonaCalendar
             throw new BookingClashException(clash, holder, free);
         }
         Trace.WriteLine($"PersonaCalendar.RefuseClashAsync: no clash with {others.Count} other desktop booking(s)");
+    }
+
+    private static IEnumerable<Booking> OccurrencesInRange(Booking booking, DateTime from, DateTime to,
+        Dictionary<DateTime, DateTime?>? changes, int? endAfter = null, DateTime? endDate = null)
+    {
+        if (booking.Repeat == BookingRepeat.None)
+        {
+            if (booking.End > from && booking.Start < to) yield return booking;
+            yield break;
+        }
+
+        var interval = booking.Repeat switch
+        {
+            BookingRepeat.Interval => booking.RepeatMinutes,
+            BookingRepeat.Weekly => 7 * 1440,
+            _ => 1440
+        };
+        var skip = Math.Max(0L, (long)Math.Floor(((from - booking.Start).TotalMinutes - booking.DurationMinutes) / interval));
+        var limit = endDate is { } last && last.Date < DateTime.MaxValue.Date && last.Date.AddDays(1) < to
+            ? last.Date.AddDays(1) : to;
+        var first = booking with { Start = booking.Start.AddMinutes((double)skip * interval) };
+        foreach (var occurrence in Occurrences(first, limit))
+        {
+            if (endAfter is { } count && (occurrence.Start - booking.Start).TotalMinutes / interval >= count) break;
+            if (occurrence.End > from && changes?.ContainsKey(occurrence.Start) != true)
+                yield return occurrence;
+        }
+
+        if (changes == null) yield break;
+        foreach (var (original, replacement) in changes)
+            if (replacement is { } start && start < to && start.AddMinutes(booking.DurationMinutes) > from &&
+                (endDate == null || start.Date <= endDate.Value.Date))
+                yield return booking with { Start = start, OriginalStart = original };
     }
 
     /// <summary>The occurrences of a booking starting before <paramref name="until"/>.</summary>
@@ -283,7 +446,7 @@ public sealed class PersonaCalendar
             Trace.TraceWarning($"PersonaCalendar.Validate: refused {booking.PersonaId}'s booking: {booking.DurationMinutes} minutes");
             throw new ArgumentException(Loc.Text("A booking lasts from 5 minutes to 24 hours."));
         }
-        if (booking.Start.Second != 0 || booking.Start.Millisecond != 0)
+        if (booking.Start.Ticks % TimeSpan.TicksPerMinute != 0)
         {
             Trace.TraceWarning($"PersonaCalendar.Validate: refused {booking.PersonaId}'s booking: start {booking.Start:HH:mm:ss.fff} isn't on the minute");
             throw new ArgumentException(Loc.Text("Bookings start on the minute."));
@@ -309,8 +472,11 @@ public sealed class PersonaCalendar
         task.Schedule.WeekdaysOnly = booking.Repeat == BookingRepeat.Weekdays;
         task.Schedule.TimeZoneId = TimeZoneInfo.Local.Id;
         // Automaton routes a scheduled run to its target chat: the persona's open chat.
-        var chats = new ChatStore(persona.ProjectId, projectName: persona.Name);
-        task.Schedule.TargetSessionId = chats.StateId(chats.ActiveId);
+        if (task.Schedule.TargetSessionId == null || !task.Tags.Contains("persona:" + persona.Id))
+        {
+            var chats = new ChatStore(persona.ProjectId, projectName: persona.Name);
+            task.Schedule.TargetSessionId = chats.StateId(chats.ActiveId);
+        }
         Trace.WriteLine($"PersonaCalendar.ToTask: {persona.Id} {task.TaskType} at {task.DueDate:yyyy-MM-dd} {task.DueTime}, repeat {booking.Repeat}, target chat {task.Schedule.TargetSessionId}");
         if (!task.Tags.Contains(Tag)) task.Tags.Add(Tag);
         if (!task.Tags.Contains("persona:" + persona.Id))

@@ -391,7 +391,8 @@ public sealed class CalendarSchedulerService
         {
             target = ResolveTarget(task);
             run = new CalendarRun { TaskId = task.Id, ScheduledAt = due, SessionId = target };
-            claimed = await _calendar.TryClaimRunAsync(task.Id, run.Id, _owner).ConfigureAwait(false);
+            claimed = await _calendar.TryClaimRunAsync(task.Id, run.Id, _owner,
+                expectedUpdatedAt: _resolveRunTarget == null ? null : task.UpdatedAt.ToString("O")).ConfigureAwait(false);
         }
         catch
         {

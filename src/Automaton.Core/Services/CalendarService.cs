@@ -184,7 +184,7 @@ public partial class CalendarService
         => DeleteTaskAsync(taskId, onlyIfIdle: false);
 
     /// <summary>Optional atomic idle guard for editors racing a scheduler claim.</summary>
-    public Task DeleteTaskAsync(string taskId, bool onlyIfIdle)
+    public Task DeleteTaskAsync(string taskId, bool onlyIfIdle, string? expectedUpdatedAt = null)
     {
         if (string.IsNullOrWhiteSpace(taskId))
         {
@@ -196,9 +196,12 @@ public partial class CalendarService
             AutomatonDebug.Log($"CalendarService.DeleteTaskAsync: Entry - taskId={taskId}");
             var db = Database;
             // Occurrences cascade-delete via FK
-            var changed = db.Execute("DELETE FROM CalendarTasks WHERE Id = @Id AND (@OnlyIfIdle=0 OR ClaimedRunId IS NULL)",
-                new SqliteParameter("@Id", taskId), new SqliteParameter("@OnlyIfIdle", onlyIfIdle ? 1 : 0));
-            if (onlyIfIdle && changed != 1) throw new InvalidOperationException("The calendar entry is running or no longer exists. Stop its run and refresh before deleting.");
+            var changed = db.Execute("""
+                DELETE FROM CalendarTasks WHERE Id = @Id AND (@OnlyIfIdle=0 OR ClaimedRunId IS NULL)
+                AND (@Expected IS NULL OR UpdatedAt=@Expected)
+                """, P("Id", taskId), P("OnlyIfIdle", onlyIfIdle ? 1 : 0), P("Expected", expectedUpdatedAt));
+            if ((onlyIfIdle || expectedUpdatedAt != null) && changed != 1)
+                throw new InvalidOperationException("The calendar entry changed, is running, or no longer exists. Refresh before deleting.");
             RaiseChanged();
             AutomatonDebug.Log($"CalendarService.DeleteTaskAsync: Exit - taskId={taskId}");
         });

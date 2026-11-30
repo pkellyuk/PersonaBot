@@ -5832,4 +5832,37 @@ Tiny Core のデスクトップ設定を復元しました。</value>
   <data name="Could not start the booking." xml:space="preserve">
     <value>予約を開始できませんでした。</value>
   </data>
+  <data name="Choose a weekday for the series." xml:space="preserve">
+    <value>シリーズには平日を選択してください。</value>
+  </data>
+  <data name="That calendar entry changed. Refresh the calendar and try again." xml:space="preserve">
+    <value>カレンダーの予定が変更されました。更新してからやり直してください。</value>
+  </data>
+  <data name="This series already has an entry at that time." xml:space="preserve">
+    <value>このシリーズには、その時刻にすでに予定があります。</value>
+  </data>
+  <data name="Delete series" xml:space="preserve">
+    <value>シリーズを削除</value>
+  </data>
+  <data name="View history" xml:space="preserve">
+    <value>履歴を表示</value>
+  </data>
+  <data name="Delete every occurrence of “{0}”?" xml:space="preserve">
+    <value>「{0}」のすべての予定を削除しますか？</value>
+  </data>
+  <data name="Delete “{0}” on {1:g}?" xml:space="preserve">
+    <value>{1:g} の「{0}」を削除しますか？</value>
+  </data>
+  <data name="Move booking" xml:space="preserve">
+    <value>予約を移動</value>
+  </data>
+  <data name="Move “{0}” to {1:g}?" xml:space="preserve">
+    <value>「{0}」を {1:g} に移動しますか？</value>
+  </data>
+  <data name="Move this entry" xml:space="preserve">
+    <value>この予定を移動</value>
+  </data>
+  <data name="Move whole series" xml:space="preserve">
+    <value>シリーズ全体を移動</value>
+  </data>
 </root>

@@ -109,6 +109,82 @@ public sealed class CalendarTests
     }
 
     [Fact]
+    public async Task MovingOneOccurrenceAcrossWeeksAndDeletingItLeavesTheSeriesScheduled()
+    {
+        var calendar = new PersonaCalendar(Personas);
+        var start = Week(11).AddHours(9);
+        var destination = start.AddDays(-2).AddHours(2);
+        var series = await calendar.CreateAsync(At("researcher", start, repeat: BookingRepeat.Weekly));
+        try
+        {
+            await calendar.MoveAsync(series, destination, wholeSeries: false);
+            var moved = Assert.Single(await calendar.ListAsync(destination.Date, destination.Date.AddDays(1)));
+            Assert.Equal((series.TaskId, destination, start), (moved.TaskId, moved.Start, moved.OriginalStart!.Value));
+            Assert.Empty(await calendar.ListAsync(start.Date, start.Date.AddDays(1)));
+            var service = new CalendarService();
+            var stored = (await service.GetTaskAsync(series.TaskId))!;
+            Assert.Equal(CalendarSchedule.ToUtc(destination, stored.Schedule.TimeZoneId), CalendarSchedule.NextRunUtc(stored));
+            var next = CalendarSchedule.ToUtc(start.AddDays(7), stored.Schedule.TimeZoneId);
+            Assert.Equal(next, CalendarSchedule.NextAfter(stored, stored.NextRunAt!.Value));
+
+            await calendar.DeleteOccurrenceAsync(moved);
+            Assert.Empty(await calendar.ListAsync(destination.Date, destination.Date.AddDays(1)));
+            Assert.Equal(next, CalendarSchedule.NextRunUtc((await service.GetTaskAsync(series.TaskId))!));
+            Assert.Equal(start.AddDays(7), Assert.Single(await calendar.ListAsync(start.AddDays(7), start.AddDays(8))).Start);
+        }
+        finally { await calendar.DeleteAsync(series.TaskId); }
+    }
+
+    [Fact]
+    public async Task DeletingOneIntervalOccurrenceSkipsJustThatTimeAndRejectsAStaleMove()
+    {
+        var calendar = new PersonaCalendar(Personas);
+        var start = Week(-13).AddHours(9);
+        var series = await calendar.CreateAsync(At("researcher", start, minutes: 15, repeat: BookingRepeat.Interval));
+        try
+        {
+            var second = Assert.Single(await calendar.ListAsync(start.AddMinutes(25), start.AddMinutes(35)));
+            await Assert.ThrowsAsync<BookingClashException>(() => calendar.MoveAsync(second, start.AddMinutes(5), wholeSeries: false));
+            await calendar.DeleteOccurrenceAsync(second);
+            await Assert.ThrowsAsync<InvalidOperationException>(() => calendar.MoveAsync(second, start.AddMinutes(40), wholeSeries: false));
+            Assert.Equal(new[] { start, start.AddHours(1) },
+                (await calendar.ListAsync(start, start.AddMinutes(65))).Select(entry => entry.Start));
+            var stored = (await new CalendarService().GetTaskAsync(series.TaskId))!;
+            Assert.Equal(CalendarSchedule.ToUtc(start.AddHours(1), stored.Schedule.TimeZoneId),
+                CalendarSchedule.NextAfter(stored, stored.NextRunAt!.Value));
+        }
+        finally { await calendar.DeleteAsync(series.TaskId); }
+    }
+
+    [Fact]
+    public async Task MovingTheWholeWeekdaySeriesShiftsTheAnchorAndRetainsItsSkippedOccurrences()
+    {
+        var calendar = new PersonaCalendar(Personas);
+        var friday = Week(15).AddDays(4).AddHours(9);
+        var monday = friday.AddDays(3);
+        var series = await calendar.CreateAsync(At("researcher", friday, repeat: BookingRepeat.Weekdays));
+        try
+        {
+            var next = Assert.Single(await calendar.ListAsync(monday.Date, monday.Date.AddDays(1)));
+            await calendar.DeleteOccurrenceAsync(next);
+            var service = new CalendarService();
+            var target = (await service.GetTaskAsync(series.TaskId))!.Schedule.TargetSessionId;
+            await calendar.MoveAsync(series, monday.AddHours(1), wholeSeries: true);
+            var actual = (await service.GetTaskAsync(series.TaskId))!;
+            Assert.Equal(target, actual.Schedule.TargetSessionId);
+            Assert.Equal(new[] { monday.AddHours(1), monday.AddDays(2).AddHours(1) },
+                (await calendar.ListAsync(friday.Date, monday.Date.AddDays(3))).Select(entry => entry.Start));
+            var entry = Assert.Single(await calendar.ListAsync(monday.Date, monday.Date.AddDays(1)));
+            await calendar.DeleteSeriesAsync(entry);
+            Assert.Null(await calendar.GetAsync(series.TaskId));
+        }
+        finally
+        {
+            if (await calendar.GetAsync(series.TaskId) != null) await calendar.DeleteAsync(series.TaskId);
+        }
+    }
+
+    [Fact]
     public async Task BookingsNeedATitleInstructionsAndASensibleLength()
     {
         var calendar = new PersonaCalendar(Personas);

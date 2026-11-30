@@ -5832,4 +5832,37 @@ Haz clic para abrir su chat.</value>
   <data name="Could not start the booking." xml:space="preserve">
     <value>No se pudo iniciar la reserva.</value>
   </data>
+  <data name="Choose a weekday for the series." xml:space="preserve">
+    <value>Elige un día laborable para la serie.</value>
+  </data>
+  <data name="That calendar entry changed. Refresh the calendar and try again." xml:space="preserve">
+    <value>La entrada del calendario ha cambiado. Actualiza el calendario e inténtalo de nuevo.</value>
+  </data>
+  <data name="This series already has an entry at that time." xml:space="preserve">
+    <value>Esta serie ya tiene una entrada a esa hora.</value>
+  </data>
+  <data name="Delete series" xml:space="preserve">
+    <value>Eliminar serie</value>
+  </data>
+  <data name="View history" xml:space="preserve">
+    <value>Ver historial</value>
+  </data>
+  <data name="Delete every occurrence of “{0}”?" xml:space="preserve">
+    <value>¿Eliminar todas las repeticiones de «{0}»?</value>
+  </data>
+  <data name="Delete “{0}” on {1:g}?" xml:space="preserve">
+    <value>¿Eliminar «{0}» del {1:g}?</value>
+  </data>
+  <data name="Move booking" xml:space="preserve">
+    <value>Mover reserva</value>
+  </data>
+  <data name="Move “{0}” to {1:g}?" xml:space="preserve">
+    <value>¿Mover «{0}» al {1:g}?</value>
+  </data>
+  <data name="Move this entry" xml:space="preserve">
+    <value>Mover esta entrada</value>
+  </data>
+  <data name="Move whole series" xml:space="preserve">
+    <value>Mover toda la serie</value>
+  </data>
 </root>

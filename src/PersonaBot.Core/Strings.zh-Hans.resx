@@ -5832,4 +5832,37 @@
   <data name="Could not start the booking." xml:space="preserve">
     <value>无法启动此预订。</value>
   </data>
+  <data name="Choose a weekday for the series." xml:space="preserve">
+    <value>请选择工作日作为系列日期。</value>
+  </data>
+  <data name="That calendar entry changed. Refresh the calendar and try again." xml:space="preserve">
+    <value>此日历条目已更改。请刷新日历后重试。</value>
+  </data>
+  <data name="This series already has an entry at that time." xml:space="preserve">
+    <value>此系列在该时间已有条目。</value>
+  </data>
+  <data name="Delete series" xml:space="preserve">
+    <value>删除系列</value>
+  </data>
+  <data name="View history" xml:space="preserve">
+    <value>查看历史记录</value>
+  </data>
+  <data name="Delete every occurrence of “{0}”?" xml:space="preserve">
+    <value>删除“{0}”的所有日程？</value>
+  </data>
+  <data name="Delete “{0}” on {1:g}?" xml:space="preserve">
+    <value>删除 {1:g} 的“{0}”？</value>
+  </data>
+  <data name="Move booking" xml:space="preserve">
+    <value>移动预订</value>
+  </data>
+  <data name="Move “{0}” to {1:g}?" xml:space="preserve">
+    <value>将“{0}”移至 {1:g}？</value>
+  </data>
+  <data name="Move this entry" xml:space="preserve">
+    <value>移动此条目</value>
+  </data>
+  <data name="Move whole series" xml:space="preserve">
+    <value>移动整个系列</value>
+  </data>
 </root>

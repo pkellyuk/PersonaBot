@@ -5826,4 +5826,37 @@ Ihre Steuerung ist ausgeschaltet, so dass nur ich den Desktop verwenden kann. {1
   <data name="Could not start the booking." xml:space="preserve">
     <value>Die Buchung konnte nicht gestartet werden.</value>
   </data>
+  <data name="Choose a weekday for the series." xml:space="preserve">
+    <value>Wähle einen Wochentag für die Serie.</value>
+  </data>
+  <data name="That calendar entry changed. Refresh the calendar and try again." xml:space="preserve">
+    <value>Der Kalendereintrag wurde geändert. Aktualisiere den Kalender und versuche es erneut.</value>
+  </data>
+  <data name="This series already has an entry at that time." xml:space="preserve">
+    <value>Für diese Serie gibt es bereits einen Eintrag zu dieser Zeit.</value>
+  </data>
+  <data name="Delete series" xml:space="preserve">
+    <value>Serie löschen</value>
+  </data>
+  <data name="View history" xml:space="preserve">
+    <value>Verlauf anzeigen</value>
+  </data>
+  <data name="Delete every occurrence of “{0}”?" xml:space="preserve">
+    <value>Alle Termine von „{0}“ löschen?</value>
+  </data>
+  <data name="Delete “{0}” on {1:g}?" xml:space="preserve">
+    <value>„{0}“ am {1:g} löschen?</value>
+  </data>
+  <data name="Move booking" xml:space="preserve">
+    <value>Buchung verschieben</value>
+  </data>
+  <data name="Move “{0}” to {1:g}?" xml:space="preserve">
+    <value>„{0}“ auf {1:g} verschieben?</value>
+  </data>
+  <data name="Move this entry" xml:space="preserve">
+    <value>Diesen Eintrag verschieben</value>
+  </data>
+  <data name="Move whole series" xml:space="preserve">
+    <value>Ganze Serie verschieben</value>
+  </data>
 </root>

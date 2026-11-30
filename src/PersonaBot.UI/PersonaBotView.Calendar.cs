@@ -188,6 +188,7 @@ public sealed partial class PersonaBotView
     /// <summary>Seven day columns of hour rows, each booking a block in its bot's colour. Clicking an empty hour books it.</summary>
     private Control WeekGrid(IReadOnlyList<Booking> bookings)
     {
+        var week = _calendarWeek;
         var first = Math.Min(7, bookings.Count == 0 ? 7 : bookings.Min(b => b.Start.Date < _calendarWeek ? 0 : b.Start.Hour));
         var last = Math.Max(22, bookings.Count == 0 ? 22 : bookings.Max(b => b.End.Date > b.Start.Date ? 24 : (int)Math.Ceiling(b.End.TimeOfDay.TotalHours)));
         var hours = last - first;
@@ -210,16 +211,26 @@ public sealed partial class PersonaBotView
             Canvas.SetTop(label, (hour - first) * HourHeight - 6); labels.Children.Add(label);
         }
         Grid.SetRow(labels, 1); grid.Children.Add(labels);
+        var columns = new Canvas[7];
+        var dragOutline = new Border
+        {
+            Background = Brush("#16233A"), BorderBrush = Brush("#83B2FF"), BorderThickness = new Thickness(2),
+            CornerRadius = new CornerRadius(5), Padding = new Thickness(5, 1), IsVisible = false
+        };
         for (var day = 0; day < 7; day++)
         {
             var date = _calendarWeek.AddDays(day);
             var column = new Canvas { Height = hours * HourHeight, Background = Brush(date == DateTime.Today ? "#16233A" : "#111827"), ClipToBounds = true, Margin = new Thickness(1, 0) };
+            columns[day] = column;
             for (var hour = first; hour < last; hour++)
             {
                 var slot = new Border { Height = HourHeight, Background = Brushes.Transparent, BorderBrush = Brush("#1F2A40"), BorderThickness = new Thickness(0, 1, 0, 0), Cursor = new Cursor(StandardCursorType.Hand) };
                 var start = date.AddHours(hour);
                 ToolTip.SetTip(slot, Loc.Format("Book {0:ddd HH:mm}", start));
-                slot.PointerPressed += (_, _) => ShowBookingEditor(null, start);
+                slot.PointerPressed += (_, e) =>
+                {
+                    if (e.GetCurrentPoint(slot).Properties.IsLeftButtonPressed) ShowBookingEditor(null, start);
+                };
                 Canvas.SetTop(slot, (hour - first) * HourHeight);
                 column.SizeChanged += (_, e) => slot.Width = e.NewSize.Width;
                 column.Children.Add(slot);
@@ -231,6 +242,7 @@ public sealed partial class PersonaBotView
                 var top = Math.Max(0, (booking.Start - dayStart).TotalHours) * HourHeight;
                 var bottom = Math.Min(hours, (booking.End - dayStart).TotalHours) * HourHeight;
                 var block = BookingBlock(booking, Math.Max(18, bottom - top - 2));
+                AttachBookingDrag(block, booking, week, day, first, grid, columns, dragOutline);
                 Canvas.SetTop(block, top + 1);
                 column.SizeChanged += (_, e) =>
                 {
@@ -242,6 +254,10 @@ public sealed partial class PersonaBotView
             }
             Grid.SetRow(column, 1); Grid.SetColumn(column, day + 1); grid.Children.Add(column);
         }
+        var dragLayer = new Canvas { IsHitTestVisible = false, Children = { dragOutline }, ZIndex = 1 };
+        Grid.SetColumnSpan(dragLayer, 8);
+        Grid.SetRowSpan(dragLayer, 2);
+        grid.Children.Add(dragLayer);
         return grid;
     }
 
@@ -262,7 +278,7 @@ public sealed partial class PersonaBotView
         }
     }
 
-    private Control BookingBlock(Booking booking, double height)
+    private Border BookingBlock(Booking booking, double height)
     {
         var persona = Household.FirstOrDefault(p => p.Id == booking.PersonaId);
         var colour = persona?.Colour ?? "#76839D";
@@ -272,12 +288,12 @@ public sealed partial class PersonaBotView
             text.Children.Add(new TextBlock { Text = Loc.Format("{0:HH:mm}–{1:HH:mm} · {2}", booking.Start, booking.End, persona?.Name ?? "?"), FontSize = 10, Foreground = Brush("#E6ECF7"), TextTrimming = TextTrimming.CharacterEllipsis });
         var block = new Border
         {
-            Height = height, CornerRadius = new CornerRadius(5), Padding = new Thickness(5, 3), Child = text, Cursor = new Cursor(StandardCursorType.Hand),
+            Height = height, CornerRadius = new CornerRadius(5), Padding = new Thickness(5, 3), Child = text, Cursor = new Cursor(StandardCursorType.SizeAll),
             Background = new SolidColorBrush(Color.Parse(colour), booking.NeedsDesktop ? 0.85 : 0.35),
             BorderBrush = Brush(colour), BorderThickness = new Thickness(booking.NeedsDesktop ? 0 : 1)
         };
         ToolTip.SetTip(block, Loc.Format("{0}: {1}\n{2:ddd d MMM HH:mm}–{3:HH:mm}{4}{5}\n{6}", persona?.Name, booking.Title, booking.Start, booking.End, (booking.NeedsDesktop ? Loc.Text(" · uses the desktop") : Loc.Text(" · no desktop")), RepeatText(booking.Repeat, booking.RepeatMinutes), booking.Instructions));
-        block.PointerPressed += (_, e) => { e.Handled = true; ShowBookingDetails(booking); };
+        block.ContextMenu = BookingMenu(booking);
         return block;
     }
 
@@ -304,16 +320,20 @@ public sealed partial class PersonaBotView
             var button = new Button { Content = row, HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Left, Padding = new Thickness(6, 4), Background = Brush("#162136") };
             var chosen = booking;
             button.Click += (_, _) => ShowBookingDetails(chosen);
+            button.ContextMenu = BookingMenu(chosen);
             list.Children.Add(button);
         }
         return list;
     }
 
-    private void ShowBookingDetails(Booking booking)
+    private void ShowBookingDetails(Booking booking, bool runOnOpen = false)
     {
         _calendarOverviewOpen = false;
         var runNow = UiKit.TextButton(Loc.Text("Run now"), ButtonKind.Primary, UiIcons.Play);
         var runStatus = new TextBlock { IsVisible = false, TextWrapping = TextWrapping.Wrap };
+        var history = Label(Loc.Text("Run history"));
+        var deleteSeries = Button(Loc.Text("Delete series"), () => ConfirmBookingDeletion(booking, true), ButtonKind.Danger);
+        deleteSeries.IsEnabled = booking.Repeat != BookingRepeat.None;
         var actions = new WrapPanel
         {
             ItemSpacing = 8,
@@ -321,7 +341,10 @@ public sealed partial class PersonaBotView
             {
                 Button(Loc.Text("Back to calendar"), ShowCalendarPanel),
                 runNow,
-                Button(Loc.Text("Edit booking"), () => ShowBookingEditor(booking, booking.Start))
+                Button(Loc.Text("Edit booking"), async () => await EditCalendarBookingAsync(booking)),
+                Button(Loc.Text("View history"), () => history.BringIntoView()),
+                Button(Loc.Text("Delete"), () => ConfirmBookingDeletion(booking, false), ButtonKind.Danger),
+                deleteSeries
             }
         };
         var rows = new StackPanel { Spacing = 6 };
@@ -336,7 +359,7 @@ public sealed partial class PersonaBotView
                 new TextBlock { Text = booking.Title, FontSize = 19, FontWeight = FontWeight.SemiBold, TextWrapping = TextWrapping.Wrap },
                 new TextBlock { Text = booking.Start.ToString("g", Loc.Culture), Foreground = Brush("#A9B5CC") },
                 runStatus,
-                Label(Loc.Text("Run history")), rows, status, more,
+                history, rows, status, more,
                 new Expander { Header = Loc.Text("Instructions"), Content = new SelectableTextBlock
                     { Text = booking.Instructions, TextWrapping = TextWrapping.Wrap } }
             }
@@ -345,7 +368,13 @@ public sealed partial class PersonaBotView
         var seen = new HashSet<string>(StringComparer.Ordinal);
         var closed = false;
         details.DetachedFromVisualTree += (_, _) => closed = true;
-        runNow.Click += async (_, _) =>
+        runNow.Click += async (_, _) => await SubmitRunAsync();
+        more.Click += async (_, _) => await LoadRunsAsync();
+        ShowInCalendarWindow(Loc.Text("Calendar · Booking"), details);
+        _ = LoadRunsAsync();
+        if (runOnOpen) _ = SubmitRunAsync();
+
+        async Task SubmitRunAsync()
         {
             runNow.IsEnabled = false;
             runStatus.Foreground = Brush("#A9B5CC");
@@ -360,10 +389,7 @@ public sealed partial class PersonaBotView
             }
             catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
             finally { if (!closed) runNow.IsEnabled = true; }
-        };
-        more.Click += async (_, _) => await LoadRunsAsync();
-        ShowInCalendarWindow(Loc.Text("Calendar · Booking"), details);
-        _ = LoadRunsAsync();
+        }
 
         async Task LoadRunsAsync()
         {
@@ -513,21 +539,9 @@ public sealed partial class PersonaBotView
         }, ButtonKind.Primary));
         if (existing != null)
         {
-            buttons.Children.Add(Button(existing.Repeat == BookingRepeat.None ? Loc.Text("Delete") : Loc.Text("Delete all repeats"), async () =>
-            {
-                Trace.WriteLine($"PersonaBotView.ShowBookingEditor: delete clicked for {existing.TaskId} (repeat={existing.Repeat})");
-                try
-                {
-                    await Calendar.DeleteAsync(existing.TaskId);
-                    Trace.WriteLine($"PersonaBotView.ShowBookingEditor: {existing.TaskId} deleted");
-                    ShowCalendarPanel();
-                }
-                catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
-                {
-                    Trace.TraceWarning($"PersonaBotView.ShowBookingEditor: {existing.TaskId} not deleted, {ex.Message}");
-                    error.Text = ex.Message; error.IsVisible = true;
-                }
-            }, ButtonKind.Danger));
+            var series = existing.Repeat != BookingRepeat.None;
+            buttons.Children.Add(Button(Loc.Text(series ? Loc.Mark("Delete series") : Loc.Mark("Delete")),
+                () => ConfirmBookingDeletion(existing, series), ButtonKind.Danger));
         }
         buttons.Children.Add(Button(Loc.Text("Back to calendar"), ShowCalendarPanel));
         form.Children.Add(buttons);

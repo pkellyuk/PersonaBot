@@ -136,7 +136,8 @@ public static class CalendarSchedule
         else
         {
             var first = FirstRunUtc(task);
-            result = task.TaskType == CalendarTaskType.OneOff || first > nowUtc ? first : NextAfter(task, nowUtc);
+            result = task.TaskType == CalendarTaskType.OneOff || (first > nowUtc && task.Schedule.OccurrenceChanges is not { Count: > 0 })
+                ? first : NextAfter(task, nowUtc);
         }
 
         AutomatonDebug.Log($"CalendarSchedule.InitialNextRunUtc: Exit - id={task.Id} next={result:O}");
@@ -171,6 +172,8 @@ public static class CalendarSchedule
         var next = task.Schedule.NextOverrideUtc ?? task.NextRunAt;
         if (!next.HasValue)
         {
+            // A series with changes stores its recalculated cursor. A missing cursor means there is no remaining slot.
+            if (task.TaskType == CalendarTaskType.Recurring && task.Schedule.OccurrenceChanges is { Count: > 0 }) return null;
             if (task.TaskType == CalendarTaskType.OneOff && !task.IsWatch && task.LastRunAt.HasValue)
             {
                 AutomatonDebug.Log($"CalendarSchedule.NextRunUtc: Exit - id={task.Id} one-off already ran");
@@ -222,6 +225,11 @@ public static class CalendarSchedule
         var afterLocal = TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(afterUtc, DateTimeKind.Utc), zone);
         var step = Math.Max(1, task.RecurrenceInterval);
         var unit = task.Recurrence.Value;
+        var changes = task.Schedule.OccurrenceChanges;
+        var moved = changes?.Values.OfType<DateTime>()
+            .Select(local => ToUtc(local, task.Schedule.TimeZoneId))
+            .Where(utc => utc > afterUtc && WithinEnd(task, utc))
+            .Select(utc => (DateTime?)utc).Min();
 
         // Jump straight to the occurrence index around afterUtc instead of walking from the start.
         long index = unit switch
@@ -244,13 +252,14 @@ public static class CalendarSchedule
             catch (ArgumentOutOfRangeException)
             {
                 AutomatonDebug.Log($"CalendarSchedule.NextAfter: Exit - id={task.Id} ran off the end of DateTime");
-                return null;
+                return moved;
             }
 
             if (task.Schedule.WeekdaysOnly && IsWeekend(candidate))
             {
                 continue;
             }
+            if (changes?.ContainsKey(candidate) == true) continue;
 
             var utc = ToUtc(candidate, task.Schedule.TimeZoneId);
             if (utc <= afterUtc)
@@ -258,13 +267,13 @@ public static class CalendarSchedule
                 continue;
             }
 
-            var result = WithinEnd(task, utc) ? utc : (DateTime?)null;
+            var result = WithinEnd(task, utc) && (moved == null || utc < moved) ? utc : moved;
             AutomatonDebug.Log($"CalendarSchedule.NextAfter: Exit - id={task.Id} index={index} candidate={candidate:O} next={result:O}");
             return result;
         }
 
         AutomatonDebug.Log($"CalendarSchedule.NextAfter: Exit - id={task.Id} exhausted");
-        return null;
+        return moved;
     }
 
     /// <summary>True when <paramref name="utc"/> falls on or before the task's end date in its own timezone.</summary>

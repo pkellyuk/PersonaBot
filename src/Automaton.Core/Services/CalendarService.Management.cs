@@ -244,7 +244,7 @@ public partial class CalendarService
     /// already holds a claim. The desktop, its headless child hosts and the CLI all share config.db
     /// and all run a scheduler, so this is what stops a task firing twice.
     /// </summary>
-    public Task<bool> TryClaimRunAsync(string taskId, string runId, string owner)
+    public Task<bool> TryClaimRunAsync(string taskId, string runId, string owner, string? expectedUpdatedAt = null)
     {
         if (string.IsNullOrWhiteSpace(taskId))
         {
@@ -266,8 +266,8 @@ public partial class CalendarService
             AutomatonDebug.Log($"CalendarService.TryClaimRunAsync: Entry - taskId={taskId}, runId={runId}, owner={owner}");
             var affected = Database.Execute(@"UPDATE CalendarTasks
                 SET ClaimedRunId=@Run, ClaimedBy=@By, ClaimedAt=@Now
-                WHERE Id=@Id AND ClaimedRunId IS NULL",
-                P("Run", runId), P("By", owner), P("Now", DateTime.UtcNow.ToString("O")), P("Id", taskId));
+                WHERE Id=@Id AND ClaimedRunId IS NULL AND (@Expected IS NULL OR UpdatedAt=@Expected)",
+                P("Run", runId), P("By", owner), P("Now", DateTime.UtcNow.ToString("O")), P("Id", taskId), P("Expected", expectedUpdatedAt));
             var claimed = affected == 1;
             AutomatonDebug.Log($"CalendarService.TryClaimRunAsync: Exit - taskId={taskId} claimed={claimed}");
             return claimed;

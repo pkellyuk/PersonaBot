@@ -226,6 +226,9 @@ public class CalendarScheduleOptions
     public string MissedRunPolicy { get; set; } = "run_once";
     public string NotificationPolicy { get; set; } = "changes";
     public DateTime? NextOverrideUtc { get; set; }
+    /// <summary>Original wall-clock start to replacement start, or null to omit that instance.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Dictionary<DateTime, DateTime?>? OccurrenceChanges { get; set; }
 }
 
 public class CalendarRun

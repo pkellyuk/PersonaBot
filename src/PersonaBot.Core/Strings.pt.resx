@@ -5826,4 +5826,37 @@ O reparo não passou na verificação. O disco original foi mantido.</value>
   <data name="Could not start the booking." xml:space="preserve">
     <value>Não foi possível iniciar a reserva.</value>
   </data>
+  <data name="Choose a weekday for the series." xml:space="preserve">
+    <value>Escolha um dia útil para a série.</value>
+  </data>
+  <data name="That calendar entry changed. Refresh the calendar and try again." xml:space="preserve">
+    <value>Esta entrada mudou. Atualize o calendário e tente novamente.</value>
+  </data>
+  <data name="This series already has an entry at that time." xml:space="preserve">
+    <value>Esta série já tem uma entrada a essa hora.</value>
+  </data>
+  <data name="Delete series" xml:space="preserve">
+    <value>Eliminar série</value>
+  </data>
+  <data name="View history" xml:space="preserve">
+    <value>Ver histórico</value>
+  </data>
+  <data name="Delete every occurrence of “{0}”?" xml:space="preserve">
+    <value>Eliminar todas as ocorrências de «{0}»?</value>
+  </data>
+  <data name="Delete “{0}” on {1:g}?" xml:space="preserve">
+    <value>Eliminar «{0}» de {1:g}?</value>
+  </data>
+  <data name="Move booking" xml:space="preserve">
+    <value>Mover reserva</value>
+  </data>
+  <data name="Move “{0}” to {1:g}?" xml:space="preserve">
+    <value>Mover «{0}» para {1:g}?</value>
+  </data>
+  <data name="Move this entry" xml:space="preserve">
+    <value>Mover esta entrada</value>
+  </data>
+  <data name="Move whole series" xml:space="preserve">
+    <value>Mover toda a série</value>
+  </data>
 </root>

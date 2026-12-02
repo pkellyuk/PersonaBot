@@ -2480,9 +2480,6 @@ me</value>
   <data name="Next message you sent or latest reply. Hold to jump to the end." xml:space="preserve">
     <value>Siguiente mensaje que enviaste o última respuesta. Mantén presionado para ir al final.</value>
   </data>
-  <data name="Next message you sent, or the latest reply" xml:space="preserve">
-    <value>Siguiente mensaje que enviaste, o la última respuesta</value>
-  </data>
   <data name="Next week" xml:space="preserve">
     <value>Semana siguiente</value>
   </data>
@@ -2944,9 +2941,6 @@ me</value>
   </data>
   <data name="Preview · AI disabled" xml:space="preserve">
     <value>Vista previa · IA desactivada</value>
-  </data>
-  <data name="Previous message you sent" xml:space="preserve">
-    <value>Mensaje anterior que enviaste</value>
   </data>
   <data name="Previous message you sent. Hold to jump to the start." xml:space="preserve">
     <value>Mensaje anterior que enviaste. Mantén presionado para ir al principio.</value>

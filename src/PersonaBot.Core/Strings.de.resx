@@ -2479,9 +2479,6 @@ Die Reparatur wurde nicht überprüft, die Originalscheibe wurde beibehalten.</v
   <data name="Next message you sent or latest reply. Hold to jump to the end." xml:space="preserve">
     <value>Die nächste Nachricht, die du gesendet hast, oder die letzte Antwort.</value>
   </data>
-  <data name="Next message you sent, or the latest reply" xml:space="preserve">
-    <value>Nächste Nachricht, die Sie gesendet haben, oder die letzte Antwort</value>
-  </data>
   <data name="Next week" xml:space="preserve">
     <value>Nächste Woche</value>
   </data>
@@ -2943,9 +2940,6 @@ Die Reparatur wurde nicht überprüft, die Originalscheibe wurde beibehalten.</v
   </data>
   <data name="Preview · AI disabled" xml:space="preserve">
     <value>Vorschau · AI deaktiviert</value>
-  </data>
-  <data name="Previous message you sent" xml:space="preserve">
-    <value>Vorherige Nachricht, die Sie gesendet haben</value>
   </data>
   <data name="Previous message you sent. Hold to jump to the start." xml:space="preserve">
     <value>Vorherige Nachricht, die du gesendet hast.</value>

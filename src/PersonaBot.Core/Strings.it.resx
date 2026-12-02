@@ -2479,9 +2479,6 @@ La riparazione non ha superato la verifica. Il disco originale è stato tenuto.<
   <data name="Next message you sent or latest reply. Hold to jump to the end." xml:space="preserve">
     <value>Prossimo messaggio che hai inviato o ultima risposta. Tenere a saltare alla fine.</value>
   </data>
-  <data name="Next message you sent, or the latest reply" xml:space="preserve">
-    <value>Messaggio successivo inviato, o l'ultima risposta</value>
-  </data>
   <data name="Next week" xml:space="preserve">
     <value>La settimana prossima</value>
   </data>
@@ -2943,9 +2940,6 @@ La riparazione non ha superato la verifica. Il disco originale è stato tenuto.<
   </data>
   <data name="Preview · AI disabled" xml:space="preserve">
     <value>Anteprima · AI disabilitato</value>
-  </data>
-  <data name="Previous message you sent" xml:space="preserve">
-    <value>Messaggio precedente che hai inviato</value>
   </data>
   <data name="Previous message you sent. Hold to jump to the start." xml:space="preserve">
     <value>Messaggio precedente che hai inviato. Tenere a saltare all'inizio.</value>

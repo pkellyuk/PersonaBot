@@ -2,20 +2,22 @@ using System.Diagnostics;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
+using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Threading;
 
 namespace PersonaBot;
 
 /// <summary>
 /// Chat navigation and visibility, after Automaton's chat (ChatView's round ↑/↓ buttons, and its "Show
 /// Thinking" / "Show Tool Calls" checkboxes). In PersonaBot the arrows step between your own messages
-/// (the blue boxes) rather than jumping to the very top or bottom; the checkboxes are global settings.
+/// (the blue boxes) on click and jump to the start or end when held. The checkboxes are global settings.
 /// </summary>
 public sealed partial class PersonaBotView
 {
-    private readonly Button _previousMine = NavigationButton(UiIcons.ChevronUp, Loc.Text("Previous message you sent"));
-    private readonly Button _nextMine = NavigationButton(UiIcons.ChevronDown, Loc.Text("Next message you sent, or the latest reply"));
+    private readonly Button _previousMine = NavigationButton(UiIcons.ChevronUp, Loc.Text("Previous message you sent. Hold to jump to the start."));
+    private readonly Button _nextMine = NavigationButton(UiIcons.ChevronDown, Loc.Text("Next message you sent or latest reply. Hold to jump to the end."));
     private readonly ToggleButton _showThinking = new();
     private readonly ToggleButton _showToolCalls = new();
 
@@ -42,11 +44,41 @@ public sealed partial class PersonaBotView
         Canvas.SetBottom(_nextMine, 14); Canvas.SetRight(_nextMine, 22);
         arrows.Children.Add(_previousMine); arrows.Children.Add(_nextMine);
         layer.Children.Add(arrows);
-        _previousMine.Click += (_, _) => StepThroughMine(previous: true);
-        _nextMine.Click += (_, _) => StepThroughMine(previous: false);
+        WireNavigationArrow(_previousMine, scroll, previous: true);
+        WireNavigationArrow(_nextMine, scroll, previous: false);
         scroll.ScrollChanged += (_, _) => UpdateNavigationArrows();
         scroll.SizeChanged += (_, _) => UpdateNavigationArrows();
         return layer;
+    }
+
+    private void WireNavigationArrow(Button button, ScrollViewer scroll, bool previous)
+    {
+        var held = false;
+        var hold = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
+        hold.Tick += (_, _) =>
+        {
+            hold.Stop();
+            if (!button.IsPressed || !button.IsEffectivelyVisible) return;
+            held = true;
+            if (previous) scroll.Offset = new Vector(scroll.Offset.X, 0);
+            else scroll.ScrollToEnd();
+        };
+        button.AddHandler(InputElement.PointerPressedEvent, (_, e) =>
+        {
+            if (!e.GetCurrentPoint(button).Properties.IsLeftButtonPressed) return;
+            held = false;
+            hold.Start();
+        }, handledEventsToo: true);
+        button.AddHandler(InputElement.PointerReleasedEvent, (_, _) => hold.Stop(), handledEventsToo: true);
+        button.PointerCaptureLost += (_, _) => hold.Stop();
+        button.PointerExited += (_, _) => hold.Stop();
+        button.DetachedFromVisualTree += (_, _) => hold.Stop();
+        button.KeyDown += (_, _) => held = false;
+        button.Click += (_, _) =>
+        {
+            if (!held) StepThroughMine(previous);
+            held = false;
+        };
     }
 
     /// <summary>Where each of your messages starts, in the transcript's scroll coordinates.</summary>

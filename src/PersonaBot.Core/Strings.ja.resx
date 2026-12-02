@@ -2480,9 +2480,6 @@ Tiny Core のデスクトップ設定を復元しました。</value>
   <data name="Next message you sent or latest reply. Hold to jump to the end." xml:space="preserve">
     <value>次の送信メッセージ、または最新の返信。長押しすると末尾に移動します。</value>
   </data>
-  <data name="Next message you sent, or the latest reply" xml:space="preserve">
-    <value>次の送信メッセージ、または最新の返信</value>
-  </data>
   <data name="Next week" xml:space="preserve">
     <value>次の週</value>
   </data>
@@ -2944,9 +2941,6 @@ Tiny Core のデスクトップ設定を復元しました。</value>
   </data>
   <data name="Preview · AI disabled" xml:space="preserve">
     <value>プレビュー · AI 無効</value>
-  </data>
-  <data name="Previous message you sent" xml:space="preserve">
-    <value>前の送信メッセージ</value>
   </data>
   <data name="Previous message you sent. Hold to jump to the start." xml:space="preserve">
     <value>前の送信メッセージ。長押しすると先頭に移動します。</value>

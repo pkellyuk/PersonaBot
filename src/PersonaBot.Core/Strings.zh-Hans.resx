@@ -2480,9 +2480,6 @@
   <data name="Next message you sent or latest reply. Hold to jump to the end." xml:space="preserve">
     <value>你发送的下一条消息或最新回复。长按可跳到末尾。</value>
   </data>
-  <data name="Next message you sent, or the latest reply" xml:space="preserve">
-    <value>你发送的下一条消息，或最新回复</value>
-  </data>
   <data name="Next week" xml:space="preserve">
     <value>下周</value>
   </data>
@@ -2944,9 +2941,6 @@
   </data>
   <data name="Preview · AI disabled" xml:space="preserve">
     <value>预览 · AI 已停用</value>
-  </data>
-  <data name="Previous message you sent" xml:space="preserve">
-    <value>你发送的上一条消息</value>
   </data>
   <data name="Previous message you sent. Hold to jump to the start." xml:space="preserve">
     <value>你发送的上一条消息。长按可跳到开头。</value>

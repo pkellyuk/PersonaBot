@@ -7,7 +7,7 @@ internal sealed class MiniBrowserTool(Func<string, CancellationToken, Task<bool>
     internal const string ToolId = "show_mini_browser";
     public string Id => ToolId;
     public string Description => "Reveal the view-only Firefox mirror inside this chat's already-open Windows mini-chat. " +
-        "Use this only to show a Firefox window you are using on the guest's main desktop. " +
+        "Use this to show Firefox on the desktop assigned to this chat. " +
         "This does not open the mini-chat, start a browser, move between displays, or grant control.";
     public JsonSchema Parameters { get; } = new();
 
@@ -19,8 +19,8 @@ internal sealed class MiniBrowserTool(Func<string, CancellationToken, Task<bool>
         return new ToolResult
         {
             Title = shown ? "Browser mirror opened" : "Browser mirror unavailable",
-            Output = shown ? "The mini-chat can now show Firefox when it is active on the guest main display."
-                : "The open mini-chat is not available for this chat on the guest main display. Continue in chat without opening it."
+            Output = shown ? "The mini-chat can now show Firefox when it is active on this chat's guest desktop."
+                : "This chat needs a visible mini-chat and a running Debian or Ubuntu desktop. Continue in chat if either is unavailable."
         };
     }
 }

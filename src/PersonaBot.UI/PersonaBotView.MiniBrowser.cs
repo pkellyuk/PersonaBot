@@ -41,18 +41,24 @@ public sealed partial class PersonaBotView
     private async Task<bool> OpenMiniBrowserAsync(string chatId, CancellationToken token) =>
         await Dispatcher.UIThread.InvokeAsync(() => ShowMiniBrowser(chatId), DispatcherPriority.Normal, token);
 
-    private bool CanShowMiniBrowser(string chatId) =>
-        !_closing && !_booting && !_vmChanging && !_switchingChat && _vm != null &&
-        _chatWindow is { IsVisible: true, WindowState: not WindowState.Minimized } &&
-        _chatStore?.ActiveId == chatId && CurrentProfile.AccountStyle == GuestAccountStyle.Debian &&
-        (!OpenBotHasOwnScreen || OpenBotOnMainDisplay);
+    private (GuestAccount Account, IBotScreen? Screen)? MiniBrowserTarget(string chatId)
+    {
+        if (_closing || _booting || _vmChanging || _switchingChat || _vm == null || _tools == null ||
+            _chatWindow is not { IsVisible: true, WindowState: not WindowState.Minimized } ||
+            _chatStore?.ActiveId != chatId || CurrentProfile.AccountStyle != GuestAccountStyle.Debian)
+            return null;
+
+        var account = CurrentScreenAccount();
+        if (!_tools.UsesOwnScreenForCall(account, chatId)) return (account, null);
+        if (_vm is not IBotDisplayHost host || host.FindBotDisplay(account) is not { } screen) return null;
+        return (account.OnDisplay(screen.DisplayNumber), screen);
+    }
 
     private bool ShowMiniBrowser(string chatId)
     {
-        if (_miniBrowserPane == null || !CanShowMiniBrowser(chatId)) return false;
+        if (_miniBrowserPane == null || MiniBrowserTarget(chatId) is not { } target) return false;
         if (_miniBrowserPane.IsVisible) return true;
         var vm = _vm!;
-        var user = CurrentScreenAccount().User;
         MiniBrowserCapture.WindowFrame? pinned = null;
         var generation = ++_miniBrowserGeneration;
         _miniBrowserPane.IsVisible = true;
@@ -68,10 +74,13 @@ public sealed partial class PersonaBotView
         _ = RefreshAsync();
         return true;
 
+        bool IsCurrent() => ReferenceEquals(_vm, vm) && MiniBrowserTarget(chatId) is { } active &&
+            active.Account.User == target.Account.User && ReferenceEquals(active.Screen, target.Screen);
+
         async Task RefreshAsync()
         {
             if (generation != _miniBrowserGeneration) return;
-            if (!CanShowMiniBrowser(chatId) || !ReferenceEquals(_vm, vm) || CurrentScreenAccount().User != user)
+            if (!IsCurrent())
             {
                 HideMiniBrowser();
                 return;
@@ -81,9 +90,9 @@ public sealed partial class PersonaBotView
             try
             {
                 // Don't cancel the shared serial shell when the window closes. Invalidate the result instead.
-                var frame = await MiniBrowserCapture.ReadAsync(vm.Shell, user, pinned);
+                var frame = await MiniBrowserCapture.ReadAsync(vm.Shell, target.Account, pinned);
                 if (generation != _miniBrowserGeneration) return;
-                if (!CanShowMiniBrowser(chatId) || !ReferenceEquals(_vm, vm) || CurrentScreenAccount().User != user)
+                if (!IsCurrent())
                 {
                     HideMiniBrowser();
                     return;

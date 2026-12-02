@@ -131,6 +131,9 @@ public sealed class GuestTools : IDisposable
             account.Style == GuestAccountStyle.Debian && !IsOnMainDisplay(account);
     }
 
+    public bool UsesOwnScreenForCall(GuestAccount account, string? chatId) =>
+        UsesOwnScreen(account) && !(GuideActive && GuideOnMainDisplay && (GuideChatId == null || GuideChatId == chatId));
+
     private readonly HashSet<(string User, string? ChatId)> _onMainDisplay = [];
 
     /// <summary>Whether the person has asked this bot to work on the machine's main display instead of its own screen.</summary>
@@ -378,8 +381,7 @@ public sealed class GuestTools : IDisposable
             System.Diagnostics.Trace.TraceWarning($"GuestTools.ExecuteAsync: unknown tool {id} (chat {chatId ?? "?"})");
             throw new ArgumentException("This tool is unavailable in PersonaBot: " + id);
         }
-        var usesOwnScreen = account != null && UsesOwnScreen(account) &&
-            !(GuideActive && GuideOnMainDisplay && (GuideChatId == null || GuideChatId == chatId));
+        var usesOwnScreen = account != null && UsesOwnScreenForCall(account, chatId);
         if (PersonHasControl && UsesInput(id) &&
             (!usesOwnScreen || ForegroundChatId == null || ForegroundChatId() == chatId))
         {

@@ -7,11 +7,17 @@ public static class MiniBrowserCapture
     private const string FrameMarker = "PB_BROWSER_PNG ";
     private const int MaximumBase64Length = 59000;
 
-    public static async Task<WindowFrame?> ReadAsync(IGuestShell shell, string user, WindowFrame? pinned)
+    public static Task<WindowFrame?> ReadAsync(IGuestShell shell, GuestAccount account, WindowFrame? pinned) =>
+        ReadAsync(shell, account.User, pinned, account.Display,
+            account.Display is { } display ? account.DisplayAuthority(display) : null);
+
+    internal static async Task<WindowFrame?> ReadAsync(IGuestShell shell, string user, WindowFrame? pinned,
+        int? display = null, string? authority = null)
     {
         // The serial shell serializes commands and caps total output at 64,000 characters.
+        var xAuthority = authority == null ? "" : $"XAUTHORITY={GuestShellText.Quote(authority)} ";
         var output = await shell.ExecuteAsync(
-            $"timeout -s KILL 4s env DISPLAY=:0 python3 -I - {GuestShellText.Quote(user)} " +
+            $"timeout -s KILL 4s env DISPLAY=:{display ?? 0} {xAuthority}python3 -I - {GuestShellText.Quote(user)} " +
             $"{GuestShellText.Quote(pinned?.Window ?? "")} {pinned?.Pid ?? 0} <<'PB_BROWSER_END'\n" +
             Script + "\nPB_BROWSER_END", CancellationToken.None);
         return ParseFrame(output, pinned);

@@ -100,6 +100,13 @@ public sealed class GuestTools : IDisposable
             chat => PersonaForChat?.Invoke(chat), () => CalendarChanged?.Invoke());
         System.Diagnostics.Trace.WriteLine($"GuestTools: {_tools.Count} tools, task lists {(taskLists == null ? "off" : "on")}");
     }
+
+    public void EnableChatMemory(Func<IReadOnlyDictionary<string, Persona>> botsByProject)
+    {
+        var remember = new RememberLocalTool(botsByProject);
+        _tools.Add(remember.Id, remember);
+    }
+
     /// <summary>The main display's computer-use session.</summary>
     public ComputerUseSession Session { get; }
 
@@ -396,7 +403,7 @@ public sealed class GuestTools : IDisposable
         }
         if (id == SwitchScreenTool.ToolId) return await SwitchScreenAsync(account, arguments, chatId, token);
         // A guide sees what the person sees: on the main display, a bot's own screen is set aside.
-        if (tool is not (ClassifyRecordingTool or FindInRecordingsTool) && account != null && usesOwnScreen)
+        if (tool is not (ClassifyRecordingTool or FindInRecordingsTool or RememberLocalTool) && account != null && usesOwnScreen)
         {
             // This bot works on its own screen: its computer-use tools are that screen's, and its shell, terminal
             // and browser open there.

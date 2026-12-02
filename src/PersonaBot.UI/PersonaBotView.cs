@@ -346,6 +346,12 @@ public sealed partial class PersonaBotView : UserControl
             // The calendar tool: the bots' bookings are the Calendar window's, which refreshes when a bot changes one.
             _tools.CalendarSource = () => Calendar;
             _tools.PersonaSource = () => _personas;
+            if (!_preview && _personas is { } memoryPersonas)
+            {
+                var memoryMachine = _machineTabs ? _machine.Id : null;
+                _tools.EnableChatMemory(() => memoryPersonas.All.ToDictionary(persona =>
+                    memoryMachine == null ? persona.ProjectId : MachineSessions.ProjectId(memoryMachine, persona)));
+            }
             // A bot working in the background books as itself, not as the bot on screen.
             _tools.PersonaForChat = chat => _background.FirstOrDefault(r => r.ChatId == chat)?.Persona.Id ?? _persona.Id;
             _tools.CalendarChanged += () => Dispatcher.UIThread.Post(() =>

@@ -10,6 +10,49 @@ using Xunit;
 public sealed class WorkspaceTests
 {
     [Fact]
+    public async Task RememberAttributesOtherBotsAndStopsRecallingClearedChats()
+    {
+        await using var runtime = new QemuRuntime(Path.GetTempPath());
+        using var tools = new GuestTools(new GuestComputer(runtime), runtime.Shell);
+        var admin = new Persona { Id = "admin", Name = "Admin Helper", ProjectId = Guid.NewGuid().ToString("N") };
+        var coder = new Persona { Id = "coder", Name = "Coder", ProjectId = Guid.NewGuid().ToString("N") };
+        tools.EnableChatMemory(() => new[] { admin, coder }.ToDictionary(bot => bot.ProjectId));
+        var current = new ChatStore(admin.ProjectId);
+        var earlier = new ChatStore(coder.ProjectId);
+        var unrelated = new ChatStore(Guid.NewGuid().ToString("N"));
+        var chat = earlier.ActiveId;
+        current.Save(current.ActiveId, new SessionState { History = [new Message { Role = "user", Content = "quartz current" }] });
+        unrelated.Save(unrelated.ActiveId, new SessionState { History = [new Message { Role = "user", Content = "quartz unrelated" }] });
+        earlier.Save(chat, new SessionState
+        {
+            History =
+            [
+                new Message { Role = "user", Content = "quartz request" },
+                new Message { Role = "assistant", Content = "quartz result" },
+                new Message { Role = "system", Content = "quartz private system prompt" }
+            ]
+        });
+        earlier.Rename(chat, "Build findings");
+
+        Task<ToolResult> RecallAsync(string arguments) =>
+            tools.ExecuteAsync("remember", arguments, CancellationToken.None, chatId: current.ActiveId);
+
+        var recall = await RecallAsync("""{"query":"quartz"}""");
+        using var excerpts = JsonDocument.Parse(recall.Output![(recall.Output!.IndexOf('\n') + 1)..]);
+        Assert.Equal(2, excerpts.RootElement.GetArrayLength());
+        Assert.All(excerpts.RootElement.EnumerateArray(), excerpt =>
+        {
+            Assert.Equal("Coder", excerpt.GetProperty("bot").GetString());
+            Assert.Equal("Build findings", excerpt.GetProperty("chat").GetString());
+            Assert.Equal(chat, excerpt.GetProperty("chatId").GetString());
+            Assert.Contains(excerpt.GetProperty("speaker").GetString(), new[] { "User", "Coder" });
+        });
+        Assert.Equal("No matching chats", (await RecallAsync("""{"query":"quartz","bot":"Admin Helper"}""")).Title);
+        earlier.Clear(chat);
+        Assert.Equal("No matching chats", (await RecallAsync("""{"query":"quartz"}""")).Title);
+    }
+
+    [Fact]
     public async Task ManualChangesAreReportedOnceWithoutPausingTheConversation()
     {
         await using var runtime = new QemuRuntime(Path.GetTempPath());

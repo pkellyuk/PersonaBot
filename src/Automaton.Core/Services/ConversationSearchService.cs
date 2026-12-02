@@ -1380,7 +1380,8 @@ public sealed class ConversationSearchService : IDisposable
 
     /// <summary>Bounded keyword results. Archive filtering happens before paging; errors are surfaced to the caller.</summary>
     public List<ConversationMessageHit> SearchMessagePage(string query, int limit, int offset = 0,
-        string? projectId = null, string archive = "active", IReadOnlyCollection<string>? origins = null)
+        string? projectId = null, string archive = "active", IReadOnlyCollection<string>? origins = null,
+        bool dialogueOnly = false, string? excludeConversationId = null)
     {
         if (string.IsNullOrWhiteSpace(query) || query.Length > 1000) throw new ArgumentException("Supply a search query of 1–1000 characters.");
         if (limit is < 1 or > 101 || offset is < 0 or > 1_000_000) throw new ArgumentOutOfRangeException(nameof(limit));
@@ -1391,19 +1392,23 @@ public sealed class ConversationSearchService : IDisposable
         var literal = false;
         // Select the matching strategy at offset zero. A later empty page must not
         // suddenly switch to broader OR/literal matches and repeat earlier results.
-        if (QueryMessageHits(formatted, 1, null, filter, archive: archive, sourceProjectId: projectId).Count == 0)
+        if (QueryMessageHits(formatted, 1, null, filter, archive: archive, sourceProjectId: projectId,
+            dialogueOnly: dialogueOnly, excludeConversationId: excludeConversationId).Count == 0)
         {
             if (fallback)
             {
                 var alternative = BuildOrFallbackQuery(query.Split(' ', StringSplitOptions.RemoveEmptyEntries));
-                if (QueryMessageHits(alternative, 1, null, filter, archive: archive, sourceProjectId: projectId).Count != 0)
+                if (QueryMessageHits(alternative, 1, null, filter, archive: archive, sourceProjectId: projectId,
+                    dialogueOnly: dialogueOnly, excludeConversationId: excludeConversationId).Count != 0)
                     formatted = alternative;
                 else literal = true;
             }
             else literal = true;
         }
-        var hits = literal ? QueryLiteralMessageHits(query, limit, null, filter, offset: offset, archive: archive, sourceProjectId: projectId)
-            : QueryMessageHits(formatted, limit, null, filter, offset: offset, archive: archive, sourceProjectId: projectId);
+        var hits = literal ? QueryLiteralMessageHits(query, limit, null, filter, offset: offset, archive: archive,
+                sourceProjectId: projectId, dialogueOnly: dialogueOnly, excludeConversationId: excludeConversationId)
+            : QueryMessageHits(formatted, limit, null, filter, offset: offset, archive: archive,
+                sourceProjectId: projectId, dialogueOnly: dialogueOnly, excludeConversationId: excludeConversationId);
         AttachPageImportance(hits);
         return hits;
     }
@@ -1443,7 +1448,8 @@ public sealed class ConversationSearchService : IDisposable
             (archive == "all" ? "" : archive == "archived" ? $" AND {archived}" : $" AND NOT {archived}") + ")";
     }
 
-    private List<ConversationMessageHit> QueryMessageHits(string ftsQuery, int maxHits, string? projectId, IReadOnlyList<string>? origins = null, SearchDateRange dates = default, int offset = 0, string? archive = null, string? sourceProjectId = null)
+    private List<ConversationMessageHit> QueryMessageHits(string ftsQuery, int maxHits, string? projectId, IReadOnlyList<string>? origins = null, SearchDateRange dates = default, int offset = 0, string? archive = null, string? sourceProjectId = null,
+        bool dialogueOnly = false, string? excludeConversationId = null)
     {
         var snippet = $"snippet(ConversationSearch, 6, '{HighlightStart}', '{HighlightEnd}', '...', 24)";
         if (archive != null) snippet = $"substr({snippet},1,1600)"; // A single token can itself be huge.
@@ -1464,12 +1470,14 @@ public sealed class ConversationSearchService : IDisposable
         sql += OriginPredicate(origins, parameters);
         sql += DateRangePredicate(dates, "ConversationSearch", parameters);
         sql += ArchivePredicate(archive, sourceProjectId, parameters);
+        sql += DialoguePredicate(dialogueOnly, excludeConversationId, parameters);
         sql += RankOrdering + (archive == null ? "" : ", StateId, MessageIndex, MessageId, rowid") + " LIMIT @Limit OFFSET @Offset";
         parameters.Add(new SqliteParameter("@Offset", offset));
         return _db.Query(sql, parameters.ToArray()).Select(BuildMessageHit).Where(h => h != null).Select(h => h!).ToList();
     }
 
-    private List<ConversationMessageHit> QueryLiteralMessageHits(string query, int maxHits, string? projectId, IReadOnlyList<string>? origins = null, SearchDateRange dates = default, int offset = 0, string? archive = null, string? sourceProjectId = null)
+    private List<ConversationMessageHit> QueryLiteralMessageHits(string query, int maxHits, string? projectId, IReadOnlyList<string>? origins = null, SearchDateRange dates = default, int offset = 0, string? archive = null, string? sourceProjectId = null,
+        bool dialogueOnly = false, string? excludeConversationId = null)
     {
         // Only a window around the match is read back; whole bodies would pull megabytes to discard.
         var sql = @"
@@ -1490,6 +1498,7 @@ public sealed class ConversationSearchService : IDisposable
         sql += OriginPredicate(origins, parameters);
         sql += DateRangePredicate(dates, "ConversationSearch", parameters);
         sql += ArchivePredicate(archive, sourceProjectId, parameters);
+        sql += DialoguePredicate(dialogueOnly, excludeConversationId, parameters);
         sql += " ORDER BY Timestamp DESC" + (archive == null ? "" : ", StateId, MessageIndex, MessageId, rowid") + " LIMIT @Limit OFFSET @Offset";
         parameters.Add(new SqliteParameter("@Offset", offset));
 
@@ -1509,6 +1518,17 @@ public sealed class ConversationSearchService : IDisposable
         }
 
         return hits;
+    }
+
+    private static string DialoguePredicate(bool dialogueOnly, string? excludeConversationId, List<SqliteParameter> parameters)
+    {
+        var sql = dialogueOnly ? " AND Role IN ('user', 'assistant')" : "";
+        if (!string.IsNullOrEmpty(excludeConversationId))
+        {
+            sql += " AND ConversationId <> @ExcludedConversation";
+            parameters.Add(new SqliteParameter("@ExcludedConversation", excludeConversationId));
+        }
+        return sql;
     }
 
     private static ConversationMessageHit? BuildMessageHit(Dictionary<string, object?> row)

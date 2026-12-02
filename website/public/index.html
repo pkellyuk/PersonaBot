@@ -215,10 +215,11 @@
     .deal-get .mascot { display: none; }
   }
 
-  /* About us: two paragraphs, no box. */
+  /* About us */
   .about { max-width: 720px; margin: 0 auto; }
   .about p { color: var(--soft); margin: 0 0 14px; font-size: 17px; }
   .about p:last-child { margin-bottom: 0; }
+  .about a { color: var(--teal); text-underline-offset: .18em; }
 
   .calendar-overview { max-width: 680px; margin-inline: auto; padding: 18px 22px; text-align: center; }
   .calendar-overview a { display: inline-block; margin-top: 10px; color: #A5C4FF; text-underline-offset: .18em; }
@@ -313,6 +314,8 @@
         <figcaption id="android-companion" data-bot-say="Pair with a QR code to follow the task or take control from your phone.">
           <h3>Android companion</h3>
           <p>See the bot’s desktop and take control from your phone. Requires Android 8.0 or later and PersonaBot on Windows.</p>
+          <p><a class="apk-link" href="https://groups.google.com/g/personabot-android-beta">Sign up for the Google Play beta</a></p>
+          <p>The free beta is live. Join the group with the Google account you use on your Android device, then use the same account to <a href="https://play.google.com/apps/testing/com.personabot.companion">opt in and install it on Google Play</a>.</p>
           <a class="apk-link" href="/downloads/personabot-android-companion-ea56393.apk" download>Download Android APK</a>
           <a class="apk-link" href="/downloads/personabot-wear-os-b9d94da.apk" download>Download Wear OS APK</a>
           <p>Use the Wear OS app with the Android companion above. The watch app includes a voice picker with short previews.</p>
@@ -546,6 +549,7 @@
     <div class="about">
       <p>PersonaBot started with a simple question: what if your AI helpers had computers of their own? Not a chat window that tells you what to click, but a bot that sits at its own desktop, opens the browser, and gets on with the job while you watch.</p>
       <p>We think the browser is the universal API. If a person can do it in a browser, a bot can learn to do it too, with no special integrations, no waiting for anyone to build a connector, and no handing your accounts to a cloud service.</p>
+      <p>Contact us: <a href="mailto:support@personabot.uk">support@personabot.uk</a></p>
     </div>
   </section>
 </main>

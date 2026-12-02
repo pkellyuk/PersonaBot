@@ -52,7 +52,7 @@ public sealed partial class MainActivity
         }
     }
 
-    private void BindRecordingActions(CompanionClient client, CompanionChatKey chat, CompanionRecording item, Button actions,
+    private void BindRecordingActions(ICompanionClient client, CompanionChatKey chat, CompanionRecording item, Button actions,
         bool remoteActions, Func<byte[]?> frame, Action dismiss, Action refresh, CancellationToken token)
     {
         var sending = false;
@@ -114,7 +114,7 @@ public sealed partial class MainActivity
         }
     }
 
-    private void BindRecordingReview(CompanionClient client, CompanionChatKey chat, Button button, TextView status,
+    private void BindRecordingReview(ICompanionClient client, CompanionChatKey chat, Button button, TextView status,
         CancellationToken token, Action refresh)
     {
         var active = false;

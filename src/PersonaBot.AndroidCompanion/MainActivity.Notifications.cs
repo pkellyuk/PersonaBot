@@ -10,6 +10,30 @@ namespace PersonaBot;
 public sealed partial class MainActivity
 {
     private const int ReplyNotificationPermission = 74;
+    private const int DemoNotificationPermission = 75;
+
+    private View DemoNotificationSetting(CompanionDemo demo)
+    {
+        var send = ActionButton(Loc.Text("Send sample notification"));
+        send.Enabled = demo.NotificationChat != null;
+        send.Click += (_, _) =>
+        {
+            if (OperatingSystem.IsAndroidVersionAtLeast(33) &&
+                CheckSelfPermission(Manifest.Permission.PostNotifications) != Permission.Granted)
+                RequestPermissions([Manifest.Permission.PostNotifications], DemoNotificationPermission);
+            else if (!ReplyNotificationJob.CanNotify(this))
+                OpenAndroidNotificationSettings();
+            else
+                SendDemoNotification();
+        };
+        return Card(Label(Loc.Text("Reply notifications"), 16, bold: true), send);
+    }
+
+    private void SendDemoNotification()
+    {
+        if (_client is CompanionDemo { NotificationChat: { } chat } && ReplyNotificationJob.CanNotify(this))
+            ReplyNotificationJob.PostReply(this, CompanionDemo.NotificationSource, chat, "sample", "A sample reply is ready in the demo workspace.");
+    }
 
     private View ReplyNotificationSetting()
     {
@@ -81,7 +105,7 @@ public sealed partial class MainActivity
     private async Task OpenNotificationChatAsync(Intent? intent)
     {
         if (intent?.Action != ReplyNotificationJob.OpenReplyAction || _client is not { } client ||
-            intent.GetStringExtra("pc") is not { } pc || pc != _pairings.ActiveId ||
+            intent.GetStringExtra("pc") is not { } pc || pc != (InDemo ? CompanionDemo.NotificationSource : _pairings.ActiveId) ||
             _page?.Token is not { } token || intent.GetStringExtra("machine") is not { } machine ||
             intent.GetStringExtra("persona") is not { } persona || intent.GetStringExtra("chat") is not { } id)
             return;

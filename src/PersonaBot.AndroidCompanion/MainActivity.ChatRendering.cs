@@ -214,7 +214,7 @@ public sealed partial class MainActivity
         return view;
     }
 
-    private void AddChatImage(LinearLayout card, CompanionClient client, CompanionChatKey chat, int position,
+    private void AddChatImage(LinearLayout card, ICompanionClient client, CompanionChatKey chat, int position,
         DateTimeOffset time, Dictionary<(int, DateTimeOffset), Bitmap> images, CancellationToken token)
     {
         var key = (position, time);

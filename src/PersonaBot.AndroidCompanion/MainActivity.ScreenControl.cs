@@ -11,7 +11,7 @@ public sealed partial class MainActivity
     private sealed class ScreenControl
     {
         private readonly MainActivity _activity;
-        private readonly CompanionClient _client;
+        private readonly ICompanionClient _client;
         private readonly VpsTouchpadView _viewer;
         private readonly TextView _status;
         private readonly CancellationToken _page;
@@ -24,7 +24,7 @@ public sealed partial class MainActivity
         public int Width { get; set; }
         public int Height { get; set; }
 
-        public ScreenControl(MainActivity activity, CompanionClient client, VpsTouchpadView viewer,
+        public ScreenControl(MainActivity activity, ICompanionClient client, VpsTouchpadView viewer,
             TextView status, LinearLayout actions, CancellationToken page)
         {
             _activity = activity;

@@ -81,6 +81,8 @@
       <ApplicationVersion Condition="'$(AutomatonCommitSeconds)' == ''">1</ApplicationVersion>
       <!-- Keep Play Store version codes unique across the phone and watch releases. -->
       <ApplicationVersion Condition="'$(ApplicationId)' == 'com.personabot.companion' and '$(PersonaBotWearOs)' == 'true'">$([MSBuild]::Add($(ApplicationVersion), 1000000000))</ApplicationVersion>
+      <!-- Play releases for phones use a sequential code. Local APKs retain the commit-based code. -->
+      <ApplicationVersion Condition="'$(MSBuildProjectName)' == 'PersonaBot.AndroidCompanion' and '$(PersonaBotWearOs)' != 'true' and '$(PersonaBotPlayVersionCode)' != ''">$(PersonaBotPlayVersionCode)</ApplicationVersion>
     </PropertyGroup>
 
     <ItemGroup>

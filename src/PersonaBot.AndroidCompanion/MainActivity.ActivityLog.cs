@@ -6,7 +6,7 @@ namespace PersonaBot;
 
 public sealed partial class MainActivity
 {
-    private void ShowActivityLog(CompanionClient client, CancellationToken token)
+    private void ShowActivityLog(ICompanionClient client, CancellationToken token)
     {
         _body.AddView(Label(Loc.Text("Activity log"), 26, bold: true));
         var search = Field(Loc.Text("Search bots, chats, or actions…"), "");
@@ -119,7 +119,7 @@ public sealed partial class MainActivity
         }
     }
 
-    private View ActivityCard(ActivityLogItem item, CompanionClient client, CancellationToken token, bool bookingHistory = false)
+    private View ActivityCard(ActivityLogItem item, ICompanionClient client, CancellationToken token, bool bookingHistory = false)
     {
         var status = Label(ActivityLogLabels.Status(item.Status), 13, PersonaColour(ActivityLogLabels.Colour(item.Status)), bold: true);
         var meta = bookingHistory ? item.ChatTitle : string.Join(" · ", new[] { item.Persona, item.ChatTitle, item.Scheduled ? Loc.Text("Scheduled task") : null,

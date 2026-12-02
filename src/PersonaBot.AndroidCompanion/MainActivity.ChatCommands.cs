@@ -37,7 +37,7 @@ public sealed partial class MainActivity
         return scroll;
     }
 
-    private async Task SubmitChatCommandAsync(CompanionClient client, CompanionChat chat, string text, EditText? composer,
+    private async Task SubmitChatCommandAsync(ICompanionClient client, CompanionChat chat, string text, EditText? composer,
         Guid id, Button send, TextView status, CancellationToken token, Action resetHistory, string? goal = null)
     {
         if (ComposerCommands.Parse(text) is not { } parsed) return;
@@ -186,7 +186,7 @@ public sealed partial class MainActivity
         return dialog.Show()!;
     }
 
-    private void ShowChatManagement(CompanionClient client, CompanionChat chat, TextView status, CancellationToken token,
+    private void ShowChatManagement(ICompanionClient client, CompanionChat chat, TextView status, CancellationToken token,
         Action onChanged)
     {
         if (token.IsCancellationRequested) return;
@@ -269,7 +269,7 @@ public sealed partial class MainActivity
         _chats = combined;
     }
 
-    private async Task ShowResponseSettingsAsync(CompanionClient client, CompanionChatKey chat, TextView status,
+    private async Task ShowResponseSettingsAsync(ICompanionClient client, CompanionChatKey chat, TextView status,
         CancellationToken token, string? field = null, string? value = null)
     {
         if (token.IsCancellationRequested) return;

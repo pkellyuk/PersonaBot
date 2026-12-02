@@ -1204,6 +1204,9 @@ Tiny Core のデスクトップ設定を復元しました。</value>
   <data name="Delivery unconfirmed. Tap Send or Queue to retry." xml:space="preserve">
     <value>配信を確認できていません。「送信」または「キューに追加」をタップして再試行してください。</value>
   </data>
+  <data name="Demo workspace" xml:space="preserve">
+    <value>デモワークスペース</value>
+  </data>
   <data name="Describe the outcome you want PersonaBot to reach" xml:space="preserve">
     <value>PersonaBot に達成してほしい結果を入力してください</value>
   </data>
@@ -1552,6 +1555,9 @@ Tiny Core のデスクトップ設定を復元しました。</value>
   <data name="Everything PersonaBot and Automaton log, as Automaton's syslog does. Off by default." xml:space="preserve">
     <value>PersonaBot と Automaton が記録するすべてのログを、Automaton の syslog と同じ形式で送信します。既定ではオフです。</value>
   </data>
+  <data name="Exit demo" xml:space="preserve">
+    <value>デモを終了</value>
+  </data>
   <data name="Exit fullscreen" xml:space="preserve">
     <value>全画面表示を終了</value>
   </data>
@@ -1566,6 +1572,9 @@ Tiny Core のデスクトップ設定を復元しました。</value>
   </data>
   <data name="Expand the task list" xml:space="preserve">
     <value>タスクリストを展開</value>
+  </data>
+  <data name="Explore with sample data. A Windows PC and AI account are not required." xml:space="preserve">
+    <value>サンプルデータで試せます。Windows PC や AI アカウントは不要です。</value>
   </data>
   <data name="Export report" xml:space="preserve">
     <value>レポートをエクスポート</value>
@@ -2948,6 +2957,9 @@ Tiny Core のデスクトップ設定を復元しました。</value>
   <data name="Priority" xml:space="preserve">
     <value>優先度</value>
   </data>
+  <data name="Privacy policy" xml:space="preserve">
+    <value>プライバシーポリシー</value>
+  </data>
   <data name="Provider" xml:space="preserve">
     <value>プロバイダー</value>
   </data>
@@ -3547,6 +3559,9 @@ Tiny Core のデスクトップ設定を復元しました。</value>
   </data>
   <data name="Send in the background, so logging never slows PersonaBot" xml:space="preserve">
     <value>バックグラウンドで送信する (ログの記録で PersonaBot が遅くなることはありません)</value>
+  </data>
+  <data name="Send sample notification" xml:space="preserve">
+    <value>サンプル通知を送信</value>
   </data>
   <data name="Send the log to a syslog server" xml:space="preserve">
     <value>ログを syslog サーバーに送信する</value>
@@ -4795,6 +4810,9 @@ Tiny Core のデスクトップ設定を復元しました。</value>
   </data>
   <data name="Try again" xml:space="preserve">
     <value>もう一度試す</value>
+  </data>
+  <data name="Try demo" xml:space="preserve">
+    <value>デモを試す</value>
   </data>
   <data name="Try it" xml:space="preserve">
     <value>試聴</value>

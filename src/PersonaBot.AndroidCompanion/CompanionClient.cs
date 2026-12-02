@@ -10,8 +10,20 @@ namespace PersonaBot;
 
 internal sealed class CompanionConnectionException(string message, Exception? inner = null) : IOException(message, inner);
 
+internal interface ICompanionClient
+{
+    string Address { get; }
+    bool DirectRemote { get; }
+    bool HasDirectory { get; }
+    void SetDirectory(CompanionDirectoryAccess? value);
+    Task<CompanionReply> RequestAsync(CompanionRequest request, CancellationToken token);
+    IAsyncEnumerable<byte[]> FramesAsync(CompanionRequest request, CancellationToken token,
+        Action<CompanionScreenIdentity?>? screenIdentity = null);
+    Task ControlAsync(CompanionRequest request, ChannelReader<CompanionInput> commands, Action acquired, CancellationToken token);
+}
+
 internal sealed class CompanionClient(string code, CompanionDirectoryAccess? directory = null,
-    HttpClient? directoryTransport = null, Func<TcpClient, IPEndPoint, CancellationToken, Task>? dial = null)
+    HttpClient? directoryTransport = null, Func<TcpClient, IPEndPoint, CancellationToken, Task>? dial = null) : ICompanionClient
 {
     private static readonly HttpClient DirectoryClient = new(new HttpClientHandler { AllowAutoRedirect = false })
     {

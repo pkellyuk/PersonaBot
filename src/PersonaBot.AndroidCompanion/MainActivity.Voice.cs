@@ -19,6 +19,11 @@ public sealed partial class MainActivity
             OnReplyNotificationPermissionResult(grantResults);
             return;
         }
+        if (requestCode == DemoNotificationPermission)
+        {
+            if (grantResults is [Permission.Granted]) SendDemoNotification();
+            return;
+        }
         if (requestCode != MicrophonePermissionRequest) return;
         var waiting = _microphonePermission;
         _microphonePermission = null;
@@ -37,7 +42,7 @@ public sealed partial class MainActivity
         return await waiting.Task.WaitAsync(token);
     }
 
-    private void UseChatVoice(CompanionClient client, CompanionChat chat, EditText composer, Button mic, Button live,
+    private void UseChatVoice(ICompanionClient client, CompanionChat chat, EditText composer, Button mic, Button live,
         TextView voiceStatus, CancellationToken page)
     {
         CancellationTokenSource? operation = null;
@@ -170,14 +175,14 @@ public sealed partial class MainActivity
         }
     }
 
-    private static async Task<CompanionReply> ReadVoiceHistoryAsync(CompanionClient client, CompanionChatKey chat, CancellationToken token)
+    private static async Task<CompanionReply> ReadVoiceHistoryAsync(ICompanionClient client, CompanionChatKey chat, CancellationToken token)
     {
         var reply = await client.RequestAsync(new("history", chat), token);
         if (reply.Error is { } error) throw new InvalidOperationException(error);
         return reply;
     }
 
-    private static async Task<string?> ReadHumanSpeechAsync(CompanionClient client, CompanionChatKey chat,
+    private static async Task<string?> ReadHumanSpeechAsync(ICompanionClient client, CompanionChatKey chat,
         CompanionMessage message, CancellationToken token)
     {
         try
@@ -193,7 +198,7 @@ public sealed partial class MainActivity
         return ReplySpeechText.FirstSafeSentence(message.Text);
     }
 
-    private static async Task<(CompanionMessage Message, bool HumanSpeech)?> WaitForVoiceReplyAsync(CompanionClient client, CompanionChatKey chat,
+    private static async Task<(CompanionMessage Message, bool HumanSpeech)?> WaitForVoiceReplyAsync(ICompanionClient client, CompanionChatKey chat,
         string text, DateTimeOffset? previous, CancellationToken token)
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);

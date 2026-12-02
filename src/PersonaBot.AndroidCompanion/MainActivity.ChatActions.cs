@@ -8,7 +8,7 @@ public sealed partial class MainActivity
 {
     private bool _creatingChat => _pcChatState.CreatingChat;
 
-    private void ChooseNewChat(CompanionClient client, Button button, TextView status, CancellationToken token)
+    private void ChooseNewChat(ICompanionClient client, Button button, TextView status, CancellationToken token)
     {
         if (_creatingChat || token.IsCancellationRequested) return;
         var machines = _machines.ToArray();
@@ -36,7 +36,7 @@ public sealed partial class MainActivity
         }
     }
 
-    private async Task CreateChatAsync(CompanionClient client, CompanionBot bot, CompanionMachine machine,
+    private async Task CreateChatAsync(ICompanionClient client, CompanionBot bot, CompanionMachine machine,
         Button button, TextView status, CancellationToken token)
     {
         var state = _pcChatState;
@@ -74,7 +74,7 @@ public sealed partial class MainActivity
         }
     }
 
-    private Action<IReadOnlyList<CompanionQueuedMessage>?, bool> BuildChatQueue(CompanionClient client, CompanionChatKey chat,
+    private Action<IReadOnlyList<CompanionQueuedMessage>?, bool> BuildChatQueue(ICompanionClient client, CompanionChatKey chat,
         TextView status, CancellationToken token)
     {
         var toggle = ActionButton(Loc.Text("Queue"));

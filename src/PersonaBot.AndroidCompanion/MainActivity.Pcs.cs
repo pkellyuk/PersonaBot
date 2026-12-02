@@ -11,7 +11,9 @@ public sealed partial class MainActivity
     private CompanionDirectoryAccess? _savedDirectory;
     private bool _addingPc;
     private CompanionChatKey? _restorePcChat;
-    private string PcName => _pairings.Active?.Name is { Length: > 0 } name ? name : Loc.Text("Paired PC");
+    private bool InDemo => _client is CompanionDemo;
+    private string PcName => InDemo ? Loc.Text("Demo workspace") :
+        _pairings.Active?.Name is { Length: > 0 } name ? name : Loc.Text("Paired PC");
 
     private sealed class PcChatState
     {
@@ -36,7 +38,7 @@ public sealed partial class MainActivity
         LoadActivePc();
     }
 
-    private void LoadActivePc(CompanionClient? client = null, CompanionDirectoryAccess? directory = null)
+    private void LoadActivePc(ICompanionClient? client = null, CompanionDirectoryAccess? directory = null)
     {
         _client = null;
         _savedDirectory = null;
@@ -58,14 +60,15 @@ public sealed partial class MainActivity
 
     private void UpdatePcPicker(string? status = null)
     {
-        var label = _pairings.Active == null ? Loc.Text("Add PC") : PcName;
-        if (status != null) label += " · " + status;
+        var label = _pairings.Active == null && !InDemo ? Loc.Text("Add PC") : PcName;
+        if (status != null && !InDemo) label += " · " + status;
         _connection.Text = label + " ▾";
         _connection.ContentDescription = label;
     }
 
     private void ShowPcPicker()
     {
+        if (InDemo) { Show(Tab.Settings); return; }
         var pcs = _pairings.Pcs;
         if (pcs.Length == 0) { BeginPairingPc(); return; }
         using var dialog = Dialog();
@@ -112,12 +115,21 @@ public sealed partial class MainActivity
             Toast.MakeText(this, Loc.Text("The pairing could not be saved."), ToastLength.Long)?.Show();
     }
 
-    private bool ActivatePairings(SavedPcPairings pairings, CompanionClient? client = null, CompanionDirectoryAccess? directory = null)
+    private bool ActivatePairings(SavedPcPairings pairings, ICompanionClient? client = null, CompanionDirectoryAccess? directory = null)
     {
         if (!pairings.Save(_preferences)) return false;
+        ResetWorkspace();
+        _pairings = pairings;
+        (GetSystemService(NotificationService) as NotificationManager)?.CancelAll();
+        LoadActivePc(client, directory);
+        Show(_client == null ? Tab.Settings : Tab.Chats);
+        return true;
+    }
+
+    private void ResetWorkspace()
+    {
         EndPhoneGuide();
         EndPage();
-        _pairings = pairings;
         _addingPc = false;
         _scannedCode = null;
         _selected = null;
@@ -133,10 +145,27 @@ public sealed partial class MainActivity
         _attachmentTarget = null;
         _historyPositions.Clear();
         _chatListOffset = 0;
-        (GetSystemService(NotificationService) as NotificationManager)?.CancelAll();
-        LoadActivePc(client, directory);
-        Show(_client == null ? Tab.Settings : Tab.Chats);
-        return true;
+    }
+
+    private void LoadDemo()
+    {
+        _client = new CompanionDemo();
+        _botId = null;
+        _restorePcChat = null;
+        _pcChatState = new();
+    }
+
+    private void ToggleDemo()
+    {
+        var leaving = InDemo;
+        ResetWorkspace();
+        if (leaving)
+        {
+            ReplyNotificationJob.ClearDemoReply(this);
+            LoadActivePc();
+        }
+        else LoadDemo();
+        Show(leaving ? Tab.Settings : Tab.Chats);
     }
 
     private void ConfirmForgetPc()
@@ -166,9 +195,9 @@ public sealed partial class MainActivity
         dialog.Show();
     }
 
-    private void UpdateDirectory(CompanionClient client, CompanionDirectoryAccess? directory)
+    private void UpdateDirectory(ICompanionClient client, CompanionDirectoryAccess? directory)
     {
-        if (!ReferenceEquals(client, _client) || _pairings.Active is not { } pc) return;
+        if (InDemo || !ReferenceEquals(client, _client) || _pairings.Active is not { } pc) return;
         client.SetDirectory(directory);
         if (_savedDirectory == directory) return;
         try

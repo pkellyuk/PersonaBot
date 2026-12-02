@@ -117,7 +117,7 @@ public sealed class ReplyNotificationJob : JobService
                 var reply = messages.Where(message => message.Role == "PersonaBot" &&
                     message.Time > lastReply && !string.IsNullOrWhiteSpace(message.Text))
                     .MaxBy(message => message.Time);
-                if (reply != null) PostReply(pc.Id, chat, tag, reply.Text);
+                if (reply != null) PostReply(this, pc.Id, chat, tag, reply.Text);
 
                 checkedChats[tag] = new ChatCheck(chat.Updated, reply?.Time ?? lastReply);
                 var retained = checkedChats.OrderByDescending(item => item.Value.Updated).Take(500)
@@ -154,15 +154,15 @@ public sealed class ReplyNotificationJob : JobService
         catch (JsonException) { return []; }
     }
 
-    private void PostReply(string pcId, CompanionChat chat, string chatTag, string reply)
+    internal static void PostReply(Context context, string pcId, CompanionChat chat, string chatTag, string reply)
     {
-        if (GetSystemService(NotificationService) is not NotificationManager manager) return;
+        if (context.GetSystemService(NotificationService) is not NotificationManager manager) return;
         var tag = $"{pcId}:{chatTag}";
-        Loc.SetSystemLanguage(Resources?.Configuration?.Locales.Get(0)?.ToLanguageTag());
+        Loc.SetSystemLanguage(context.Resources?.Configuration?.Locales.Get(0)?.ToLanguageTag());
         Loc.Configure(null);
         using var channel = new NotificationChannel(ChannelId, Loc.Text("Reply notifications"), NotificationImportance.Default);
         manager.CreateNotificationChannel(channel);
-        using var intent = new Intent(this, typeof(MainActivity));
+        using var intent = new Intent(context, typeof(MainActivity));
         intent.SetAction(OpenReplyAction);
         intent.SetData(global::Android.Net.Uri.FromParts("personabot", tag, null));
         intent.SetFlags(ActivityFlags.ClearTop | ActivityFlags.SingleTop);
@@ -170,8 +170,8 @@ public sealed class ReplyNotificationJob : JobService
         intent.PutExtra("machine", chat.Key.MachineId);
         intent.PutExtra("persona", chat.Key.PersonaId);
         intent.PutExtra("chat", chat.Key.ChatId);
-        using var pending = PendingIntent.GetActivity(this, 0, intent, PendingIntentFlags.Immutable | PendingIntentFlags.UpdateCurrent);
-        using var builder = new Notification.Builder(this, ChannelId);
+        using var pending = PendingIntent.GetActivity(context, 0, intent, PendingIntentFlags.Immutable | PendingIntentFlags.UpdateCurrent);
+        using var builder = new Notification.Builder(context, ChannelId);
         using var notification = builder
             .SetSmallIcon(AndroidCompanion.Resource.Drawable.reply_notification)!
             .SetContentTitle(Loc.Format("New reply from {0}", chat.Persona))!
@@ -183,4 +183,7 @@ public sealed class ReplyNotificationJob : JobService
             .Build();
         manager.Notify(tag, NotificationId, notification);
     }
+
+    internal static void ClearDemoReply(Context context) =>
+        (context.GetSystemService(NotificationService) as NotificationManager)?.Cancel($"{CompanionDemo.NotificationSource}:sample", NotificationId);
 }

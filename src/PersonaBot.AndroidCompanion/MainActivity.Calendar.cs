@@ -7,7 +7,7 @@ public sealed partial class MainActivity
 {
     private DateOnly? _companionCalendarWeek;
 
-    private void ShowCalendar(CompanionClient client, CancellationToken token)
+    private void ShowCalendar(ICompanionClient client, CancellationToken token)
     {
         _body.AddView(Label(Loc.Text("Calendar"), 26, bold: true));
         var range = Label("", 17, bold: true);
@@ -123,7 +123,7 @@ public sealed partial class MainActivity
         return $"{week.ToString(week.Year == end.Year ? "d MMM" : "d MMM yyyy", Loc.Culture)} – {end.ToString("d MMM yyyy", Loc.Culture)}";
     }
 
-    private View CalendarBookingCard(CompanionBooking booking, CompanionClient client, CancellationToken token)
+    private View CalendarBookingCard(CompanionBooking booking, ICompanionClient client, CancellationToken token)
     {
         var when = $"{booking.Start.ToString("t", Loc.Culture)}–{booking.End.ToString(
             booking.Start.Date == booking.End.Date ? "t" : "g", Loc.Culture)}";

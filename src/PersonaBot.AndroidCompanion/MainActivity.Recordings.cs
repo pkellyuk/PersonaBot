@@ -8,7 +8,7 @@ namespace PersonaBot;
 
 public sealed partial class MainActivity
 {
-    private void ShowRecordings(CompanionClient client, CompanionChat chat, CancellationToken token)
+    private void ShowRecordings(ICompanionClient client, CompanionChat chat, CancellationToken token)
     {
         if (token.IsCancellationRequested) return;
         var panel = Column();
@@ -171,7 +171,7 @@ public sealed partial class MainActivity
         }
     }
 
-    private async Task ShowRecordingAsync(CompanionClient client, CompanionChatKey chat, CompanionRecording item,
+    private async Task ShowRecordingAsync(ICompanionClient client, CompanionChatKey chat, CompanionRecording item,
         bool supportsLibrary, Action refresh, CancellationToken token)
     {
         if (token.IsCancellationRequested) return;

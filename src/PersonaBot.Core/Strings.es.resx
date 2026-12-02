@@ -1204,6 +1204,9 @@ La reparación no superó la verificación. Se conservó el disco original.</val
   <data name="Delivery unconfirmed. Tap Send or Queue to retry." xml:space="preserve">
     <value>Entrega sin confirmar. Toca Enviar o Poner en cola para reintentar.</value>
   </data>
+  <data name="Demo workspace" xml:space="preserve">
+    <value>Espacio de trabajo de demostración</value>
+  </data>
   <data name="Describe the outcome you want PersonaBot to reach" xml:space="preserve">
     <value>Describe el resultado que quieres que PersonaBot alcance</value>
   </data>
@@ -1552,6 +1555,9 @@ La reparación no superó la verificación. Se conservó el disco original.</val
   <data name="Everything PersonaBot and Automaton log, as Automaton's syslog does. Off by default." xml:space="preserve">
     <value>Todo lo que registran PersonaBot y Automaton, igual que el syslog de Automaton. Desactivado de forma predeterminada.</value>
   </data>
+  <data name="Exit demo" xml:space="preserve">
+    <value>Salir de la demostración</value>
+  </data>
   <data name="Exit fullscreen" xml:space="preserve">
     <value>Salir de pantalla completa</value>
   </data>
@@ -1566,6 +1572,9 @@ La reparación no superó la verificación. Se conservó el disco original.</val
   </data>
   <data name="Expand the task list" xml:space="preserve">
     <value>Expandir la lista de tareas</value>
+  </data>
+  <data name="Explore with sample data. A Windows PC and AI account are not required." xml:space="preserve">
+    <value>Explora con datos de ejemplo. No necesitas un PC con Windows ni una cuenta de IA.</value>
   </data>
   <data name="Export report" xml:space="preserve">
     <value>Exportar informe</value>
@@ -2948,6 +2957,9 @@ me</value>
   <data name="Priority" xml:space="preserve">
     <value>Prioridad</value>
   </data>
+  <data name="Privacy policy" xml:space="preserve">
+    <value>Política de privacidad</value>
+  </data>
   <data name="Provider" xml:space="preserve">
     <value>Proveedor</value>
   </data>
@@ -3547,6 +3559,9 @@ me</value>
   </data>
   <data name="Send in the background, so logging never slows PersonaBot" xml:space="preserve">
     <value>Enviar en segundo plano, para que el registro nunca ralentice PersonaBot</value>
+  </data>
+  <data name="Send sample notification" xml:space="preserve">
+    <value>Enviar notificación de ejemplo</value>
   </data>
   <data name="Send the log to a syslog server" xml:space="preserve">
     <value>Enviar el registro a un servidor syslog</value>
@@ -4795,6 +4810,9 @@ me</value>
   </data>
   <data name="Try again" xml:space="preserve">
     <value>Reintentar</value>
+  </data>
+  <data name="Try demo" xml:space="preserve">
+    <value>Probar la demostración</value>
   </data>
   <data name="Try it" xml:space="preserve">
     <value>Probar</value>

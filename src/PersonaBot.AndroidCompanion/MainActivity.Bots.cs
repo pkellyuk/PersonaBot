@@ -17,7 +17,7 @@ public sealed partial class MainActivity
     private PopupWindow? _botPopup;
     private readonly Dictionary<string, Bitmap?> _botAvatars = [];
 
-    private void ApplyOverview(CompanionClient client, CompanionReply overview)
+    private void ApplyOverview(ICompanionClient client, CompanionReply overview)
     {
         if (!ReferenceEquals(client, _client)) return;
         UpdateDirectory(client, overview.Directory);
@@ -176,7 +176,7 @@ public sealed partial class MainActivity
     {
         if (bot == _botId) return;
         _botId = bot;
-        if (_pairings.ActiveId is { } pc)
+        if (!InDemo && _pairings.ActiveId is { } pc)
             _preferences.Edit()!.PutString(SavedPcPairings.ChatPreference(pc, "selected-bot"), bot)!.Apply();
         _chatListOffset = 0;
         _saveScroll = null;
@@ -199,7 +199,7 @@ public sealed partial class MainActivity
         _selected = chat;
         _useMainDisplay = false;
         _restorePcChat = null;
-        if (_pairings.ActiveId is { } pc)
+        if (!InDemo && _pairings.ActiveId is { } pc)
         {
             var key = JsonSerializer.Serialize(chat.Key);
             _preferences.Edit()!.PutString(SavedPcPairings.ChatPreference(pc, "last-chat-" + chat.Key.PersonaId), key)!

@@ -1204,6 +1204,9 @@ O reparo não passou na verificação. O disco original foi mantido.</value>
   <data name="Delivery unconfirmed. Tap Send or Queue to retry." xml:space="preserve">
     <value>Entrega não confirmada. Toque em Enviar ou Fila para tentar novamente.</value>
   </data>
+  <data name="Demo workspace" xml:space="preserve">
+    <value>Área de trabalho de demonstração</value>
+  </data>
   <data name="Describe the outcome you want PersonaBot to reach" xml:space="preserve">
     <value>Descreva o resultado que você quer que PersonaBot alcance</value>
   </data>
@@ -1552,6 +1555,9 @@ O reparo não passou na verificação. O disco original foi mantido.</value>
   <data name="Everything PersonaBot and Automaton log, as Automaton's syslog does. Off by default." xml:space="preserve">
     <value>Tudo o que PersonaBot e log Automaton, como o syslog de Automaton faz. Desligado por padrão.</value>
   </data>
+  <data name="Exit demo" xml:space="preserve">
+    <value>Sair da demonstração</value>
+  </data>
   <data name="Exit fullscreen" xml:space="preserve">
     <value>Sair da tela cheia</value>
   </data>
@@ -1566,6 +1572,9 @@ O reparo não passou na verificação. O disco original foi mantido.</value>
   </data>
   <data name="Expand the task list" xml:space="preserve">
     <value>Expandir a lista de tarefas</value>
+  </data>
+  <data name="Explore with sample data. A Windows PC and AI account are not required." xml:space="preserve">
+    <value>Explore com dados de exemplo. Não é necessário um PC Windows nem uma conta de IA.</value>
   </data>
   <data name="Export report" xml:space="preserve">
     <value>Relatório de exportação</value>
@@ -2947,6 +2956,9 @@ O reparo não passou na verificação. O disco original foi mantido.</value>
   <data name="Priority" xml:space="preserve">
     <value>Prioridade</value>
   </data>
+  <data name="Privacy policy" xml:space="preserve">
+    <value>Política de privacidade</value>
+  </data>
   <data name="Provider" xml:space="preserve">
     <value>Fornecedor</value>
   </data>
@@ -3546,6 +3558,9 @@ O reparo não passou na verificação. O disco original foi mantido.</value>
   </data>
   <data name="Send in the background, so logging never slows PersonaBot" xml:space="preserve">
     <value>Enviar em segundo plano, por isso o registo nunca atrasa o PersonaBot</value>
+  </data>
+  <data name="Send sample notification" xml:space="preserve">
+    <value>Enviar notificação de exemplo</value>
   </data>
   <data name="Send the log to a syslog server" xml:space="preserve">
     <value>Enviar o registo para um servidor syslog</value>
@@ -4794,6 +4809,9 @@ O reparo não passou na verificação. O disco original foi mantido.</value>
   </data>
   <data name="Try again" xml:space="preserve">
     <value>Tenta outra vez.</value>
+  </data>
+  <data name="Try demo" xml:space="preserve">
+    <value>Experimentar a demonstração</value>
   </data>
   <data name="Try it" xml:space="preserve">
     <value>Experimenta.</value>

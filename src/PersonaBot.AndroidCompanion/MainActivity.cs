@@ -75,7 +75,7 @@ public sealed partial class MainActivity : Activity
     };
     private readonly Android.AndroidKeyStore _vault = new();
     private ISharedPreferences _preferences = null!;
-    private CompanionClient? _client;
+    private ICompanionClient? _client;
     private string? _pairName;
     private string? _scannedCode;
     private Tab _tab;
@@ -124,6 +124,7 @@ public sealed partial class MainActivity : Activity
         _screenControlsExpanded = _preferences.GetBoolean("screen-controls-expanded", true);
         _chatHeaderExpanded = _preferences.GetBoolean("chat-header-expanded", true);
         LoadPairings();
+        if (savedInstanceState?.GetBoolean("demo") == true) LoadDemo();
         _addingPc = savedInstanceState?.GetBoolean("adding-pc") == true;
         _tab = _addingPc || _client == null ? Tab.Settings : Tab.Chats;
         var root = Column();
@@ -229,6 +230,7 @@ public sealed partial class MainActivity : Activity
     protected override void OnSaveInstanceState(global::Android.OS.Bundle outState)
     {
         outState.PutBoolean("adding-pc", _addingPc);
+        outState.PutBoolean("demo", InDemo);
         base.OnSaveInstanceState(outState);
     }
 
@@ -324,9 +326,33 @@ public sealed partial class MainActivity : Activity
         content.AddView(Label(_addingPc ? Loc.Text("Add PC") : Loc.Text("Settings"), 26, bold: true));
         if (!_addingPc)
         {
+            var demo = ActionButton(InDemo ? Loc.Text("Exit demo") : Loc.Text("Try demo"));
+            demo.Click += (_, _) => ToggleDemo();
+            AddSpaced(content, Card(Label(Loc.Text("Demo workspace"), 16, bold: true),
+                Label(Loc.Text("Explore with sample data. A Windows PC and AI account are not required."), 14, Muted), demo));
+        }
+        if (!_addingPc)
+        {
             AddSpaced(content, AppearanceSetting());
             AddSpaced(content, NavigationSetting());
             AddSpaced(content, MascotSetting());
+            var privacy = ActionButton(Loc.Text("Privacy policy"));
+            privacy.Click += (_, _) =>
+            {
+                const string policyUrl = "https://personabot.uk/privacy.html";
+                using var policy = new Intent(Intent.ActionView, global::Android.Net.Uri.Parse(policyUrl));
+                try { StartActivity(policy); }
+                catch (ActivityNotFoundException)
+                {
+                    Toast.MakeText(this, policyUrl, ToastLength.Long)?.Show();
+                }
+            };
+            AddSpaced(content, privacy);
+        }
+        if (_client is CompanionDemo sample)
+        {
+            AddSpaced(content, DemoNotificationSetting(sample));
+            return;
         }
         var status = Label(_addingPc || _client == null ? Loc.Text("On Windows, open Phone and generate a pairing code.") : Loc.Format("Paired with {0}", PcName), 14, Muted);
         content.AddView(status);
@@ -414,7 +440,7 @@ public sealed partial class MainActivity : Activity
         if (_page != null) Show(Tab.Settings);
     }
 
-    private void ShowChats(CompanionClient client, CancellationToken token)
+    private void ShowChats(ICompanionClient client, CancellationToken token)
     {
         var heading = new LinearLayout(this);
         heading.SetGravity(GravityFlags.CenterVertical);
@@ -485,7 +511,7 @@ public sealed partial class MainActivity : Activity
         }, status, TimeSpan.FromSeconds(3));
     }
 
-    private void ShowChat(CompanionClient client, CompanionChat chat, CancellationToken token)
+    private void ShowChat(ICompanionClient client, CompanionChat chat, CancellationToken token)
     {
         var back = ActionButton("‹");
         back.ContentDescription = Loc.Text("Back to chats");
@@ -946,7 +972,7 @@ public sealed partial class MainActivity : Activity
         return glow;
     }
 
-    private void ShowScreen(CompanionClient client, CancellationToken token)
+    private void ShowScreen(ICompanionClient client, CancellationToken token)
     {
         _body.SetPadding(0, 0, 0, 0);
         var layer = new FrameLayout(this);
@@ -1054,7 +1080,7 @@ public sealed partial class MainActivity : Activity
         }
     }
 
-    private async Task ViewScreenAsync(CompanionClient client, VpsTouchpadView viewer, TextView status, TextView screenName,
+    private async Task ViewScreenAsync(ICompanionClient client, VpsTouchpadView viewer, TextView status, TextView screenName,
         ScreenControl control, ScreenHelper? helper, CancellationToken token)
     {
         (string Machine, CompanionChatKey? Chat, string Label)? lastAnnounced = null;
@@ -1134,7 +1160,7 @@ public sealed partial class MainActivity : Activity
             new Java.Lang.Runnable(() => name.Visibility = ViewStates.Gone))?.Start();
     }
 
-    private async Task RefreshAsync(CompanionClient client, CompanionRequest request, CancellationToken token,
+    private async Task RefreshAsync(ICompanionClient client, CompanionRequest request, CancellationToken token,
         Action<CompanionReply> update, TextView status, TimeSpan interval, Action? unavailable = null)
     {
         try
@@ -1184,7 +1210,7 @@ public sealed partial class MainActivity : Activity
         _ => fallback
     };
 
-    private static string RemoteStatus(CompanionClient client) =>
+    private static string RemoteStatus(ICompanionClient client) =>
         client.DirectRemote ? Loc.Text("Direct remote connection") : client.HasDirectory ? Loc.Text("Remote address lookup enabled") : Loc.Text("Remote access is off");
 
     private void HideKeyboard(View field)

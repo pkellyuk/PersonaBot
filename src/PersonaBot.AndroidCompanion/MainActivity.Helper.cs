@@ -16,7 +16,7 @@ public sealed partial class MainActivity
         _phoneGuide = null;
         if (guide != null && _client is { } client) _ = CloseAsync(client, guide);
 
-        static async Task CloseAsync(CompanionClient client, CompanionGuideState guide)
+        static async Task CloseAsync(ICompanionClient client, CompanionGuideState guide)
         {
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
             try { await client.RequestAsync(new("guide-end", MachineId: guide.Chat.MachineId, GuideSession: guide.Id), timeout.Token); }
@@ -27,7 +27,7 @@ public sealed partial class MainActivity
     private sealed class ScreenHelper
     {
         private readonly MainActivity _activity;
-        private readonly CompanionClient _client;
+        private readonly ICompanionClient _client;
         private readonly VpsTouchpadView _viewer;
         private readonly CancellationToken _page;
         private readonly Button _guideButton;
@@ -46,7 +46,7 @@ public sealed partial class MainActivity
         private (Guid? Step, bool Working, string? Reply, bool Delegate)? _shown;
         private DateTimeOffset _hideSuggestionAt;
 
-        public ScreenHelper(MainActivity activity, CompanionClient client, VpsTouchpadView viewer, LinearLayout content, CancellationToken page)
+        public ScreenHelper(MainActivity activity, ICompanionClient client, VpsTouchpadView viewer, LinearLayout content, CancellationToken page)
         {
             _activity = activity;
             _client = client;

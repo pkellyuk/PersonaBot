@@ -12,7 +12,7 @@ public sealed partial class MainActivity
     private bool _screenChatExpanded;
     private Action? _screenChatImeChanged;
 
-    private void AddScreenChat(FrameLayout layer, CompanionClient client, CompanionChat? chat, CancellationToken page)
+    private void AddScreenChat(FrameLayout layer, ICompanionClient client, CompanionChat? chat, CancellationToken page)
     {
         var card = Card();
         card.Background = Shape(Color.Argb(220, Surface.R, Surface.G, Surface.B), Line);

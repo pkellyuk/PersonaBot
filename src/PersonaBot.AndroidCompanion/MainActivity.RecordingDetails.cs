@@ -6,7 +6,7 @@ namespace PersonaBot;
 
 public sealed partial class MainActivity
 {
-    private void EditRecordingDetails(CompanionClient client, CompanionChatKey chat, string recordingId,
+    private void EditRecordingDetails(ICompanionClient client, CompanionChatKey chat, string recordingId,
         CompanionRecordingDetails initial, Action<CompanionRecordingDetails> updated, CancellationToken token)
     {
         var panel = Column();

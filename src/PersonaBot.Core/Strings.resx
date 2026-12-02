@@ -1204,6 +1204,9 @@ The repair did not pass verification. The original disk was kept.</value>
   <data name="Delivery unconfirmed. Tap Send or Queue to retry." xml:space="preserve">
     <value>Delivery unconfirmed. Tap Send or Queue to retry.</value>
   </data>
+  <data name="Demo workspace" xml:space="preserve">
+    <value>Demo workspace</value>
+  </data>
   <data name="Describe the outcome you want PersonaBot to reach" xml:space="preserve">
     <value>Describe the outcome you want PersonaBot to reach</value>
   </data>
@@ -1552,6 +1555,9 @@ The repair did not pass verification. The original disk was kept.</value>
   <data name="Everything PersonaBot and Automaton log, as Automaton's syslog does. Off by default." xml:space="preserve">
     <value>Everything PersonaBot and Automaton log, as Automaton's syslog does. Off by default.</value>
   </data>
+  <data name="Exit demo" xml:space="preserve">
+    <value>Exit demo</value>
+  </data>
   <data name="Exit fullscreen" xml:space="preserve">
     <value>Exit fullscreen</value>
   </data>
@@ -1566,6 +1572,9 @@ The repair did not pass verification. The original disk was kept.</value>
   </data>
   <data name="Expand the task list" xml:space="preserve">
     <value>Expand the task list</value>
+  </data>
+  <data name="Explore with sample data. A Windows PC and AI account are not required." xml:space="preserve">
+    <value>Explore with sample data. A Windows PC and AI account are not required.</value>
   </data>
   <data name="Export report" xml:space="preserve">
     <value>Export report</value>
@@ -2948,6 +2957,9 @@ me</value>
   <data name="Priority" xml:space="preserve">
     <value>Priority</value>
   </data>
+  <data name="Privacy policy" xml:space="preserve">
+    <value>Privacy policy</value>
+  </data>
   <data name="Provider" xml:space="preserve">
     <value>Provider</value>
   </data>
@@ -3547,6 +3559,9 @@ me</value>
   </data>
   <data name="Send in the background, so logging never slows PersonaBot" xml:space="preserve">
     <value>Send in the background, so logging never slows PersonaBot</value>
+  </data>
+  <data name="Send sample notification" xml:space="preserve">
+    <value>Send sample notification</value>
   </data>
   <data name="Send the log to a syslog server" xml:space="preserve">
     <value>Send the log to a syslog server</value>
@@ -4795,6 +4810,9 @@ me</value>
   </data>
   <data name="Try again" xml:space="preserve">
     <value>Try again</value>
+  </data>
+  <data name="Try demo" xml:space="preserve">
+    <value>Try demo</value>
   </data>
   <data name="Try it" xml:space="preserve">
     <value>Try it</value>

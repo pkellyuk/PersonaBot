@@ -1204,6 +1204,9 @@ Die Reparatur wurde nicht überprüft, die Originalscheibe wurde beibehalten.</v
   <data name="Delivery unconfirmed. Tap Send or Queue to retry." xml:space="preserve">
     <value>Lieferung unbestätigt. Tippen Sie auf Senden oder Warteschlange zum Wiederholen.</value>
   </data>
+  <data name="Demo workspace" xml:space="preserve">
+    <value>Demo-Arbeitsbereich</value>
+  </data>
   <data name="Describe the outcome you want PersonaBot to reach" xml:space="preserve">
     <value>Beschreiben Sie das Ergebnis, das Sie erreichen möchten PersonaBot</value>
   </data>
@@ -1552,6 +1555,9 @@ Die Reparatur wurde nicht überprüft, die Originalscheibe wurde beibehalten.</v
   <data name="Everything PersonaBot and Automaton log, as Automaton's syslog does. Off by default." xml:space="preserve">
     <value>Alles, was PersonaBot und Automaton protokolliert, wie das Automaton-Syslog es tut.</value>
   </data>
+  <data name="Exit demo" xml:space="preserve">
+    <value>Demo beenden</value>
+  </data>
   <data name="Exit fullscreen" xml:space="preserve">
     <value>Vollbild verlassen</value>
   </data>
@@ -1566,6 +1572,9 @@ Die Reparatur wurde nicht überprüft, die Originalscheibe wurde beibehalten.</v
   </data>
   <data name="Expand the task list" xml:space="preserve">
     <value>Aufgabenliste aufklappen</value>
+  </data>
+  <data name="Explore with sample data. A Windows PC and AI account are not required." xml:space="preserve">
+    <value>Mit Beispieldaten ausprobieren. Dafür sind weder ein Windows-PC noch ein KI-Konto erforderlich.</value>
   </data>
   <data name="Export report" xml:space="preserve">
     <value>Ausfuhrbericht</value>
@@ -2947,6 +2956,9 @@ Die Reparatur wurde nicht überprüft, die Originalscheibe wurde beibehalten.</v
   <data name="Priority" xml:space="preserve">
     <value>Priorität</value>
   </data>
+  <data name="Privacy policy" xml:space="preserve">
+    <value>Datenschutzerklärung</value>
+  </data>
   <data name="Provider" xml:space="preserve">
     <value>Anbieter</value>
   </data>
@@ -3546,6 +3558,9 @@ Die Reparatur wurde nicht überprüft, die Originalscheibe wurde beibehalten.</v
   </data>
   <data name="Send in the background, so logging never slows PersonaBot" xml:space="preserve">
     <value>Senden Sie den Hintergrund, so dass die Protokollierung PersonaBot niemals verlangsamt</value>
+  </data>
+  <data name="Send sample notification" xml:space="preserve">
+    <value>Beispielbenachrichtigung senden</value>
   </data>
   <data name="Send the log to a syslog server" xml:space="preserve">
     <value>Senden Sie das Protokoll an einen Syslog-Server</value>
@@ -4794,6 +4809,9 @@ Die Reparatur wurde nicht überprüft, die Originalscheibe wurde beibehalten.</v
   </data>
   <data name="Try again" xml:space="preserve">
     <value>Versuchen Sie es noch einmal</value>
+  </data>
+  <data name="Try demo" xml:space="preserve">
+    <value>Demo ausprobieren</value>
   </data>
   <data name="Try it" xml:space="preserve">
     <value>Versuchen Sie es</value>

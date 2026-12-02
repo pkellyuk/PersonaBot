@@ -10,6 +10,95 @@ using Xunit;
 public sealed class WorkspaceTests
 {
     [Fact]
+    public async Task RememberFiltersByTranscriptTimeAndOptionalText()
+    {
+        await using var runtime = new QemuRuntime(Path.GetTempPath());
+        using var tools = new GuestTools(new GuestComputer(runtime), runtime.Shell);
+        var coder = new Persona { Id = "coder", Name = "Coder", ProjectId = Guid.NewGuid().ToString("N") };
+        tools.EnableChatMemory(() => new Dictionary<string, Persona> { [coder.ProjectId] = coder });
+        var store = new ChatStore(coder.ProjectId);
+        var source = store.ActiveId;
+        var current = store.Create().Id;
+        var start = new DateTimeOffset(2025, 6, 2, 14, 30, 0, TimeSpan.FromHours(1));
+        store.Save(source, new SessionState
+        {
+            Transcript =
+            [
+                new("You", "quartz before", null, start.AddTicks(-1)),
+                new("You", "quartz at start", null, start),
+                new("PersonaBot", "met the deadline", null, start.ToUniversalTime().AddMinutes(14)),
+                new("Tool", "quartz hidden output", null, start.AddMinutes(14)),
+                new("PersonaBot", "quartz at end", null, start.AddMinutes(15))
+            ]
+        });
+        store.Save(current, new SessionState { Transcript = [new("You", "quartz current", null, start)] });
+
+        async Task<JsonDocument> Recall(string arguments)
+        {
+            var result = await tools.ExecuteAsync("remember", arguments, CancellationToken.None, chatId: current);
+            var output = Assert.IsType<string>(result.Output);
+            return JsonDocument.Parse(output[(output.IndexOf('\n') + 1)..]);
+        }
+
+        using var range = await Recall("""{"from":"2025-06-02T13:30:00Z","to":"2025-06-02T14:45+01:00"}""");
+        Assert.Equal(3, range.RootElement.GetArrayLength());
+        Assert.Equal("met the deadline", range.RootElement[0].GetProperty("excerpt").GetString());
+        Assert.Equal(start, range.RootElement[1].GetProperty("time").GetDateTimeOffset());
+        Assert.Equal("Coder", range.RootElement[0].GetProperty("speaker").GetString());
+        Assert.Contains(range.RootElement.EnumerateArray(), result => result.GetProperty("chatId").GetString() == current);
+
+        using var filtered = await Recall("""{"query":"QUARTZ","from":"2025-06-02T13:30:00Z","to":"2025-06-02T13:45Z"}""");
+        Assert.Equal(new[] { "quartz at start", "quartz current" }, filtered.RootElement.EnumerateArray()
+            .Select(result => result.GetProperty("excerpt").GetString()).Order().ToArray());
+
+        using var chats = await Recall("""{"mode":"chats","from":"2025-06-02T13:30:00Z","to":"2025-06-02T13:45Z"}""");
+        Assert.Equal(2, chats.RootElement.GetArrayLength());
+        Assert.Equal(source, chats.RootElement[0].GetProperty("chatId").GetString());
+        Assert.Equal(2, chats.RootElement[0].GetProperty("matchingMessages").GetInt32());
+        Assert.Equal(current, chats.RootElement[1].GetProperty("chatId").GetString());
+        Assert.True(chats.RootElement[1].GetProperty("current").GetBoolean());
+
+        var firstPage = await tools.ExecuteAsync("remember",
+            $$"""{"mode":"read","chatId":"{{source}}","speaker":"user","maxResults":1}""",
+            CancellationToken.None, chatId: current);
+        Assert.Contains("1 of 2 matching messages", firstPage.Output);
+        Assert.Contains("Next offset: 1.", firstPage.Output);
+        using var nextPage = await Recall($$"""{"mode":"read","chatId":"{{source}}","speaker":"user","offset":1}""");
+        var entry = Assert.Single(nextPage.RootElement.EnumerateArray());
+        Assert.Equal("quartz at start", entry.GetProperty("excerpt").GetString());
+        Assert.Equal(1, entry.GetProperty("position").GetInt32());
+        using var resumed = await Recall($$"""{"mode":"read","chatId":"{{source}}","startPosition":4}""");
+        Assert.Equal("quartz at end", Assert.Single(resumed.RootElement.EnumerateArray()).GetProperty("excerpt").GetString());
+
+        var empty = await tools.ExecuteAsync("remember",
+            $$"""{"chatId":"{{source}}","from":"2020-01-01","to":"2020-01-02"}""",
+            CancellationToken.None, chatId: current);
+        Assert.Contains("No matches for these filters.", empty.Output);
+        Assert.Contains("Saved transcript in scope: 1 chats, 4 messages", empty.Output);
+        Assert.Contains("2025-06-02", empty.Output);
+
+        var rename = await tools.ExecuteAsync("remember",
+            $$"""{"mode":"rename","chatId":"{{source}}","title":"Quartz delivery findings"}""",
+            CancellationToken.None, chatId: current);
+        Assert.Equal("Chat renamed", rename.Title);
+        using var renamed = await Recall($$"""{"mode":"chats","chatId":"{{source}}"}""");
+        Assert.Equal("Quartz delivery findings", Assert.Single(renamed.RootElement.EnumerateArray()).GetProperty("chat").GetString());
+
+        var midnight = new DateTimeOffset(new DateTime(2025, 6, 3));
+        store.Save(source, new SessionState
+        {
+            Transcript =
+            [
+                new("You", "previous day", null, midnight.AddTicks(-1)),
+                new("PersonaBot", "local day", null, midnight),
+                new("You", "next day", null, new DateTimeOffset(new DateTime(2025, 6, 4)))
+            ]
+        });
+        using var day = await Recall("""{"from":"2025-06-03","to":"2025-06-03"}""");
+        Assert.Equal("local day", Assert.Single(day.RootElement.EnumerateArray()).GetProperty("excerpt").GetString());
+    }
+
+    [Fact]
     public async Task RememberAttributesOtherBotsAndStopsRecallingClearedChats()
     {
         await using var runtime = new QemuRuntime(Path.GetTempPath());
@@ -48,6 +137,11 @@ public sealed class WorkspaceTests
             Assert.Contains(excerpt.GetProperty("speaker").GetString(), new[] { "User", "Coder" });
         });
         Assert.Equal("No matching chats", (await RecallAsync("""{"query":"quartz","bot":"Admin Helper"}""")).Title);
+        var ftsPage = await RecallAsync("""{"query":"quartz","maxResults":1,"offset":1}""");
+        Assert.Contains("1 of 2 matching messages, offset 1", ftsPage.Output);
+        var speaker = await RecallAsync("""{"query":"quartz","speaker":"bot"}""");
+        Assert.Contains("1 of 1 matching messages", speaker.Output);
+        Assert.Contains("quartz result", speaker.Output);
         earlier.Clear(chat);
         Assert.Equal("No matching chats", (await RecallAsync("""{"query":"quartz"}""")).Title);
     }

@@ -350,7 +350,8 @@ public sealed partial class PersonaBotView : UserControl
             {
                 var memoryMachine = _machineTabs ? _machine.Id : null;
                 _tools.EnableChatMemory(() => memoryPersonas.All.ToDictionary(persona =>
-                    memoryMachine == null ? persona.ProjectId : MachineSessions.ProjectId(memoryMachine, persona)));
+                    memoryMachine == null ? persona.ProjectId : MachineSessions.ProjectId(memoryMachine, persona)),
+                    () => Dispatcher.UIThread.Post(RefreshChatList));
             }
             // A bot working in the background books as itself, not as the bot on screen.
             _tools.PersonaForChat = chat => _background.FirstOrDefault(r => r.ChatId == chat)?.Persona.Id ?? _persona.Id;

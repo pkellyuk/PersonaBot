@@ -104,7 +104,10 @@ public sealed class TestingChat(Settings settings, GuestTools tools, IAIProvider
         var taskList = TaskListContext();
         Trace.WriteLine($"TestingChat.BuildRequestMessages: chat {ChatId}, {messages.Count} messages, verbosity {(verbosityInstruction == null ? "default" : settings.Verbosity ?? "default")}, task list {(taskList == null ? "none" : taskList.Length + " chars")}");
         var goalDigest = GoalContext();
-        var context = string.Join("\n\n", new[] { taskList, goalDigest }.OfType<string>());
+        var localTime = tools.Ids.Contains(RememberLocalTool.ToolId)
+            ? FormattableString.Invariant($"The current local date and time is {DateTimeOffset.Now:yyyy-MM-dd'T'HH:mmzzz}. Use it to resolve relative dates in chat recall.")
+            : null;
+        var context = string.Join("\n\n", new[] { taskList, goalDigest, localTime }.OfType<string>());
         return context.Length == 0 ? messages : RequestContextProviders.Attach(messages, context);
     }
 

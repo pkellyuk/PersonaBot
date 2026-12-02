@@ -1380,8 +1380,7 @@ public sealed class ConversationSearchService : IDisposable
 
     /// <summary>Bounded keyword results. Archive filtering happens before paging; errors are surfaced to the caller.</summary>
     public List<ConversationMessageHit> SearchMessagePage(string query, int limit, int offset = 0,
-        string? projectId = null, string archive = "active", IReadOnlyCollection<string>? origins = null,
-        bool dialogueOnly = false, string? excludeConversationId = null)
+        string? projectId = null, string archive = "active", IReadOnlyCollection<string>? origins = null)
     {
         if (string.IsNullOrWhiteSpace(query) || query.Length > 1000) throw new ArgumentException("Supply a search query of 1–1000 characters.");
         if (limit is < 1 or > 101 || offset is < 0 or > 1_000_000) throw new ArgumentOutOfRangeException(nameof(limit));
@@ -1392,23 +1391,19 @@ public sealed class ConversationSearchService : IDisposable
         var literal = false;
         // Select the matching strategy at offset zero. A later empty page must not
         // suddenly switch to broader OR/literal matches and repeat earlier results.
-        if (QueryMessageHits(formatted, 1, null, filter, archive: archive, sourceProjectId: projectId,
-            dialogueOnly: dialogueOnly, excludeConversationId: excludeConversationId).Count == 0)
+        if (QueryMessageHits(formatted, 1, null, filter, archive: archive, sourceProjectId: projectId).Count == 0)
         {
             if (fallback)
             {
                 var alternative = BuildOrFallbackQuery(query.Split(' ', StringSplitOptions.RemoveEmptyEntries));
-                if (QueryMessageHits(alternative, 1, null, filter, archive: archive, sourceProjectId: projectId,
-                    dialogueOnly: dialogueOnly, excludeConversationId: excludeConversationId).Count != 0)
+                if (QueryMessageHits(alternative, 1, null, filter, archive: archive, sourceProjectId: projectId).Count != 0)
                     formatted = alternative;
                 else literal = true;
             }
             else literal = true;
         }
-        var hits = literal ? QueryLiteralMessageHits(query, limit, null, filter, offset: offset, archive: archive,
-                sourceProjectId: projectId, dialogueOnly: dialogueOnly, excludeConversationId: excludeConversationId)
-            : QueryMessageHits(formatted, limit, null, filter, offset: offset, archive: archive,
-                sourceProjectId: projectId, dialogueOnly: dialogueOnly, excludeConversationId: excludeConversationId);
+        var hits = literal ? QueryLiteralMessageHits(query, limit, null, filter, offset: offset, archive: archive, sourceProjectId: projectId)
+            : QueryMessageHits(formatted, limit, null, filter, offset: offset, archive: archive, sourceProjectId: projectId);
         AttachPageImportance(hits);
         return hits;
     }
@@ -1448,8 +1443,54 @@ public sealed class ConversationSearchService : IDisposable
             (archive == "all" ? "" : archive == "archived" ? $" AND {archived}" : $" AND NOT {archived}") + ")";
     }
 
+    private sealed record MessageScope(string StateIdsJson, string? Role);
+
+    /// <summary>Searches a caller's allowed saved conversations and counts matches before paging.</summary>
+    public (List<ConversationMessageHit> Hits, long Total) SearchScopedMessagePage(string query, int limit, int offset,
+        IReadOnlyCollection<string> stateIds, string? role)
+    {
+        if (stateIds.Count == 0) return ([], 0);
+        if (string.IsNullOrWhiteSpace(query) || query.Length > 1000) throw new ArgumentException("Supply a search query of 1–1000 characters.");
+        if (limit is < 1 or > 101 || offset is < 0 or > 1_000_000) throw new ArgumentOutOfRangeException(nameof(limit));
+        if (!_db.IsAvailable) throw new InvalidOperationException("The search index is unavailable.");
+        var scope = new MessageScope(JsonSerializer.Serialize(stateIds), role);
+        var formatted = FormatFtsQuery(query, out var fallback);
+        var total = CountScopedMessages(formatted, literal: false, scope);
+        if (total == 0 && fallback)
+        {
+            formatted = BuildOrFallbackQuery(query.Split(' ', StringSplitOptions.RemoveEmptyEntries));
+            total = CountScopedMessages(formatted, literal: false, scope);
+        }
+        var literal = total == 0;
+        if (literal) total = CountScopedMessages(query, literal: true, scope);
+        if (offset >= total) return ([], total);
+        var hits = literal
+            ? QueryLiteralMessageHits(query, limit, null, [SearchOrigins.Raw], offset: offset, archive: "active", scope: scope)
+            : QueryMessageHits(formatted, limit, null, [SearchOrigins.Raw], offset: offset, archive: "active", scope: scope);
+        return (hits, total);
+    }
+
+    private long CountScopedMessages(string query, bool literal, MessageScope scope)
+    {
+        var parameters = new List<SqliteParameter> { new("@Query", query) };
+        var match = literal ? "instr(lower(Content), lower(@Query)) > 0" : "ConversationSearch MATCH @Query";
+        var sql = $"SELECT COUNT(*) AS Total FROM ConversationSearch WHERE {match}" +
+            OriginPredicate([SearchOrigins.Raw], parameters) + ArchivePredicate("active", null, parameters) +
+            ScopePredicate(scope, parameters);
+        return Convert.ToInt64(_db.Query(sql, parameters.ToArray()).Single()["Total"]);
+    }
+
+    private static string ScopePredicate(MessageScope? scope, List<SqliteParameter> parameters)
+    {
+        if (scope == null) return "";
+        parameters.Add(new("@StateIds", scope.StateIdsJson));
+        parameters.Add(new("@ScopedRole", (object?)scope.Role ?? DBNull.Value));
+        return " AND StateId IN (SELECT value FROM json_each(@StateIds)) AND Role IN ('user', 'assistant')" +
+            " AND (@ScopedRole IS NULL OR Role = @ScopedRole)";
+    }
+
     private List<ConversationMessageHit> QueryMessageHits(string ftsQuery, int maxHits, string? projectId, IReadOnlyList<string>? origins = null, SearchDateRange dates = default, int offset = 0, string? archive = null, string? sourceProjectId = null,
-        bool dialogueOnly = false, string? excludeConversationId = null)
+        MessageScope? scope = null)
     {
         var snippet = $"snippet(ConversationSearch, 6, '{HighlightStart}', '{HighlightEnd}', '...', 24)";
         if (archive != null) snippet = $"substr({snippet},1,1600)"; // A single token can itself be huge.
@@ -1470,14 +1511,14 @@ public sealed class ConversationSearchService : IDisposable
         sql += OriginPredicate(origins, parameters);
         sql += DateRangePredicate(dates, "ConversationSearch", parameters);
         sql += ArchivePredicate(archive, sourceProjectId, parameters);
-        sql += DialoguePredicate(dialogueOnly, excludeConversationId, parameters);
+        sql += ScopePredicate(scope, parameters);
         sql += RankOrdering + (archive == null ? "" : ", StateId, MessageIndex, MessageId, rowid") + " LIMIT @Limit OFFSET @Offset";
         parameters.Add(new SqliteParameter("@Offset", offset));
         return _db.Query(sql, parameters.ToArray()).Select(BuildMessageHit).Where(h => h != null).Select(h => h!).ToList();
     }
 
     private List<ConversationMessageHit> QueryLiteralMessageHits(string query, int maxHits, string? projectId, IReadOnlyList<string>? origins = null, SearchDateRange dates = default, int offset = 0, string? archive = null, string? sourceProjectId = null,
-        bool dialogueOnly = false, string? excludeConversationId = null)
+        MessageScope? scope = null)
     {
         // Only a window around the match is read back; whole bodies would pull megabytes to discard.
         var sql = @"
@@ -1498,7 +1539,7 @@ public sealed class ConversationSearchService : IDisposable
         sql += OriginPredicate(origins, parameters);
         sql += DateRangePredicate(dates, "ConversationSearch", parameters);
         sql += ArchivePredicate(archive, sourceProjectId, parameters);
-        sql += DialoguePredicate(dialogueOnly, excludeConversationId, parameters);
+        sql += ScopePredicate(scope, parameters);
         sql += " ORDER BY Timestamp DESC" + (archive == null ? "" : ", StateId, MessageIndex, MessageId, rowid") + " LIMIT @Limit OFFSET @Offset";
         parameters.Add(new SqliteParameter("@Offset", offset));
 
@@ -1518,17 +1559,6 @@ public sealed class ConversationSearchService : IDisposable
         }
 
         return hits;
-    }
-
-    private static string DialoguePredicate(bool dialogueOnly, string? excludeConversationId, List<SqliteParameter> parameters)
-    {
-        var sql = dialogueOnly ? " AND Role IN ('user', 'assistant')" : "";
-        if (!string.IsNullOrEmpty(excludeConversationId))
-        {
-            sql += " AND ConversationId <> @ExcludedConversation";
-            parameters.Add(new SqliteParameter("@ExcludedConversation", excludeConversationId));
-        }
-        return sql;
     }
 
     private static ConversationMessageHit? BuildMessageHit(Dictionary<string, object?> row)

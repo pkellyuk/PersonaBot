@@ -101,9 +101,9 @@ public sealed class GuestTools : IDisposable
         System.Diagnostics.Trace.WriteLine($"GuestTools: {_tools.Count} tools, task lists {(taskLists == null ? "off" : "on")}");
     }
 
-    public void EnableChatMemory(Func<IReadOnlyDictionary<string, Persona>> botsByProject)
+    public void EnableChatMemory(Func<IReadOnlyDictionary<string, Persona>> botsByProject, Action? renamed = null)
     {
-        var remember = new RememberLocalTool(botsByProject);
+        var remember = new RememberLocalTool(botsByProject, renamed);
         _tools.Add(remember.Id, remember);
     }
 

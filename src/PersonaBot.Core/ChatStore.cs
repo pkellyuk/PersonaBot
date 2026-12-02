@@ -288,7 +288,12 @@ public sealed class ChatStore
             Trace.TraceError($"ChatStore.SaveContent: the conversation of {chat.Id} ({state.History.Count} messages) could not be saved");
             throw new IOException(Loc.Text("The chat's conversation could not be saved to the database."));
         }
-        _db.Execute("UPDATE Threads SET Name = @Name, LastModifiedAt = @Now WHERE Id = @Id",
+        _db.Execute("""
+            UPDATE Threads SET LastModifiedAt = @Now, Name = CASE
+                WHEN EXISTS (SELECT 1 FROM PersonaBotChats WHERE ThreadId = @Id AND Renamed = 1) THEN Name
+                ELSE @Name END
+            WHERE Id = @Id
+            """,
             P("@Name", chat.Title), P("@Now", now.ToString("O")), P("@Id", chat.Id));
         _db.Execute(@"UPDATE PersonaBotChats SET Draft = @Draft, Attachment = @Attachment, AiPaused = @Paused, Interrupted = @Interrupted,
                 PendingInstructions = @Pending, UpdatedAt = @Now WHERE ThreadId = @Id",
@@ -369,6 +374,9 @@ public sealed class ChatStore
         });
         Trace.WriteLine($"ChatStore.Rename exit: {id}");
     }
+
+    internal static void RenameExisting(string projectId, string id, string title) =>
+        new ChatStore(projectId, projectName: null).Rename(id, title);
 
     public void Pin(string id, bool pinned)
     {

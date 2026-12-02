@@ -31,8 +31,10 @@
     background: var(--brand); -webkit-background-clip: text; background-clip: text; color: transparent; }
   .lead { font-size: clamp(17px, 2.2vw, 21px); color: var(--muted); max-width: 840px; margin: 0 auto 22px; }
   .lead strong { color: var(--text); font-weight: 600; }
-  .cta { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 12px 20px; margin: 0 0 34px; }
+  .cta { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: center; gap: 12px 20px; margin: 0 0 34px; }
+  .cta-windows { display: grid; justify-items: center; gap: 6px; }
   .cta p { margin: 0; color: var(--muted); font-size: 15px; }
+  .cta .button { min-height: 48px; box-sizing: border-box; }
 
   /* The film (media/film-...): the promo, in the hero. A large play button sits on the poster until it starts;
      without script the player's own controls do the job. */
@@ -267,8 +269,11 @@
     <p class="tagline" data-bot-say="That's us: the next generation AI worker. Each of us with our own computer.">The Next Generation AI Worker</p>
     <p class="lead" data-bot-say="Every bot gets its own computer. If you can do it in a browser, I can learn it.">Your own AI bots — <strong>each with its own computer</strong>. A private Linux desktop runs on your PC, and your bots browse, click, type and get things done inside it, while you watch or take over. <strong>No cloud. No subscription.</strong> Just your PC and a low-cost API key.</p>
     <div class="cta">
-      <a class="store-badge" href="https://get.microsoft.com/installer/download/9p0w3gltbg65?referrer=appbadge" target="_self" data-bot-say="A whole month free, then £9.99, once. That opens the Windows Store."><img src="https://get.microsoft.com/images/en-us%20dark.svg" width="200" alt="Download PersonaBot from the Microsoft Store"></a>
-      <p>30-day free trial · Then £9.99, once</p>
+      <div class="cta-windows">
+        <a class="store-badge" href="https://get.microsoft.com/installer/download/9p0w3gltbg65?referrer=appbadge" target="_self" data-bot-say="A whole month free, then £9.99, once. That opens the Windows Store."><img src="https://get.microsoft.com/images/en-us%20dark.svg" width="200" alt="Download PersonaBot from the Microsoft Store"></a>
+        <p>30-day free trial · Then £9.99, once</p>
+      </div>
+      <a class="button small" href="/android-beta.html" target="_blank" rel="noopener">Try the Android beta</a>
     </div>
     <figure class="film" id="film">
       <div class="film-frame">

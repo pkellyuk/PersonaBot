@@ -88,8 +88,14 @@ public sealed partial class PersonaBotView
         window.Content = host;
         _chatWindow = window;
         _detachedChatHost = host;
+        window.PropertyChanged += (_, change) =>
+        {
+            if (change.Property == Window.WindowStateProperty && window.WindowState == WindowState.Minimized)
+                HideMiniBrowser();
+        };
         window.Closed += (_, _) =>
         {
+            HideMiniBrowser();
             if (_modalHost == host) CloseModal();
             host.Children.Remove(card);
             if (!fromTray && window.WindowState == WindowState.Normal && window.ClientSize.Width > 0 && window.ClientSize.Height > 0)
@@ -106,6 +112,7 @@ public sealed partial class PersonaBotView
         // Drain layout work for the removed card before it joins the other window.
         mainWindow.UpdateLayout();
         host.Children.Add(card);
+        AttachMiniBrowser(host);
         UpdatePopChatButton();
         // Show a separate taskbar window which can stay open when the main window is minimised.
         window.Show();

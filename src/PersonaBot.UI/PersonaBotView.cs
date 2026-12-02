@@ -341,7 +341,8 @@ public sealed partial class PersonaBotView : UserControl
             _computer = new GuestComputer(_vm);
             _humanComputer = new GuestComputer(_vm);
             _tools = new GuestTools(_computer, _vm.Shell, _vm.TextRecognizer, CreateTaskListStore(),
-                enableGoals: !_preview, chatAlert: !_preview && _platform.SupportsDetachedChat ? AlertChatAsync : null);
+                enableGoals: !_preview, chatAlert: !_preview && _platform.SupportsDetachedChat ? AlertChatAsync : null,
+                showMiniBrowser: !_preview && _platform.SupportsDetachedChat ? OpenMiniBrowserAsync : null);
             // A bot's cu_mark shapes are drawn over the person's view, never in the guest.
             _tools.Tagger = _platform.ScreenTagger;
             // The calendar tool: the bots' bookings are the Calendar window's, which refreshes when a bot changes one.

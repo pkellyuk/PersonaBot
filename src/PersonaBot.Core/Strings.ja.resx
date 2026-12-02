@@ -5075,6 +5075,9 @@ Tiny Core のデスクトップ設定を復元しました。</value>
   <data name="Waiting for approval on the PC…" xml:space="preserve">
     <value>PC での承認を待っています…</value>
   </data>
+  <data name="Waiting for Firefox…" xml:space="preserve">
+    <value>Firefox を待っています…</value>
+  </data>
   <data name="Waiting for the computer to start." xml:space="preserve">
     <value>コンピューターの起動を待っています。</value>
   </data>

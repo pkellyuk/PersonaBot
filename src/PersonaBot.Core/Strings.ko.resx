@@ -5075,6 +5075,9 @@ Tiny Core의 데스크톱 설정을 복원했습니다.</value>
   <data name="Waiting for approval on the PC…" xml:space="preserve">
     <value>PC에서 승인하기를 기다리는 중…</value>
   </data>
+  <data name="Waiting for Firefox…" xml:space="preserve">
+    <value>Firefox를 기다리는 중…</value>
+  </data>
   <data name="Waiting for the computer to start." xml:space="preserve">
     <value>컴퓨터가 시작되기를 기다리는 중입니다.</value>
   </data>

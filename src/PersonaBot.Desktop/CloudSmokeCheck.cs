@@ -10,7 +10,8 @@ namespace PersonaBot;
 /// </summary>
 public static class CloudSmokeCheck
 {
-    public static async Task<int> RunAsync(string distribution, string architecture, string folder, bool requireSharedGpu = false)
+    public static async Task<int> RunAsync(string distribution, string architecture, string folder, bool requireSharedGpu = false,
+        bool verifyMiniBrowser = false)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(distribution);
         ArgumentException.ThrowIfNullOrWhiteSpace(architecture);
@@ -55,6 +56,7 @@ public static class CloudSmokeCheck
                 Write(await runtime.Shell.ExecuteAsync("pgrep -a icewm; pgrep -a firefox; xprop -root _NET_SUPPORTING_WM_CHECK; xwininfo -root -tree | head -35; journalctl -u personabot-desktop.service -b --no-pager -n 35", timeout.Token));
                 await VerifyAnimationAsync(runtime, folder, Write, timeout.Token);
             }
+            if (verifyMiniBrowser) await VerifyMiniBrowserAsync(runtime, folder, Write, timeout.Token);
             Write(await runtime.Shell.ExecuteAsync(". /etc/os-release; echo \"$PRETTY_NAME $(uname -m) $(uname -r)\"; xrandr --query | grep '\\*'; command -v firefox-esr firefox xterm sudo", timeout.Token));
             var profile = platform.ProfileFor(machine);
             var researcher = GuestAccount.For(DefaultPersonas.All.Single(p => p.Id == "researcher"), profile);
@@ -72,6 +74,28 @@ public static class CloudSmokeCheck
             Write((requireSharedGpu ? "SMOKE_GPU_FAILED " : "SMOKE_CLOUD_FAILED ") + ex);
             return 1;
         }
+    }
+
+    private static async Task VerifyMiniBrowserAsync(IGuestRuntime runtime, string folder, Action<string> write, CancellationToken token)
+    {
+        var user = GuestNames.DesktopUser;
+        await runtime.Shell.ExecuteAsync(
+            $"runuser -u {GuestShellText.Quote(user)} -- env DISPLAY=:0 {GuestAccount.BrowserHelper} about:blank </dev/null", token);
+        MiniBrowserCapture.WindowFrame? frame = null;
+        for (var attempt = 0; attempt < 24 && frame == null; attempt++)
+        {
+            token.ThrowIfCancellationRequested();
+            frame = await MiniBrowserCapture.ReadAsync(runtime.Shell, user, null);
+            if (frame == null) await Task.Delay(500, token);
+        }
+        if (frame == null) throw new IOException("The Firefox window did not produce a mini-chat frame.");
+        if (await MiniBrowserCapture.ReadAsync(runtime.Shell, "root", frame) != null)
+            throw new IOException("The browser capture ignored guest process ownership.");
+        using var bitmap = SKBitmap.Decode(frame.Png);
+        if (bitmap == null || bitmap.Width < 32 || bitmap.Height < 32 || bitmap.Pixels.Distinct().Take(2).Count() != 2)
+            throw new IOException("The mini-chat frame did not contain a rendered browser.");
+        await File.WriteAllBytesAsync(Path.Combine(folder, "mini-browser.png"), frame.Png, token);
+        write($"MINI_BROWSER_OK {bitmap.Width}x{bitmap.Height}");
     }
 
     private static async Task VerifyAnimationAsync(IGuestRuntime runtime, string folder, Action<string> write, CancellationToken token)

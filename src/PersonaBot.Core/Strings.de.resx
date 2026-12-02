@@ -5074,6 +5074,9 @@ Die Reparatur wurde nicht überprüft, die Originalscheibe wurde beibehalten.</v
   <data name="Waiting for approval on the PC…" xml:space="preserve">
     <value>Warten auf die Genehmigung auf dem PC...</value>
   </data>
+  <data name="Waiting for Firefox…" xml:space="preserve">
+    <value>Warten auf Firefox…</value>
+  </data>
   <data name="Waiting for the computer to start." xml:space="preserve">
     <value>Warten auf den Start des Computers.</value>
   </data>

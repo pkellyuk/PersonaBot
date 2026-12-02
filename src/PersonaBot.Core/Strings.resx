@@ -5075,6 +5075,9 @@ me</value>
   <data name="Waiting for approval on the PC…" xml:space="preserve">
     <value>Waiting for approval on the PC…</value>
   </data>
+  <data name="Waiting for Firefox…" xml:space="preserve">
+    <value>Waiting for Firefox…</value>
+  </data>
   <data name="Waiting for the computer to start." xml:space="preserve">
     <value>Waiting for the computer to start.</value>
   </data>

@@ -111,6 +111,12 @@ internal static class Program
             Environment.ExitCode = CloudSmokeCheck.RunAsync(args[1], args[2], args[3], requireSharedGpu: true).GetAwaiter().GetResult();
             return;
         }
+        if (args.Length == 4 && args[0] == "--smoke-mini-browser")
+        {
+            Environment.ExitCode = CloudSmokeCheck.RunAsync(args[1], args[2], args[3], requireSharedGpu: true,
+                verifyMiniBrowser: true).GetAwaiter().GetResult();
+            return;
+        }
         if (args.Length == 4 && args[0] == "--smoke-chat-vnc")
         {
             Environment.ExitCode = BotDisplaySmokeCheck.RunAsync(args[1], args[2], args[3], parallelChatsOnly: true).GetAwaiter().GetResult();

@@ -325,6 +325,7 @@ public sealed partial class PersonaBotView
         StopSaying();
         PauseLiveListening();
         _pointerGesture?.Writer.TryComplete();
+        HideMiniBrowser();
         _switchingChat = true; _send.IsEnabled = false;
         ClearSuggestion("switching chats");
         StopRecordingFor(Loc.Text("switched chats."));

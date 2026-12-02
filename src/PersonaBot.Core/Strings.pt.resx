@@ -5074,6 +5074,9 @@ O reparo não passou na verificação. O disco original foi mantido.</value>
   <data name="Waiting for approval on the PC…" xml:space="preserve">
     <value>À espera de aprovação no PC...</value>
   </data>
+  <data name="Waiting for Firefox…" xml:space="preserve">
+    <value>A aguardar o Firefox…</value>
+  </data>
   <data name="Waiting for the computer to start." xml:space="preserve">
     <value>À espera que o computador comece.</value>
   </data>

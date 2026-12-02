@@ -5865,4 +5865,19 @@ Tiny Core의 데스크톱 설정을 복원했습니다.</value>
   <data name="Move whole series" xml:space="preserve">
     <value>전체 시리즈 이동</value>
   </data>
+  <data name="Pop chat out" xml:space="preserve">
+    <value>채팅을 별도 창으로 열기</value>
+  </data>
+  <data name="Pop chat back in" xml:space="preserve">
+    <value>채팅을 원래 창에 다시 넣기</value>
+  </data>
+  <data name="{0} needs your attention" xml:space="preserve">
+    <value>{0}이(가) 당신의 확인을 기다립니다</value>
+  </data>
+  <data name="Do not disturb" xml:space="preserve">
+    <value>방해 금지</value>
+  </data>
+  <data name="Open mini chat" xml:space="preserve">
+    <value>미니 채팅 열기</value>
+  </data>
 </root>

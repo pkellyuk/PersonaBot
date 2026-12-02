@@ -524,7 +524,7 @@ public sealed partial class PersonaBotView
         {
             var files = await Task.Run(() => IssueReport.Write(input, Path.Combine(Settings.Root, "Reports")));
             SetStatus(Loc.Format("Report saved with {0} finding(s): {1}", files.Findings, files.Folder));
-            var launcher = TopLevel.GetTopLevel(this)?.Launcher;
+            var launcher = (_chatWindow ?? TopLevel.GetTopLevel(this))?.Launcher;
             if (launcher == null) Trace.WriteLine("PersonaBotView.ExportReportAsync: no launcher, the report is not opened");
             if (launcher != null && !await launcher.LaunchFileInfoAsync(new FileInfo(files.Html)))
             {

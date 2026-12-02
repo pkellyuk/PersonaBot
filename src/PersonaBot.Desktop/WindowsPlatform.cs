@@ -40,6 +40,7 @@ public sealed class DpapiKeyStore : IKeyStore
 public sealed class WindowsPlatform : IPersonaBotPlatform
 {
     public bool SupportsSystemTray => true;
+    public bool SupportsDetachedChat => true;
     public RecommendedProvider InitialSetupProvider => RecommendedProviders.DeepSeekFlash;
 
     public bool SupportsHealthCheck => MachineCatalog.HostArchitecture == "x86_64";

@@ -340,7 +340,8 @@ public sealed partial class PersonaBotView : UserControl
             _screen.GuestSize = new Avalonia.Size(_vm.ScreenBounds.Width, _vm.ScreenBounds.Height);
             _computer = new GuestComputer(_vm);
             _humanComputer = new GuestComputer(_vm);
-            _tools = new GuestTools(_computer, _vm.Shell, _vm.TextRecognizer, CreateTaskListStore(), enableGoals: !_preview);
+            _tools = new GuestTools(_computer, _vm.Shell, _vm.TextRecognizer, CreateTaskListStore(),
+                enableGoals: !_preview, chatAlert: !_preview && _platform.SupportsDetachedChat ? AlertChatAsync : null);
             // A bot's cu_mark shapes are drawn over the person's view, never in the guest.
             _tools.Tagger = _platform.ScreenTagger;
             // The calendar tool: the bots' bookings are the Calendar window's, which refreshes when a bot changes one.
@@ -612,6 +613,7 @@ public sealed partial class PersonaBotView : UserControl
             _status.Text = Loc.Format("Session could not be saved: {0}. PersonaBot stayed open; close again to retry.", ex.Message);
             return false;
         }
+        _chatWindow?.Close();
         _rescueCancellation?.Cancel();
         if (_rescueTask != null) await _rescueTask;
         StopRecordingFor(Loc.Text("PersonaBot closed."));

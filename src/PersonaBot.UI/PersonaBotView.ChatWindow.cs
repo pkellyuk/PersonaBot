@@ -61,6 +61,7 @@ public sealed partial class PersonaBotView
         _windowTitle.Text = title;
         _windowAvatar.Content = AvatarImage(_persona.Avatar, 20);
         if (_chatTitle != null) _chatTitle.Text = title;
+        if (_chatWindow != null) _chatWindow.Title = title;
     }
 
     /// <summary>Wraps the chat card in a frame that carries the glow and the resize edges.</summary>
@@ -92,6 +93,15 @@ public sealed partial class PersonaBotView
             AttachResize(handle, left, top, right, bottom);
             _resizeHandles.Add(handle);
             layer.Children.Add(handle);
+        }
+        if (_platform.SupportsDetachedChat)
+        {
+            _chatAlertFrame = new Border
+            {
+                BorderThickness = new Thickness(3), CornerRadius = new CornerRadius(10),
+                BorderBrush = Brush("#FBBF24"), IsHitTestVisible = false, IsVisible = false
+            };
+            layer.Children.Add(_chatAlertFrame);
         }
         Trace.WriteLine($"PersonaBotView.BuildChatFrame: {_resizeHandles.Count} resize handles");
         return new Border { Child = layer, CornerRadius = new CornerRadius(11) };

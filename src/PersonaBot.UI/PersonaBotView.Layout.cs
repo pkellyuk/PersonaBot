@@ -18,6 +18,7 @@ public sealed partial class PersonaBotView
     private ToggleButton? _floatChat;
     private bool _updatingChatPosition;
     private Control? _chatDragHandle;
+    private Control? _chatLayoutToolbar;
     private TextBlock? _chatTitle;
     private Point? _chatDragStart;
     private Rect _chatDragBounds;
@@ -29,6 +30,7 @@ public sealed partial class PersonaBotView
         _chatDragHandle = dragHandle;
         // One quiet bar: float, the four dock sides (the lit one is where it's docked), then what the chat shows.
         var bar = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2 };
+        _chatLayoutToolbar = bar;
         _floatChat = new ToggleButton();
         _floatChat.Click += (_, _) => { _settings.ChatFloating = !_settings.ChatFloating; Trace.WriteLine($"PersonaBotView: chat float toggled to {_settings.ChatFloating}"); ApplyChatLayout(); SaveChatPreferences(); };
         AddChatHeaderLook(_floatChat, UiIcons.Float, Loc.Text("Float"), Loc.Text("Float the chat over the desktop, as a window you can move and resize"));
@@ -129,7 +131,7 @@ public sealed partial class PersonaBotView
         Trace.WriteLine("PersonaBotView.InitializeChatLayout exit");
     }
     /// <summary>Whether the chat floats now: the person's choice, or always in fullscreen (which never changes the choice).</summary>
-    private bool ChatFloats => !_recoveryLayoutActive && (_settings.ChatFloating || _desktopFullscreen);
+    private bool ChatFloats => _chatWindow == null && !_recoveryLayoutActive && (_settings.ChatFloating || _desktopFullscreen);
 
     private void ApplyChatLayout()
     {
@@ -149,6 +151,7 @@ public sealed partial class PersonaBotView
         chat.Width = chat.Height = double.NaN; chat.Margin = new Thickness(0); chat.HorizontalAlignment = HorizontalAlignment.Stretch; chat.VerticalAlignment = VerticalAlignment.Stretch;
         chat.Opacity = ChatFloats ? Math.Clamp(double.IsFinite(_settings.ChatOverlayOpacity) ? _settings.ChatOverlayOpacity : .86, .4, 1) : 1;
         chat.ZIndex = 1;
+        _chatLayoutToolbar!.IsVisible = _chatWindow == null;
         _chatResize!.IsVisible = ChatFloats;
         // The float switch is lit while floating; the dock side is lit where the chat is docked.
         _floatChat!.IsChecked = ChatFloats;
@@ -159,6 +162,13 @@ public sealed partial class PersonaBotView
         foreach (var (position, side) in _chatDockSides) side.IsChecked = !ChatFloats && position == _settings.ChatDockPosition;
         if (_chatTitleDock != null) UiKit.SetIcon(_chatTitleDock, UiIcons.DockFor(_settings.ChatDockPosition), small: true);
         _updatingChatPosition = false;
+        if (_chatAlert != null) UpdateChatAlert();
+        if (_chatWindow != null)
+        {
+            body.ColumnDefinitions = new ColumnDefinitions("*"); body.RowDefinitions = new RowDefinitions("*");
+            body.Children.Add(desktop);
+            return;
+        }
         Trace.WriteLine($"PersonaBotView.ApplyChatLayout: {(ChatFloats ? (_settings.ChatMinimized ? "floating, minimised to the bubble" : "floating") : "docked " + _settings.ChatDockPosition)} (fullscreen={_desktopFullscreen})");
         if (ChatFloats)
         {

@@ -11,6 +11,7 @@ public sealed class MacPlatform : IPersonaBotPlatform
     private NumericUpDown _disk = new();
 
     public string HostName => "macOS";
+    public bool SupportsDetachedChat => true;
     public bool PreferCompactLayout => false;
     public string ApiKeyHint => Loc.Text("API key (stored in your macOS Keychain)");
     public GuestProfile Profile { get; } = new()

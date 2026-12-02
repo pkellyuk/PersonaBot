@@ -205,6 +205,8 @@ public sealed partial class PersonaBotView
         };
         AddChatHeaderLook(report, UiIcons.Report, Loc.Text("Export report"), Loc.Text("Make a report of this chat to share: what was asked, each screenshot and recording with why, and the steps taken"));
         chatActions.Children.Add(clearChat); chatActions.Children.Add(report);
+        if (!compact && _platform.SupportsDetachedChat)
+            chatActions.Children.Add(BuildPopChatButton());
         DockPanel.SetDock(chatActions, Dock.Right); chatHeader.Children.Add(chatActions);
         var title = new StackPanel { Spacing = 3 };
         _chatTitle = new TextBlock { Text = Loc.Text("Testing chat"), FontWeight = FontWeight.SemiBold };
@@ -232,6 +234,16 @@ public sealed partial class PersonaBotView
         {
             toggles.Margin = new Thickness(12, 0, 12, 8);
             chatHeading.Children.Add(toggles);
+        }
+        if (!compact && _platform.SupportsDetachedChat)
+        {
+            _chatAlertReason = new TextBlock
+            {
+                Margin = new Thickness(14, 0, 14, 8), Foreground = Brush("#FBBF24"),
+                FontSize = 12, TextWrapping = TextWrapping.Wrap, MaxLines = 2,
+                TextTrimming = TextTrimming.CharacterEllipsis, IsVisible = false
+            };
+            chatHeading.Children.Add(_chatAlertReason);
         }
         // Every header button is quiet, lit when on; labels join the icons when the chat is wide enough.
         UiKit.QuietButtons(chatHeading);

@@ -127,6 +127,7 @@ public sealed partial class MainWindow : Window
     private bool _allowClose;
     private bool _shuttingDown;
     private TrayIcon? _trayIcon;
+    private NativeMenuItem? _openMiniChat;
 
     public MainWindow(bool preview = false, bool restartVm = false)
     {
@@ -228,6 +229,7 @@ public sealed partial class MainWindow : Window
         // Maximised, Windows pushes the frame past the screen's edges: keep the content on screen and drop the edge.
         PropertyChanged += (_, e) =>
         {
+            if (e.Property == IsVisibleProperty && IsVisible && _trayIcon != null) _trayIcon.IsVisible = false;
             if (e.Property != WindowStateProperty && e.Property != OffScreenMarginProperty) return;
             var maximised = WindowState == WindowState.Maximized;
             frame.Padding = maximised ? OffScreenMargin : default;
@@ -246,11 +248,29 @@ public sealed partial class MainWindow : Window
 
     private bool TryHideInTray()
     {
-        if (_view.SharedSettings?.KeepRunningInTray != true || Icon is not { } icon) return false;
+        if (_view.SharedSettings is not { KeepRunningInTray: true } settings || Icon is not { } icon) return false;
         if (_trayIcon == null)
         {
             var open = new NativeMenuItem(Loc.Text("Open PersonaBot"));
             open.Click += (_, _) => ShowFromTray();
+            var openMiniChat = new NativeMenuItem(Loc.Text("Open mini chat"));
+            openMiniChat.Click += (_, _) => _view.ActiveView?.OpenMiniChat();
+            _openMiniChat = openMiniChat;
+            var doNotDisturb = new NativeMenuItem(Loc.Text("Do not disturb"))
+            {
+                ToggleType = MenuItemToggleType.CheckBox,
+                IsChecked = settings.DoNotDisturb
+            };
+            doNotDisturb.Click += (_, _) =>
+            {
+                settings.DoNotDisturb = !settings.DoNotDisturb;
+                doNotDisturb.IsChecked = settings.DoNotDisturb;
+                try { settings.Save(); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    Trace.TraceWarning($"MainWindow: could not save Do not disturb: {ex.Message}");
+                }
+            };
             var quit = new NativeMenuItem(Loc.Text("Quit PersonaBot"));
             quit.Click += async (_, _) =>
             {
@@ -259,10 +279,13 @@ public sealed partial class MainWindow : Window
             };
             var menu = new NativeMenu();
             menu.Items.Add(open);
+            menu.Items.Add(openMiniChat);
+            menu.Items.Add(doNotDisturb);
             menu.Items.Add(quit);
             _trayIcon = new TrayIcon { Icon = icon, ToolTipText = Title, Menu = menu };
             _trayIcon.Clicked += (_, _) => ShowFromTray();
         }
+        _openMiniChat!.IsEnabled = _view.ActiveView is { HasWorkspace: true, IsClosing: false };
         _trayIcon.IsVisible = true;
         Hide();
         return true;

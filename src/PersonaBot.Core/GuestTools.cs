@@ -39,7 +39,8 @@ public sealed class GuestTools : IDisposable
     /// task_list tool and the chat shows the list. Smoke checks pass none.
     /// </param>
     public GuestTools(GuestComputer computer, IGuestShell shell, ITextRecognizer? recognizer = null,
-        ChatTaskListStore? taskLists = null, bool enableGoals = false)
+        ChatTaskListStore? taskLists = null, bool enableGoals = false,
+        Func<string, string, CancellationToken, Task<ChatAlertResult>>? chatAlert = null)
     {
         ArgumentNullException.ThrowIfNull(computer);
         ArgumentNullException.ThrowIfNull(shell);
@@ -52,6 +53,7 @@ public sealed class GuestTools : IDisposable
         ITool[] tools = [.. main.Tools, new ShellTool(shell), new ReadTool(shell), new WriteTool(shell),
             new SnapshotTool(() => Recorder), new RecordTool(() => Recorder)];
         _tools = tools.ToDictionary(t => t.Id, StringComparer.Ordinal);
+        if (chatAlert != null) _tools[ChatAlertTool.ToolId] = new ChatAlertTool(chatAlert);
         if (taskLists != null) _tools[TaskListToolInfo.ToolId] = new TaskListTool(() => taskLists);
         if (enableGoals)
         {
@@ -403,7 +405,7 @@ public sealed class GuestTools : IDisposable
         }
         if (id == SwitchScreenTool.ToolId) return await SwitchScreenAsync(account, arguments, chatId, token);
         // A guide sees what the person sees: on the main display, a bot's own screen is set aside.
-        if (tool is not (ClassifyRecordingTool or FindInRecordingsTool or RememberLocalTool) && account != null && usesOwnScreen)
+        if (tool is not (ClassifyRecordingTool or FindInRecordingsTool or RememberLocalTool or ChatAlertTool) && account != null && usesOwnScreen)
         {
             // This bot works on its own screen: its computer-use tools are that screen's, and its shell, terminal
             // and browser open there.

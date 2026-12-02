@@ -5865,4 +5865,19 @@
   <data name="Move whole series" xml:space="preserve">
     <value>移动整个系列</value>
   </data>
+  <data name="Pop chat out" xml:space="preserve">
+    <value>在独立窗口中打开聊天</value>
+  </data>
+  <data name="Pop chat back in" xml:space="preserve">
+    <value>将聊天移回主窗口</value>
+  </data>
+  <data name="{0} needs your attention" xml:space="preserve">
+    <value>{0} 需要你留意</value>
+  </data>
+  <data name="Do not disturb" xml:space="preserve">
+    <value>勿扰模式</value>
+  </data>
+  <data name="Open mini chat" xml:space="preserve">
+    <value>打开迷你聊天</value>
+  </data>
 </root>

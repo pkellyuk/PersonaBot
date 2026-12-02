@@ -59,6 +59,8 @@ public static class UiIcons
     public const string ToolCalls = "M8,7 L3.5,12 L8,17 M16,7 L20.5,12 L16,17 M13.5,5 L10.5,19";
     /// <summary>A window lifted off the page: float the chat.</summary>
     public const string Float = "M8,8 H20 V19 H8 Z M4,15 V4 H16";
+    public const string PopOut = "M13,4 H20 V11 M20,4 L11,13 M9,5 H4 V20 H19 V15";
+    public const string PopIn = "M13,4 H20 V20 H4 V11 M4,4 L12,12 M6,12 H12 V6";
     public const string DockLeft = "M3,5 H21 V19 H3 Z M9,5 V19";
     public const string DockRight = "M3,5 H21 V19 H3 Z M15,5 V19";
     public const string DockTop = "M3,5 H21 V19 H3 Z M3,10 H21";

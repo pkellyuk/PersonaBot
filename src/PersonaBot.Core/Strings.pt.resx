@@ -5859,4 +5859,19 @@ O reparo não passou na verificação. O disco original foi mantido.</value>
   <data name="Move whole series" xml:space="preserve">
     <value>Mover toda a série</value>
   </data>
+  <data name="Pop chat out" xml:space="preserve">
+    <value>Abrir o chat numa janela separada</value>
+  </data>
+  <data name="Pop chat back in" xml:space="preserve">
+    <value>Voltar a encaixar o chat</value>
+  </data>
+  <data name="{0} needs your attention" xml:space="preserve">
+    <value>{0} precisa da tua atenção</value>
+  </data>
+  <data name="Do not disturb" xml:space="preserve">
+    <value>Não incomodar</value>
+  </data>
+  <data name="Open mini chat" xml:space="preserve">
+    <value>Abrir o minichat</value>
+  </data>
 </root>

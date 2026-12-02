@@ -70,7 +70,7 @@ public sealed partial class PersonaBotView
     private async Task PickFilesAsync()
     {
         Trace.WriteLine("PersonaBotView.PickFilesAsync enter");
-        var storage = TopLevel.GetTopLevel(this)?.StorageProvider;
+        var storage = (TopLevel.GetTopLevel(_attachFiles) ?? TopLevel.GetTopLevel(this))?.StorageProvider;
         if (storage == null)
         {
             Trace.TraceWarning("PersonaBotView.PickFilesAsync exit: no storage provider, files can't be picked");
@@ -213,7 +213,7 @@ public sealed partial class PersonaBotView
     /// <summary>Image first, then files, then text: a copied picture usually also carries an HTML or text flavour.</summary>
     private async Task PasteIntoComposerAsync()
     {
-        var clipboard = TopLevel.GetTopLevel(this)?.Clipboard;
+        var clipboard = (TopLevel.GetTopLevel(_prompt) ?? TopLevel.GetTopLevel(this))?.Clipboard;
         if (clipboard == null)
         {
             Trace.TraceWarning("PersonaBotView.PasteIntoComposerAsync: no clipboard, nothing pasted");

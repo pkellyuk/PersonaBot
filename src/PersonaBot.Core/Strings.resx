@@ -5865,4 +5865,19 @@ Click to open its chat.</value>
   <data name="Move whole series" xml:space="preserve">
     <value>Move whole series</value>
   </data>
+  <data name="Pop chat out" xml:space="preserve">
+    <value>Pop chat out</value>
+  </data>
+  <data name="Pop chat back in" xml:space="preserve">
+    <value>Pop chat back in</value>
+  </data>
+  <data name="{0} needs your attention" xml:space="preserve">
+    <value>{0} needs your attention</value>
+  </data>
+  <data name="Do not disturb" xml:space="preserve">
+    <value>Do not disturb</value>
+  </data>
+  <data name="Open mini chat" xml:space="preserve">
+    <value>Open mini chat</value>
+  </data>
 </root>

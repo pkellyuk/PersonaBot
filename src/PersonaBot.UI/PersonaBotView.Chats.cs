@@ -13,6 +13,7 @@ namespace PersonaBot;
 public sealed partial class PersonaBotView
 {
     private ChatStore? _chatStore;
+    private Grid? _modalHost;
     private readonly StackPanel _chatItems = new() { Spacing = 2 };
     private readonly Dictionary<string, (Border Dot, Button Row, string Title, string Tip)> _chatRunIndicators = [];
     private readonly ContentControl _chatSidebarContent = new()
@@ -243,7 +244,8 @@ public sealed partial class PersonaBotView
             };
             _chatItems.Children.Add(ChatDragRow(button, store, chat));
         }
-        UpdateChatRunIndicators();
+        if (_chatAlert != null) UpdateChatAlert();
+        else UpdateChatRunIndicators();
         Trace.WriteLine($"PersonaBotView.RefreshChatList: {_chatItems.Children.Count} chats listed, open {_chatStore.ActiveId}, {(collapsed ? "rail" : "list")}");
     }
 
@@ -253,7 +255,17 @@ public sealed partial class PersonaBotView
         var runs = LiveChatRuns().Where(run => run.Store?.ProjectId == store.ProjectId).ToLookup(run => run.ChatId);
         foreach (var (chatId, (dot, row, title, tip)) in _chatRunIndicators)
         {
+            if (_chatAlert is { } alert && alert.Run.ChatId == chatId && alert.Run.Store.ProjectId == store.ProjectId)
+            {
+                dot.IsVisible = true;
+                dot.Opacity = _chatAlertBright ? 1 : 0.35;
+                dot.Background = Brush("#FBBF24");
+                ToolTip.SetTip(row, alert.Reason);
+                AutomationProperties.SetName(row, $"{title} · {alert.Reason}");
+                continue;
+            }
             var run = runs[chatId].FirstOrDefault();
+            dot.Opacity = 1;
             dot.IsVisible = run != null;
             if (run == null)
             {
@@ -433,7 +445,7 @@ public sealed partial class PersonaBotView
             if (_chatStore.ActiveId == id) await SwitchChatAsync(null, clear: true);
             else ChangeChat(() => { _chatStore.Clear(id); ForgetTaskList(id); RefreshChatList(); });
         }, ButtonKind.Destroy));
-        ShowModal(Loc.Text("Clear chat"), form);
+        ShowModal(Loc.Text("Clear chat"), form, host: chat == null ? _detachedChatHost : null);
     }
     private void RenameChat(SavedChat chat)
     {
@@ -472,17 +484,18 @@ public sealed partial class PersonaBotView
     private void CloseModal()
     {
         if (_modal != null) Trace.WriteLine("PersonaBotView.CloseModal: closing the dialog");
-        if (_modal != null && _workspace is Grid root) root.Children.Remove(_modal);
+        if (_modal != null) _modalHost?.Children.Remove(_modal);
         // A dialog such as the recordings library can return after a confirmation.
         if (_modalContentHost != null) _modalContentHost.Child = null;
         _modalContentHost = null;
         _modal = null;
+        _modalHost = null;
     }
     /// <param name="maxWidth">The dialog's widest size; wide views such as the calendar pass more.</param>
-    private void ShowModal(string title, Control content, double maxWidth = 640, Action? requestClose = null)
+    private void ShowModal(string title, Control content, double maxWidth = 640, Action? requestClose = null, Grid? host = null)
     {
         CloseModal();
-        if (_workspace is not Grid root)
+        if ((host ?? _workspace as Grid) is not { } root)
         {
             Trace.TraceWarning($"PersonaBotView.ShowModal: no workspace to show '{title}' over");
             return;
@@ -494,6 +507,8 @@ public sealed partial class PersonaBotView
         _modalContentHost = new Border { Child = content };
         form.Children.Add(heading); form.Children.Add(_modalContentHost);
         _modal = new Border { Background = Brush("#CC080D18"), Padding = new Thickness(20), Child = new Border { Background = Brush("#121A2B"), BorderBrush = Brush("#415271"), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(12), MaxWidth = maxWidth, VerticalAlignment = VerticalAlignment.Center, Child = new ScrollViewer { Content = form, HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled } } };
+        _modalHost = root;
+        if (host != null) _modal.ZIndex = 2;
         Grid.SetRowSpan(_modal, 2); Grid.SetColumnSpan(_modal, Math.Max(1, root.ColumnDefinitions.Count)); root.Children.Add(_modal);
         if (requestClose != null)
         {

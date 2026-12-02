@@ -27,6 +27,8 @@ public interface IPersonaBotPlatform
 
     bool SupportsSystemTray => false;
 
+    bool SupportsDetachedChat => false;
+
     /// <summary>Downloads and installs the guest the first time; quick when already prepared.</summary>
     Task PrepareAsync(Settings settings, Machine machine, Action<string> status, CancellationToken token);
 

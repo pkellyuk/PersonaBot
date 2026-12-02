@@ -216,6 +216,7 @@ public sealed partial class PersonaBotView
                 candidate.Theme = (theme.SelectedItem as UiAppearance.Palette)?.Id ?? "default";
                 candidate.Language = (language.SelectedItem as Loc.LanguageChoice)?.Id ?? "system";
                 if (_platform.SupportsSystemTray) candidate.KeepRunningInTray = keepInTray.IsChecked == true;
+                candidate.DoNotDisturb = _settings.DoNotDisturb;
                 candidate.SharedClipboard = sharedClipboard.IsChecked == true;
                 candidate.SharedFiles = sharedFiles.IsChecked == true;
                 candidate.HelperBot = Mascot.HelperBotMode.Normalize((helperMode.SelectedItem as UiKit.Choice)?.Id);

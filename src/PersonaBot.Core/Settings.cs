@@ -169,6 +169,10 @@ public sealed class Settings
 
     /// <summary>Keep the Windows app and its companion connection running when the window is closed.</summary>
     public bool KeepRunningInTray { get; set; }
+
+    /// <summary>Suppress the pop-up, flash and chime when a bot calls the alert tool.</summary>
+    public bool DoNotDisturb { get; set; }
+
     public int DiskGb { get; set; } = 10;
     public int MaxModelTurns { get; set; } = 300;
     /// <summary>Automaton's "Max Context Tokens": how much the model can read. Blank uses Automaton's default.</summary>

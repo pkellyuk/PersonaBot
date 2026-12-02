@@ -5865,4 +5865,19 @@ Tiny Core のデスクトップ設定を復元しました。</value>
   <data name="Move whole series" xml:space="preserve">
     <value>シリーズ全体を移動</value>
   </data>
+  <data name="Pop chat out" xml:space="preserve">
+    <value>チャットを別ウィンドウで開く</value>
+  </data>
+  <data name="Pop chat back in" xml:space="preserve">
+    <value>チャットを元に戻す</value>
+  </data>
+  <data name="{0} needs your attention" xml:space="preserve">
+    <value>{0} があなたの注意を求めています</value>
+  </data>
+  <data name="Do not disturb" xml:space="preserve">
+    <value>通知を停止</value>
+  </data>
+  <data name="Open mini chat" xml:space="preserve">
+    <value>ミニチャットを開く</value>
+  </data>
 </root>

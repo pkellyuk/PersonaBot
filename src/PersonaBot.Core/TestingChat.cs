@@ -79,9 +79,8 @@ public sealed class TestingChat(Settings settings, GuestTools tools, IAIProvider
     private List<Message> BuildRequestMessages(bool safeModeEnabled, string? goalId = null, bool fromVoice = false)
     {
         var messages = _history.ToList();
-        var verbosityInstruction = ResponseVerbosity.InstructionFor(settings.Verbosity);
-        if (verbosityInstruction != null)
-            messages[0] = new Message { Role = "system", Content = _history[0].Content + "\n\n" + verbosityInstruction };
+        var replyMode = ReplyVerbosity.Display(settings.Verbosity);
+        messages[0] = new Message { Role = "system", Content = _history[0].Content + "\n\n" + ReplyVerbosity.InstructionFor(replyMode) };
         if (Guide) messages[0] = new Message { Role = "system", Content = messages[0].Content + "\n\n" + GuideRules.Prompt };
         // The instructions are English; this asks for what the person reads to be in the language they chose.
         if (Loc.AiLanguageNote is { Length: > 0 } language)
@@ -102,7 +101,7 @@ public sealed class TestingChat(Settings settings, GuestTools tools, IAIProvider
         messages[0] = new Message { Role = "system", Content = messages[0].Content + "\n\n" +
             (safeModeEnabled ? ReadOnlyInstruction : SafeModeOffInstruction) };
         var taskList = TaskListContext();
-        Trace.WriteLine($"TestingChat.BuildRequestMessages: chat {ChatId}, {messages.Count} messages, verbosity {(verbosityInstruction == null ? "default" : settings.Verbosity ?? "default")}, task list {(taskList == null ? "none" : taskList.Length + " chars")}");
+        Trace.WriteLine($"TestingChat.BuildRequestMessages: chat {ChatId}, {messages.Count} messages, verbosity {replyMode}, task list {(taskList == null ? "none" : taskList.Length + " chars")}");
         var goalDigest = GoalContext();
         var localTime = tools.Ids.Contains(RememberLocalTool.ToolId)
             ? FormattableString.Invariant($"The current local date and time is {DateTimeOffset.Now:yyyy-MM-dd'T'HH:mmzzz}. Use it to resolve relative dates in chat recall.")

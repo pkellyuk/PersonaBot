@@ -12,7 +12,6 @@ public sealed partial class PersonaBotView
         if (field == "verbosity" && value != null && ReplyVerbosity.Options.Contains(value))
         {
             _settings.Verbosity = value;
-            SelectVerbosity(value);
             SaveChatPreferences();
         }
         else if (field == "effort" && (value == null || _settings.ThinkingLevels.Contains(value)))

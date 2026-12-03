@@ -211,6 +211,7 @@ public sealed partial class PersonaBotView
                 candidate.ProviderType = provider.SelectedIndex == 1 ? "openai-responses" : "openai-compatible";
                 candidate.Model = model.Text?.Trim() ?? "";
                 candidate.ReasoningEffort = _settings.ReasoningEffort;
+                candidate.Verbosity = _settings.Verbosity;
                 candidate.MaxModelTurns = (int)(turns.Value ?? 300);
                 candidate.SuggestReplies = suggest.IsChecked == true;
                 candidate.Theme = (theme.SelectedItem as UiAppearance.Palette)?.Id ?? "default";

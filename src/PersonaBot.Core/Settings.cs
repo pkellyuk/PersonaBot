@@ -25,6 +25,7 @@ public sealed class Settings
     public Settings ForMachine(Machine machine)
     {
         var copy = (Settings)MemberwiseClone();
+        copy.VerbosityChanged = null;
         var resources = MachineResources.Load(machine, this);
         copy.MemoryMb = resources.MemoryMb; copy.DiskGb = resources.DiskGb;
         return copy;
@@ -35,8 +36,20 @@ public sealed class Settings
     public string ProviderType { get; set; } = "openai-compatible";
     public string BaseUrl { get; set; } = DefaultBaseUrl;
     public string Model { get; set; } = "";
+    private volatile string? _verbosity;
+    public event Action? VerbosityChanged;
+
     /// <summary>The selected reply mode. Null means Human. Explicit Normal is written as "normal".</summary>
-    public string? Verbosity { get; set; }
+    public string? Verbosity
+    {
+        get => _verbosity;
+        set
+        {
+            if (_verbosity == value) return;
+            _verbosity = value;
+            VerbosityChanged?.Invoke();
+        }
+    }
     public bool MultilineInput { get; set; }
 
     /// <summary>After each reply, predict the person's next message and offer it in the empty chat box (Automaton's "Suggest replies"; Tab takes it).</summary>

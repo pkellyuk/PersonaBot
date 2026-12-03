@@ -257,23 +257,34 @@ public sealed partial class PersonaBotView
         var transcriptArea = new DockPanel { Children = { goalBar, transcript } };
         Grid.SetRow(transcriptArea, 1); chat.Children.Add(transcriptArea);
         var composer = new StackPanel { Spacing = 8 };
+        _miniChatActivity.Margin = new Thickness(12, 8, 12, 0);
+        _miniChatActivity.IsVisible = false;
+        composer.Children.Add(_miniChatActivity);
         var preferenceRow = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*"), Margin = new Thickness(12, 10, 12, 0), ColumnSpacing = 4 };
         var preferences = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
         var verbosityLabel = new TextBlock { Text = Loc.Text("Verbosity"), FontSize = 12, Foreground = Brush("#A9B5CC"), VerticalAlignment = VerticalAlignment.Center };
         preferences.Children.Add(verbosityLabel);
         preferenceRow.SizeChanged += (_, e) => verbosityLabel.IsVisible = e.NewSize.Width >= 400;
         SelectVerbosity(_settings.Verbosity);
+        _verbosity.AttachedToVisualTree += (_, _) =>
+        {
+            _settings.VerbosityChanged += RefreshVerbosity;
+            RefreshVerbosity();
+        };
+        _verbosity.DetachedFromVisualTree += (_, _) => _settings.VerbosityChanged -= RefreshVerbosity;
         _verbosity.Margin = new Thickness(0); _thinking.Margin = new Thickness(0);
         _verbosity.MinWidth = compact ? 90 : 100; _thinking.MinWidth = compact ? 94 : 100;
         ToolTip.SetTip(_verbosity, Loc.Text("Human keeps the detailed reply in chat and speaks a short summary. Terse, normal and verbose set the written reply length."));
         UpdateThinkingButton();
         _verbosity.SelectionChanged += (_, _) =>
         {
-            if (_verbosity.SelectedItem is not UiKit.Choice { Id: var level }) return;
+            if (_verbosity.SelectedItem is not UiKit.Choice { Id: var level } ||
+                level == ReplyVerbosity.Display(_settings.Verbosity)) return;
             _settings.Verbosity = level;
             System.Diagnostics.Trace.WriteLine($"PersonaBotView.ShowWorkspace: verbosity set to {_settings.Verbosity}");
             SaveChatPreferences();
         };
+        void RefreshVerbosity() => SelectVerbosity(_settings.Verbosity);
         _thinking.Click += (_, _) =>
         {
             _settings.ReasoningEffort = ReasoningEffortSettings.Next(_settings.EffectiveThinkingEffort, _settings.ThinkingLevels);

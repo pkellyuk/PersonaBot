@@ -341,18 +341,23 @@ public sealed class WorkspaceTests
         var tools = new GuestTools(new GuestComputer(runtime), runtime.Shell);
         using var session = tools.Session;
         var settings = new Settings { Model = "fixture", Verbosity = "terse" };
+        string[] modes = ["terse", "verbose", "normal", "human"];
         var provider = new CallbackProvider((messages, call) =>
         {
             var system = Assert.Single(messages.Where(m => m.Role == "system")).Content;
-            if (call == 1) { Assert.Contains("[Reply length: terse]", system); settings.Verbosity = "verbose"; }
-            if (call == 2) { Assert.Contains("[Reply length: verbose]", system); Assert.DoesNotContain("[Reply length: terse]", system); settings.Verbosity = null; }
-            if (call == 3) { Assert.DoesNotContain("[Reply length:", system); return Task.FromResult(new AIResponse { Text = "Done" }); }
+            var mode = modes[call - 1];
+            Assert.Contains($"[Reply length: {mode}]", system);
+            Assert.Contains("PersonaBot sets this mode for the current request.", system);
+            foreach (var other in modes.Where(other => other != mode))
+                Assert.DoesNotContain($"[Reply length: {other}]", system);
+            if (call == modes.Length) return Task.FromResult(new AIResponse { Text = "Done" });
+            settings.Verbosity = modes[call] == "human" ? null : modes[call];
             return Task.FromResult(new AIResponse { ToolCalls = [new() { Id = "fixture-" + call, Tool = "unavailable-fixture-tool", Arguments = "{}" }] });
         });
         using var chat = new TestingChat(settings, tools, provider);
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
         await chat.RunAsync("Test preferences", (_, _) => { }, timeout.Token);
-        Assert.Equal(3, provider.Calls);
+        Assert.Equal(modes.Length, provider.Calls);
     }
 
     [Theory]

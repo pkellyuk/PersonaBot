@@ -151,6 +151,7 @@ public sealed partial class PersonaBotView
         chat.Width = chat.Height = double.NaN; chat.Margin = new Thickness(0); chat.HorizontalAlignment = HorizontalAlignment.Stretch; chat.VerticalAlignment = VerticalAlignment.Stretch;
         chat.Opacity = ChatFloats ? Math.Clamp(double.IsFinite(_settings.ChatOverlayOpacity) ? _settings.ChatOverlayOpacity : .86, .4, 1) : 1;
         chat.ZIndex = 1;
+        _miniChatActivity.IsVisible = ChatFloats || _chatWindow != null;
         _chatLayoutToolbar!.IsVisible = _chatWindow == null;
         _chatResize!.IsVisible = ChatFloats;
         // The float switch is lit while floating; the dock side is lit where the chat is docked.

@@ -12,7 +12,15 @@ namespace PersonaBot;
 /// </summary>
 public sealed partial class PersonaBotView
 {
-    private readonly TextBlock _activity = new() { FontWeight = FontWeight.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center };
+    private readonly TextBlock _activity = CreateActivityLine();
+    private readonly TextBlock _miniChatActivity = CreateActivityLine();
+
+    private static TextBlock CreateActivityLine() => new()
+    {
+        FontWeight = FontWeight.SemiBold,
+        TextTrimming = TextTrimming.CharacterEllipsis,
+        VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center
+    };
 
     /// <summary>Follows a chat's activity: called once per chat, alongside its context usage.</summary>
     private void TrackActivity(TestingChat chat)
@@ -29,8 +37,18 @@ public sealed partial class PersonaBotView
         ArgumentNullException.ThrowIfNull(text);
         var capped = ActivityText.Cap(text);
         Trace.WriteLine($"PersonaBotView.ShowActivity: {_persona.Name}: {capped}");
-        _activity.Inlines = [new Run(_persona.Name + ": ") { Foreground = Brush(_persona.Colour) }, new Run(capped) { Foreground = Brush("#E6ECF7"), FontWeight = FontWeight.Normal }];
-        ToolTip.SetTip(_activity, Loc.Format("{0}: {1}", _persona.Name, capped));
+        UpdateActivityLine(_activity, capped);
+        UpdateActivityLine(_miniChatActivity, capped);
         ShowWorkingSpeech(text);
+    }
+
+    private void UpdateActivityLine(TextBlock line, string text)
+    {
+        line.Inlines =
+        [
+            new Run(_persona.Name + ": ") { Foreground = Brush(_persona.Colour) },
+            new Run(text) { Foreground = Brush("#E6ECF7"), FontWeight = FontWeight.Normal }
+        ];
+        ToolTip.SetTip(line, Loc.Format("{0}: {1}", _persona.Name, text));
     }
 }

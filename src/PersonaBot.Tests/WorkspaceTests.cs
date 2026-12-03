@@ -512,7 +512,7 @@ public sealed class WorkspaceTests
             var system = Assert.Single(messages, message => message.Role == "system");
             if (call == 1)
             {
-                Assert.DoesNotContain("[Reply length:", system.Content);
+                Assert.Contains("[Reply length: human]", system.Content);
                 return Task.FromResult(new AIResponse { Text = written });
             }
             Assert.Equal(written, messages[1].Content);

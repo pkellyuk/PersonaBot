@@ -4,7 +4,7 @@ namespace PersonaBot;
 
 /// <summary>
 /// QEMU's virtual USB tablet and keyboard, driven over QMP. Coordinates are absolute (0-32767),
-/// keys go through the monitor's sendkey, and text is typed key by key on a US layout.
+/// keys use explicit press and release events, and text is typed key by key on a US layout.
 /// </summary>
 public sealed class QemuInput : IGuestInput
 {
@@ -18,6 +18,15 @@ public sealed class QemuInput : IGuestInput
     }
 
     private void Events(params object[] events) => _runtime.Qmp.Execute("input-send-event", new { events });
+    private static object Key(string code, bool down) =>
+        new { type = "key", data = new { down, key = new { type = "qcode", data = code } } };
+
+    private void TapKeys(params string[] codes)
+    {
+        var press = new { events = codes.Select(code => Key(code, true)).ToArray() };
+        var release = new { events = codes.Reverse().Select(code => Key(code, false)).ToArray() };
+        _runtime.Qmp.TapKeysAsync(press, release).GetAwaiter().GetResult();
+    }
 
     public void MoveTo(ScreenPoint point)
     {
@@ -57,7 +66,6 @@ public sealed class QemuInput : IGuestInput
     {
         var keys = new[] { (GuestKeyModifiers.Control, "ctrl"), (GuestKeyModifiers.Shift, "shift"), (GuestKeyModifiers.Alt, "alt") }
             .Where(k => modifiers.HasFlag(k.Item1)).Select(k => k.Item2).ToArray();
-        object Key(string code, bool down) => new { type = "key", data = new { down, key = new { type = "qcode", data = code } } };
         try
         {
             if (keys.Length > 0) { Events(keys.Select(k => Key(k, true)).ToArray()); Thread.Sleep(20); }
@@ -85,7 +93,7 @@ public sealed class QemuInput : IGuestInput
             System.Diagnostics.Trace.TraceWarning($"QemuInput.PressKeys: rejected key combination of {codes.Length} keys");
             throw new ArgumentException("Use a simple guest key combination.");
         }
-        _runtime.Qmp.Execute("human-monitor-command", new Dictionary<string, object> { ["command-line"] = "sendkey " + string.Join('-', codes) + " 20" });
+        TapKeys(codes);
     }
 
     private static string KeyCode(string key)
@@ -117,8 +125,11 @@ public sealed class QemuInput : IGuestInput
             var shift = index < 0;
             if (shift) index = shifted.IndexOf(ch);
             if (index < 0 && ch != '\n' && ch != '\t') System.Diagnostics.Trace.TraceWarning($"QemuInput.TypeText: non-ASCII character U+{(int)ch:X4} at {typed}; guest needs an input method");
-            var code = ch == '\n' ? "ret" : ch == '\t' ? "tab" : index >= 0 ? (shift ? "shift-" : "") + codes[index] : throw new ArgumentException("Non-ASCII input requires a guest keyboard input method.");
-            _runtime.Qmp.Execute("human-monitor-command", new Dictionary<string, object> { ["command-line"] = "sendkey " + code + " 1" });
+            if (ch == '\n') TapKeys("ret");
+            else if (ch == '\t') TapKeys("tab");
+            else if (index < 0) throw new ArgumentException("Non-ASCII input requires a guest keyboard input method.");
+            else if (shift) TapKeys("shift", codes[index]);
+            else TapKeys(codes[index]);
             Thread.Sleep(12);
             typed++;
         }

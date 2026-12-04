@@ -52,7 +52,7 @@ public sealed class QmpClient : IAsyncDisposable
         timeout.CancelAfter(timeoutDuration ?? TimeSpan.FromSeconds(15));
         try
         {
-            await _gate.WaitAsync(timeout.Token);
+            await _gate.WaitAsync(timeout.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
@@ -61,26 +61,7 @@ public sealed class QmpClient : IAsyncDisposable
         }
         try
         {
-            var id = Guid.NewGuid().ToString("N");
-            await _writer!.WriteLineAsync(JsonSerializer.Serialize(new { execute = operation, arguments = arguments ?? new { }, id }).AsMemory(), timeout.Token);
-            while (true)
-            {
-                var line = await _reader!.ReadLineAsync(timeout.Token);
-                if (line is null)
-                {
-                    System.Diagnostics.Trace.TraceError($"QmpClient.ExecuteAsync: QEMU disconnected while waiting for '{operation}'");
-                    throw new IOException(Loc.Text("QEMU disconnected."));
-                }
-                using var doc = JsonDocument.Parse(line);
-                var root = doc.RootElement;
-                if (!root.TryGetProperty("id", out var receivedId) || receivedId.GetString() != id) continue;
-                if (root.TryGetProperty("error", out var error))
-                {
-                    System.Diagnostics.Trace.TraceWarning($"QmpClient.ExecuteAsync: '{operation}' failed: {error.GetRawText()}");
-                    throw new IOException(error.GetRawText());
-                }
-                return root.GetProperty("return").Clone();
-            }
+            return await SendCommandAsync(operation, arguments, timeout.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
@@ -89,6 +70,54 @@ public sealed class QmpClient : IAsyncDisposable
         }
         finally { _gate.Release(); }
     }
+
+    internal async Task TapKeysAsync(object press, object release)
+    {
+        using var wait = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        await _gate.WaitAsync(wait.Token).ConfigureAwait(false);
+        try
+        {
+            try
+            {
+                using var pressTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+                await SendCommandAsync("input-send-event", press, pressTimeout.Token).ConfigureAwait(false);
+                // Let the guest poll the pressed state before replacing it with the released state.
+                await Task.Delay(20).ConfigureAwait(false);
+            }
+            finally
+            {
+                // Release even after a failed press. Use a fresh timeout if its reply was lost.
+                using var releaseTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+                await SendCommandAsync("input-send-event", release, releaseTimeout.Token).ConfigureAwait(false);
+            }
+        }
+        finally { _gate.Release(); }
+    }
+
+    private async Task<JsonElement> SendCommandAsync(string operation, object? arguments, CancellationToken token)
+    {
+        var id = Guid.NewGuid().ToString("N");
+        await _writer!.WriteLineAsync(JsonSerializer.Serialize(new { execute = operation, arguments = arguments ?? new { }, id }).AsMemory(), token).ConfigureAwait(false);
+        while (true)
+        {
+            var line = await _reader!.ReadLineAsync(token).ConfigureAwait(false);
+            if (line is null)
+            {
+                System.Diagnostics.Trace.TraceError($"QmpClient.ExecuteAsync: QEMU disconnected while waiting for '{operation}'");
+                throw new IOException(Loc.Text("QEMU disconnected."));
+            }
+            using var doc = JsonDocument.Parse(line);
+            var root = doc.RootElement;
+            if (!root.TryGetProperty("id", out var receivedId) || receivedId.GetString() != id) continue;
+            if (root.TryGetProperty("error", out var error))
+            {
+                System.Diagnostics.Trace.TraceWarning($"QmpClient.ExecuteAsync: '{operation}' failed: {error.GetRawText()}");
+                throw new IOException(error.GetRawText());
+            }
+            return root.GetProperty("return").Clone();
+        }
+    }
+
     public void Execute(string name, object args) => ExecuteAsync(name, args).GetAwaiter().GetResult();
     public ValueTask DisposeAsync()
     {

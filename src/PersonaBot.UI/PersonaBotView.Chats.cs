@@ -461,7 +461,12 @@ public sealed partial class PersonaBotView
         var input = new TextBox { Text = chat.Title };
         var form = new StackPanel { Spacing = 12 }; form.Children.Add(Label(Loc.Text("Chat name"))); form.Children.Add(input);
         form.Children.Add(Button(Loc.Text("Save name"), () => ChangeChat(() => { if (string.IsNullOrWhiteSpace(input.Text)) { Trace.WriteLine("PersonaBotView.RenameChat: empty name, not saved"); return; } _chatStore!.Rename(chat.Id, input.Text); Trace.WriteLine($"PersonaBotView.RenameChat: {chat.Id} renamed ({input.Text.Length} chars)"); RefreshChatList(); CloseModal(); }), ButtonKind.Primary));
-        ShowModal(Loc.Text("Rename chat"), form); input.Focus(); input.SelectAll();
+        ShowModal(Loc.Text("Rename chat"), form, requestClose: CloseModal);
+        // The context menu restores focus to its owner when it closes.
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (ReferenceEquals(_modalContentHost?.Child, form) && input.Focus()) input.SelectAll();
+        }, DispatcherPriority.Background);
     }
     private void ConfirmDeleteChat(SavedChat chat)
     {

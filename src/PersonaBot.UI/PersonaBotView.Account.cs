@@ -57,6 +57,8 @@ public sealed partial class PersonaBotView
         }
         _personPassword.Text = ""; _personPasswordAgain.Text = "";
         if (current != null) _personPassword.PlaceholderText = Loc.Text("Leave blank to keep your password");
+        // The wizard and account dialog reuse these fields, including when returning to a previous page.
+        if (_personName.Parent is StackPanel previousForm) previousForm.Children.Clear();
         var form = new StackPanel { Spacing = 8 };
         form.Children.Add(Label(Loc.Text("Your name"))); form.Children.Add(_personName);
         form.Children.Add(Label(Loc.Text("Your Linux user name"))); form.Children.Add(_personUser);

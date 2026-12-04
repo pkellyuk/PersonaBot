@@ -196,9 +196,6 @@ La réparation n’a pas passé la vérification. Le disque d’origine a été 
   <data name="Admin Helper" xml:space="preserve">
     <value>Assistant administratif</value>
   </data>
-  <data name="Agent guidance only" xml:space="preserve">
-    <value>Consignes pour l’agent uniquement</value>
-  </data>
   <data name="All bots" xml:space="preserve">
     <value>Tous les robots</value>
   </data>

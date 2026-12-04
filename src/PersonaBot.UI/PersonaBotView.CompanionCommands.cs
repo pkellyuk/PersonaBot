@@ -8,7 +8,7 @@ public sealed partial class PersonaBotView
 {
     public CompanionReply CompanionPreferences(CompanionChatKey key, string? field, string? value)
     {
-        ExistingCompanionProject(key);
+        var project = ExistingCompanionProject(key);
         if (field == "verbosity" && value != null && ReplyVerbosity.Options.Contains(value))
         {
             _settings.Verbosity = value;
@@ -20,9 +20,15 @@ public sealed partial class PersonaBotView
             UpdateThinkingButton();
             SaveChatPreferences();
         }
+        else if (field == "safe-mode" && value is "on" or "confirmed-off")
+        {
+            _settings.SetChatSafeMode(project, key.ChatId, enabled: value == "on");
+            _refreshSafeMode?.Invoke();
+        }
         else if (field != null) return new(Error: Loc.Text("That setting is unavailable on the PC."));
         return new(ChatPreferences: new(_settings.Model ?? "", ReplyVerbosity.Display(_settings.Verbosity),
-            _settings.EffectiveThinkingEffort, ReplyVerbosity.Options, _settings.ThinkingLevels));
+            _settings.EffectiveThinkingEffort, ReplyVerbosity.Options, _settings.ThinkingLevels,
+            _settings.IsChatSafeModeEnabled(project, key.ChatId)));
     }
 
     public async Task<CompanionReply> ManageCompanionChatAsync(CompanionChatKey key, string action, string? value,
@@ -47,8 +53,7 @@ public sealed partial class PersonaBotView
                 token.ThrowIfCancellationRequested();
                 if (IsCompanionChatOpen(project, chat.Id) || CompanionRun(project, chat.Id) != null)
                     return new(Error: Loc.Text("This chat was opened on the PC. Try again."));
-                store.Delete(chat.Id);
-                ForgetTaskList(chat.Id);
+                DeleteChat(store, chat.Id);
             }
             if (ChatStore.ExistingChat(project, chat.Id)) return new(Error: Loc.Text("The PC could not delete this chat."));
             RefreshChatList();

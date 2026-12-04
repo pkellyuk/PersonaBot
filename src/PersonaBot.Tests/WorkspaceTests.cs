@@ -376,13 +376,13 @@ public sealed class WorkspaceTests
     }
 
     [Fact]
-    public async Task SafeModeUpdatesAnExistingChatsNextModelRequest()
+    public async Task SafeModeFollowsTheChatAcrossModelRequestsAndReopening()
     {
         var settings = new Settings { Model = "fixture" };
         var provider = new CallbackProvider((messages, call) =>
         {
             var system = Assert.Single(messages, message => message.Role == "system").Content;
-            if (call == 2)
+            if (call is 2 or 5)
             {
                 Assert.Contains("Safe mode is OFF", system);
                 Assert.Contains("wait for their explicit approval", system);
@@ -400,42 +400,53 @@ public sealed class WorkspaceTests
         await using var runtime = new QemuRuntime(Path.GetTempPath());
         var tools = new GuestTools(new GuestComputer(runtime), runtime.Shell);
         using var session = tools.Session;
-        using var chat = new TestingChat(settings, tools, provider);
+        using var chat = new TestingChat(settings, tools, provider) { ChatProjectId = "project", ChatId = "original" };
+        using var other = new TestingChat(settings, tools, provider) { ChatProjectId = "project", ChatId = "other" };
+        using var otherProject = new TestingChat(settings, tools, provider) { ChatProjectId = "other-project", ChatId = "original" };
 
         await chat.RunAsync("Read the inbox", (_, _) => { }, CancellationToken.None);
-        settings.SetSafeMode(false);
+        settings.SetChatSafeMode("project", "original", enabled: false);
         await chat.RunAsync("Draft a reply", (_, _) => { }, CancellationToken.None);
-        settings.SetSafeMode(true);
-        await chat.RunAsync("Summarise the inbox", (_, _) => { }, CancellationToken.None);
+        await other.RunAsync("Read a different inbox", (_, _) => { }, CancellationToken.None);
+        await otherProject.RunAsync("Read the project inbox", (_, _) => { }, CancellationToken.None);
+        using var reopened = new TestingChat(settings, tools, provider) { ChatProjectId = "project", ChatId = "original" };
+        await reopened.RunAsync("Draft a second reply", (_, _) => { }, CancellationToken.None);
+        settings.SetChatSafeMode("project", "original", enabled: true);
+        await reopened.RunAsync("Summarise the inbox", (_, _) => { }, CancellationToken.None);
 
-        Assert.Equal(3, provider.Calls);
+        Assert.Equal(6, provider.Calls);
     }
 
     [Fact]
-    public void SafeModeStartsOnEvenWhenItWasOffInThePreviousSession()
+    public async Task SafeModeStartsOnEvenWhenItWasOffInThePreviousSession()
     {
         var settings = new Settings();
-        Assert.True(settings.SafeModeEnabled);
-        settings.SetSafeMode(false);
-        Assert.False(settings.SafeModeEnabled);
+        await using var runtime = new QemuRuntime(Path.GetTempPath());
+        var tools = new GuestTools(new GuestComputer(runtime), runtime.Shell);
+        using var session = tools.Session;
+        using var chat = new TestingChat(settings, tools) { ChatProjectId = "project", ChatId = "chat" };
+        Assert.True(chat.SafeModeEnabled);
+        settings.SetChatSafeMode("project", "chat", enabled: false);
+        Assert.False(chat.SafeModeEnabled);
 
         var json = JsonSerializer.Serialize(settings);
-        Assert.DoesNotContain(nameof(Settings.SafeModeEnabled), json);
-        Assert.True(JsonSerializer.Deserialize<Settings>(json)!.SafeModeEnabled);
+        var reloaded = JsonSerializer.Deserialize<Settings>(json)!;
+        using var reopened = new TestingChat(reloaded, tools) { ChatProjectId = "project", ChatId = "chat" };
+        Assert.True(reopened.SafeModeEnabled);
     }
 
     [Fact]
     public async Task TurningSafeModeBackOnSkipsToolsFromAnOutstandingOffRequest()
     {
         var settings = new Settings { Model = "fixture" };
-        settings.SetSafeMode(false);
+        settings.SetChatSafeMode("project", "chat", enabled: false);
         var provider = new CallbackProvider((messages, call) =>
         {
             var system = Assert.Single(messages, message => message.Role == "system").Content;
             if (call == 1)
             {
                 Assert.Contains("Safe mode is OFF", system);
-                settings.SetSafeMode(true);
+                settings.SetChatSafeMode("project", "chat", enabled: true);
                 return Task.FromResult(new AIResponse
                 {
                     ToolCalls = [new ToolCallRequest { Id = "pending", Tool = "bash", Arguments = "{\"command\":\"echo pending\"}" }]
@@ -449,7 +460,7 @@ public sealed class WorkspaceTests
         await using var runtime = new QemuRuntime(Path.GetTempPath());
         var tools = new GuestTools(new GuestComputer(runtime), runtime.Shell);
         using var session = tools.Session;
-        using var chat = new TestingChat(settings, tools, provider);
+        using var chat = new TestingChat(settings, tools, provider) { ChatProjectId = "project", ChatId = "chat" };
 
         await chat.RunAsync("Read the inbox", (_, _) => { }, CancellationToken.None);
 

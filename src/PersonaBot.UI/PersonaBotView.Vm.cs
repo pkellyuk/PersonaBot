@@ -53,6 +53,7 @@ public sealed partial class PersonaBotView
     private void UpdateVmButtons()
     {
         var busy = _booting || _closing || _vmChanging;
+        _refreshSafeMode?.Invoke();
         UpdateTagsButton();
         UpdateSplash();
         UpdateDesktopCursor();

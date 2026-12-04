@@ -12,6 +12,17 @@ using Xunit;
 public sealed class AndroidCompanionTests
 {
     [Theory]
+    [InlineData("", null)]
+    [InlineData(",\"SafeModeEnabled\":true", true)]
+    [InlineData(",\"SafeModeEnabled\":false", false)]
+    public void ChatPreferencesExposeSafeModeOnlyWhenTheHostReportsIt(string safeMode, bool? expected)
+    {
+        var json = """{"Model":"Test","Verbosity":"human","Effort":null,"VerbosityOptions":[],"EffortLevels":[]""" + safeMode + "}";
+        var preferences = Assert.IsType<CompanionChatPreferences>(JsonSerializer.Deserialize<CompanionChatPreferences>(json));
+        Assert.Equal(expected, preferences.SafeModeEnabled);
+    }
+
+    [Theory]
     [InlineData("Done. I **fixed the spacing** above the chat.", "I fixed the spacing above the chat.")]
     [InlineData("## Update\n\n- Rebuilt the Android app\n- Checked the install", "Rebuilt the Android app")]
     [InlineData("Done.", "Done.")]

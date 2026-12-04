@@ -196,9 +196,6 @@ La reparación no superó la verificación. Se conservó el disco original.</val
   <data name="Admin Helper" xml:space="preserve">
     <value>Asistente administrativo</value>
   </data>
-  <data name="Agent guidance only" xml:space="preserve">
-    <value>Solo instrucciones para el agente</value>
-  </data>
   <data name="All bots" xml:space="preserve">
     <value>Todos los bots</value>
   </data>

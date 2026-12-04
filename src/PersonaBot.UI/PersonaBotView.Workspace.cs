@@ -63,8 +63,7 @@ public sealed partial class PersonaBotView
         var compact = _platform.PreferCompactLayout;
         var header = new Grid
         {
-            ColumnDefinitions = new ColumnDefinitions(compact ? "*,Auto" : "*,Auto,*"),
-            RowDefinitions = new RowDefinitions(compact ? "Auto,Auto" : "Auto"),
+            ColumnDefinitions = new ColumnDefinitions("*,Auto"),
             ColumnSpacing = 8, RowSpacing = 6, Margin = new Thickness(0, 0, 0, 16)
         };
         _workspaceHeader = header;
@@ -92,19 +91,11 @@ public sealed partial class PersonaBotView
         appBarFrame.VerticalAlignment = VerticalAlignment.Center;
         appBarFrame.HorizontalAlignment = HorizontalAlignment.Right;
         UiKit.QuietButtons(appBarFrame);
-        Grid.SetColumn(appBarFrame, compact ? 1 : 2);
+        Grid.SetColumn(appBarFrame, 1);
         header.Children.Add(appBarFrame);
         var brand = new StackPanel { Spacing = 4 };
         brand.Children.Add(BrandMarks.HeaderMark(compact));
         brand.Children.Add(_status); header.Children.Add(brand);
-        var safeMode = BuildSafeModeSwitch();
-        if (compact)
-        {
-            Grid.SetRow(safeMode, 1);
-            Grid.SetColumnSpan(safeMode, 2);
-        }
-        else Grid.SetColumn(safeMode, 1);
-        header.Children.Add(safeMode);
         // The header, then the machine tabs (VmWorkspace puts its tab bar in the open tab's slot), above the body.
         var top = new StackPanel();
         top.Children.Add(header); top.Children.Add(TabBarSlot);
@@ -260,10 +251,9 @@ public sealed partial class PersonaBotView
         _miniChatActivity.Margin = new Thickness(12, 8, 12, 0);
         _miniChatActivity.IsVisible = false;
         composer.Children.Add(_miniChatActivity);
-        var preferenceRow = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*"), Margin = new Thickness(12, 10, 12, 0), ColumnSpacing = 4 };
-        var preferences = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
+        var preferenceRow = new WrapPanel { Margin = new Thickness(12, 10, 12, 0), ItemSpacing = 6, LineSpacing = 4 };
+        var safeMode = BuildSafeModeSwitch();
         var verbosityLabel = new TextBlock { Text = Loc.Text("Verbosity"), FontSize = 12, Foreground = Brush("#A9B5CC"), VerticalAlignment = VerticalAlignment.Center };
-        preferences.Children.Add(verbosityLabel);
         preferenceRow.SizeChanged += (_, e) => verbosityLabel.IsVisible = e.NewSize.Width >= 400;
         SelectVerbosity(_settings.Verbosity);
         _verbosity.AttachedToVisualTree += (_, _) =>
@@ -273,7 +263,9 @@ public sealed partial class PersonaBotView
         };
         _verbosity.DetachedFromVisualTree += (_, _) => _settings.VerbosityChanged -= RefreshVerbosity;
         _verbosity.Margin = new Thickness(0); _thinking.Margin = new Thickness(0);
-        _verbosity.MinWidth = compact ? 90 : 100; _thinking.MinWidth = compact ? 94 : 100;
+        safeMode.Height = _verbosity.Height = _thinking.Height = 32;
+        safeMode.MinWidth = _verbosity.MinWidth = compact ? 90 : 100;
+        _thinking.MinWidth = compact ? 94 : 100;
         ToolTip.SetTip(_verbosity, Loc.Text("Human keeps the detailed reply in chat and speaks a short summary. Terse, normal and verbose set the written reply length."));
         UpdateThinkingButton();
         _verbosity.SelectionChanged += (_, _) =>
@@ -291,11 +283,17 @@ public sealed partial class PersonaBotView
             System.Diagnostics.Trace.WriteLine($"PersonaBotView.ShowWorkspace: effort button clicked, now {_settings.ReasoningEffort ?? "auto"}");
             UpdateThinkingButton(); SaveChatPreferences();
         };
-        preferences.Children.Add(_verbosity); preferences.Children.Add(_thinking); preferenceRow.Children.Add(preferences);
+        var verbosity = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Children = { verbosityLabel, _verbosity } };
+        preferenceRow.Children.Add(verbosity);
+        preferenceRow.Children.Add(_thinking);
+        preferenceRow.Children.Add(safeMode);
         // Match Automaton dev's labelled indeterminate progress bar above the composer.
         _busy.Children.Add(new TextBlock { Text = Loc.Text("AI Busy"), FontSize = 12, FontWeight = FontWeight.SemiBold, Foreground = Brush("#4F8CFF"), VerticalAlignment = VerticalAlignment.Center });
         var progress = new ProgressBar { IsIndeterminate = true, Height = 8, MinWidth = 20, MaxWidth = 90, Foreground = Brush("#4F8CFF"), VerticalAlignment = VerticalAlignment.Center };
-        Grid.SetColumn(progress, 1); _busy.Children.Add(progress); Grid.SetColumn(_busy, 1); preferenceRow.Children.Add(_busy); composer.Children.Add(preferenceRow);
+        Grid.SetColumn(progress, 1); _busy.Children.Add(progress);
+        _busy.Width = 132;
+        preferenceRow.Children.Add(_busy);
+        composer.Children.Add(preferenceRow);
         composer.Children.Add(_attachmentPreview);
         composer.Children.Add(_fileChips);
         composer.Children.Add(_taskStrip);

@@ -327,6 +327,7 @@ public sealed partial class PersonaBotView
         _pointerGesture?.Writer.TryComplete();
         HideMiniBrowser();
         _switchingChat = true; _send.IsEnabled = false;
+        _refreshSafeMode?.Invoke();
         ClearSuggestion("switching chats");
         StopRecordingFor(Loc.Text("switched chats."));
         _recordingWindow?.Close();
@@ -364,7 +365,13 @@ public sealed partial class PersonaBotView
                 _chatStore = nextStore;
                 UpdatePersonaButton();
             }
-            else if (deleting != null) { await ReleaseChatScreenAsync(deleting); _chatStore.Delete(deleting); ForgetTaskList(deleting); next = _chatStore.ActiveId; Trace.WriteLine($"PersonaBotView.SwitchChatAsync: deleted {deleting}, opening {next}"); }
+            else if (deleting != null)
+            {
+                await ReleaseChatScreenAsync(deleting);
+                DeleteChat(_chatStore, deleting);
+                next = _chatStore.ActiveId;
+                Trace.WriteLine($"PersonaBotView.SwitchChatAsync: deleted {deleting}, opening {next}");
+            }
             else if (clear)
             {
                 Trace.WriteLine($"PersonaBotView.SwitchChatAsync: clearing {_chatStore.ActiveId}");
@@ -477,10 +484,17 @@ public sealed partial class PersonaBotView
             else
             {
                 await ReleaseChatScreenAsync(chat.Id);
-                ChangeChat(() => { store.Delete(chat.Id); ForgetTaskList(chat.Id); RefreshChatList(); });
+                ChangeChat(() => { DeleteChat(store, chat.Id); RefreshChatList(); });
             }
         }, ButtonKind.Destroy));
         ShowModal(Loc.Text("Delete chat"), form);
+    }
+
+    private void DeleteChat(ChatStore store, string chatId)
+    {
+        store.Delete(chatId);
+        _settings.SetChatSafeMode(store.ProjectId, chatId, enabled: true);
+        ForgetTaskList(chatId);
     }
     private void CloseModal()
     {

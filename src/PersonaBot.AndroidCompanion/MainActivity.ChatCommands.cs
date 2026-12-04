@@ -1,4 +1,5 @@
 using Android.App;
+using Android.Content;
 using Android.Views;
 using Android.Widget;
 
@@ -294,6 +295,22 @@ public sealed partial class MainActivity
             verbosity.Click += (_, _) => Choose(Loc.Text("Verbosity"), "verbosity", levels, levels.Select(VerbosityLabel).ToArray(), false);
             string[] efforts = [Loc.Text("Provider default"), .. preferences.EffortLevels];
             effort.Click += (_, _) => Choose(Loc.Text("Thinking effort"), "effort", efforts, efforts, true);
+            if (preferences.SafeModeEnabled is { } safeModeEnabled)
+            {
+                var safeMode = ActionButton(Loc.Text(safeModeEnabled ? "Safe mode: On" : "Safe mode: Off"));
+                AddSpaced(rows, safeMode);
+                safeMode.Click += (_, _) =>
+                {
+                    if (token.IsCancellationRequested) return;
+                    dialog.Dismiss();
+                    if (!safeModeEnabled)
+                    {
+                        _ = ShowResponseSettingsAsync(client, chat, status, token, "safe-mode", "on");
+                        return;
+                    }
+                    ConfirmSafeModeOff(() => _ = ShowResponseSettingsAsync(client, chat, status, token, "safe-mode", "confirmed-off"));
+                };
+            }
 
             // The PC is sent the choice itself; the person reads its label.
             void Choose(string title, string setting, string[] choices, string[] labels, bool firstIsDefault)
@@ -312,5 +329,21 @@ public sealed partial class MainActivity
         {
             if (!token.IsCancellationRequested) status.Text = Loc.Text("Could not reach the PC’s response settings.");
         }
+    }
+
+    private void ConfirmSafeModeOff(Action confirmed)
+    {
+        using var agreement = Dialog();
+        agreement.SetTitle(Loc.Text("Turn off Safe mode?"));
+        agreement.SetMessage(string.Join("\n\n", SafeModeAgreement.Description, SafeModeAgreement.Warning, SafeModeAgreement.Timing));
+        agreement.SetNegativeButton(Loc.Text("Keep Safe mode on"), (_, _) => { });
+        agreement.SetPositiveButton(Loc.Text("I agree — turn off Safe mode"), (_, _) => confirmed());
+        agreement.SetNeutralButton(Loc.Text("Read PersonaBot’s Terms of Use"), (_, _) =>
+        {
+            using var terms = new Intent(Intent.ActionView, global::Android.Net.Uri.Parse(SafeModeAgreement.TermsUrl));
+            try { StartActivity(terms); }
+            catch (ActivityNotFoundException) { Toast.MakeText(this, SafeModeAgreement.TermsUrl, ToastLength.Long)?.Show(); }
+        });
+        agreement.Show();
     }
 }

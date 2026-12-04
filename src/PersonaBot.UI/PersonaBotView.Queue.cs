@@ -50,6 +50,7 @@ public sealed partial class PersonaBotView
     private void UpdateSendEnabled()
     {
         _send.IsEnabled = ComposerReady;
+        _refreshSafeMode?.Invoke();
         var queues = _run != null && !_pauseReady;
         if (queues) UiKit.SetText(_send, Loc.Text("Queue"), UiIcons.Plus, iconColour: "ON_ACCENT"); else UiKit.SetText(_send, Loc.Text("Send"), UiIcons.Send, filledIcon: true, iconColour: "ON_ACCENT");
         ToolTip.SetTip(_send, queues ? Loc.Text("PersonaBot is busy: this message waits in the queue and runs next.") : null);

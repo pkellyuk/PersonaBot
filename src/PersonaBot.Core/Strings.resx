@@ -196,9 +196,6 @@ The repair did not pass verification. The original disk was kept.</value>
   <data name="Admin Helper" xml:space="preserve">
     <value>Admin Helper</value>
   </data>
-  <data name="Agent guidance only" xml:space="preserve">
-    <value>Agent guidance only</value>
-  </data>
   <data name="All bots" xml:space="preserve">
     <value>All bots</value>
   </data>

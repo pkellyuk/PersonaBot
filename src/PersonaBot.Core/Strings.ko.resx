@@ -196,9 +196,6 @@ Tiny Core의 데스크톱 설정을 복원했습니다.</value>
   <data name="Admin Helper" xml:space="preserve">
     <value>사무 도우미</value>
   </data>
-  <data name="Agent guidance only" xml:space="preserve">
-    <value>에이전트 지침만 적용</value>
-  </data>
   <data name="All bots" xml:space="preserve">
     <value>모든 봇</value>
   </data>

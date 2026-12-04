@@ -62,6 +62,9 @@ public sealed class TestingChat(Settings settings, GuestTools tools, IAIProvider
     public string? ChatId { get; set; }
     public string? ChatProjectId { get; init; }
 
+    public bool SafeModeEnabled => ChatProjectId is not { } projectId || ChatId is not { } chatId ||
+        settings.IsChatSafeModeEnabled(projectId, chatId);
+
     /// <summary>
     /// Guide Me: the bot guides the person through their goal on their own desktop instead of doing it (GuideRules):
     /// the guide's instructions are added to the system prompt and its tools offered.
@@ -161,7 +164,7 @@ public sealed class TestingChat(Settings settings, GuestTools tools, IAIProvider
             return null;
         }
         // Copied before the first await, so a message sent meanwhile can't change what is asked.
-        var request = ReplySuggestions.BuildRequest(BuildRequestMessages(settings.SafeModeEnabled));
+        var request = ReplySuggestions.BuildRequest(BuildRequestMessages(SafeModeEnabled));
         var config = settings.CreateProviderConfig();
         var thinkingOff = ReplySuggestions.CanTurnThinkingOff(config, settings.EffectiveThinkingEffort);
         var provider = suppliedProvider ?? new ProviderFactory(_logs, _http).CreateProvider("personabot",
@@ -473,7 +476,7 @@ public sealed class TestingChat(Settings settings, GuestTools tools, IAIProvider
             // Re-read preferences each request, including during a multi-tool run.
             var provider = suppliedProvider ?? new ProviderFactory(_logs, _http).CreateProvider("personabot", settings.CreateProviderConfig());
             await CompactAsync(provider, emit, force: false, token);
-            var safeModeEnabled = settings.SafeModeEnabled;
+            var safeModeEnabled = SafeModeEnabled;
             var messages = BuildRequestMessages(safeModeEnabled, goalId, fromVoice && turn == 0);
             var requestWatch = Stopwatch.StartNew();
             var response = await provider.GenerateResponseAsync(messages, Schemas, settings.Model, maxTokens: settings.EffectiveOutputTokens, cancellationToken: token);
@@ -528,7 +531,7 @@ public sealed class TestingChat(Settings settings, GuestTools tools, IAIProvider
                 {
                     result = await Control.ActAsync(() =>
                     {
-                        if (!safeModeEnabled && settings.SafeModeEnabled)
+                        if (!safeModeEnabled && SafeModeEnabled)
                             return Task.FromResult(new ToolResult { Title = "Superseded", Output = "The operator turned Safe mode on. This pending action was skipped. Follow the current Safe mode instructions before acting." });
                         if (!_operatorMessages.IsEmpty)
                             return Task.FromResult(new ToolResult { Title = "Superseded", Output = "Operator guidance arrived while paused. This pending action was skipped; review the new instruction before acting." });
@@ -616,7 +619,7 @@ public sealed class TestingChat(Settings settings, GuestTools tools, IAIProvider
         {
             var provider = suppliedProvider ?? new ProviderFactory(_logs, _http).CreateProvider("personabot", settings.CreateProviderConfig());
             await CompactAsync(provider, emit, force: false, token);
-            var response = await provider.GenerateResponseAsync(BuildRequestMessages(settings.SafeModeEnabled), Schemas, settings.Model, maxTokens: settings.EffectiveOutputTokens, cancellationToken: token);
+            var response = await provider.GenerateResponseAsync(BuildRequestMessages(SafeModeEnabled), Schemas, settings.Model, maxTokens: settings.EffectiveOutputTokens, cancellationToken: token);
             var assistant = new Message { Role = "assistant", Content = response.Text ?? "", Id = Guid.NewGuid().ToString() };
             foreach (var call in response.ToolCalls)
                 assistant.Parts.Add(new MessagePart { Type = "tool", Tool = call.Tool, CallId = call.Id,

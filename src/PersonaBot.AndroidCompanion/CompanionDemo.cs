@@ -32,6 +32,7 @@ internal sealed class CompanionDemo : ICompanionClient
         public List<CompanionMessage> Messages { get; } = [];
         public List<CompanionQueuedMessage> Queue { get; } = [];
         public string Verbosity { get; set; } = "normal";
+        public bool SafeModeEnabled { get; set; } = true;
     }
 
     public CompanionDemo()
@@ -135,7 +136,9 @@ internal sealed class CompanionDemo : ICompanionClient
             case "chat-preferences":
                 if (request.Text == "verbosity" && request.Value is { } value && VerbosityOptions.Contains(value))
                     chat.Verbosity = value;
-                return new(ChatPreferences: new("Sample replies", chat.Verbosity, null, VerbosityOptions, []));
+                if (request.Text == "safe-mode" && request.Value is "on" or "confirmed-off")
+                    chat.SafeModeEnabled = request.Value == "on";
+                return new(ChatPreferences: new("Sample replies", chat.Verbosity, null, VerbosityOptions, [], chat.SafeModeEnabled));
             case "rename-chat":
                 if (!string.IsNullOrWhiteSpace(request.Value)) chat.Chat = chat.Chat with { Title = request.Value };
                 return new(Chats: Chats());

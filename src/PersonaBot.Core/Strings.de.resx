@@ -196,9 +196,6 @@ Die Reparatur wurde nicht überprüft, die Originalscheibe wurde beibehalten.</v
   <data name="Admin Helper" xml:space="preserve">
     <value>Admin-Helfer</value>
   </data>
-  <data name="Agent guidance only" xml:space="preserve">
-    <value>Nur Verhaltensanweisung für den Agenten</value>
-  </data>
   <data name="All bots" xml:space="preserve">
     <value>Alle Bots</value>
   </data>

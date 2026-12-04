@@ -196,9 +196,6 @@ Tiny Core のデスクトップ設定を復元しました。</value>
   <data name="Admin Helper" xml:space="preserve">
     <value>事務アシスタント</value>
   </data>
-  <data name="Agent guidance only" xml:space="preserve">
-    <value>エージェントへの指示のみ</value>
-  </data>
   <data name="All bots" xml:space="preserve">
     <value>すべてのボット</value>
   </data>

@@ -44,6 +44,7 @@
     <Compile Include="../PersonaBot.Core/IKeyStore.cs" Link="IKeyStore.cs" />
     <Compile Include="../PersonaBot.Core/ScreenPreviewProtocol.cs" Link="ScreenPreviewProtocol.cs" />
     <Compile Include="../PersonaBot.Core/AndroidCompanionProtocol.cs" Link="AndroidCompanionProtocol.cs" />
+    <Compile Include="../PersonaBot.Core/SafeModeAgreement.cs" Link="SafeModeAgreement.cs" />
     <Compile Include="../PersonaBot.Core/RecordingDetailsLabels.cs" Link="RecordingDetailsLabels.cs" />
     <Compile Include="../PersonaBot.Core/ReplySpeechText.cs" Link="ReplySpeechText.cs" />
     <Compile Include="../PersonaBot.Core/CompanionPointer.cs" Link="CompanionPointer.cs" />

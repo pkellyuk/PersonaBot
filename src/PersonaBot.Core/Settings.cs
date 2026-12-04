@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Automaton.Core.Models;
@@ -6,18 +7,16 @@ namespace PersonaBot;
 
 public sealed class Settings
 {
-    private volatile bool _safeModeEnabled = true;
+    // Keep exceptions in memory for this app session. A new session starts every chat in Safe mode.
+    private readonly ConcurrentDictionary<(string ProjectId, string ChatId), byte> _chatsWithSafeModeOff = new();
 
-    /// <summary>Agent guidance for this app session. A fresh session always starts with Safe mode on.</summary>
-    [JsonIgnore] public bool SafeModeEnabled => _safeModeEnabled;
+    public bool IsChatSafeModeEnabled(string projectId, string chatId) =>
+        !_chatsWithSafeModeOff.ContainsKey((projectId, chatId));
 
-    public event Action? SafeModeChanged;
-
-    public void SetSafeMode(bool enabled)
+    public void SetChatSafeMode(string projectId, string chatId, bool enabled)
     {
-        if (_safeModeEnabled == enabled) return;
-        _safeModeEnabled = enabled;
-        SafeModeChanged?.Invoke();
+        if (enabled) _chatsWithSafeModeOff.TryRemove((projectId, chatId), out _);
+        else _chatsWithSafeModeOff.TryAdd((projectId, chatId), 0);
     }
 
     public const string DefaultBaseUrl = "https://api.openai.com/v1";

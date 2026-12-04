@@ -67,7 +67,7 @@ public sealed record CompanionGoal(string Id, string Title, string Status, strin
     IReadOnlyList<CompanionWorkItem> Tasks, string? Blocker = null, string? Outcome = null,
     IReadOnlyList<CompanionWorkItem>? Criteria = null);
 public sealed record CompanionChatPreferences(string Model, string Verbosity, string? Effort,
-    IReadOnlyList<string> VerbosityOptions, IReadOnlyList<string> EffortLevels);
+    IReadOnlyList<string> VerbosityOptions, IReadOnlyList<string> EffortLevels, bool? SafeModeEnabled = null);
 public sealed record CompanionUpload(string Name, byte[] Data)
 {
     public const int MaximumBytes = 3_000_000;

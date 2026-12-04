@@ -196,9 +196,6 @@
   <data name="Admin Helper" xml:space="preserve">
     <value>行政助手</value>
   </data>
-  <data name="Agent guidance only" xml:space="preserve">
-    <value>仅向智能体提供指引</value>
-  </data>
   <data name="All bots" xml:space="preserve">
     <value>所有机器人</value>
   </data>

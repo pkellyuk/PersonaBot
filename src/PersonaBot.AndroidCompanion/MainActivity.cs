@@ -272,10 +272,8 @@ public sealed partial class MainActivity : Activity
         UpdatePcPicker();
         foreach (var item in DisplayTabs)
         {
-            var button = ActionButton(TabLabel(item), primary: tab == item);
-            button.SetSingleLine();
-            button.SetAutoSizeTextTypeUniformWithConfiguration(10, 14, 1, (int)global::Android.Util.ComplexUnitType.Sp);
-            var slot = new LinearLayout.LayoutParams(0, Dp(46), 1) { LeftMargin = Dp(3), RightMargin = Dp(3) };
+            var button = NavigationButton(item, selected: tab == item);
+            var slot = new LinearLayout.LayoutParams(0, Dp(48), 1) { LeftMargin = Dp(3), RightMargin = Dp(3) };
             _nav.AddView(button, slot);
             button.Click += (_, _) => Show(item);
         }

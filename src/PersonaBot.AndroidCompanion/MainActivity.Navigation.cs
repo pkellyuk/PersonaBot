@@ -1,4 +1,7 @@
 using Android.App;
+using Android.Content.Res;
+using Android.Graphics;
+using Android.Graphics.Drawables;
 using Android.Views;
 using Android.Widget;
 
@@ -15,6 +18,32 @@ public sealed partial class MainActivity
         _ => Loc.Text("Buttons")
     };
     private static readonly Tab[] DisplayTabs = [Tab.Chats, Tab.Screen, Tab.Calendar, Tab.Activity];
+
+    private ImageButton NavigationButton(Tab tab, bool selected)
+    {
+        var label = TabLabel(tab);
+        var foreground = selected ? OnAccent : Ink;
+        var button = new ImageButton(this)
+        {
+            ContentDescription = label,
+            TooltipText = label,
+            Selected = selected,
+            ImageTintList = ColorStateList.ValueOf(foreground),
+            Background = new RippleDrawable(ColorStateList.ValueOf(Color.Argb(48, foreground.R, foreground.G, foreground.B)),
+                Shape(selected ? Accent : Raised, selected ? Accent : Line), null)
+        };
+        button.SetPadding(0, 0, 0, 0);
+        button.SetScaleType(ImageView.ScaleType.Center);
+        button.SetImageResource(tab switch
+        {
+            Tab.Chats => AndroidCompanion.Resource.Drawable.ic_nav_chats,
+            Tab.Screen => AndroidCompanion.Resource.Drawable.ic_nav_screen,
+            Tab.Calendar => AndroidCompanion.Resource.Drawable.ic_nav_calendar,
+            Tab.Activity => AndroidCompanion.Resource.Drawable.ic_nav_activity,
+            _ => throw new ArgumentOutOfRangeException(nameof(tab))
+        });
+        return button;
+    }
 
     private NavigationMode _navigation;
     private Button _screensMenu = null!;

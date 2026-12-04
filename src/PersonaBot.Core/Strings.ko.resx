@@ -2072,6 +2072,9 @@ Tiny Core의 데스크톱 설정을 복원했습니다.</value>
   <data name="Instructions" xml:space="preserve">
     <value>지침</value>
   </data>
+  <data name="Interrupt reply" xml:space="preserve">
+    <value>응답 중단</value>
+  </data>
   <data name="Invalid companion request." xml:space="preserve">
     <value>잘못된 컴패니언 요청입니다.</value>
   </data>
@@ -2242,9 +2245,6 @@ Tiny Core의 데스크톱 설정을 복원했습니다.</value>
   </data>
   <data name="Live voice is on: just talk. It listens whenever the bot isn't speaking, sends what you say, speaks its answers, and you can talk over it to interrupt. Press to stop." xml:space="preserve">
     <value>실시간 음성이 켜져 있습니다. 그냥 말하세요. 봇이 말하지 않을 때는 항상 듣고 있다가 말한 내용을 보내고 답변을 음성으로 들려주며, 봇이 말하는 중에 말을 걸어 끼어들 수 있습니다. 중지하려면 누르세요.</value>
-  </data>
-  <data name="Live voice needs an idle chat. Finish or stop the current work first." xml:space="preserve">
-    <value>실시간 음성은 유휴 상태인 채팅에서만 사용할 수 있습니다. 먼저 현재 작업을 끝내거나 중지하세요.</value>
   </data>
   <data name="Live voice off." xml:space="preserve">
     <value>실시간 음성이 꺼졌습니다.</value>
@@ -4217,6 +4217,9 @@ Tiny Core의 데스크톱 설정을 복원했습니다.</value>
   <data name="The PC’s remote address is listed but unreachable." xml:space="preserve">
     <value>PC의 원격 주소가 등록되어 있지만 연결할 수 없습니다.</value>
   </data>
+  <data name="The previous turn is still stopping. Try Live again in a moment." xml:space="preserve">
+    <value>이전 대화를 중지하는 중입니다. 잠시 후 실시간 음성을 다시 시작하세요.</value>
+  </data>
   <data name="The VM became busy. Try Guide Me again when it’s idle." xml:space="preserve">
     <value>VM이 사용 중이 되었습니다. 유휴 상태가 되면 안내받기를 다시 시도하세요.</value>
   </data>
@@ -4279,9 +4282,6 @@ Tiny Core의 데스크톱 설정을 복원했습니다.</value>
   </data>
   <data name="The chat is already at the end of its group." xml:space="preserve">
     <value>채팅이 이미 그룹의 맨 끝에 있습니다.</value>
-  </data>
-  <data name="The chat started working while you were speaking." xml:space="preserve">
-    <value>말하는 동안 채팅이 작업을 시작했습니다.</value>
   </data>
   <data name="The chat's conversation could not be saved to the database." xml:space="preserve">
     <value>채팅 대화를 데이터베이스에 저장하지 못했습니다.</value>

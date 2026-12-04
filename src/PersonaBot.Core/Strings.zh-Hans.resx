@@ -2072,6 +2072,9 @@
   <data name="Instructions" xml:space="preserve">
     <value>指令</value>
   </data>
+  <data name="Interrupt reply" xml:space="preserve">
+    <value>打断回复</value>
+  </data>
   <data name="Invalid companion request." xml:space="preserve">
     <value>配套应用请求无效。</value>
   </data>
@@ -2242,9 +2245,6 @@
   </data>
   <data name="Live voice is on: just talk. It listens whenever the bot isn't speaking, sends what you say, speaks its answers, and you can talk over it to interrupt. Press to stop." xml:space="preserve">
     <value>实时语音已开启：直接说话即可。只要机器人没在说话，它就会聆听，发送你说的内容并朗读回答；你也可以直接开口打断它。按下即可停止。</value>
-  </data>
-  <data name="Live voice needs an idle chat. Finish or stop the current work first." xml:space="preserve">
-    <value>实时语音需要聊天处于空闲状态。请先完成或停止当前的工作。</value>
   </data>
   <data name="Live voice off." xml:space="preserve">
     <value>实时语音已关闭。</value>
@@ -4217,6 +4217,9 @@
   <data name="The PC’s remote address is listed but unreachable." xml:space="preserve">
     <value>电脑的远程地址已登记，但无法连通。</value>
   </data>
+  <data name="The previous turn is still stopping. Try Live again in a moment." xml:space="preserve">
+    <value>上一轮仍在停止中。请稍后重新开启实时语音。</value>
+  </data>
   <data name="The VM became busy. Try Guide Me again when it’s idle." xml:space="preserve">
     <value>虚拟机现在正忙。请等它空闲后再试“教我操作”。</value>
   </data>
@@ -4279,9 +4282,6 @@
   </data>
   <data name="The chat is already at the end of its group." xml:space="preserve">
     <value>该聊天已位于其分组的末尾。</value>
-  </data>
-  <data name="The chat started working while you were speaking." xml:space="preserve">
-    <value>在你说话时，该聊天已开始工作。</value>
   </data>
   <data name="The chat's conversation could not be saved to the database." xml:space="preserve">
     <value>无法将该聊天的对话保存到数据库。</value>

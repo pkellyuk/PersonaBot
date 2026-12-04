@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using Android;
 using Android.Content.PM;
 using Android.Views;
@@ -47,9 +48,15 @@ public sealed partial class MainActivity
     {
         CancellationTokenSource? operation = null;
         bool handsFree = false;
+        Action? interrupt = null;
         mic.Click += (_, _) =>
         {
-            if (operation != null) { if (!handsFree) operation.Cancel(); return; }
+            if (operation != null)
+            {
+                if (handsFree) interrupt?.Invoke();
+                else operation.Cancel();
+                return;
+            }
             _ = RunAsync(isLive: false);
         };
         live.Click += (_, _) =>
@@ -62,6 +69,14 @@ public sealed partial class MainActivity
         {
             voiceStatus.Text = text;
             voiceStatus.Visibility = text.Length == 0 ? ViewStates.Gone : ViewStates.Visible;
+        }
+
+        void SetInterrupt(Action? action)
+        {
+            interrupt = action;
+            if (page.IsCancellationRequested) return;
+            mic.Enabled = action != null;
+            mic.ContentDescription = action == null ? Loc.Text("Dictate one message") : Loc.Text("Interrupt reply");
         }
 
         async Task RunAsync(bool isLive)
@@ -106,52 +121,36 @@ public sealed partial class MainActivity
                     return;
                 }
 
+                var before = await ReadVoiceHistoryAsync(client, chat.Key, token);
+                if (before.RunStatus is not (null or "Stopping"))
+                {
+                    ShowVoiceState(Loc.Text("Stopping…"));
+                    await StopVoiceTurnAsync(client, chat.Key, token);
+                }
+
                 var quietTurns = 0;
+                ShowVoiceState(Loc.Text("Live voice · Listening"));
+                var nextWords = await speech.ListenAsync(token);
                 while (!token.IsCancellationRequested)
                 {
-                    var before = await ReadVoiceHistoryAsync(client, chat.Key, token);
-                    if (before.RunStatus != null || before.Queue is { Count: > 0 })
-                    {
-                        final = Loc.Text("Live voice needs an idle chat. Finish or stop the current work first.");
-                        return;
-                    }
-                    ShowVoiceState(Loc.Text("Live voice · Listening"));
-                    var words = await speech.ListenAsync(token);
-                    token.ThrowIfCancellationRequested();
-                    if (words.Length == 0)
+                    if (nextWords.Length == 0)
                     {
                         if (++quietTurns == 3) { final = Loc.Text("Live voice ended after silence."); return; }
-                        await Task.Delay(700, token);
+                        await Task.Delay(200, token);
+                        nextWords = await speech.ListenAsync(token);
                         continue;
                     }
                     quietTurns = 0;
-                    if (words.Length > 4_000)
+                    if (nextWords.Length > 4_000)
                     {
                         final = Loc.Text("That message was too long. Start live voice and try a shorter turn.");
                         return;
                     }
-                    // Check again after listening in case a run started on another device.
-                    before = await ReadVoiceHistoryAsync(client, chat.Key, token);
-                    if (before.RunStatus != null || before.Queue is { Count: > 0 })
-                    {
-                        final = Loc.Text("The chat started working while you were speaking.");
-                        return;
-                    }
                     ShowVoiceState(Loc.Text("Live voice · Waiting for the bot"));
-                    var reply = await client.RequestAsync(new("send", chat.Key, Text: words, MessageId: Guid.NewGuid(), FromVoice: true), token);
+                    before = await TakeVoiceFloorAsync(client, chat.Key, token);
+                    var reply = await client.RequestAsync(new("send", chat.Key, Text: nextWords, MessageId: Guid.NewGuid(), FromVoice: true), token);
                     if (reply.Error is { } error) throw new InvalidOperationException(error);
-                    var answer = await WaitForVoiceReplyAsync(client, chat.Key, words, before.Messages?.LastOrDefault()?.Time, token);
-                    if (answer is not { } turn || string.IsNullOrWhiteSpace(turn.Message.Text))
-                    {
-                        final = Loc.Text("No spoken reply arrived. Check the chat for progress.");
-                        return;
-                    }
-                    var spoken = turn.HumanSpeech
-                        ? await ReadHumanSpeechAsync(client, chat.Key, turn.Message, token)
-                        : Markdown.ToPlainText(turn.Message.Text, ChatMarkdown);
-                    if (string.IsNullOrWhiteSpace(spoken)) continue;
-                    ShowVoiceState(Loc.Text("Live voice · Speaking"));
-                    await speech.SpeakAsync(spoken, token);
+                    nextWords = await ListenThroughReplyAsync(speech, nextWords, before.Messages?.LastOrDefault()?.Time, token);
                 }
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested) { }
@@ -172,6 +171,129 @@ public sealed partial class MainActivity
                     ShowVoiceState(final);
                 }
             }
+        }
+
+        async Task<string> ListenThroughReplyAsync(PhoneSpeech speech, string words, DateTimeOffset? previous, CancellationToken token)
+        {
+            using var captureScope = CancellationTokenSource.CreateLinkedTokenSource(token);
+            using var replyScope = CancellationTokenSource.CreateLinkedTokenSource(token);
+            var interrupted = false;
+            var waitingForBot = true;
+            string? playbackText = null;
+            var response = PlayReplyAsync();
+            if (!response.IsCompleted) SetInterrupt(Interrupt);
+            var capture = CaptureAsync();
+            try
+            {
+                var completed = await Task.WhenAny(response, capture);
+                await completed;
+                var nextTurn = await capture;
+                await response;
+                return interrupted && NormalizeSpeech(nextTurn) is ("stop" or "wait" or "hang on") ? "" : nextTurn;
+            }
+            finally
+            {
+                captureScope.Cancel();
+                replyScope.Cancel();
+                try { await Task.WhenAll(response, capture); }
+                catch (Exception) { } // The first failure was already propagated above.
+                SetInterrupt(null);
+            }
+
+            void Interrupt()
+            {
+                if (response.IsCompleted || replyScope.IsCancellationRequested) return;
+                interrupted = true;
+                replyScope.Cancel();
+                SetInterrupt(null);
+                ShowVoiceState(Loc.Text("Live voice · Listening"));
+            }
+
+            async Task<string> CaptureAsync()
+            {
+                while (true)
+                {
+                    bool IsUserSpeech(string text)
+                    {
+                        var normalized = NormalizeSpeech(text);
+                        // The phone's recognizer can hear its own speaker. Ignore matches even if playback just ended.
+                        return normalized.Length != 0 &&
+                            (playbackText == null || !playbackText.Contains($" {normalized} ", StringComparison.Ordinal));
+                    }
+
+                    var heard = await speech.ListenAsync(captureScope.Token, partial =>
+                    {
+                        if (IsUserSpeech(partial)) Interrupt();
+                    });
+                    if (IsUserSpeech(heard))
+                    {
+                        Interrupt();
+                        return heard;
+                    }
+                    if (response.IsCompleted || interrupted) return "";
+                    await Task.Delay(200, captureScope.Token);
+                }
+            }
+
+            async Task PlayReplyAsync()
+            {
+                try
+                {
+                    var answer = await WaitForVoiceReplyAsync(client, chat.Key, words, previous, replyScope.Token);
+                    waitingForBot = false;
+                    if (answer is not { } turn || string.IsNullOrWhiteSpace(turn.Message.Text))
+                        throw new InvalidOperationException(Loc.Text("No spoken reply arrived. Check the chat for progress."));
+                    var spoken = turn.HumanSpeech
+                        ? await ReadHumanSpeechAsync(client, chat.Key, turn.Message, replyScope.Token)
+                        : Markdown.ToPlainText(turn.Message.Text, ChatMarkdown);
+                    if (string.IsNullOrWhiteSpace(spoken)) return;
+                    playbackText = $" {NormalizeSpeech(spoken)} ";
+                    ShowVoiceState(Loc.Text("Live voice · Speaking"));
+                    await speech.SpeakAsync(spoken, replyScope.Token);
+                }
+                catch (OperationCanceledException) when (interrupted && !token.IsCancellationRequested)
+                {
+                    if (waitingForBot) await StopVoiceTurnAsync(client, chat.Key, token);
+                }
+                finally
+                {
+                    SetInterrupt(null);
+                    if (!token.IsCancellationRequested) ShowVoiceState(Loc.Text("Live voice · Listening"));
+                }
+            }
+        }
+    }
+
+    private static string NormalizeSpeech(string text) =>
+        Regex.Replace(text.ToLowerInvariant(), @"[^\p{L}\p{M}\p{N}]+", " ").Trim();
+
+    private static async Task StopVoiceTurnAsync(ICompanionClient client, CompanionChatKey chat, CancellationToken token)
+    {
+        var reply = await client.RequestAsync(new("stop", chat), token);
+        if (reply.Error is { } error) throw new InvalidOperationException(error);
+    }
+
+    private static async Task<CompanionReply> TakeVoiceFloorAsync(ICompanionClient client, CompanionChatKey chat, CancellationToken token)
+    {
+        var history = await ReadVoiceHistoryAsync(client, chat, token);
+        if (history.RunStatus == null) return history;
+        if (history.RunStatus != "Stopping") await StopVoiceTurnAsync(client, chat, token);
+        // Stop is cooperative. Sending while the run winds down would put the voice message in the queue.
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+        deadline.CancelAfter(TimeSpan.FromSeconds(15));
+        try
+        {
+            do
+            {
+                await Task.Delay(500, deadline.Token);
+                history = await ReadVoiceHistoryAsync(client, chat, deadline.Token);
+            }
+            while (history.RunStatus != null);
+            return history;
+        }
+        catch (OperationCanceledException) when (!token.IsCancellationRequested)
+        {
+            throw new InvalidOperationException(Loc.Text("The previous turn is still stopping. Try Live again in a moment."));
         }
     }
 
@@ -217,11 +339,11 @@ public sealed partial class MainActivity
                         message.Role == "You" && message.Text == text)?.Time;
                     if (sentAt != null)
                     {
-                        var turn = messages.Where(message => message.Time > sentAt).ToArray();
-                        if (turn.Any(message => message.Role == "You")) return null;
+                        var turn = messages.Where(message => message.Time > sentAt)
+                            .TakeWhile(message => message.Role != "You").ToArray();
                         answer = turn.LastOrDefault(message => message.Role == "PersonaBot") ?? answer;
                         failed |= turn.Any(message => message.Role == "Error");
-                        if (result.RunStatus == null)
+                        if (result.RunStatus == null || messages.Any(message => message.Time > sentAt && message.Role == "You"))
                         {
                             if (failed) throw new InvalidOperationException(Loc.Text("The bot reported an error. See the chat."));
                             return answer == null ? null : (answer, result.HumanSpeech);
@@ -229,7 +351,7 @@ public sealed partial class MainActivity
                     }
                 }
                 if (result.RunStatus is "Paused" or "Stopping") return null;
-                await Task.Delay(TimeSpan.FromSeconds(2), deadline.Token);
+                await Task.Delay(750, deadline.Token);
             }
         }
         catch (OperationCanceledException) when (!token.IsCancellationRequested) { }

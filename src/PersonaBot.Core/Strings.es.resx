@@ -2072,6 +2072,9 @@ me</value>
   <data name="Instructions" xml:space="preserve">
     <value>Instrucciones</value>
   </data>
+  <data name="Interrupt reply" xml:space="preserve">
+    <value>Interrumpir respuesta</value>
+  </data>
   <data name="Invalid companion request." xml:space="preserve">
     <value>Solicitud no válida de la aplicación complementaria.</value>
   </data>
@@ -2242,9 +2245,6 @@ me</value>
   </data>
   <data name="Live voice is on: just talk. It listens whenever the bot isn't speaking, sends what you say, speaks its answers, and you can talk over it to interrupt. Press to stop." xml:space="preserve">
     <value>La voz en vivo está activada: solo habla. Escucha siempre que el bot no esté hablando, envía lo que dices, dice sus respuestas en voz alta y puedes hablar por encima para interrumpirlo. Presiona para detenerla.</value>
-  </data>
-  <data name="Live voice needs an idle chat. Finish or stop the current work first." xml:space="preserve">
-    <value>La voz en vivo necesita un chat inactivo. Primero termina o detén el trabajo actual.</value>
   </data>
   <data name="Live voice off." xml:space="preserve">
     <value>Voz en vivo desactivada.</value>
@@ -4217,6 +4217,9 @@ me</value>
   <data name="The PC’s remote address is listed but unreachable." xml:space="preserve">
     <value>La dirección remota del PC figura en el directorio, pero no se puede acceder a ella.</value>
   </data>
+  <data name="The previous turn is still stopping. Try Live again in a moment." xml:space="preserve">
+    <value>El turno anterior todavía se está deteniendo. Vuelve a iniciar el modo en vivo en unos instantes.</value>
+  </data>
   <data name="The VM became busy. Try Guide Me again when it’s idle." xml:space="preserve">
     <value>La MV pasó a estar ocupada. Prueba Guíame de nuevo cuando esté inactiva.</value>
   </data>
@@ -4279,9 +4282,6 @@ me</value>
   </data>
   <data name="The chat is already at the end of its group." xml:space="preserve">
     <value>El chat ya está en el extremo de su grupo.</value>
-  </data>
-  <data name="The chat started working while you were speaking." xml:space="preserve">
-    <value>El chat empezó a trabajar mientras hablabas.</value>
   </data>
   <data name="The chat's conversation could not be saved to the database." xml:space="preserve">
     <value>No se pudo guardar la conversación del chat en la base de datos.</value>

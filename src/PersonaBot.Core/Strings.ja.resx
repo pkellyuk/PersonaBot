@@ -2072,6 +2072,9 @@ Tiny Core のデスクトップ設定を復元しました。</value>
   <data name="Instructions" xml:space="preserve">
     <value>指示</value>
   </data>
+  <data name="Interrupt reply" xml:space="preserve">
+    <value>応答を中断</value>
+  </data>
   <data name="Invalid companion request." xml:space="preserve">
     <value>コンパニオンからの要求が無効です。</value>
   </data>
@@ -2242,9 +2245,6 @@ Tiny Core のデスクトップ設定を復元しました。</value>
   </data>
   <data name="Live voice is on: just talk. It listens whenever the bot isn't speaking, sends what you say, speaks its answers, and you can talk over it to interrupt. Press to stop." xml:space="preserve">
     <value>ライブ音声はオンです。そのまま話しかけてください。ボットが話していない間は常に聞き取り、話した内容を送信して、返答を読み上げます。ボットが話している途中に話しかけて割り込むこともできます。押すと停止します。</value>
-  </data>
-  <data name="Live voice needs an idle chat. Finish or stop the current work first." xml:space="preserve">
-    <value>ライブ音声を使うには、チャットがアイドル状態である必要があります。先に現在の作業を完了するか、停止してください。</value>
   </data>
   <data name="Live voice off." xml:space="preserve">
     <value>ライブ音声をオフにしました。</value>
@@ -4217,6 +4217,9 @@ Tiny Core のデスクトップ設定を復元しました。</value>
   <data name="The PC’s remote address is listed but unreachable." xml:space="preserve">
     <value>PC のリモートアドレスは登録されていますが、接続できません。</value>
   </data>
+  <data name="The previous turn is still stopping. Try Live again in a moment." xml:space="preserve">
+    <value>前のターンを停止しています。少し待ってからライブ音声をもう一度開始してください。</value>
+  </data>
   <data name="The VM became busy. Try Guide Me again when it’s idle." xml:space="preserve">
     <value>VM がビジー状態になりました。アイドル状態になってから、もう一度操作ガイドをお試しください。</value>
   </data>
@@ -4279,9 +4282,6 @@ Tiny Core のデスクトップ設定を復元しました。</value>
   </data>
   <data name="The chat is already at the end of its group." xml:space="preserve">
     <value>チャットはすでにグループの端にあります。</value>
-  </data>
-  <data name="The chat started working while you were speaking." xml:space="preserve">
-    <value>話している間に、チャットが作業を開始しました。</value>
   </data>
   <data name="The chat's conversation could not be saved to the database." xml:space="preserve">
     <value>チャットの会話をデータベースに保存できませんでした。</value>

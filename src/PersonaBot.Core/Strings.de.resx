@@ -2071,6 +2071,9 @@ Die Reparatur wurde nicht überprüft, die Originalscheibe wurde beibehalten.</v
   <data name="Instructions" xml:space="preserve">
     <value>Anweisungen</value>
   </data>
+  <data name="Interrupt reply" xml:space="preserve">
+    <value>Antwort unterbrechen</value>
+  </data>
   <data name="Invalid companion request." xml:space="preserve">
     <value>Ungültige Begleiteranfrage.</value>
   </data>
@@ -2241,9 +2244,6 @@ Die Reparatur wurde nicht überprüft, die Originalscheibe wurde beibehalten.</v
   </data>
   <data name="Live voice is on: just talk. It listens whenever the bot isn't speaking, sends what you say, speaks its answers, and you can talk over it to interrupt. Press to stop." xml:space="preserve">
     <value>Live-Voice ist eingeschaltet: einfach reden. Es hört zu, wenn der Bot nicht spricht, sendet, was Sie sagen, spricht seine Antworten, und Sie können darüber sprechen, um zu unterbrechen. Drücken Sie, um zu stoppen.</value>
-  </data>
-  <data name="Live voice needs an idle chat. Finish or stop the current work first." xml:space="preserve">
-    <value>Live Voice braucht einen Leerlauf-Chat. Beenden oder stoppen Sie zuerst die aktuelle Arbeit.</value>
   </data>
   <data name="Live voice off." xml:space="preserve">
     <value>Live voice off.</value>
@@ -4216,6 +4216,9 @@ Die Reparatur wurde nicht überprüft, die Originalscheibe wurde beibehalten.</v
   <data name="The PC’s remote address is listed but unreachable." xml:space="preserve">
     <value>Die Remote-Adresse des PCs ist aufgeführt, aber nicht erreichbar.</value>
   </data>
+  <data name="The previous turn is still stopping. Try Live again in a moment." xml:space="preserve">
+    <value>Die vorherige Anfrage wird noch gestoppt. Starte den Live-Modus gleich noch einmal.</value>
+  </data>
   <data name="The VM became busy. Try Guide Me again when it’s idle." xml:space="preserve">
     <value>Die VM wurde beschäftigt. Versuchen Sie, mich noch einmal zu führen, wenn sie im Leerlauf ist.</value>
   </data>
@@ -4278,9 +4281,6 @@ Die Reparatur wurde nicht überprüft, die Originalscheibe wurde beibehalten.</v
   </data>
   <data name="The chat is already at the end of its group." xml:space="preserve">
     <value>Der chat ist bereits am ende seiner gruppe.</value>
-  </data>
-  <data name="The chat started working while you were speaking." xml:space="preserve">
-    <value>Der chat begann zu arbeiten, während sie sprachen.</value>
   </data>
   <data name="The chat's conversation could not be saved to the database." xml:space="preserve">
     <value>Die konversation des chats konnte nicht in der datenbank gespeichert werden.</value>

@@ -2071,6 +2071,9 @@ La riparazione non ha superato la verifica. Il disco originale è stato tenuto.<
   <data name="Instructions" xml:space="preserve">
     <value>Istruzioni</value>
   </data>
+  <data name="Interrupt reply" xml:space="preserve">
+    <value>Interrompi la risposta</value>
+  </data>
   <data name="Invalid companion request." xml:space="preserve">
     <value>Richiesta di accompagnatore non valido.</value>
   </data>
@@ -2241,9 +2244,6 @@ La riparazione non ha superato la verifica. Il disco originale è stato tenuto.<
   </data>
   <data name="Live voice is on: just talk. It listens whenever the bot isn't speaking, sends what you say, speaks its answers, and you can talk over it to interrupt. Press to stop." xml:space="preserve">
     <value>La voce dal vivo è attiva: basta parlare, ascolta ogni volta che il bot non parla, invia quello che dici, parla le sue risposte, e puoi parlarne per interrompere.</value>
-  </data>
-  <data name="Live voice needs an idle chat. Finish or stop the current work first." xml:space="preserve">
-    <value>La voce dal vivo ha bisogno di una chat inattivo. Finire o fermare il lavoro corrente prima.</value>
   </data>
   <data name="Live voice off." xml:space="preserve">
     <value>Spegni la voce.</value>
@@ -4216,6 +4216,9 @@ La riparazione non ha superato la verifica. Il disco originale è stato tenuto.<
   <data name="The PC’s remote address is listed but unreachable." xml:space="preserve">
     <value>L'indirizzo remoto del PC è elencato ma non raggiungibile.</value>
   </data>
+  <data name="The previous turn is still stopping. Try Live again in a moment." xml:space="preserve">
+    <value>Il turno precedente è ancora in fase di arresto. Riprova ad avviare la modalità Live tra poco.</value>
+  </data>
   <data name="The VM became busy. Try Guide Me again when it’s idle." xml:space="preserve">
     <value>La VM è diventata impegnata. Prova a guidarmi di nuovo quando è inattivo.</value>
   </data>
@@ -4278,9 +4281,6 @@ La riparazione non ha superato la verifica. Il disco originale è stato tenuto.<
   </data>
   <data name="The chat is already at the end of its group." xml:space="preserve">
     <value>La chat è già alla fine del suo gruppo.</value>
-  </data>
-  <data name="The chat started working while you were speaking." xml:space="preserve">
-    <value>La chat ha iniziato a lavorare mentre stavi parlando.</value>
   </data>
   <data name="The chat's conversation could not be saved to the database." xml:space="preserve">
     <value>La conversazione della chat non potrebbe essere salvata nel database.</value>

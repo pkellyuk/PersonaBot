@@ -13,28 +13,29 @@ internal sealed class PhoneSpeech(Context context) : IDisposable
     private TextToSpeech? _engine;
     private Speaker? _speaker;
 
-    public async Task<string> ListenAsync(CancellationToken token)
+    public async Task<string> ListenAsync(CancellationToken token, Action<string>? onWords = null)
     {
         token.ThrowIfCancellationRequested();
         if (OperatingSystem.IsAndroidVersionAtLeast(31) && SpeechRecognizer.IsOnDeviceRecognitionAvailable(context))
         {
-            try { return await ListenAsync(SpeechRecognizer.CreateOnDeviceSpeechRecognizer(context), token); }
+            try { return await ListenAsync(SpeechRecognizer.CreateOnDeviceSpeechRecognizer(context), token, onWords); }
             catch (RecognitionError error) when (SpeechRecognizer.IsRecognitionAvailable(context) &&
                 error.Code is SpeechRecognizerError.LanguageUnavailable or SpeechRecognizerError.LanguageNotSupported) { }
         }
         if (SpeechRecognizer.IsRecognitionAvailable(context))
-            return await ListenAsync(SpeechRecognizer.CreateSpeechRecognizer(context), token);
+            return await ListenAsync(SpeechRecognizer.CreateSpeechRecognizer(context), token, onWords);
         throw new InvalidOperationException(Loc.Text("Android speech recognition isn’t available on this phone."));
     }
 
-    private static async Task<string> ListenAsync(SpeechRecognizer? service, CancellationToken token)
+    private static async Task<string> ListenAsync(SpeechRecognizer? service, CancellationToken token, Action<string>? onWords)
     {
         using var recognizer = service;
         if (recognizer == null) throw new InvalidOperationException(Loc.Text("Android couldn’t open its speech recognizer."));
-        using var listener = new Recognition();
+        using var listener = new Recognition { OnWords = onWords };
         using var request = new Intent(RecognizerIntent.ActionRecognizeSpeech);
         request.PutExtra(RecognizerIntent.ExtraLanguageModel, RecognizerIntent.LanguageModelFreeForm);
         request.PutExtra(RecognizerIntent.ExtraMaxResults, 1);
+        if (onWords != null) request.PutExtra(RecognizerIntent.ExtraPartialResults, true);
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
         deadline.CancelAfter(TimeSpan.FromSeconds(30));
         try
@@ -44,7 +45,11 @@ internal sealed class PhoneSpeech(Context context) : IDisposable
             return await listener.Result.Task.WaitAsync(deadline.Token);
         }
         catch (OperationCanceledException) when (!token.IsCancellationRequested) { return ""; }
-        finally { recognizer.Destroy(); }
+        finally
+        {
+            listener.OnWords = null;
+            recognizer.Destroy();
+        }
     }
 
     private sealed class RecognitionError(SpeechRecognizerError code)
@@ -144,8 +149,10 @@ internal sealed class PhoneSpeech(Context context) : IDisposable
         private Recognition(IntPtr handle, JniHandleOwnership ownership) : base(handle, ownership) { }
 
         public TaskCompletionSource<string> Result { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        public void OnResults(Bundle? results) =>
-            Result.TrySetResult(results?.GetStringArrayList(SpeechRecognizer.ResultsRecognition)?.FirstOrDefault()?.Trim() ?? "");
+        public Action<string>? OnWords { get; set; }
+        private static string Words(Bundle? results) =>
+            results?.GetStringArrayList(SpeechRecognizer.ResultsRecognition)?.FirstOrDefault()?.Trim() ?? "";
+        public void OnResults(Bundle? results) => Result.TrySetResult(Words(results));
         public void OnError(SpeechRecognizerError error)
         {
             if (error is SpeechRecognizerError.NoMatch or SpeechRecognizerError.SpeechTimeout) Result.TrySetResult("");
@@ -156,7 +163,7 @@ internal sealed class PhoneSpeech(Context context) : IDisposable
         public void OnRmsChanged(float rmsdB) { }
         public void OnBufferReceived(byte[]? buffer) { }
         public void OnEndOfSpeech() { }
-        public void OnPartialResults(Bundle? partialResults) { }
+        public void OnPartialResults(Bundle? partialResults) => OnWords?.Invoke(Words(partialResults));
         public void OnEvent(int eventType, Bundle? parameters) { }
     }
 

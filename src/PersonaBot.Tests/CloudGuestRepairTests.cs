@@ -536,8 +536,9 @@ public sealed class CloudGuestRepairTests
         Assert.Contains("missing=\"$missing linux-modules-extra-$(uname -r)\"", script);
         Assert.Contains($"usermod -a -G audio {GuestNames.DesktopUser}", script);
         Assert.Contains("modprobe snd_hda_intel", script);
-        // A machine that changed restarts its desktop once so PipeWire starts, and waits for Firefox again.
+        // A machine that changed restarts its desktop once so PipeWire starts, then waits for an ALSA output.
         Assert.Contains("systemctl restart personabot-desktop.service", script);
+        Assert.Contains("pactl list short sinks 2>/dev/null | grep -q alsa_output && break", script);
         Assert.Contains($"grep -q alsa_output; then echo {CloudSound.ReadyMarker}; fi", script);
         if (Bash() is not null) Assert.Equal(0, RunBash(script, syntaxOnly: true).Code);
     }

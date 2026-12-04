@@ -1215,7 +1215,9 @@ public sealed class CloudRuntime : IGuestRuntime, IGuestDisplayStream, IQmpRunti
             {
                 Trace.WriteLine($"CloudRuntime.StartAsync: couldn't run the start-up repairs: {ex.Message}");
             }
-            if (SoundEnabled) await InStage(Loc.Text("Checking sound"), 15, async ct => { await CheckSoundAsync(ct); return true; });
+            // Audio repair can install packages or restart the desktop. Let the guest shell bound that work
+            // and report audio failure without treating it as a VM startup failure.
+            if (SoundEnabled) await CheckSoundAsync(bootTimeout.Token);
             if (firstBoot)
             {
                 Trace.WriteLine($"CloudRuntime.StartAsync: {_machine.Id} first boot complete; writing provisioned.txt");
@@ -1318,6 +1320,11 @@ public sealed class CloudRuntime : IGuestRuntime, IGuestDisplayStream, IQmpRunti
         catch (IOException ex)
         {
             SoundStatus = Loc.Format("Sound unavailable: {0}", ex.Message);
+            Trace.WriteLine($"CloudRuntime.CheckSoundAsync: {ex.Message}");
+        }
+        catch (OperationCanceledException ex) when (!token.IsCancellationRequested)
+        {
+            SoundStatus = Loc.Format("Sound unavailable: {0}", Loc.Format("{0} timed out.", Loc.Text("Checking sound")));
             Trace.WriteLine($"CloudRuntime.CheckSoundAsync: {ex.Message}");
         }
         if (SoundStatus != Loc.Text("Sound on")) _progress(SoundStatus);

@@ -96,13 +96,10 @@ public static class CloudSound
             echo "Restarting the desktop so its sound server starts"
             systemctl reset-failed personabot-desktop.service >/dev/null 2>&1
             systemctl restart personabot-desktop.service
-            for n in $(seq 1 90); do
-                xdotool search --onlyvisible --class firefox >/dev/null 2>&1 && break
-                sleep 1
-            done
         fi
         for n in $(seq 1 20); do
-            pactl info >/dev/null 2>&1 && break
+            # PipeWire can answer before WirePlumber has exposed the ALSA output.
+            pactl list short sinks 2>/dev/null | grep -q alsa_output && break
             sleep 1
         done
         cat /proc/asound/cards 2>&1

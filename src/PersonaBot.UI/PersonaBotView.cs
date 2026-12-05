@@ -453,6 +453,7 @@ public sealed partial class PersonaBotView : UserControl
         finally
         {
             _booting = false;
+            ScheduleManagerCheck();
             UpdateVmButtons();
             UpdateToolbarLooks();
             System.Diagnostics.Trace.WriteLine($"PersonaBotView.BootAsync exit: running={_vm != null}, lease held={_machineLease != null}");

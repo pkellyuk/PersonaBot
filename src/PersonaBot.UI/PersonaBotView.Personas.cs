@@ -44,7 +44,8 @@ public sealed partial class PersonaBotView
         return new TestingChat(_settings, _tools, null, CurrentProfile, _persona, Household)
         {
             ChatId = _chatStore?.ActiveId,
-            ChatProjectId = _chatStore?.ProjectId
+            ChatProjectId = _chatStore?.ProjectId,
+            RunManagerTool = _persona.Id == DefaultPersonas.ManagerId ? RunManagerToolAsync : null
         };
     }
 
@@ -99,13 +100,15 @@ public sealed partial class PersonaBotView
         _personaButtonContent.Content = row;
         if (_personaButton != null) _personaButton.BorderBrush = Brush(_persona.Colour);
         UpdateChatTitle();
+        RefreshManagerModeButton();
         // The collapsed chat rail shows the bot's face.
         if (_settings.ChatListCollapsed && _chatSidebarContent.Content != null) BuildChatSidebarContent();
         // The "Work on your display" button follows the open bot.
         UpdateMainDisplayButton(ToolbarIconsOnly);
     }
 
-    private string AccountLine(Persona persona) => CurrentProfile.AccountStyle == GuestAccountStyle.Android ? Loc.Text("Android debug shell") : Loc.Format("Linux user {0}", LinuxUserOf(persona));
+    private string AccountLine(Persona persona) => persona.Id == DefaultPersonas.ManagerId ? Loc.Text("Coordinates bots")
+        : CurrentProfile.AccountStyle == GuestAccountStyle.Android ? Loc.Text("Android debug shell") : Loc.Format("Linux user {0}", LinuxUserOf(persona));
 
     /// <summary>The Linux user a persona runs as on the current machine (the Website Tester's depends on the machine).</summary>
     private string LinuxUserOf(Persona persona)
@@ -434,6 +437,7 @@ public sealed partial class PersonaBotView
     /// <summary>A persona's avatar (Assets/avatars/{key}.png), or a coloured circle if it is missing.</summary>
     internal static Control AvatarImage(string key, double size)
     {
+        if (key == "manager") return new Image { Source = ManagerPortrait.Value, Width = size, Height = size };
         ArgumentNullException.ThrowIfNull(key);
         if (!AvatarCache.TryGetValue(key, out var bitmap))
         {

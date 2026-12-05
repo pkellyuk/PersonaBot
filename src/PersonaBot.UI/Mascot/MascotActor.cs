@@ -323,6 +323,9 @@ public sealed partial class MascotActor
     /// <summary>What to face when nothing is queued and it isn't pointing (the companion sets the pointer); null for none.</summary>
     public Vector2? LookAt { get; set; }
 
+    /// <summary>Who this bot is facing during a conversation, including while it speaks.</summary>
+    public Vector2? ConversationLookAt { get; set; }
+
     /// <summary>
     /// Says <paramref name="words"/> now, outside the queue (the companion's remarks), or clears the bubble with null.
     /// The same words again don't start the bubble over. Ignored while a queued step is running.
@@ -364,7 +367,9 @@ public sealed partial class MascotActor
         // Free, it faces what it points at, else whoever it's with (the pointer), even while flying; with neither, or
         // on a queued move, it faces its way when flying fast, else three-quarters to the viewer.
         var neckPitch = 0f;
-        if (_current == null && PointTarget is { } target) _yawTarget = MathF.Sign(target.X - Position.X) * 0.55f;
+        if (ConversationLookAt is { } partner && _current is not FlyStep)
+            _yawTarget = MathF.Sign(partner.X - Position.X) * 0.95f;
+        else if (_current == null && PointTarget is { } target) _yawTarget = MathF.Sign(target.X - Position.X) * 0.55f;
         else if (_current == null && LookAt is { } look)
         {
             var toward = look - (Position + new Vector2(0, -Scale * 1.0f));

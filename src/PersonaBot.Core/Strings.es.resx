@@ -367,6 +367,15 @@ La reparación no superó la verificación. Se conservó el disco original.</val
   <data name="Aquarium" xml:space="preserve">
     <value>Acuario</value>
   </data>
+  <data name="Ask Manager" xml:space="preserve">
+    <value>Preguntar al coordinador</value>
+  </data>
+  <data name="Ask a question or describe work to assign" xml:space="preserve">
+    <value>Haz una pregunta o describe el trabajo que quieres asignar</value>
+  </data>
+  <data name="Ask bot" xml:space="preserve">
+    <value>Preguntar al bot</value>
+  </data>
   <data name="Ask me what to do next." xml:space="preserve">
     <value>Pregúntame qué hacer ahora.</value>
   </data>
@@ -379,8 +388,20 @@ La reparación no superó la verificación. Se conservó el disco original.</val
   <data name="Ask something else" xml:space="preserve">
     <value>Preguntar otra cosa</value>
   </data>
+  <data name="Ask {0}" xml:space="preserve">
+    <value>Pregunta a {0}</value>
+  </data>
   <data name="Ask {0} to work on the main display, your own desktop, instead of its own screen: you see it work beside your windows" xml:space="preserve">
     <value>Pedir a {0} que trabaje en la pantalla principal, tu propio escritorio, en lugar de en su propia pantalla: lo verás trabajar junto a tus ventanas</value>
+  </data>
+  <data name="Asked the worker to check what is holding up the goal." xml:space="preserve">
+    <value>Se pidió al bot que comprobara qué retrasa el objetivo.</value>
+  </data>
+  <data name="Assign as new goal" xml:space="preserve">
+    <value>Asignar como objetivo nuevo</value>
+  </data>
+  <data name="Assign typed task" xml:space="preserve">
+    <value>Asignar la tarea escrita</value>
   </data>
   <data name="At least {0} characters" xml:space="preserve">
     <value>Al menos {0} caracteres</value>
@@ -492,6 +513,9 @@ La reparación no superó la verificación. Se conservó el disco original.</val
   </data>
   <data name="Bot" xml:space="preserve">
     <value>Bot</value>
+  </data>
+  <data name="Bot chat to review" xml:space="preserve">
+    <value>Chat del bot que se revisará</value>
   </data>
   <data name="Bot control" xml:space="preserve">
     <value>Control del bot</value>
@@ -615,6 +639,9 @@ La reparación no superó la verificación. Se conservó el disco original.</val
   </data>
   <data name="Chats across personas" xml:space="preserve">
     <value>Chats de todos los bots</value>
+  </data>
+  <data name="Check progress and flag blockers on the selected bot's goals." xml:space="preserve">
+    <value>Comprueba el progreso de los objetivos del bot seleccionado y señala los obstáculos.</value>
   </data>
   <data name="Check the Firefox installation and the desktop service log." xml:space="preserve">
     <value>Revisa la instalación de Firefox y el registro del servicio de escritorio.</value>
@@ -882,6 +909,9 @@ La reparación no superó la verificación. Se conservó el disco original.</val
   </data>
   <data name="Complete the task" xml:space="preserve">
     <value>Completar la tarea</value>
+  </data>
+  <data name="Completed" xml:space="preserve">
+    <value>Completado</value>
   </data>
   <data name="Confirm before clearing this chat’s history" xml:space="preserve">
     <value>Confirmar antes de borrar el historial de este chat</value>
@@ -1269,6 +1299,9 @@ La reparación no superó la verificación. Se conservó el disco original.</val
   </data>
   <data name="Dismiss" xml:space="preserve">
     <value>Descartar</value>
+  </data>
+  <data name="Dismiss Manager" xml:space="preserve">
+    <value>Despedir al coordinador</value>
   </data>
   <data name="Display :{0} keeps dropping its connection: {1}" xml:space="preserve">
     <value>La pantalla :{0} pierde la conexión una y otra vez: {1}</value>
@@ -1690,6 +1723,9 @@ La reparación no superó la verificación. Se conservó el disco original.</val
   <data name="Forward the external TCP port to this PC’s phone listener on port {0}." xml:space="preserve">
     <value>Reenvía el puerto TCP externo al servicio de escucha para teléfonos de este PC, en el puerto {0}.</value>
   </data>
+  <data name="Frame delay" xml:space="preserve">
+    <value>Intervalo entre fotogramas</value>
+  </data>
   <data name="Free space unknown" xml:space="preserve">
     <value>Espacio libre desconocido</value>
   </data>
@@ -1937,6 +1973,12 @@ me</value>
   <data name="How can I help you?" xml:space="preserve">
     <value>¿En qué puedo ayudarte?</value>
   </data>
+  <data name="How are you doing on your goals?" xml:space="preserve">
+    <value>¿Cómo vas con tus objetivos?</value>
+  </data>
+  <data name="How is this bot doing on its goals?" xml:space="preserve">
+    <value>¿Cómo va este bot con sus objetivos?</value>
+  </data>
   <data name="How much the model can read. The chat is compacted (older messages summarised) as it nears this." xml:space="preserve">
     <value>Cuánto puede leer el modelo. El chat se compacta (los mensajes más antiguos se resumen) al acercarse a este límite.</value>
   </data>
@@ -1948,6 +1990,9 @@ me</value>
   </data>
   <data name="I agree — turn off Safe mode" xml:space="preserve">
     <value>Acepto — desactivar el modo seguro</value>
+  </data>
+  <data name="I can assign work and follow it through to verified completion." xml:space="preserve">
+    <value>Puedo asignar trabajo y seguirlo hasta verificar que se ha completado.</value>
   </data>
   <data name="I can't guide you just now: the Linux computer isn't ready. Try again in a moment." xml:space="preserve">
     <value>Ahora mismo no puedo guiarte: el equipo Linux no está listo. Inténtalo de nuevo en un momento.</value>
@@ -1990,6 +2035,9 @@ me</value>
   </data>
   <data name="Icons only" xml:space="preserve">
     <value>Solo iconos</value>
+  </data>
+  <data name="Idle" xml:space="preserve">
+    <value>Inactivo</value>
   </data>
   <data name="Image" xml:space="preserve">
     <value>Imagen</value>
@@ -2360,6 +2408,15 @@ me</value>
   <data name="Manage chat" xml:space="preserve">
     <value>Administrar chat</value>
   </data>
+  <data name="Manage goals" xml:space="preserve">
+    <value>Gestionar objetivos</value>
+  </data>
+  <data name="Manage this goal" xml:space="preserve">
+    <value>Gestionar este objetivo</value>
+  </data>
+  <data name="Manager" xml:space="preserve">
+    <value>Coordinador</value>
+  </data>
   <data name="Max context tokens" xml:space="preserve">
     <value>Máximo de tokens de contexto</value>
   </data>
@@ -2648,6 +2705,9 @@ me</value>
   <data name="Open PersonaBot" xml:space="preserve">
     <value>Abrir PersonaBot</value>
   </data>
+  <data name="Open PersonaBot with a saved bot chat to start a review." xml:space="preserve">
+    <value>Abre un chat de bot guardado en PersonaBot para iniciar una revisión.</value>
+  </data>
   <data name="Open [[issue status]]" xml:space="preserve">
     <value>Abierta</value>
   </data>
@@ -2662,6 +2722,9 @@ me</value>
   </data>
   <data name="Open a saved chat to track goals." xml:space="preserve">
     <value>Abre un chat guardado para hacer seguimiento de objetivos.</value>
+  </data>
+  <data name="Open bot chat" xml:space="preserve">
+    <value>Abrir el chat del bot</value>
   </data>
   <data name="Open folder" xml:space="preserve">
     <value>Abrir carpeta</value>
@@ -3101,6 +3164,9 @@ me</value>
   <data name="Recorded by you" xml:space="preserve">
     <value>Grabación hecha por ti</value>
   </data>
+  <data name="Recorded timing" xml:space="preserve">
+    <value>Tiempos originales</value>
+  </data>
   <data name="Recording" xml:space="preserve">
     <value>Grabación</value>
   </data>
@@ -3338,6 +3404,9 @@ me</value>
   <data name="Resume goal" xml:space="preserve">
     <value>Reanudar objetivo</value>
   </data>
+  <data name="Resume management" xml:space="preserve">
+    <value>Reanudar la gestión</value>
+  </data>
   <data name="Retry" xml:space="preserve">
     <value>Reintentar</value>
   </data>
@@ -3355,6 +3424,9 @@ me</value>
   </data>
   <data name="Reviewed {0}/{1} · {2} classified" xml:space="preserve">
     <value>Revisadas {0}/{1} · {2} clasificadas</value>
+  </data>
+  <data name="Reviewing the bot's work…" xml:space="preserve">
+    <value>Revisando el trabajo del bot…</value>
   </data>
   <data name="Revoke" xml:space="preserve">
     <value>Revocar</value>
@@ -3704,6 +3776,9 @@ me</value>
   <data name="Shutting down…" xml:space="preserve">
     <value>Apagando…</value>
   </data>
+  <data name="Skip long pauses" xml:space="preserve">
+    <value>Acortar pausas largas</value>
+  </data>
   <data name="Skipped" xml:space="preserve">
     <value>Omitido</value>
   </data>
@@ -3902,6 +3977,9 @@ me</value>
   <data name="Stop goal" xml:space="preserve">
     <value>Detener objetivo</value>
   </data>
+  <data name="Stop managing" xml:space="preserve">
+    <value>Dejar de gestionar</value>
+  </data>
   <data name="Stop recording" xml:space="preserve">
     <value>Detener grabación</value>
   </data>
@@ -3934,6 +4012,9 @@ me</value>
   </data>
   <data name="Stop this chat’s background run before deleting it." xml:space="preserve">
     <value>Detén la ejecución en segundo plano de este chat antes de eliminarlo.</value>
+  </data>
+  <data name="Stop watching" xml:space="preserve">
+    <value>Dejar de supervisar</value>
   </data>
   <data name="Stop {0}" xml:space="preserve">
     <value>Detener {0}</value>
@@ -3985,6 +4066,9 @@ me</value>
   </data>
   <data name="Summarise the older messages now to free context" xml:space="preserve">
     <value>Resumir ahora los mensajes más antiguos para liberar contexto</value>
+  </data>
+  <data name="Summon Manager" xml:space="preserve">
+    <value>Llamar al coordinador</value>
   </data>
   <data name="Swipe" xml:space="preserve">
     <value>Deslizar</value>
@@ -4066,6 +4150,9 @@ me</value>
   </data>
   <data name="Talk to me: press, speak, and I'll listen until you pause" xml:space="preserve">
     <value>Háblame: presiona, habla y te escucho hasta que hagas una pausa</value>
+  </data>
+  <data name="Talk to the bot manager (Ctrl+Shift+M)" xml:space="preserve">
+    <value>Hablar con el coordinador de bots (Ctrl+Mayús+M)</value>
   </data>
   <data name="Talking over the bot (Silero speech detector)" xml:space="preserve">
     <value>Hablar por encima del bot (detector de voz Silero)</value>
@@ -4187,6 +4274,15 @@ me</value>
   <data name="The Linux user name must be 2 to 24 small letters or digits, starting with a letter." xml:space="preserve">
     <value>El nombre de usuario de Linux debe tener entre 2 y 24 letras minúsculas o dígitos y empezar por una letra.</value>
   </data>
+  <data name="The Manager could not load the goals." xml:space="preserve">
+    <value>El coordinador no pudo cargar los objetivos.</value>
+  </data>
+  <data name="The Manager could not save the assignment." xml:space="preserve">
+    <value>El coordinador no pudo guardar la asignación.</value>
+  </data>
+  <data name="The Manager could not start the worker." xml:space="preserve">
+    <value>El coordinador no pudo iniciar el bot.</value>
+  </data>
   <data name="The Next Generation AI Worker" xml:space="preserve">
     <value>El trabajador de IA de nueva generación</value>
   </data>
@@ -4216,6 +4312,12 @@ me</value>
   </data>
   <data name="The PC’s remote address is listed but unreachable." xml:space="preserve">
     <value>La dirección remota del PC figura en el directorio, pero no se puede acceder a ella.</value>
+  </data>
+  <data name="The bot did not return a complete reply." xml:space="preserve">
+    <value>El bot no devolvió una respuesta completa.</value>
+  </data>
+  <data name="The model couldn’t finish the review. Here’s the saved status." xml:space="preserve">
+    <value>El modelo no pudo terminar la revisión. Este es el estado guardado.</value>
   </data>
   <data name="The previous turn is still stopping. Try Live again in a moment." xml:space="preserve">
     <value>El turno anterior todavía se está deteniendo. Vuelve a iniciar el modo en vivo en unos instantes.</value>
@@ -4502,8 +4604,14 @@ me</value>
   <data name="The saved session is empty." xml:space="preserve">
     <value>La sesión guardada está vacía.</value>
   </data>
+  <data name="The scheduled check-in could not be completed." xml:space="preserve">
+    <value>No se pudo completar la revisión programada.</value>
+  </data>
   <data name="The screen size is set per machine in the VM window. Setup downloads Linux and Firefox. No shared Windows folders or host tools. Standard VM networking supports public and local development sites." xml:space="preserve">
     <value>El tamaño de pantalla se define por equipo en la ventana de la MV. La configuración descarga Linux y Firefox. Sin carpetas de Windows compartidas ni herramientas del anfitrión. La red estándar de la MV admite sitios públicos y de desarrollo local.</value>
+  </data>
+  <data name="The selected bot chat could not be opened. Try again when the workspace is ready." xml:space="preserve">
+    <value>No se pudo abrir el chat del bot seleccionado. Inténtalo de nuevo cuando el espacio de trabajo esté listo.</value>
   </data>
   <data name="The selected display is unavailable." xml:space="preserve">
     <value>La pantalla seleccionada no está disponible.</value>
@@ -4576,6 +4684,12 @@ me</value>
   </data>
   <data name="The voice helper stopped (see voice.log)." xml:space="preserve">
     <value>El proceso auxiliar de voz se detuvo (consulta voice.log).</value>
+  </data>
+  <data name="The watched chat is no longer available." xml:space="preserve">
+    <value>El chat que se estaba supervisando ya no está disponible.</value>
+  </data>
+  <data name="The worker stopped making measurable progress." xml:space="preserve">
+    <value>El bot ha dejado de hacer avances medibles.</value>
   </data>
   <data name="The {0} didn't work for this machine ({1}); using software emulation." xml:space="preserve">
     <value>{0} no funcionó con este equipo ({1}); se usa emulación por software.</value>
@@ -4711,6 +4825,9 @@ me</value>
   </data>
   <data name="This goal cannot be started in its current state." xml:space="preserve">
     <value>Este objetivo no se puede iniciar en su estado actual.</value>
+  </data>
+  <data name="This goal no longer exists." xml:space="preserve">
+    <value>Este objetivo ya no existe.</value>
   </data>
   <data name="This image has a fixed disk layout. RAM can be changed; disk growth is currently available for Ubuntu and Debian." xml:space="preserve">
     <value>Esta imagen tiene una estructura de disco fija. La RAM se puede cambiar; por ahora, la ampliación del disco está disponible para Ubuntu y Debian.</value>
@@ -5077,6 +5194,15 @@ me</value>
   </data>
   <data name="Waiting for the last run of {0} to finish closing…" xml:space="preserve">
     <value>Esperando a que termine de cerrarse la última ejecución de {0}…</value>
+  </data>
+  <data name="Waiting for {0} to reply…" xml:space="preserve">
+    <value>Esperando la respuesta de {0}…</value>
+  </data>
+  <data name="Watch this chat" xml:space="preserve">
+    <value>Supervisar este chat</value>
+  </data>
+  <data name="Watching {0} · {1} for changes in this session." xml:space="preserve">
+    <value>Supervisando los cambios de {0} · {1} en esta sesión.</value>
   </data>
   <data name="Website Tester" xml:space="preserve">
     <value>Probador de sitios web</value>
@@ -5545,6 +5671,9 @@ Tu Control está en Desactivado, así que solo yo puedo usar el escritorio. Camb
   <data name="{0} is built in and can't be deleted." xml:space="preserve">
     <value>{0} viene integrado y no se puede eliminar.</value>
   </data>
+  <data name="{0} is busy. Try again when this chat is idle." xml:space="preserve">
+    <value>{0} está ocupado. Inténtalo de nuevo cuando este chat esté libre.</value>
+  </data>
   <data name="{0} is installed." xml:space="preserve">
     <value>{0} se ha instalado.</value>
   </data>
@@ -5578,6 +5707,9 @@ Tu Control está en Desactivado, así que solo yo puedo usar el escritorio. Camb
   <data name="{0} messages" xml:space="preserve">
     <value>{0} mensajes</value>
   </data>
+  <data name="{0} ms" xml:space="preserve">
+    <value>{0} ms</value>
+  </data>
   <data name="{0} must be a whole number of tokens, or blank." xml:space="preserve">
     <value>{0} debe ser un número entero de tokens, o quedar en blanco.</value>
   </data>
@@ -5589,6 +5721,9 @@ Tu Control está en Desactivado, así que solo yo puedo usar el escritorio. Camb
   </data>
   <data name="{0} recordings" xml:space="preserve">
     <value>{0} grabaciones</value>
+  </data>
+  <data name="{0} replied" xml:space="preserve">
+    <value>{0} respondió</value>
   </data>
   <data name="{0} restarted itself; starting it again…" xml:space="preserve">
     <value>{0} se reinició solo; iniciándolo de nuevo…</value>

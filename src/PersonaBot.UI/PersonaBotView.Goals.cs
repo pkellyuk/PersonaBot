@@ -421,7 +421,7 @@ public sealed partial class PersonaBotView
     }
 
     private async Task StartChatGoalAsync(ChatStore store, string chatId, string outcome, Action<string> report,
-        string? goalId = null, IReadOnlyList<string>? criteria = null)
+        string? goalId = null, IReadOnlyList<string>? criteria = null, Action<BookingOutcome, string?>? managedRunEnded = null)
     {
         if (!CheckGoalStart(store, chatId, report)) return;
         try
@@ -442,8 +442,8 @@ public sealed partial class PersonaBotView
             if (goal.Status != GoalStatus.Active)
                 service.SetGoalStatus(caller, goal.Id, GoalStatus.Active);
             service.Bind(caller, scope, goal.Id);
-            CloseModal();
-            await StartRunAsync(outcome, null, goalId: goal.Id);
+            if (managedRunEnded == null) CloseModal();
+            await StartRunAsync(outcome, null, goalId: goal.Id, ended: managedRunEnded, managedGoal: managedRunEnded != null);
         }
         catch (Exception ex) when (ex is GoalRuleException or GoalNotFoundException or ArgumentException
             or InvalidOperationException or Microsoft.Data.Sqlite.SqliteException)

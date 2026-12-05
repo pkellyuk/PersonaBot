@@ -49,7 +49,7 @@ public sealed class PersonaTests
     {
         var store = new PersonaStore();
         var all = store.All;
-        Assert.Equal(["website-tester", "researcher", "admin-helper", "coder", "accountant"], all.Where(p => p.BuiltIn).Select(p => p.Id));
+        Assert.Equal(["website-tester", "researcher", "admin-helper", "coder", "accountant", DefaultPersonas.ManagerId], all.Where(p => p.BuiltIn).Select(p => p.Id));
         Assert.Equal(all.Count, all.Select(p => p.ProjectId).Distinct().Count());
         Assert.Equal(ChatStore.DefaultProjectId, store.Get(DefaultPersonas.WebsiteTesterId).ProjectId);
         Assert.Null(store.Get(DefaultPersonas.WebsiteTesterId).LinuxUser);

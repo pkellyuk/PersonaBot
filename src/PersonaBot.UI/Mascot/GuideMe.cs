@@ -226,7 +226,22 @@ public sealed class GuideOverlay : Canvas
         _onText = null;
     }
 
-    private static void Fill(WrapPanel panel, IReadOnlyList<Choice>? choices)
+    internal static (IReadOnlyList<Choice> Options, Choice? Apply) QuestionChoices(
+        QuestionRequest request, Action<string, IReadOnlyList<string>> answer)
+    {
+        var picked = new HashSet<string>(StringComparer.Ordinal);
+        var options = request.Options.Select(option => new Choice(option.Label, () =>
+        {
+            if (!request.MultiSelect) answer(option.Label, [option.Label]);
+            else if (!picked.Remove(option.Label)) picked.Add(option.Label);
+        })).ToArray();
+        var apply = request.MultiSelect
+            ? new Choice(Loc.Text("OK"), () => { if (picked.Count > 0) answer(string.Join(", ", picked), picked.ToArray()); }, ButtonKind.Primary)
+            : null;
+        return (options, apply);
+    }
+
+    internal static void Fill(WrapPanel panel, IReadOnlyList<Choice>? choices)
     {
         panel.Children.Clear();
         panel.IsVisible = choices is { Count: > 0 };
@@ -567,19 +582,14 @@ public sealed class GuideSession : IGuide
             Trace.WriteLine($"GuideSession.AskAsync: {request.Options.Count} option(s), multi={request.MultiSelect}");
             _pointAt = null;
             StopAskingForSwitch();
-            var picked = new List<string>();
             void Answer(string text, IReadOnlyList<string> selected)
             {
                 if (!answered.TrySetResult(new QuestionResponse { Answer = text, SelectedOptions = [.. selected] })) return;
-                _overlay.ShowBubble(Loc.Text("Thanks…"), actions: CloseOnly);
+                _overlay.ShowBubble(Loc.Text("Thanks\u2026"), actions: CloseOnly);
             }
-            var options = request.Options.Select(o => new GuideOverlay.Choice(o.Label, () =>
-            {
-                if (!request.MultiSelect) { Answer(o.Label, [o.Label]); return; }
-                if (!picked.Remove(o.Label)) picked.Add(o.Label);
-            })).ToList();
+            var (options, apply) = GuideOverlay.QuestionChoices(request, Answer);
             var actions = new List<GuideOverlay.Choice>();
-            if (request.MultiSelect) actions.Add(new("OK", () => Answer(string.Join(", ", picked), picked), ButtonKind.Primary));
+            if (apply != null) actions.Add(apply);
             actions.Add(new(Loc.Text("Close"), () => End("closed by the person"), ButtonKind.Quiet));
             _overlay.ShowBubble(request.Question, options, text => Answer(WithDrawing(text), []), request.Options.Count > 0 ? Loc.Text("Or type your answer") : Loc.Text("Type your answer"), actions);
         });

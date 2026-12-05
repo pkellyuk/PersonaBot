@@ -20,6 +20,7 @@
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="PersonaBot" />
+    <InternalsVisibleTo Include="PersonaBot.UI" />
     <!-- MIT. Only its bzip2 decoder: the voice models come as .tar.bz2 (VoiceModels). -->
     <PackageReference Include="SharpZipLib" Version="1.4.2" />
     <PackageReference Include="Markdig" Version="1.4.0" />

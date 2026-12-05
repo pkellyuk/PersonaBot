@@ -153,6 +153,7 @@ public sealed class MascotCompanion
     {
         _time += dt;
         if (_bot is not { } bot) return;
+        if (bot.ConversationLookAt != null) { SetTarget(null); return; }
         // A tour (or anything else queued) has the bot: stand aside.
         if (bot.Busy || bot.Held) { SetTarget(null); return; }
         if (_time - _personaCheckedAt > 0.5f)

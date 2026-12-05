@@ -421,7 +421,7 @@ public sealed partial class PersonaBotView
             RefreshChatList(); _prompt.Focus();
             SetStatus(resumed == null ? Loc.Format("Ready · {0} · {1} · Bots share this desktop", _persona.Name, _platform.MachineSummary(_vm!))
                 : _pauseReady ? Loc.Format("{0}'s goal is paused.", _persona.Name) : Loc.Format("{0} is still working on this.", _persona.Name));
-            if ((persona != null || clear) && state.Transcript.Count == 0) AddMessage("PersonaBot", Greeting());
+            if (resumed == null && (persona != null || clear) && state.Transcript.Count == 0) AddMessage("PersonaBot", Greeting());
             if (clear) SetStatus(Loc.Format("Chat cleared · {0} · {1}", _persona.Name, _platform.MachineSummary(_vm!)));
             Trace.WriteLine($"PersonaBotView.SwitchChatAsync exit: {next}");
         }

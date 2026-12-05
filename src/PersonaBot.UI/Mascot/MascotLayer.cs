@@ -65,6 +65,7 @@ public sealed class MascotLayer : Control, ICustomHitTest
 
     /// <summary>Each animation frame, before the bots move, with the seconds since the last.</summary>
     public event Action<float>? Frame;
+    public event Action<MascotActor>? ActorTapped;
 
     /// <summary>Puts a bot on the layer at <paramref name="at"/> and starts the animation.</summary>
     public MascotActor Add(string name, MascotModel model, Vector2 at, float height = 110)
@@ -427,6 +428,7 @@ public sealed class MascotLayer : Control, ICustomHitTest
             var line = Loc.Text(PokeLines[Random.Shared.Next(PokeLines.Length)]);
             Trace.WriteLine($"MascotLayer.OnPointerReleased: {actor.Name} poked");
             actor.Poke(Quiet ? null : line);
+            ActorTapped?.Invoke(actor);
             return;
         }
         // Thrown at the speed the pointer was moving over its last tenth of a second.

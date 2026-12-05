@@ -367,6 +367,15 @@
   <data name="Aquarium" xml:space="preserve">
     <value>水族馆</value>
   </data>
+  <data name="Ask Manager" xml:space="preserve">
+    <value>询问主管</value>
+  </data>
+  <data name="Ask a question or describe work to assign" xml:space="preserve">
+    <value>提问或描述要分配的工作</value>
+  </data>
+  <data name="Ask bot" xml:space="preserve">
+    <value>询问机器人</value>
+  </data>
   <data name="Ask me what to do next." xml:space="preserve">
     <value>问问我下一步该做什么。</value>
   </data>
@@ -379,8 +388,20 @@
   <data name="Ask something else" xml:space="preserve">
     <value>问点别的</value>
   </data>
+  <data name="Ask {0}" xml:space="preserve">
+    <value>询问{0}</value>
+  </data>
   <data name="Ask {0} to work on the main display, your own desktop, instead of its own screen: you see it work beside your windows" xml:space="preserve">
     <value>让 {0} 改在主显示器（也就是你自己的桌面）上工作，而不是在它自己的屏幕上：你会看到它在你的窗口旁边工作</value>
+  </data>
+  <data name="Asked the worker to check what is holding up the goal." xml:space="preserve">
+    <value>已让机器人检查目标进度受阻的原因。</value>
+  </data>
+  <data name="Assign as new goal" xml:space="preserve">
+    <value>分配为新目标</value>
+  </data>
+  <data name="Assign typed task" xml:space="preserve">
+    <value>分配输入的任务</value>
   </data>
   <data name="At least {0} characters" xml:space="preserve">
     <value>至少 {0} 个字符</value>
@@ -492,6 +513,9 @@
   </data>
   <data name="Bot" xml:space="preserve">
     <value>机器人</value>
+  </data>
+  <data name="Bot chat to review" xml:space="preserve">
+    <value>要检查的机器人对话</value>
   </data>
   <data name="Bot control" xml:space="preserve">
     <value>机器人控制</value>
@@ -615,6 +639,9 @@
   </data>
   <data name="Chats across personas" xml:space="preserve">
     <value>所有角色的聊天</value>
+  </data>
+  <data name="Check progress and flag blockers on the selected bot's goals." xml:space="preserve">
+    <value>检查所选机器人的目标进度，并指出遇到的障碍。</value>
   </data>
   <data name="Check the Firefox installation and the desktop service log." xml:space="preserve">
     <value>请检查 Firefox 的安装情况和桌面服务日志。</value>
@@ -882,6 +909,9 @@
   </data>
   <data name="Complete the task" xml:space="preserve">
     <value>完成整个任务</value>
+  </data>
+  <data name="Completed" xml:space="preserve">
+    <value>已完成</value>
   </data>
   <data name="Confirm before clearing this chat’s history" xml:space="preserve">
     <value>清空此聊天的历史记录前先确认</value>
@@ -1269,6 +1299,9 @@
   </data>
   <data name="Dismiss" xml:space="preserve">
     <value>忽略</value>
+  </data>
+  <data name="Dismiss Manager" xml:space="preserve">
+    <value>让主管离开</value>
   </data>
   <data name="Display :{0} keeps dropping its connection: {1}" xml:space="preserve">
     <value>显示器 :{0} 的连接不断中断：{1}</value>
@@ -1690,6 +1723,9 @@
   <data name="Forward the external TCP port to this PC’s phone listener on port {0}." xml:space="preserve">
     <value>请将外部 TCP 端口转发到这台电脑上手机侦听器所用的端口 {0}。</value>
   </data>
+  <data name="Frame delay" xml:space="preserve">
+    <value>帧间隔</value>
+  </data>
   <data name="Free space unknown" xml:space="preserve">
     <value>可用空间未知</value>
   </data>
@@ -1937,6 +1973,12 @@
   <data name="How can I help you?" xml:space="preserve">
     <value>有什么可以帮你的？</value>
   </data>
+  <data name="How are you doing on your goals?" xml:space="preserve">
+    <value>你的目标进展如何？</value>
+  </data>
+  <data name="How is this bot doing on its goals?" xml:space="preserve">
+    <value>这个机器人的目标进展如何？</value>
+  </data>
   <data name="How much the model can read. The chat is compacted (older messages summarised) as it nears this." xml:space="preserve">
     <value>模型可读取的内容量。聊天接近此上限时会被压缩（较早的消息会被总结为摘要）。</value>
   </data>
@@ -1948,6 +1990,9 @@
   </data>
   <data name="I agree — turn off Safe mode" xml:space="preserve">
     <value>我同意，关闭安全模式</value>
+  </data>
+  <data name="I can assign work and follow it through to verified completion." xml:space="preserve">
+    <value>我可以分配工作，并跟进到验证完成为止。</value>
   </data>
   <data name="I can't guide you just now: the Linux computer isn't ready. Try again in a moment." xml:space="preserve">
     <value>我现在没法带你操作：Linux 计算机还没准备好。请稍后再试。</value>
@@ -1990,6 +2035,9 @@
   </data>
   <data name="Icons only" xml:space="preserve">
     <value>仅显示图标</value>
+  </data>
+  <data name="Idle" xml:space="preserve">
+    <value>空闲</value>
   </data>
   <data name="Image" xml:space="preserve">
     <value>图片</value>
@@ -2360,6 +2408,15 @@
   <data name="Manage chat" xml:space="preserve">
     <value>管理聊天</value>
   </data>
+  <data name="Manage goals" xml:space="preserve">
+    <value>管理目标</value>
+  </data>
+  <data name="Manage this goal" xml:space="preserve">
+    <value>管理此目标</value>
+  </data>
+  <data name="Manager" xml:space="preserve">
+    <value>主管</value>
+  </data>
   <data name="Max context tokens" xml:space="preserve">
     <value>最大上下文令牌数</value>
   </data>
@@ -2648,6 +2705,9 @@
   <data name="Open PersonaBot" xml:space="preserve">
     <value>打开 PersonaBot</value>
   </data>
+  <data name="Open PersonaBot with a saved bot chat to start a review." xml:space="preserve">
+    <value>在 PersonaBot 中打开一个已保存的机器人对话以开始检查。</value>
+  </data>
   <data name="Open [[issue status]]" xml:space="preserve">
     <value>待处理</value>
   </data>
@@ -2662,6 +2722,9 @@
   </data>
   <data name="Open a saved chat to track goals." xml:space="preserve">
     <value>打开已保存的聊天即可跟踪目标。</value>
+  </data>
+  <data name="Open bot chat" xml:space="preserve">
+    <value>打开机器人对话</value>
   </data>
   <data name="Open folder" xml:space="preserve">
     <value>打开文件夹</value>
@@ -3101,6 +3164,9 @@
   <data name="Recorded by you" xml:space="preserve">
     <value>由你录制</value>
   </data>
+  <data name="Recorded timing" xml:space="preserve">
+    <value>原始录制间隔</value>
+  </data>
   <data name="Recording" xml:space="preserve">
     <value>录制</value>
   </data>
@@ -3338,6 +3404,9 @@
   <data name="Resume goal" xml:space="preserve">
     <value>继续目标</value>
   </data>
+  <data name="Resume management" xml:space="preserve">
+    <value>恢复管理</value>
+  </data>
   <data name="Retry" xml:space="preserve">
     <value>重试</value>
   </data>
@@ -3355,6 +3424,9 @@
   </data>
   <data name="Reviewed {0}/{1} · {2} classified" xml:space="preserve">
     <value>已检查 {0}/{1} · 已分类 {2}</value>
+  </data>
+  <data name="Reviewing the bot's work…" xml:space="preserve">
+    <value>正在检查机器人的工作…</value>
   </data>
   <data name="Revoke" xml:space="preserve">
     <value>撤销</value>
@@ -3704,6 +3776,9 @@
   <data name="Shutting down…" xml:space="preserve">
     <value>正在关机…</value>
   </data>
+  <data name="Skip long pauses" xml:space="preserve">
+    <value>缩短长时间停顿</value>
+  </data>
   <data name="Skipped" xml:space="preserve">
     <value>已跳过</value>
   </data>
@@ -3902,6 +3977,9 @@
   <data name="Stop goal" xml:space="preserve">
     <value>停止目标</value>
   </data>
+  <data name="Stop managing" xml:space="preserve">
+    <value>停止管理</value>
+  </data>
   <data name="Stop recording" xml:space="preserve">
     <value>停止录制</value>
   </data>
@@ -3934,6 +4012,9 @@
   </data>
   <data name="Stop this chat’s background run before deleting it." xml:space="preserve">
     <value>请先停止此聊天的后台运行，再将其删除。</value>
+  </data>
+  <data name="Stop watching" xml:space="preserve">
+    <value>停止关注</value>
   </data>
   <data name="Stop {0}" xml:space="preserve">
     <value>停止 {0}</value>
@@ -3985,6 +4066,9 @@
   </data>
   <data name="Summarise the older messages now to free context" xml:space="preserve">
     <value>立即总结较早的消息以释放上下文</value>
+  </data>
+  <data name="Summon Manager" xml:space="preserve">
+    <value>召唤主管</value>
   </data>
   <data name="Swipe" xml:space="preserve">
     <value>滑动</value>
@@ -4066,6 +4150,9 @@
   </data>
   <data name="Talk to me: press, speak, and I'll listen until you pause" xml:space="preserve">
     <value>跟我说话：按下后开口，我会一直听到你停顿为止</value>
+  </data>
+  <data name="Talk to the bot manager (Ctrl+Shift+M)" xml:space="preserve">
+    <value>与机器人主管交谈（Ctrl+Shift+M）</value>
   </data>
   <data name="Talking over the bot (Silero speech detector)" xml:space="preserve">
     <value>开口打断机器人（Silero 语音检测器）</value>
@@ -4187,6 +4274,15 @@
   <data name="The Linux user name must be 2 to 24 small letters or digits, starting with a letter." xml:space="preserve">
     <value>Linux 用户名必须由 2 到 24 个小写字母或数字组成，并以字母开头。</value>
   </data>
+  <data name="The Manager could not load the goals." xml:space="preserve">
+    <value>主管无法加载目标。</value>
+  </data>
+  <data name="The Manager could not save the assignment." xml:space="preserve">
+    <value>主管无法保存分配。</value>
+  </data>
+  <data name="The Manager could not start the worker." xml:space="preserve">
+    <value>主管无法启动机器人。</value>
+  </data>
   <data name="The Next Generation AI Worker" xml:space="preserve">
     <value>新一代 AI 员工</value>
   </data>
@@ -4216,6 +4312,12 @@
   </data>
   <data name="The PC’s remote address is listed but unreachable." xml:space="preserve">
     <value>电脑的远程地址已登记，但无法连通。</value>
+  </data>
+  <data name="The bot did not return a complete reply." xml:space="preserve">
+    <value>机器人没有返回完整回复。</value>
+  </data>
+  <data name="The model couldn’t finish the review. Here’s the saved status." xml:space="preserve">
+    <value>模型未能完成检查。以下是已保存的状态。</value>
   </data>
   <data name="The previous turn is still stopping. Try Live again in a moment." xml:space="preserve">
     <value>上一轮仍在停止中。请稍后重新开启实时语音。</value>
@@ -4502,8 +4604,14 @@
   <data name="The saved session is empty." xml:space="preserve">
     <value>已保存的会话为空。</value>
   </data>
+  <data name="The scheduled check-in could not be completed." xml:space="preserve">
+    <value>未能完成定期检查。</value>
+  </data>
   <data name="The screen size is set per machine in the VM window. Setup downloads Linux and Firefox. No shared Windows folders or host tools. Standard VM networking supports public and local development sites." xml:space="preserve">
     <value>屏幕大小可在虚拟机窗口中为每台计算机单独设置。设置过程会下载 Linux 和 Firefox。不共享 Windows 文件夹，也不使用主机工具。标准的虚拟机网络支持访问公共网站和本地开发站点。</value>
+  </data>
+  <data name="The selected bot chat could not be opened. Try again when the workspace is ready." xml:space="preserve">
+    <value>无法打开所选机器人对话。请在工作区就绪后重试。</value>
   </data>
   <data name="The selected display is unavailable." xml:space="preserve">
     <value>所选显示器不可用。</value>
@@ -4576,6 +4684,12 @@
   </data>
   <data name="The voice helper stopped (see voice.log)." xml:space="preserve">
     <value>语音辅助程序已停止（请查看 voice.log）。</value>
+  </data>
+  <data name="The watched chat is no longer available." xml:space="preserve">
+    <value>正在跟进的对话已不可用。</value>
+  </data>
+  <data name="The worker stopped making measurable progress." xml:space="preserve">
+    <value>机器人已没有可衡量的进展。</value>
   </data>
   <data name="The {0} didn't work for this machine ({1}); using software emulation." xml:space="preserve">
     <value>{0} 无法用于这台计算机（{1}）；正在使用软件模拟。</value>
@@ -4711,6 +4825,9 @@
   </data>
   <data name="This goal cannot be started in its current state." xml:space="preserve">
     <value>此目标在当前状态下无法开始。</value>
+  </data>
+  <data name="This goal no longer exists." xml:space="preserve">
+    <value>此目标已不存在。</value>
   </data>
   <data name="This image has a fixed disk layout. RAM can be changed; disk growth is currently available for Ubuntu and Debian." xml:space="preserve">
     <value>此映像的磁盘布局是固定的。RAM 可以更改；目前仅 Ubuntu 和 Debian 支持扩大磁盘。</value>
@@ -5077,6 +5194,15 @@
   </data>
   <data name="Waiting for the last run of {0} to finish closing…" xml:space="preserve">
     <value>正在等待 {0} 的上一次运行完成关闭…</value>
+  </data>
+  <data name="Waiting for {0} to reply…" xml:space="preserve">
+    <value>正在等待{0}回复…</value>
+  </data>
+  <data name="Watch this chat" xml:space="preserve">
+    <value>关注此对话</value>
+  </data>
+  <data name="Watching {0} · {1} for changes in this session." xml:space="preserve">
+    <value>本次会话中正在关注 {0} · {1} 的变化。</value>
   </data>
   <data name="Website Tester" xml:space="preserve">
     <value>网站测试员</value>
@@ -5545,6 +5671,9 @@
   <data name="{0} is built in and can't be deleted." xml:space="preserve">
     <value>{0} 是内置角色，无法删除。</value>
   </data>
+  <data name="{0} is busy. Try again when this chat is idle." xml:space="preserve">
+    <value>{0}正在忙。请在此对话空闲后重试。</value>
+  </data>
   <data name="{0} is installed." xml:space="preserve">
     <value>{0} 已安装。</value>
   </data>
@@ -5578,6 +5707,9 @@
   <data name="{0} messages" xml:space="preserve">
     <value>{0} 条消息</value>
   </data>
+  <data name="{0} ms" xml:space="preserve">
+    <value>{0} 毫秒</value>
+  </data>
   <data name="{0} must be a whole number of tokens, or blank." xml:space="preserve">
     <value>{0} 必须是整数个令牌，或留空。</value>
   </data>
@@ -5589,6 +5721,9 @@
   </data>
   <data name="{0} recordings" xml:space="preserve">
     <value>{0} 项录制</value>
+  </data>
+  <data name="{0} replied" xml:space="preserve">
+    <value>{0}回复了</value>
   </data>
   <data name="{0} restarted itself; starting it again…" xml:space="preserve">
     <value>{0} 自行重启了；正在再次启动…</value>

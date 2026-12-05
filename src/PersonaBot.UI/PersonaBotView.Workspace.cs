@@ -63,7 +63,7 @@ public sealed partial class PersonaBotView
         var compact = _platform.PreferCompactLayout;
         var header = new Grid
         {
-            ColumnDefinitions = new ColumnDefinitions("*,Auto"),
+            ColumnDefinitions = new ColumnDefinitions(compact ? "*,Auto,Auto" : "*,Auto,*"),
             ColumnSpacing = 8, RowSpacing = 6, Margin = new Thickness(0, 0, 0, 16)
         };
         _workspaceHeader = header;
@@ -91,11 +91,14 @@ public sealed partial class PersonaBotView
         appBarFrame.VerticalAlignment = VerticalAlignment.Center;
         appBarFrame.HorizontalAlignment = HorizontalAlignment.Right;
         UiKit.QuietButtons(appBarFrame);
-        Grid.SetColumn(appBarFrame, 1);
+        Grid.SetColumn(appBarFrame, 2);
         header.Children.Add(appBarFrame);
         var brand = new StackPanel { Spacing = 4 };
         brand.Children.Add(BrandMarks.HeaderMark(compact));
         brand.Children.Add(_status); header.Children.Add(brand);
+        var manager = BuildManagerShortcut();
+        Grid.SetColumn(manager, 1);
+        header.Children.Add(manager);
         // The header, then the machine tabs (VmWorkspace puts its tab bar in the open tab's slot), above the body.
         var top = new StackPanel();
         top.Children.Add(header); top.Children.Add(TabBarSlot);
@@ -360,6 +363,7 @@ public sealed partial class PersonaBotView
             // Floating windows (the calendar) sit over the whole workspace below the header, above the chat.
             Grid.SetRow(_floatLayer, 1); Grid.SetColumnSpan(_floatLayer, Math.Max(1, root.ColumnDefinitions.Count)); root.Children.Add(_floatLayer);
         }
+        InitializeManagerSchedule(root);
         _workspace = root; Content = root; ApplyDesktopFullscreen();
         WorkspaceShown?.Invoke();
 
@@ -635,6 +639,7 @@ public sealed partial class PersonaBotView
     {
         "PersonaBot" => BotName,
         "You" => Loc.Text("You"),
+        "Manager" => Loc.Text("Manager"),
         "Error" => Loc.Text("Error"),
         "Tool" => Loc.Text("Tool"),
         "Result" => Loc.Text("Result"),
@@ -674,7 +679,7 @@ public sealed partial class PersonaBotView
         if (image != null) panel.Children.Add(new Image { Source = new Bitmap(new MemoryStream(image)), MaxHeight = 200, Stretch = Stretch.Uniform, HorizontalAlignment = HorizontalAlignment.Left });
         // Tagged with its role: the ↑/↓ arrows find your messages, and the Thinking / Tool calls boxes hide theirs.
         _messages.Children.Add(new Border { Tag = role, IsVisible = IsShown(role), Background = Brush(role switch { "You" => "#2C5EE8", "Tool" or "Result" => "#17382E", "Thinking" => "#221A3D", "Error" => "#4A1F28", _ => "#1B263B" }), BorderBrush = Brush("#2A3853"), BorderThickness = new Thickness(1), Padding = new Thickness(14, 10), Child = panel });
-        if (wasAtEnd || role == "You") Dispatcher.UIThread.Post(() => _scroll?.ScrollToEnd(), DispatcherPriority.Loaded);
+        if (wasAtEnd || role is "You" or "Manager") Dispatcher.UIThread.Post(() => _scroll?.ScrollToEnd(), DispatcherPriority.Loaded);
         // Minimised to the bot: new replies (not a reopened chat's history) pop up beside it.
         if (time == null && role is "PersonaBot" or "Error") ShowSpeech(role, text);
         if (time == null) NoteGuideSaid(role, text);
@@ -760,7 +765,8 @@ public sealed partial class PersonaBotView
 
     /// <summary>Runs one instruction (typed or from the queue), then lets the queue continue.</summary>
     private async Task StartRunAsync(string text, byte[]? image, IReadOnlyList<Automaton.Core.Models.ChatAttachment>? files = null,
-        string? goalId = null, Action<BookingOutcome, string?>? ended = null, bool fromVoice = false)
+        string? goalId = null, Action<BookingOutcome, string?>? ended = null, bool fromVoice = false,
+        bool statusQuestion = false, bool managedGoal = false)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(text);
         if (_chat == null)
@@ -770,16 +776,19 @@ public sealed partial class PersonaBotView
             return;
         }
         System.Diagnostics.Trace.WriteLine($"PersonaBotView.StartRunAsync enter: {text.Length} chars, image={image != null}, files={files?.Count ?? 0}, queued={_queue.Count}");
-        AppendMessage("You", WithFileNames(text, files), image ?? FirstImage(files));
-        ResumeDesktop();
-        _queueHeld = false;
+        AppendMessage(managedGoal ? "Manager" : "You", WithFileNames(text, files), image ?? FirstImage(files));
+        if (!statusQuestion)
+        {
+            ResumeDesktop();
+            if (!managedGoal) _queueHeld = false;
+        }
         // The run is its own: it may carry on in the background if the person switches away (PersonaBotView.Background.cs).
         var chat = _chat;
         var chatId = _chatStore?.ActiveId ?? chat.ChatId ?? "";
         var run = new ChatRun(_persona, _chatStore!, chatId, _chatStore?.Chats.FirstOrDefault(c => c.Id == chatId)?.Title ?? text,
             chat, CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token)) { GoalId = goalId };
         // The calendar already records scheduled runs, including failures before a chat opens.
-        var activityId = ended == null ? StartActivityLog(run, text) : null;
+        var activityId = ended == null || statusQuestion || managedGoal ? StartActivityLog(run, text) : null;
         FollowActivity(run);
         var emit = RunEmitter(run);
         _current = run;
@@ -799,9 +808,10 @@ public sealed partial class PersonaBotView
             var (aiText, images) = files is not { Count: > 0 } || _vm == null ? (text, new List<Automaton.Core.Models.ChatAttachment>())
                 : await GuestAttachments.MaterializeAsync(_vm.Shell, files, text, SetStatus, run.Cancel.Token, chat.Account);
             System.Diagnostics.Trace.WriteLine($"PersonaBotView.StartRunAsync: running chat {chatId} as {run.Persona.Id}, {images.Count} attachment(s) on the guest");
-            await Task.Run(() => chat.RunAsync(aiText, emit, run.Cancel.Token, image, images, goalId, fromVoice));
+            if (statusQuestion) await Task.Run(() => chat.AskStatusAsync(aiText, emit, run.Cancel.Token));
+            else await Task.Run(() => chat.RunAsync(aiText, emit, run.Cancel.Token, image, images, goalId, fromVoice));
             replied = true;
-            if (UsesHumanSpeech && !run.InBackground && !_guiding)
+            if (!statusQuestion && UsesHumanSpeech && !run.InBackground && !_guiding)
             {
                 // The run's messages are posted to the dispatcher. Speak only the latest reply once they have arrived.
                 await Dispatcher.UIThread.InvokeAsync(() =>
@@ -816,7 +826,7 @@ public sealed partial class PersonaBotView
         {
             cancelled = true;
             // Stop is the person's decision; a run cut short by closing or by a new message is only interrupted.
-            if (!_lifetime.IsCancellationRequested && !_immediatePending && !_closing)
+            if (!statusQuestion && !_lifetime.IsCancellationRequested && !_immediatePending && !_closing)
                 foreach (var stopped in chat.RunGoalIds) ChatGoals.EndRun(stopped, GoalRunState.Stopped, Loc.Text("You stopped this run."));
             System.Diagnostics.Trace.WriteLine($"PersonaBotView.StartRunAsync: stopped (immediate message pending={_immediatePending}, in the background={run.InBackground})");
             if (run.InBackground) emit("PersonaBot", Loc.Text("Stopped."));
@@ -835,7 +845,8 @@ public sealed partial class PersonaBotView
         }
         // Let the last posted reply land before classifying the result, on screen or in the background.
         await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
-        var needsAttention = replied && (chat.RunNeedsAttention || BotNewsFor(run.LastReply).Kind == BotNewsKind.NeedsYou);
+        var continuation = managedGoal && chat.GoalPausedAtContinuationBoundary;
+        var needsAttention = replied && !continuation && ((!statusQuestion && chat.RunNeedsAttention) || BotNewsFor(run.LastReply).Kind == BotNewsKind.NeedsYou);
         var outcome = failure != null ? BookingOutcome.Failed : cancelled ? BookingOutcome.Stopped
             : needsAttention ? BookingOutcome.NeedsAttention : BookingOutcome.Succeeded;
         if (activityId != null) FinishActivityLog(activityId, outcome, failure ?? run.LastReply);

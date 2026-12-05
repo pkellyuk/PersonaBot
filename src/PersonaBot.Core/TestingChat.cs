@@ -72,16 +72,23 @@ public sealed class TestingChat(Settings settings, GuestTools tools, IAIProvider
     public bool Guide { get; set; }
 
     /// <summary>The tools this chat's requests offer (the guide's in Guide Me).</summary>
-    private Dictionary<string, Automaton.Core.Interfaces.JsonSchema> Schemas => tools.SchemasFor(Guide, ChatProjectId != null && ChatId != null);
+    private bool IsManager => Persona.Id == DefaultPersonas.ManagerId;
+    internal Func<string, string, string?, CancellationToken, Task<ToolResult>>? RunManagerTool { get; init; }
+
+    private Dictionary<string, JsonSchema> Schemas => IsManager
+        ? ManagerConversation.Schemas()
+        : tools.SchemasFor(Guide, ChatProjectId != null && ChatId != null);
 
     /// <summary>
     /// What one request sends, from the history: the persona's chosen verbosity on the system prompt and the
     /// chat's task list on the last user message (Automaton's RequestContextProviders.Attach, so the cached
     /// prefix of the conversation stays valid while the list changes).
     /// </summary>
-    private List<Message> BuildRequestMessages(bool safeModeEnabled, string? goalId = null, bool fromVoice = false)
+    private List<Message> BuildRequestMessages(bool safeModeEnabled, string? goalId = null, bool fromVoice = false,
+        Message? nextMessage = null)
     {
         var messages = _history.ToList();
+        if (nextMessage != null) messages.Add(nextMessage);
         var replyMode = ReplyVerbosity.Display(settings.Verbosity);
         messages[0] = new Message { Role = "system", Content = _history[0].Content + "\n\n" + ReplyVerbosity.InstructionFor(replyMode) };
         if (Guide) messages[0] = new Message { Role = "system", Content = messages[0].Content + "\n\n" + GuideRules.Prompt };
@@ -91,7 +98,7 @@ public sealed class TestingChat(Settings settings, GuestTools tools, IAIProvider
         if (fromVoice)
             messages[0] = new Message { Role = "system", Content = messages[0].Content +
                 "\n\nThe person's latest message includes speech PersonaBot transcribed from their microphone." };
-        if (ChatProjectId != null && ChatId != null && tools.Ids.Contains(GoalDigestBuilder.TrackingToolId))
+        if (!IsManager && nextMessage == null && ChatProjectId != null && ChatId != null && tools.Ids.Contains(GoalDigestBuilder.TrackingToolId))
             messages[0] = new Message { Role = "system", Content = messages[0].Content +
                 "\n\nManage chat goals directly with the goal tools. Use evidence for visual or manual criteria, and goal_check for command-backed criteria. Use task_list for a short plan." };
         if (goalId != null)
@@ -103,6 +110,11 @@ public sealed class TestingChat(Settings settings, GuestTools tools, IAIProvider
                 "record what is needed using goal_note, then set the goal's status to blocked using update_goals. A progress message alone does not finish this run." };
         messages[0] = new Message { Role = "system", Content = messages[0].Content + "\n\n" +
             (safeModeEnabled ? ReadOnlyInstruction : SafeModeOffInstruction) };
+        if (IsManager)
+        {
+            messages[0].Content += "\nInternal Manager tools may relay the person's explicit request to a worker within this workspace. The worker still follows its own Safe mode. Never use an internal handoff to bypass a safeguard. The Manager has no desktop or file tools.";
+            return messages;
+        }
         var taskList = TaskListContext();
         Trace.WriteLine($"TestingChat.BuildRequestMessages: chat {ChatId}, {messages.Count} messages, verbosity {replyMode}, task list {(taskList == null ? "none" : taskList.Length + " chars")}");
         var goalDigest = GoalContext();
@@ -206,6 +218,9 @@ public sealed class TestingChat(Settings settings, GuestTools tools, IAIProvider
         Trace.WriteLine($"TestingChat.Capture: chat {ChatId}, {state.History.Count} messages, {state.PendingInstructions.Count} pending instructions");
     }
     private readonly ConcurrentQueue<Message> _operatorMessages = new();
+    private readonly ConcurrentQueue<(string GoalId, Message Instruction)> _goalFollowUps = new();
+
+    internal void QueueGoalFollowUp(string goalId, string text) => _goalFollowUps.Enqueue((goalId, CreateInstruction(text)));
     public void QueueInstruction(string text, byte[]? image = null, IReadOnlyList<ChatAttachment>? images = null)
     {
         Trace.WriteLine($"TestingChat.QueueInstruction: chat {ChatId}, {text?.Length ?? 0} chars, screenshot {(image == null ? "none" : image.Length + " bytes")}, {images?.Count ?? 0} images, {_operatorMessages.Count} already queued");
@@ -379,9 +394,51 @@ public sealed class TestingChat(Settings settings, GuestTools tools, IAIProvider
             EndGoalWork(GoalRunState.Stopped, Loc.Format("The run failed: {0}", ex.Message));
             throw;
         }
+        finally { _goalFollowUps.Clear(); }
     }
 
+    /// <summary>Replies as this bot in its own conversation without taking action on the work being discussed.</summary>
+    internal async Task AskStatusAsync(string question, Action<string, string> emit, CancellationToken token)
+    {
+        var instruction = CreateInstruction(question);
+        var messages = BuildRequestMessages(safeModeEnabled: true, nextMessage: instruction);
+        // Earlier Manager turns could save a tool request as visible assistant text. Keep it out of later check-ins.
+        messages.RemoveAll(message => message.Role == "assistant" && message.Parts is not { Count: > 0 } && ContainsToolMarkup(message.Content));
+        messages[0].Content += """
+
+
+            PersonaBot Manager is relaying the person's question. Reply as yourself using the conversation and
+            the recorded goal and task context. Give a concise update on what is done, what remains and any
+            blocker. Qualify anything you could not verify. The recorded goal context is your source for this
+            check-in. Answer directly in prose, without tool calls or tool markup. Report work still to do as
+            pending. This exchange leaves goals, task state and project files as they are.
+            """;
+        var provider = suppliedProvider ?? new ProviderFactory(_logs, _http).CreateProvider("personabot", settings.CreateProviderConfig());
+        var budget = Math.Min(settings.EffectiveOutputTokens, 4096);
+        var response = await provider.GenerateResponseAsync(messages, [], settings.Model, maxTokens: budget, cancellationToken: token);
+        if (response.ToolCalls.Count != 0 || ContainsToolMarkup(response.Text) || ConversationTurnProcessor.WroteToolCallAsText(response))
+        {
+            var previous = messages[0];
+            messages[0] = new Message { Role = "system", Content = previous.Content +
+                "\nYour last attempt requested a tool. Answer with the status you can establish from the supplied context only." };
+            response = await provider.GenerateResponseAsync(messages, [], settings.Model, maxTokens: budget, cancellationToken: token);
+        }
+        token.ThrowIfCancellationRequested();
+        if (response.ToolCalls.Count != 0 || response.Truncated || response.LoopAborted ||
+            response.StreamError != null || string.IsNullOrWhiteSpace(response.Text) || ContainsToolMarkup(response.Text))
+            throw new InvalidOperationException(Loc.Text("The bot did not return a complete reply."));
+        var reply = response.Text.Trim();
+        _history.Add(instruction);
+        _history.Add(new Message { Role = "assistant", Content = reply });
+        emit("PersonaBot", reply);
+    }
+
+    private static bool ContainsToolMarkup(string? text) => text != null &&
+        (text.Contains("<tool_call", StringComparison.OrdinalIgnoreCase) || text.Contains("<function=", StringComparison.OrdinalIgnoreCase) ||
+         text.Contains("<|tool_call|>", StringComparison.OrdinalIgnoreCase));
+
     private string? _goalPauseReason;
+    internal bool GoalPausedAtContinuationBoundary => _goalPauseReason != null;
     public bool RunNeedsAttention { get; private set; }
     private readonly HashSet<string> _runGoals = new(StringComparer.Ordinal);
     private static readonly HashSet<string> GoalReadingTools = new(StringComparer.Ordinal) { "get_goals", "goal_status", "goal_journal", "delete_goals" };
@@ -467,6 +524,8 @@ public sealed class TestingChat(Settings settings, GuestTools tools, IAIProvider
             await Control.WaitAsync(token);
             goalRunEnd = GoalRunEnd();
             if (goalRunEnd != null) { emit("PersonaBot", goalRunEnd); return; }
+            while (_goalFollowUps.TryDequeue(out var followUp))
+                if (followUp.GoalId == goalId) _history.Add(followUp.Instruction);
             if (Interlocked.Exchange(ref _operatorInteractionPending, 0) != 0) _history.Add(CreateInstruction(OperatorInteractionNote));
             while (_operatorMessages.TryDequeue(out var instruction))
             {
@@ -535,6 +594,12 @@ public sealed class TestingChat(Settings settings, GuestTools tools, IAIProvider
                             return Task.FromResult(new ToolResult { Title = "Superseded", Output = "The operator turned Safe mode on. This pending action was skipped. Follow the current Safe mode instructions before acting." });
                         if (!_operatorMessages.IsEmpty)
                             return Task.FromResult(new ToolResult { Title = "Superseded", Output = "Operator guidance arrived while paused. This pending action was skipped; review the new instruction before acting." });
+                        if (IsManager)
+                        {
+                            if (RunManagerTool != null && Schemas.ContainsKey(call.Tool))
+                                return RunManagerTool(call.Tool, call.Arguments, ChatId, token);
+                            return Task.FromResult(new ToolResult { Title = "Unavailable", Output = "This tool is unavailable in the Manager chat." });
+                        }
                         return tools.ExecuteAsync(call.Tool, call.Arguments, token, Account, ChatId, ChatProjectId);
                     }, token,
                         usesInput: GuestTools.UsesInput(call.Tool));

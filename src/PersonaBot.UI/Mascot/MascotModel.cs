@@ -13,7 +13,7 @@ public enum MascotFace { Open, Happy, Squeeze, Surprised }
 /// clipboard, the Coder's prompt eyes and &lt;/&gt; badge, the Accountant's waistcoat, bowtie, monocle and calculator,
 /// and a made-up persona's sparkle eyes and "+" badge.
 /// </summary>
-public enum MascotOutfit { Accountant, WebsiteTester, Researcher, AdminHelper, Coder, YourOwn }
+public enum MascotOutfit { Accountant, WebsiteTester, Researcher, AdminHelper, Coder, YourOwn, Manager }
 
 /// <summary>
 /// The PersonaBot mascot as a 3D model, built from the website's bot.html (same shapes, sizes, positions and colours),
@@ -49,6 +49,7 @@ public sealed class MascotModel
         MascotOutfit.Researcher => Palette.From(0x4F8CFF, 0xCFE0FF),
         MascotOutfit.AdminHelper => Palette.From(0x22C98F, 0xBFF7DF),
         MascotOutfit.Coder => Palette.From(0x9B7BFA, 0xE2D8FF),
+        MascotOutfit.Manager => new(0x171A22, 0x222632, 0x191D27, 0x11141D, 0xF4D18A, 0x080A10),
         _ => Palette.From(0xF472B6, 0xFFD3EA)
     };
 
@@ -60,6 +61,7 @@ public sealed class MascotModel
         "researcher" => MascotOutfit.Researcher,
         "admin-helper" => MascotOutfit.AdminHelper,
         "coder" => MascotOutfit.Coder,
+        "manager" => MascotOutfit.Manager,
         _ => MascotOutfit.YourOwn
     };
 
@@ -133,7 +135,9 @@ public sealed class MascotModel
 
         // Body: pivots at the hips.
         Body = Root.Add(new Node3D("body") { Position = new Vector3(0, 0.42f, 0) });
-        Body.Add(new Node3D("torso", Shapes.RoundedBox(0.86f, 0.74f, 0.62f, 0.24f, 6), Material3D.Plastic(c.Body)) { Position = new Vector3(0, 0.37f, 0) });
+        var torso = Material3D.Plastic(c.Body);
+        if (outfit == MascotOutfit.Manager) torso = torso with { Gloss = 0.9f, Roughness = 0.2f };
+        Body.Add(new Node3D("torso", Shapes.RoundedBox(0.86f, 0.74f, 0.62f, 0.24f, 6), torso) { Position = new Vector3(0, 0.37f, 0) });
 
         // The jetpack: two tanks on a back plate, nozzles below, flames that grow with thrust.
         var pack = Body.Add(new Node3D("jetpack") { Position = new Vector3(0, 0.36f, -0.36f) });
@@ -158,7 +162,9 @@ public sealed class MascotModel
         // Head.
         Neck = Body.Add(new Node3D("neck") { Position = new Vector3(0, 0.78f, 0) });
         Head = Neck.Add(new Node3D("head") { Position = new Vector3(0, 0.5f, 0) });
-        Head.Add(new Node3D("skull", Shapes.RoundedBox(1.26f, 1.04f, 0.92f, 0.3f, 8), Material3D.Plastic(c.Head)));
+        var shell = Material3D.Plastic(c.Head);
+        if (outfit == MascotOutfit.Manager) shell = shell with { Gloss = 0.9f, Roughness = 0.2f };
+        Head.Add(new Node3D("skull", Shapes.RoundedBox(1.26f, 1.04f, 0.92f, 0.3f, 8), shell));
         // The face screen: a flat panel just in front of the head. (A thin box sunk into the head, as bot.html has,
         // drew its hidden sides over the side of the head when the bot turned: painter's sorting has no depth buffer.)
         Head.Add(new Node3D("face", Shapes.Panel(0.98f, 0.7f, 0.18f), new Material3D(0x0B1020, Gloss: 0.5f, Roughness: 0.35f, DepthBias: 0.12f)) { Position = new Vector3(0, 0, 0.47f) });
@@ -326,6 +332,15 @@ public sealed class MascotModel
                     foreach (var tilt in new[] { 1f, -1f })
                         badge.Add(new Node3D("angle", Shapes.Box(0.08f, 0.025f, 0.01f), glyph) { Position = new Vector3(x, tilt * 0.028f, 0.02f), Rotation = new Vector3(0, 0, -side * tilt * 0.75f) });
                 badge.Add(new Node3D("slash", Shapes.Box(0.025f, 0.15f, 0.01f), glyph) { Position = new Vector3(0, 0, 0.02f), Rotation = new Vector3(0, 0, -0.35f) });
+                break;
+            }
+            case MascotOutfit.Manager:
+            {
+                Antenna.Visible = false;
+                var hat = Material3D.Plastic(c.Trim) with { Gloss = 0.85f, Roughness = 0.25f };
+                Head.Add(new Node3D("hat-brim", Shapes.Cylinder(0.48f, 0.48f, 0.065f, 32), hat) { Position = new Vector3(0, 0.48f, 0) });
+                Head.Add(new Node3D("hat-crown", Shapes.Cylinder(0.31f, 0.34f, 0.31f, 32), hat) { Position = new Vector3(0, 0.65f, 0) });
+                Head.Add(new Node3D("hat-band", Shapes.Cylinder(0.34f, 0.35f, 0.055f, 32), Material3D.Plastic(c.Glow)) { Position = new Vector3(0, 0.53f, 0) });
                 break;
             }
             default:

@@ -24,11 +24,15 @@ public sealed class Settings
     public Settings ForMachine(Machine machine)
     {
         var copy = (Settings)MemberwiseClone();
+        copy.KeepRunningInTrayChanged = null;
         copy.VerbosityChanged = null;
         var resources = MachineResources.Load(machine, this);
-        copy.MemoryMb = resources.MemoryMb; copy.DiskGb = resources.DiskGb;
+        copy.MemoryMb = LaunchVmMemoryLimitMb is { } limit ? Math.Min(resources.MemoryMb, limit) : resources.MemoryMb;
+        copy.DiskGb = resources.DiskGb;
         return copy;
     }
+
+    internal static int? LaunchVmMemoryLimitMb { get; set; }
     /// <summary>Set by the host before settings are read or written. Unset means no key can be stored.</summary>
     [JsonIgnore] public static IKeyStore? KeyStore { get; set; }
 
@@ -179,8 +183,21 @@ public sealed class Settings
     /// <summary>Which sections of the Settings window are open, by name; missing ones use their default.</summary>
     public Dictionary<string, bool> SettingsSections { get; set; } = [];
 
-    /// <summary>Keep the Windows app and its companion connection running when the window is closed.</summary>
-    public bool KeepRunningInTray { get; set; }
+    private bool _keepRunningInTray;
+
+    /// <summary>Show the Windows tray icon and keep the app running when its window is closed.</summary>
+    public bool KeepRunningInTray
+    {
+        get => _keepRunningInTray;
+        set
+        {
+            if (_keepRunningInTray == value) return;
+            _keepRunningInTray = value;
+            KeepRunningInTrayChanged?.Invoke();
+        }
+    }
+
+    public event Action? KeepRunningInTrayChanged;
 
     /// <summary>Suppress the pop-up, flash and chime when a bot calls the alert tool.</summary>
     public bool DoNotDisturb { get; set; }

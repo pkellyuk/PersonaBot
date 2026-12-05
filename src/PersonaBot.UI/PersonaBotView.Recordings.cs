@@ -417,6 +417,12 @@ public sealed partial class PersonaBotView
             var slider = new Slider { Minimum = 0, Maximum = frames.Count - 1, Value = 0, SmallChange = 1, LargeChange = 10, VerticalAlignment = VerticalAlignment.Center };
             var time = new TextBlock { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0), FontSize = 12 };
             var play = Button(Loc.Text("Play"), () => { }, ButtonKind.Primary, UiIcons.Play);
+            int[] delaysMs = [100, 250, 500, 1000, 2000, 5000];
+            var delay = RecordingPicker(Loc.Text("Frame delay"),
+                [Loc.Text("Skip long pauses"), Loc.Text("Recorded timing"), .. delaysMs.Select(ms => Loc.Format("{0} ms", ms))]);
+            ToolTip.SetTip(delay, Loc.Text("Frame delay"));
+            TimeSpan? fixedDelay = null;
+            var playbackOffsets = RecordingPlaybackOffsets(frames);
             var position = 0;
             void ShowFrame(int index)
             {
@@ -433,22 +439,45 @@ public sealed partial class PersonaBotView
                 time.Text = $"{Clock(frames[position].Offset)} / {Clock(frames[^1].Offset)}";
                 ShowSeen(frames[position].Index);
             }
-            playback = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(100) };
-            var started = Stopwatch.StartNew();
+            playback = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(25) };
+            var started = new Stopwatch();
             var startOffset = TimeSpan.Zero;
+            void RestartPlaybackClock()
+            {
+                startOffset = playbackOffsets[position];
+                started.Restart();
+            }
+            delay.SelectionChanged += (_, _) =>
+            {
+                var selected = delay.SelectedIndex;
+                if (selected < 0) return;
+                fixedDelay = selected >= 2 ? TimeSpan.FromMilliseconds(delaysMs[selected - 2]) : null;
+                playbackOffsets = RecordingPlaybackOffsets(frames, fixedDelay, skipLongPauses: selected == 0);
+                RestartPlaybackClock();
+            };
             playback.Tick += (_, _) =>
             {
                 var now = startOffset + started.Elapsed;
-                var next = frames.FindLastIndex(f => f.Offset <= now);
-                if (next != position && next >= 0) { ShowFrame(next); slider.Value = next; }
+                var next = position;
+                while (next + 1 < playbackOffsets.Length && playbackOffsets[next + 1] <= now)
+                {
+                    next++;
+                    if (fixedDelay.HasValue) break;
+                }
+                if (next != position)
+                {
+                    ShowFrame(next);
+                    slider.Value = next;
+                    if (fixedDelay.HasValue) RestartPlaybackClock();
+                }
                 if (position >= frames.Count - 1) { playback.Stop(); UiKit.SetText(play, Loc.Text("Play"), UiIcons.Play, iconColour: "ON_ACCENT"); }
             };
             play.Click += (_, _) =>
             {
                 Trace.WriteLine($"PersonaBotView.ShowRecording: {(playback.IsEnabled ? "Pause" : "Play")} clicked at frame {position} of {frames.Count}");
                 if (playback.IsEnabled) { playback.Stop(); UiKit.SetText(play, Loc.Text("Play"), UiIcons.Play, iconColour: "ON_ACCENT"); return; }
-                if (position >= frames.Count - 1) ShowFrame(0);
-                startOffset = frames[position].Offset; started.Restart();
+                if (position >= frames.Count - 1) { ShowFrame(0); slider.Value = 0; }
+                RestartPlaybackClock();
                 playback.Start(); UiKit.SetText(play, Loc.Text("Pause"), UiIcons.Pause, iconColour: "ON_ACCENT");
             };
             slider.PropertyChanged += (_, e) =>
@@ -457,12 +486,14 @@ public sealed partial class PersonaBotView
                 var index = (int)Math.Round(slider.Value);
                 if (index == position) return;
                 ShowFrame(index);
-                startOffset = frames[position].Offset; started.Restart();
+                RestartPlaybackClock();
             };
-            var controls = new DockPanel { Margin = new Thickness(0, 8, 0, 0) };
-            DockPanel.SetDock(play, Dock.Left); controls.Children.Add(play);
-            DockPanel.SetDock(time, Dock.Right); controls.Children.Add(time);
-            controls.Children.Add(slider);
+            var buttons = new WrapPanel { ItemSpacing = 6, LineSpacing = 4, Children = { play, delay } };
+            var scrubber = new DockPanel();
+            DockPanel.SetDock(time, Dock.Right);
+            scrubber.Children.Add(time);
+            scrubber.Children.Add(slider);
+            var controls = new StackPanel { Margin = new Thickness(0, 8, 0, 0), Children = { scrubber, buttons } };
             DockPanel.SetDock(actionBar, Dock.Bottom); content.Children.Add(actionBar);
             DockPanel.SetDock(controls, Dock.Bottom); content.Children.Add(controls);
             var start = Math.Max(0, frames.FindIndex(f => f.Index == startFrame));
@@ -488,6 +519,22 @@ public sealed partial class PersonaBotView
             image.Source = null;
         };
         return content;
+    }
+
+    internal static TimeSpan[] RecordingPlaybackOffsets(IReadOnlyList<(int Index, TimeSpan Offset)> frames,
+        TimeSpan? fixedDelay = null, bool skipLongPauses = true)
+    {
+        // The guest can go quiet for tens of seconds between frames. Shorten those holds
+        // during playback while keeping the recorded times for the scrubber and clock.
+        var longestHold = TimeSpan.FromSeconds(2);
+        var offsets = new TimeSpan[frames.Count];
+        for (var i = 1; i < frames.Count; i++)
+        {
+            var recordedGap = frames[i].Offset - frames[i - 1].Offset;
+            var gap = fixedDelay ?? (skipLongPauses && recordedGap > longestHold ? longestHold : recordedGap);
+            offsets[i] = offsets[i - 1] + gap;
+        }
+        return offsets;
     }
 
     private static string RecordingFrameLabel(FrameTags? frame)

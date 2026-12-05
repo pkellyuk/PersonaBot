@@ -367,6 +367,15 @@ La riparazione non ha superato la verifica. Il disco originale è stato tenuto.<
   <data name="Aquarium" xml:space="preserve">
     <value>Acquario</value>
   </data>
+  <data name="Ask Manager" xml:space="preserve">
+    <value>Chiedi al supervisore</value>
+  </data>
+  <data name="Ask a question or describe work to assign" xml:space="preserve">
+    <value>Fai una domanda o descrivi il lavoro da assegnare</value>
+  </data>
+  <data name="Ask bot" xml:space="preserve">
+    <value>Chiedi al bot</value>
+  </data>
   <data name="Ask me what to do next." xml:space="preserve">
     <value>Chiedimi cosa fare dopo.</value>
   </data>
@@ -379,8 +388,20 @@ La riparazione non ha superato la verifica. Il disco originale è stato tenuto.<
   <data name="Ask something else" xml:space="preserve">
     <value>Chiedi qualcos'altro</value>
   </data>
+  <data name="Ask {0}" xml:space="preserve">
+    <value>Chiedi a {0}</value>
+  </data>
   <data name="Ask {0} to work on the main display, your own desktop, instead of its own screen: you see it work beside your windows" xml:space="preserve">
     <value>Chiedi a {0} di lavorare sul display principale, sul tuo desktop, invece del suo schermo: lo vedi lavorare accanto alle finestre</value>
+  </data>
+  <data name="Asked the worker to check what is holding up the goal." xml:space="preserve">
+    <value>Al bot è stato chiesto di verificare cosa sta rallentando l’obiettivo.</value>
+  </data>
+  <data name="Assign as new goal" xml:space="preserve">
+    <value>Assegna come nuovo obiettivo</value>
+  </data>
+  <data name="Assign typed task" xml:space="preserve">
+    <value>Assegna l’attività scritta</value>
   </data>
   <data name="At least {0} characters" xml:space="preserve">
     <value>Almeno i caratteri {0}</value>
@@ -492,6 +513,9 @@ La riparazione non ha superato la verifica. Il disco originale è stato tenuto.<
   </data>
   <data name="Bot" xml:space="preserve">
     <value>Bot</value>
+  </data>
+  <data name="Bot chat to review" xml:space="preserve">
+    <value>Chat del bot da esaminare</value>
   </data>
   <data name="Bot control" xml:space="preserve">
     <value>Controllo del Bot</value>
@@ -615,6 +639,9 @@ La riparazione non ha superato la verifica. Il disco originale è stato tenuto.<
   </data>
   <data name="Chats across personas" xml:space="preserve">
     <value>Chat di tutti i bot</value>
+  </data>
+  <data name="Check progress and flag blockers on the selected bot's goals." xml:space="preserve">
+    <value>Verifica i progressi sugli obiettivi del bot selezionato e segnala gli ostacoli.</value>
   </data>
   <data name="Check the Firefox installation and the desktop service log." xml:space="preserve">
     <value>Controlla l'installazione di Firefox e il registro dei servizi desktop.</value>
@@ -882,6 +909,9 @@ La riparazione non ha superato la verifica. Il disco originale è stato tenuto.<
   </data>
   <data name="Complete the task" xml:space="preserve">
     <value>Completare l'attività</value>
+  </data>
+  <data name="Completed" xml:space="preserve">
+    <value>Completato</value>
   </data>
   <data name="Confirm before clearing this chat’s history" xml:space="preserve">
     <value>Confermare prima di cancellare la storia di questa chat</value>
@@ -1269,6 +1299,9 @@ La riparazione non ha superato la verifica. Il disco originale è stato tenuto.<
   </data>
   <data name="Dismiss" xml:space="preserve">
     <value>Deliberazione</value>
+  </data>
+  <data name="Dismiss Manager" xml:space="preserve">
+    <value>Congeda il supervisore</value>
   </data>
   <data name="Display :{0} keeps dropping its connection: {1}" xml:space="preserve">
     <value>Display:{0} continua a diminuire la sua connessione: {1}</value>
@@ -1690,6 +1723,9 @@ La riparazione non ha superato la verifica. Il disco originale è stato tenuto.<
   <data name="Forward the external TCP port to this PC’s phone listener on port {0}." xml:space="preserve">
     <value>Inoltrare la porta TCP esterna all'ascoltatore del telefono di questo PC sulla porta {0}.</value>
   </data>
+  <data name="Frame delay" xml:space="preserve">
+    <value>Intervallo tra fotogrammi</value>
+  </data>
   <data name="Free space unknown" xml:space="preserve">
     <value>Spazio libero sconosciuto</value>
   </data>
@@ -1936,6 +1972,12 @@ La riparazione non ha superato la verifica. Il disco originale è stato tenuto.<
   <data name="How can I help you?" xml:space="preserve">
     <value>Come posso aiutarla?</value>
   </data>
+  <data name="How are you doing on your goals?" xml:space="preserve">
+    <value>Come procedi con i tuoi obiettivi?</value>
+  </data>
+  <data name="How is this bot doing on its goals?" xml:space="preserve">
+    <value>Come procede questo bot con i suoi obiettivi?</value>
+  </data>
   <data name="How much the model can read. The chat is compacted (older messages summarised) as it nears this." xml:space="preserve">
     <value>Quanto può leggere il modello. La chat è compattata (i messaggi più vecchi riassunti) come si avvicina a questo.</value>
   </data>
@@ -1947,6 +1989,9 @@ La riparazione non ha superato la verifica. Il disco originale è stato tenuto.<
   </data>
   <data name="I agree — turn off Safe mode" xml:space="preserve">
     <value>Accetto — disattiva la modalità sicura</value>
+  </data>
+  <data name="I can assign work and follow it through to verified completion." xml:space="preserve">
+    <value>Posso assegnare il lavoro e seguirlo fino a verificarne il completamento.</value>
   </data>
   <data name="I can't guide you just now: the Linux computer isn't ready. Try again in a moment." xml:space="preserve">
     <value>Non posso guidarti proprio ora: il computer Linux non è pronto. Prova di nuovo in un momento.</value>
@@ -1989,6 +2034,9 @@ La riparazione non ha superato la verifica. Il disco originale è stato tenuto.<
   </data>
   <data name="Icons only" xml:space="preserve">
     <value>Solo le icone</value>
+  </data>
+  <data name="Idle" xml:space="preserve">
+    <value>Inattivo</value>
   </data>
   <data name="Image" xml:space="preserve">
     <value>Immagine</value>
@@ -2359,6 +2407,15 @@ La riparazione non ha superato la verifica. Il disco originale è stato tenuto.<
   <data name="Manage chat" xml:space="preserve">
     <value>Gestisci chat</value>
   </data>
+  <data name="Manage goals" xml:space="preserve">
+    <value>Gestisci gli obiettivi</value>
+  </data>
+  <data name="Manage this goal" xml:space="preserve">
+    <value>Gestisci questo obiettivo</value>
+  </data>
+  <data name="Manager" xml:space="preserve">
+    <value>Supervisore</value>
+  </data>
   <data name="Max context tokens" xml:space="preserve">
     <value>Token di contesto massimo</value>
   </data>
@@ -2647,6 +2704,9 @@ La riparazione non ha superato la verifica. Il disco originale è stato tenuto.<
   <data name="Open PersonaBot" xml:space="preserve">
     <value>Apri PersonaBot</value>
   </data>
+  <data name="Open PersonaBot with a saved bot chat to start a review." xml:space="preserve">
+    <value>Apri una chat del bot salvata in PersonaBot per avviare una verifica.</value>
+  </data>
   <data name="Open [[issue status]]" xml:space="preserve">
     <value>Aperto</value>
   </data>
@@ -2661,6 +2721,9 @@ La riparazione non ha superato la verifica. Il disco originale è stato tenuto.<
   </data>
   <data name="Open a saved chat to track goals." xml:space="preserve">
     <value>Aprire una chat salvata per tracciare gli obiettivi.</value>
+  </data>
+  <data name="Open bot chat" xml:space="preserve">
+    <value>Apri la chat del bot</value>
   </data>
   <data name="Open folder" xml:space="preserve">
     <value>Apri cartella</value>
@@ -3100,6 +3163,9 @@ La riparazione non ha superato la verifica. Il disco originale è stato tenuto.<
   <data name="Recorded by you" xml:space="preserve">
     <value>Registrato da te</value>
   </data>
+  <data name="Recorded timing" xml:space="preserve">
+    <value>Tempi originali</value>
+  </data>
   <data name="Recording" xml:space="preserve">
     <value>Registrazione</value>
   </data>
@@ -3337,6 +3403,9 @@ La riparazione non ha superato la verifica. Il disco originale è stato tenuto.<
   <data name="Resume goal" xml:space="preserve">
     <value>Riprendere l'obiettivo</value>
   </data>
+  <data name="Resume management" xml:space="preserve">
+    <value>Riprendi la gestione</value>
+  </data>
   <data name="Retry" xml:space="preserve">
     <value>Riprova</value>
   </data>
@@ -3354,6 +3423,9 @@ La riparazione non ha superato la verifica. Il disco originale è stato tenuto.<
   </data>
   <data name="Reviewed {0}/{1} · {2} classified" xml:space="preserve">
     <value>Recensione {0}/{1} · {2} classificato</value>
+  </data>
+  <data name="Reviewing the bot's work…" xml:space="preserve">
+    <value>Verifica del lavoro del bot in corso…</value>
   </data>
   <data name="Revoke" xml:space="preserve">
     <value>Revoke</value>
@@ -3703,6 +3775,9 @@ La riparazione non ha superato la verifica. Il disco originale è stato tenuto.<
   <data name="Shutting down…" xml:space="preserve">
     <value>Sta' zitto...</value>
   </data>
+  <data name="Skip long pauses" xml:space="preserve">
+    <value>Riduci le pause lunghe</value>
+  </data>
   <data name="Skipped" xml:space="preserve">
     <value>Scivolo</value>
   </data>
@@ -3901,6 +3976,9 @@ La riparazione non ha superato la verifica. Il disco originale è stato tenuto.<
   <data name="Stop goal" xml:space="preserve">
     <value>Smettere di mira</value>
   </data>
+  <data name="Stop managing" xml:space="preserve">
+    <value>Interrompi la gestione</value>
+  </data>
   <data name="Stop recording" xml:space="preserve">
     <value>Smettere di registrare</value>
   </data>
@@ -3933,6 +4011,9 @@ La riparazione non ha superato la verifica. Il disco originale è stato tenuto.<
   </data>
   <data name="Stop this chat’s background run before deleting it." xml:space="preserve">
     <value>Smettere di sfondo di questa chat eseguire prima di eliminarlo.</value>
+  </data>
+  <data name="Stop watching" xml:space="preserve">
+    <value>Interrompi il monitoraggio</value>
   </data>
   <data name="Stop {0}" xml:space="preserve">
     <value>Stop {0}</value>
@@ -3984,6 +4065,9 @@ La riparazione non ha superato la verifica. Il disco originale è stato tenuto.<
   </data>
   <data name="Summarise the older messages now to free context" xml:space="preserve">
     <value>Sommarizzare i messaggi più vecchi ora per il contesto libero</value>
+  </data>
+  <data name="Summon Manager" xml:space="preserve">
+    <value>Chiama il supervisore</value>
   </data>
   <data name="Swipe" xml:space="preserve">
     <value>Scorrimento</value>
@@ -4065,6 +4149,9 @@ La riparazione non ha superato la verifica. Il disco originale è stato tenuto.<
   </data>
   <data name="Talk to me: press, speak, and I'll listen until you pause" xml:space="preserve">
     <value>Parlami: stampa, parla, e ti ascolterò finché non ti fermerai</value>
+  </data>
+  <data name="Talk to the bot manager (Ctrl+Shift+M)" xml:space="preserve">
+    <value>Parla con il supervisore dei bot (Ctrl+Maiusc+M)</value>
   </data>
   <data name="Talking over the bot (Silero speech detector)" xml:space="preserve">
     <value>Parlare sul bot (Rilevatore vocale Silero)</value>
@@ -4186,6 +4273,15 @@ La riparazione non ha superato la verifica. Il disco originale è stato tenuto.<
   <data name="The Linux user name must be 2 to 24 small letters or digits, starting with a letter." xml:space="preserve">
     <value>Il nome utente Linux deve essere da 2 a 24 piccole lettere o cifre, a partire da una lettera.</value>
   </data>
+  <data name="The Manager could not load the goals." xml:space="preserve">
+    <value>Il supervisore non è riuscito a caricare gli obiettivi.</value>
+  </data>
+  <data name="The Manager could not save the assignment." xml:space="preserve">
+    <value>Il supervisore non è riuscito a salvare l’assegnazione.</value>
+  </data>
+  <data name="The Manager could not start the worker." xml:space="preserve">
+    <value>Il supervisore non è riuscito ad avviare il bot.</value>
+  </data>
   <data name="The Next Generation AI Worker" xml:space="preserve">
     <value>La prossima generazione AI Worker</value>
   </data>
@@ -4215,6 +4311,12 @@ La riparazione non ha superato la verifica. Il disco originale è stato tenuto.<
   </data>
   <data name="The PC’s remote address is listed but unreachable." xml:space="preserve">
     <value>L'indirizzo remoto del PC è elencato ma non raggiungibile.</value>
+  </data>
+  <data name="The bot did not return a complete reply." xml:space="preserve">
+    <value>Il bot non ha restituito una risposta completa.</value>
+  </data>
+  <data name="The model couldn’t finish the review. Here’s the saved status." xml:space="preserve">
+    <value>Il modello non ha completato la verifica. Ecco lo stato salvato.</value>
   </data>
   <data name="The previous turn is still stopping. Try Live again in a moment." xml:space="preserve">
     <value>Il turno precedente è ancora in fase di arresto. Riprova ad avviare la modalità Live tra poco.</value>
@@ -4501,8 +4603,14 @@ La riparazione non ha superato la verifica. Il disco originale è stato tenuto.<
   <data name="The saved session is empty." xml:space="preserve">
     <value>La sessione salvata è vuota.</value>
   </data>
+  <data name="The scheduled check-in could not be completed." xml:space="preserve">
+    <value>Non è stato possibile completare la verifica programmata.</value>
+  </data>
   <data name="The screen size is set per machine in the VM window. Setup downloads Linux and Firefox. No shared Windows folders or host tools. Standard VM networking supports public and local development sites." xml:space="preserve">
     <value>La dimensione dello schermo è impostata per macchina nella finestra della VM. Configurazione scarica Linux e Firefox. Nessuna cartella condivisa di Windows o strumenti host. La rete standard VM supporta siti di sviluppo pubblici e locali.</value>
+  </data>
+  <data name="The selected bot chat could not be opened. Try again when the workspace is ready." xml:space="preserve">
+    <value>Non è stato possibile aprire la chat del bot selezionata. Riprova quando l’area di lavoro è pronta.</value>
   </data>
   <data name="The selected display is unavailable." xml:space="preserve">
     <value>Il display selezionato non è disponibile.</value>
@@ -4575,6 +4683,12 @@ La riparazione non ha superato la verifica. Il disco originale è stato tenuto.<
   </data>
   <data name="The voice helper stopped (see voice.log)." xml:space="preserve">
     <value>L'aiutante vocale si è fermato (vedi voice.log).</value>
+  </data>
+  <data name="The watched chat is no longer available." xml:space="preserve">
+    <value>La chat monitorata non è più disponibile.</value>
+  </data>
+  <data name="The worker stopped making measurable progress." xml:space="preserve">
+    <value>Il bot ha smesso di fare progressi misurabili.</value>
   </data>
   <data name="The {0} didn't work for this machine ({1}); using software emulation." xml:space="preserve">
     <value>Il {0} non ha funzionato per questa macchina ({1}); utilizzando l'emulazione del software.</value>
@@ -4710,6 +4824,9 @@ La riparazione non ha superato la verifica. Il disco originale è stato tenuto.<
   </data>
   <data name="This goal cannot be started in its current state." xml:space="preserve">
     <value>Questo obiettivo non può essere avviato nel suo stato attuale.</value>
+  </data>
+  <data name="This goal no longer exists." xml:space="preserve">
+    <value>Questo obiettivo non esiste più.</value>
   </data>
   <data name="This image has a fixed disk layout. RAM can be changed; disk growth is currently available for Ubuntu and Debian." xml:space="preserve">
     <value>Questa immagine ha un layout fisso del disco. La RAM può essere cambiata; la crescita del disco è attualmente disponibile per Ubuntu e Debian.</value>
@@ -5076,6 +5193,15 @@ La riparazione non ha superato la verifica. Il disco originale è stato tenuto.<
   </data>
   <data name="Waiting for the last run of {0} to finish closing…" xml:space="preserve">
     <value>In attesa dell'ultima corsa di {0} per terminare la...</value>
+  </data>
+  <data name="Waiting for {0} to reply…" xml:space="preserve">
+    <value>In attesa della risposta di {0}…</value>
+  </data>
+  <data name="Watch this chat" xml:space="preserve">
+    <value>Monitora questa chat</value>
+  </data>
+  <data name="Watching {0} · {1} for changes in this session." xml:space="preserve">
+    <value>Monitoraggio delle modifiche a {0} · {1} per questa sessione.</value>
   </data>
   <data name="Website Tester" xml:space="preserve">
     <value>Tester del sito</value>
@@ -5542,6 +5668,9 @@ La riparazione non ha superato la verifica. Il disco originale è stato tenuto.<
   <data name="{0} is built in and can't be deleted." xml:space="preserve">
     <value>{0} è costruito e non può essere cancellato.</value>
   </data>
+  <data name="{0} is busy. Try again when this chat is idle." xml:space="preserve">
+    <value>{0} è occupato. Riprova quando questa chat è libera.</value>
+  </data>
   <data name="{0} is installed." xml:space="preserve">
     <value>{0} è installato.</value>
   </data>
@@ -5575,6 +5704,9 @@ La riparazione non ha superato la verifica. Il disco originale è stato tenuto.<
   <data name="{0} messages" xml:space="preserve">
     <value>Messaggi {0}</value>
   </data>
+  <data name="{0} ms" xml:space="preserve">
+    <value>{0} ms</value>
+  </data>
   <data name="{0} must be a whole number of tokens, or blank." xml:space="preserve">
     <value>{0} deve essere un numero intero di token, o vuoto.</value>
   </data>
@@ -5586,6 +5718,9 @@ La riparazione non ha superato la verifica. Il disco originale è stato tenuto.<
   </data>
   <data name="{0} recordings" xml:space="preserve">
     <value>Registrazioni {0}</value>
+  </data>
+  <data name="{0} replied" xml:space="preserve">
+    <value>{0} ha risposto</value>
   </data>
   <data name="{0} restarted itself; starting it again…" xml:space="preserve">
     <value>{0} si riavviò; ricominciando...</value>

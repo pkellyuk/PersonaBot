@@ -15,6 +15,26 @@ public sealed class RecordingTests
     private static readonly byte[] Jpeg = [0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3, 0xFF, 0xD9];
 
     [Fact]
+    public void ViewerSupportsShortenedPausesOriginalTimingAndFixedFrameDelays()
+    {
+        (int Index, TimeSpan Offset)[] frames =
+        [
+            (1, TimeSpan.FromMilliseconds(39)),
+            (2, TimeSpan.FromMilliseconds(6906)),
+            (3, TimeSpan.FromMilliseconds(32248)),
+            (4, TimeSpan.FromMilliseconds(32748))
+        ];
+
+        Assert.Equal(new[] { 0, 2000, 4000, 4500 }.Select(ms => TimeSpan.FromMilliseconds(ms)),
+            PersonaBotView.RecordingPlaybackOffsets(frames));
+        Assert.Equal(new[] { 0, 6867, 32209, 32709 }.Select(ms => TimeSpan.FromMilliseconds(ms)),
+            PersonaBotView.RecordingPlaybackOffsets(frames, skipLongPauses: false));
+        Assert.Equal(new[] { 0, 250, 500, 750 }.Select(ms => TimeSpan.FromMilliseconds(ms)),
+            PersonaBotView.RecordingPlaybackOffsets(frames, TimeSpan.FromMilliseconds(250)));
+        Assert.Equal(TimeSpan.FromMilliseconds(32748), frames[^1].Offset);
+    }
+
+    [Fact]
     public void AScreenshotIsSavedWithWhoAndWhy()
     {
         var store = new RecordingStore();

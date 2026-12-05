@@ -17,6 +17,10 @@ internal static class Program
     {
         System.Diagnostics.Trace.WriteLine($"Program.Main enter: {args.Length} argument(s)");
         Settings.QemuPathOverride = BundledQemu.ExecutablePath;
+        // Leave saved allocations intact when recovering on a host short of committed memory.
+        if (int.TryParse(Environment.GetEnvironmentVariable("PERSONABOT_VM_MEMORY_LIMIT_MB"), out var memoryLimit) &&
+            memoryLimit is >= 4096 and <= 131072)
+            Settings.LaunchVmMemoryLimitMb = memoryLimit;
         // "--data-dir <folder>": a separate PersonaBot with its own settings, chats and machines, e.g. to
         // try the setup wizard without touching the normal install.
         var dataAt = Array.IndexOf(args, "--data-dir");

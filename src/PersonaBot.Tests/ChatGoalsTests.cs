@@ -11,6 +11,26 @@ using Xunit;
 public sealed class ChatGoalsTests
 {
     [Fact]
+    public void ManagerCheckInsRespectWorkerStopsAndHumanDecisions()
+    {
+        var machineId = Guid.NewGuid().ToString("N");
+        Assert.Equal(new ManagerSupervision(), ManagerSupervision.Load(machineId));
+        var settings = new ManagerSupervision(ManagerMode.GetItDone, 12);
+        settings.Save(machineId);
+        Assert.Equal(settings, ManagerSupervision.Load(machineId));
+
+        var goal = new TrackedGoal { Status = GoalStatus.Active };
+        var paused = new GoalRun(GoalRunState.Paused, null);
+        Assert.True(ManagerSupervision.CanPromptAutomatically(goal, paused, needsHuman: false));
+        Assert.False(ManagerSupervision.CanPromptAutomatically(goal, paused, needsHuman: true));
+        Assert.False(ManagerSupervision.CanPromptAutomatically(goal, new GoalRun(GoalRunState.Stopped, null), needsHuman: false));
+        goal.Status = GoalStatus.Blocked;
+        Assert.False(ManagerSupervision.CanPromptAutomatically(goal, paused, needsHuman: false));
+        goal.Status = GoalStatus.Backlog;
+        Assert.False(ManagerSupervision.CanPromptAutomatically(goal, paused, needsHuman: false));
+    }
+
+    [Fact]
     public void ClearAchievedKeepsUnfinishedGoalsAndOtherChatsGoals()
     {
         var store = new ChatStore("clear-achieved-" + Guid.NewGuid().ToString("N"));

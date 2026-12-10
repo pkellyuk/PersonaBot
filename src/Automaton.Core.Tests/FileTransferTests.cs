@@ -25,7 +25,7 @@ public sealed class FileTransferTests : IDisposable
     private readonly string _sourceRoot;
     private readonly string _targetRoot;
     private readonly LoopbackTransport _senderTransport = new("sender-device", "RELAY");
-    private readonly LoopbackTransport _receiverTransport = new("receiver-device", "DESKTOP-DEMO");
+    private readonly LoopbackTransport _receiverTransport = new("receiver-device", "WORKSTATION");
     private readonly FileTransferService _sender;
     private readonly FileTransferService _receiver;
 

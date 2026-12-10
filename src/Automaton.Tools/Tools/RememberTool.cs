@@ -51,7 +51,7 @@ public class RememberTool : BaseTool<RememberToolParameters>
                 "Use it to pick a goal back up: what was tried, what was decided and why."),
             ["deviceId"] = Property("string",
                 "Optional. Remote Automaton peer to search instead of the local index. " +
-                "Accepts either the device ID (GUID) or the device name (e.g. 'desktop-demo'). " +
+                "Accepts either the device ID (GUID) or the device name (e.g. 'workstation'). " +
                 "When set, the query is forwarded to that device's local memory and its results are returned. " +
                 "Use this to recall things known by another machine on your network.")
         },

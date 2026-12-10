@@ -64,7 +64,7 @@ public class VpsTool : BaseTool<VpsToolParameters>
                 ["name"] = Property("string", "snapshot / restore / delete_snapshot: the snapshot's name."),
                 ["description"] = Property("string", "snapshot: what state it saves, so you know later which to restore."),
                 ["force"] = Property("boolean", "stop: power off at once instead of shutting down cleanly. Default false."),
-                ["host_path"] = Property("string", "copy_to / copy_from: full Windows path on this computer, e.g. C:\\Users\\developer\\Downloads\\report.pdf."),
+                ["host_path"] = Property("string", "copy_to / copy_from: full Windows path on this computer, e.g. C:\\Users\\Example\\Downloads\\report.pdf."),
                 ["guest_path"] = Property("string", "copy_to / copy_from: full Linux path in the VPS, e.g. /home/automaton/report.pdf."),
                 ["folder"] = Property("boolean", "copy_from: guest_path is a folder, copied with everything in it. (copy_to works that out itself.)")
             },

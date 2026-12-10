@@ -1,7 +1,7 @@
 """
 Automaton face server - FaceDetect's person identification, served over HTTP.
 
-The pipeline is the one in C:\\Users\\developer\\dev\\FaceDetect\\webcam_identification.py:
+The pipeline is the one in FaceDetect\\webcam_identification.py:
 YOLO26s finds people, InsightFace (antelopev2) finds faces and turns each into a 512-number
 embedding, and a face is named by cosine similarity against the registered people in
 known_people.json. The window, the keyboard and the tkinter dialog are replaced by HTTP, so
@@ -15,7 +15,7 @@ people. It is read with utf-8-sig (a file saved with a byte order mark is still 
 written without one, at the absolute path given by --db.
 
 Run by Automaton (FaceServerLauncher); by hand:
-    python -u face_server.py --folder C:\\Users\\developer\\dev\\FaceDetect --port 8095
+    python -u face_server.py --folder PATH_TO_FACEDETECT --port 8095
 """
 
 import argparse

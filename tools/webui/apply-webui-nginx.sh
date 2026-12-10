@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Applies the Automaton WebUI location block to the relay.example.com site.
-# Run with: sudo bash apply-webui-nginx.sh
+# Applies the Automaton WebUI location block to an nginx site.
+# Run with: sudo bash apply-webui-nginx.sh /etc/nginx/sites-available/SITE
 set -euo pipefail
 
-SITE=/etc/nginx/sites-available/relay.example.com
+SITE="${1:?Pass the path to the nginx site configuration}"
 BLOCK="$(dirname "$0")/nginx-webui.conf"
 
 [ -f "$BLOCK" ] || { echo "missing $BLOCK"; exit 1; }

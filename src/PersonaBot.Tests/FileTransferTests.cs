@@ -94,12 +94,12 @@ public sealed class FileTransferTests
     [Fact]
     public void TheFolderScriptQuotesItsPathsAndNeverLeavesTheConsole()
     {
-        var script = GuestFileTransfer.OpenFolderScript("developer", "/home/developer", "/home/developer/Downloads/PersonaBot/it's here");
+        var script = GuestFileTransfer.OpenFolderScript("workspaceuser", "/home/workspaceuser", "/home/workspaceuser/Downloads/PersonaBot/it's here");
         Assert.StartsWith("(", script.Trim());
         Assert.EndsWith(")", script.Trim());
         Assert.DoesNotContain("exit", script);
-        Assert.Contains("f='/home/developer/Downloads/PersonaBot/it'\"'\"'s here'", script);
-        Assert.Throws<ArgumentException>(() => GuestFileTransfer.OpenFolderScript("developer", "/home/developer", " "));
+        Assert.Contains("f='/home/workspaceuser/Downloads/PersonaBot/it'\"'\"'s here'", script);
+        Assert.Throws<ArgumentException>(() => GuestFileTransfer.OpenFolderScript("workspaceuser", "/home/workspaceuser", " "));
     }
 
     /// <summary>Runs the script in Git's bash with stand-ins for pgrep, runuser, setsid and the file managers.</summary>
@@ -125,7 +125,7 @@ public sealed class FileTransferTests
             if (installed.Length > 0) Stub(installed, "true");
             var unixStubs = "/" + stubs.Replace('\\', '/').Replace(":", "", StringComparison.Ordinal);
             var script = "export PATH=\"" + unixStubs + ":/usr/bin:/bin\"\n"
-                + GuestFileTransfer.OpenFolderScript("developer", "/home/developer", folder.Replace('\\', '/')).Replace("\r\n", "\n");
+                + GuestFileTransfer.OpenFolderScript("workspaceuser", "/home/workspaceuser", folder.Replace('\\', '/')).Replace("\r\n", "\n");
             var file = Path.Combine(root, "open.sh");
             File.WriteAllText(file, script);
             using var run = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(bash, [file]) { RedirectStandardOutput = true, RedirectStandardError = true })!;
@@ -135,7 +135,7 @@ public sealed class FileTransferTests
             var calls = File.Exists(log) ? File.ReadAllText(log) : "";
             if (installed.Length > 0)
             {
-                Assert.Contains("runuser -u developer -- env DISPLAY=:0 HOME=/home/developer", calls);
+                Assert.Contains("runuser -u workspaceuser -- env DISPLAY=:0 HOME=/home/workspaceuser", calls);
                 Assert.Contains($"setsid -f thunar {folder.Replace('\\', '/')}", calls);
             }
             else
@@ -156,7 +156,7 @@ public sealed class FileTransferTests
         var bash = new[] { @"C:\Program Files\Git\bin\bash.exe", "/bin/bash" }.FirstOrDefault(File.Exists);
         if (bash == null) return;
         var file = Path.Combine(Path.GetTempPath(), $"open-folder-{Guid.NewGuid():N}.sh");
-        File.WriteAllText(file, GuestFileTransfer.OpenFolderScript("developer", "/home/developer", "/no/such/folder").Replace("\r\n", "\n"));
+        File.WriteAllText(file, GuestFileTransfer.OpenFolderScript("workspaceuser", "/home/workspaceuser", "/no/such/folder").Replace("\r\n", "\n"));
         try
         {
             using var run = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(bash, [file]) { RedirectStandardOutput = true })!;

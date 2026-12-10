@@ -3,7 +3,7 @@
     Builds Automaton's VPS - the model's own computer (XVPS.md) - on this PC, from nothing.
 
 .DESCRIPTION
-    One run does what was done by hand on DESKTOP-DEMO on 22 Oct 2026, with every trap found then
+    One run does what was done by hand on WORKSTATION on 22 Oct 2026, with every trap found then
     already handled:
 
       1. Checks: VirtualBox 7.2 installed, no hypervisor holding the CPU, enough disk and memory,

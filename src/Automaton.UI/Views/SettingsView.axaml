@@ -433,7 +433,7 @@
                                                    FontWeight="SemiBold"
                                                    Foreground="{StaticResource TextSecondaryBrush}"/>
                                         <TextBox Text="{Binding MasterGuestLinkBase, Mode=TwoWay}"
-                                                 Watermark="https://relay.example.com"
+                                                 Watermark="https://relay.example.net"
                                                  Foreground="{StaticResource TextPrimaryBrush}"
                                                  Background="{StaticResource BgSecondaryBrush}"/>
                                         <TextBlock Text="Where invited guests open their link (right-click a chat, Invite a guest). Guests skip the approval prompt: the single-use link is their way in, and they reach only that one chat. Leave empty to use this machine's own name and port."

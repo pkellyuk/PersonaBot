@@ -5,12 +5,12 @@ rem
 rem  Automaton posts captured audio to http://localhost:8081/inference by
 rem  default (Settings -> Voice Recognition -> Server URL to change it).
 rem
-rem  Only WHISPER_ROOT below should need editing on a new machine.
+rem  Set WHISPER_ROOT if your whisper.cpp checkout is in a different folder.
 rem ===========================================================================
 
 title Whisper Server
 
-set WHISPER_ROOT=C:\Users\developer\dev\whisper.cpp
+if not defined WHISPER_ROOT set "WHISPER_ROOT=%USERPROFILE%\dev\whisper.cpp"
 set PORT=8081
 set GPU_DEVICE=0
 set THREADS=8

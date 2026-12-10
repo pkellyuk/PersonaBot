@@ -29,7 +29,7 @@ public sealed class ConversationModelResolverTests
                 ["llamacpp"] = new ProviderConfig
                 {
                     Type = "openai-compatible",
-                    BaseUrl = "https://relay.example.com/v1",
+                    BaseUrl = "https://relay.example.net/v1",
                     DefaultModel = "qwen3.6",
                     Enabled = true
                 },

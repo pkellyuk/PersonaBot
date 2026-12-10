@@ -973,8 +973,8 @@ public sealed class MasterServerService : IAsyncDisposable, IScreenViewCoordinat
         }
 
         // A request to view another device's screen is that device's to answer. It used to be
-        // answered here whoever it was for: on 8 Oct 2026 DESKTOP-DEMO asked for TEST-PC's screen,
-        // this master (a Linux box that cannot capture) accepted on TEST-PC's behalf, TEST-PC never
+        // answered here whoever it was for: on 8 Oct 2026 WORKSTATION asked for SECONDARY's screen,
+        // this master (a Linux box that cannot capture) accepted on SECONDARY's behalf, SECONDARY never
         // heard of it, and the viewer sat on "Connecting to remote screen..." for good.
         if (IsForAnotherDevice(envelope))
         {

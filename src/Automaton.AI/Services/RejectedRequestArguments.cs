@@ -13,7 +13,7 @@ namespace Automaton.AI.Services;
 /// Thinking levels add fields that llama-server reads and hosted endpoints may not:
 /// <c>chat_template_kwargs</c> and <c>reasoning_budget_tokens</c>. Some hosted endpoints ignore
 /// what they do not know; Azure answers 400 "Unrecognized request argument supplied" and the turn
-/// fails (30 Oct 2026). The address cannot say which kind an endpoint is - relay.example.com is
+/// fails (30 Oct 2026). The address cannot say which kind an endpoint is - relay.example.net is
 /// llama-server behind a public name - so the endpoint's own answer decides. A field it refuses
 /// is dropped, and remembered until Automaton restarts, because a chat builds a new provider each
 /// turn and each of those would otherwise pay for the same refusal.

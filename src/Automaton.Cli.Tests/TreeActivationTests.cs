@@ -28,7 +28,7 @@ public sealed class TreeActivationTests : IDisposable
         Assert.True(task.IsCompleted, "Activation did not finish after UI processing."); task.GetAwaiter().GetResult(); Pump();
     }
     private void Activate(string state = "storm-state") => typeof(AppShell).GetMethod("OnProjectsTreeActivated", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(_shell,
-        [new ProjectsTreeSelection { RemoteDeviceId = "storm-fixture", RemoteDeviceName = "DESKTOP-DEMO", RemoteStateId = state, RemoteStateName = state }]);
+        [new ProjectsTreeSelection { RemoteDeviceId = "storm-fixture", RemoteDeviceName = "WORKSTATION", RemoteStateId = state, RemoteStateName = state }]);
     private ContentHost Content => Tui.Top.Subviews.OfType<ContentHost>().Single();
     private ComposerView Composer => (ComposerView)typeof(ChatPage).GetField("_inputField", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(_shell.Chat)!;
     private void Submit() => typeof(ChatPage).GetMethod("SubmitInput", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(_shell.Chat, null);
@@ -172,7 +172,7 @@ public sealed class TreeActivationTests : IDisposable
     public void Active_remote_selection_uses_the_visible_filtered_node_instead_of_its_unfiltered_original()
     {
         var topology = new DeviceTopologyService();
-        topology.UpdateTopology("master", [new ConnectedDeviceInfo { DeviceId = "storm-fixture", DeviceName = "DESKTOP-DEMO" }]);
+        topology.UpdateTopology("master", [new ConnectedDeviceInfo { DeviceId = "storm-fixture", DeviceName = "WORKSTATION" }]);
         using var cache = new RemoteTreeCache(null, topology);
         cache.ApplySnapshotForTest("storm-fixture", new RemoteTreeSnapshot
         {

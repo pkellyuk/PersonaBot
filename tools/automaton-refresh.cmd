@@ -15,7 +15,8 @@ REM build. Wanting to run what you have just changed is the usual reason for run
 REM this, and refusing to build it was the script protecting the git tree at the cost of
 REM the thing it exists to do.
 
-set REPO=C:\Users\developer\dev\Automaton
+if not defined AUTOMATON_REPO set "AUTOMATON_REPO=%USERPROFILE%\dev\Automaton"
+set "REPO=%AUTOMATON_REPO%"
 set APP=%REPO%\src\Automaton.Desktop\bin\Debug\net10.0-windows\Automaton.Desktop.exe
 
 title Automaton refresh

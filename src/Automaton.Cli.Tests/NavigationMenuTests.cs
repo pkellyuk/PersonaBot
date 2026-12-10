@@ -583,7 +583,7 @@ public sealed class NavigationMenuTests : IDisposable
     [Fact]
     public void A_remote_project_menu_does_not_offer_local_mutations_and_remote_open_retains_project_identity()
     {
-        var topology = new DeviceTopologyService(); topology.UpdateTopology("master", [new() { DeviceId = "storm-fixture", DeviceName = "DESKTOP-DEMO" }]);
+        var topology = new DeviceTopologyService(); topology.UpdateTopology("master", [new() { DeviceId = "storm-fixture", DeviceName = "WORKSTATION" }]);
         using var cache = new RemoteTreeCache(null, topology);
         cache.ApplySnapshotForTest("storm-fixture", new RemoteTreeSnapshot {
             Projects = [new() { Id = "remote-project", Name = "Remote", Path = "/peer", ThreadCount = 1 }],

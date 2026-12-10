@@ -1,4 +1,4 @@
-﻿$out = "C:\Users\developer\dev\Automaton\wear_report.txt"
+﻿$out = Join-Path $PSScriptRoot 'wear_report.txt'
 "=== Wear Report $(Get-Date) ===" | Out-File $out
 Get-PhysicalDisk | ForEach-Object {
   $d = $_

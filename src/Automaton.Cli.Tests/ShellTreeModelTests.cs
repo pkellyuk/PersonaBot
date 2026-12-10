@@ -431,17 +431,17 @@ public class ShellTreeModelTests
     public void ResolveDeviceDisplayName_keeps_friendly_name_and_falls_back_to_readable_label()
     {
         // Friendly name is shown as-is.
-        Assert.Equal("DESKTOP-DEMO", ShellTreeModel.ResolveDeviceDisplayName("DESKTOP-DEMO", "12345678-1234-4123-8123-123456789abc"));
-        Assert.Equal("Android Device", ShellTreeModel.ResolveDeviceDisplayName("Android Device", "12345678"));
+        Assert.Equal("WORKSTATION", ShellTreeModel.ResolveDeviceDisplayName("WORKSTATION", "3fb68ce0-442d-4bfc-b20e-a860e4cb7b3e"));
+        Assert.Equal("Android Device", ShellTreeModel.ResolveDeviceDisplayName("Android Device", "3fb68ce0"));
 
         // Blank name → readable fallback, never a bare truncated GUID.
-        var blank = ShellTreeModel.ResolveDeviceDisplayName("", "12345678-1234-4123-8123-123456789abc", "Desktop");
+        var blank = ShellTreeModel.ResolveDeviceDisplayName("", "3fb68ce0-442d-4bfc-b20e-a860e4cb7b3e", "Desktop");
         Assert.Contains("desktop device", blank);
-        Assert.Contains("12345678", blank);
+        Assert.Contains("3fb68ce0", blank);
         Assert.DoesNotContain("[", blank);
 
         // A GUID used as a name is treated as missing too.
-        var guidName = ShellTreeModel.ResolveDeviceDisplayName("12345678-1234-4123-8123-123456789abc", "12345678-1234-4123-8123-123456789abc");
+        var guidName = ShellTreeModel.ResolveDeviceDisplayName("3fb68ce0-442d-4bfc-b20e-a860e4cb7b3e", "3fb68ce0-442d-4bfc-b20e-a860e4cb7b3e");
         Assert.StartsWith("Device (", guidName);
     }
 
@@ -449,14 +449,14 @@ public class ShellTreeModelTests
     public void Build_uses_readable_fallback_for_device_with_blank_name()
     {
         var topology = new DeviceTopologyService();
-        topology.UpdateTopology("master", [new ConnectedDeviceInfo { DeviceId = "12345678-1234-4123-8123-123456789abc", DeviceName = "", Platform = "Desktop" }]);
+        topology.UpdateTopology("master", [new ConnectedDeviceInfo { DeviceId = "3fb68ce0-442d-4bfc-b20e-a860e4cb7b3e", DeviceName = "", Platform = "Desktop" }]);
 
         var roots = ShellTreeModel.Build(null, topology);
         var devices = Assert.Single(roots.Where(r => r.Key == "group:devices"));
         var deviceNode = Assert.Single(devices.Children.Where(c => c.Key.StartsWith("device:", StringComparison.Ordinal)));
 
         Assert.Contains("desktop device", deviceNode.DisplayName);
-        Assert.Contains("12345678", deviceNode.DisplayName);
+        Assert.Contains("3fb68ce0", deviceNode.DisplayName);
     }
 
     [Fact]

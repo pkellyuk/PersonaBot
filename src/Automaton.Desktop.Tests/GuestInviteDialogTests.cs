@@ -28,7 +28,7 @@ public sealed class GuestInviteDialogTests
         var closed = false;
         var dialog = new GuestInviteDialogViewModel(
             "Holiday plans",
-            (name, history) => Task.FromResult(new WebUiGuestInviteResult(true, "https://relay.example.com/guest/i/" + new string('a', 43), null, "A warning")),
+            (name, history) => Task.FromResult(new WebUiGuestInviteResult(true, "https://relay.example.net/guest/i/" + new string('a', 43), null, "A warning")),
             () => invites,
             id => { ended.Add(id); return true; },
             () => closed = true);
@@ -53,7 +53,7 @@ public sealed class GuestInviteDialogTests
         Pump();
         Assert.True(dialog.HasLink);
         Assert.True(dialog.HasWarning);
-        Assert.Contains(window.GetVisualDescendants().OfType<TextBox>(), box => (box.Text ?? string.Empty).StartsWith("https://relay.example.com/guest/i/", StringComparison.Ordinal));
+        Assert.Contains(window.GetVisualDescendants().OfType<TextBox>(), box => (box.Text ?? string.Empty).StartsWith("https://relay.example.net/guest/i/", StringComparison.Ordinal));
 
         // Making the link re-read the list, so the rows (and their buttons) are new ones.
         var end = window.GetVisualDescendants().OfType<Button>().Single(button => Equals(button.Content, "End") && button.IsVisible);

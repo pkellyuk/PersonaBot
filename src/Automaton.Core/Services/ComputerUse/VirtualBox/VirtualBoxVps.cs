@@ -684,7 +684,7 @@ public sealed class VirtualBoxVps : IVpsConnector
         AutomatonDebug.Log($"[VBOX] VirtualBoxVps.CopyToGuest: Entry - '{hostPath}' -> '{guestPath}'");
         if (string.IsNullOrWhiteSpace(hostPath) || !Path.IsPathFullyQualified(hostPath))
         {
-            throw new ArgumentException("host_path must be a full Windows path, e.g. C:\\Users\\developer\\file.txt.", nameof(hostPath));
+            throw new ArgumentException("host_path must be a full Windows path, e.g. C:\\Users\\Example\\file.txt.", nameof(hostPath));
         }
 
         if (string.IsNullOrWhiteSpace(guestPath) || !guestPath.Trim().StartsWith('/'))
@@ -714,7 +714,7 @@ public sealed class VirtualBoxVps : IVpsConnector
 
         if (string.IsNullOrWhiteSpace(hostPath) || !Path.IsPathFullyQualified(hostPath))
         {
-            throw new ArgumentException("host_path must be a full Windows path, e.g. C:\\Users\\developer\\file.txt.", nameof(hostPath));
+            throw new ArgumentException("host_path must be a full Windows path, e.g. C:\\Users\\Example\\file.txt.", nameof(hostPath));
         }
 
         var parent = Path.GetDirectoryName(Path.GetFullPath(hostPath));

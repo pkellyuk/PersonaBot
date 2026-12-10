@@ -1056,7 +1056,7 @@ public sealed class WebUiEndpointsTests : IAsyncLifetime
 
         public string BuildPermissionJson() =>
             PermissionPending
-                ? """{"event":"PermissionRequest","show":true,"title":"Permission Request: computer_use","message":"DESKTOP-DEMO wants to control the desktop","details":"reason: take a screenshot"}"""
+                ? """{"event":"PermissionRequest","show":true,"title":"Permission Request: computer_use","message":"WORKSTATION wants to control the desktop","details":"reason: take a screenshot"}"""
                 : """{"event":"PermissionRequest","show":false,"title":"","message":"","details":""}""";
 
         public Task RespondToPermissionAsync(bool granted)

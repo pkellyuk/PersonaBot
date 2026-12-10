@@ -369,7 +369,10 @@ FodyWeavers.xsd
 /src/Automaton.Tools/obj_codex
 /src/Automaton.UI/obj_codex
 .claude/settings.local.json
+.claude/launch.json
 .claude/worktrees/
+/.codex-attachments/
+/wear_report.txt
 
 # uiautomator dumps and screengrabs left behind by driving a device over adb
 /avd_ui*.xml

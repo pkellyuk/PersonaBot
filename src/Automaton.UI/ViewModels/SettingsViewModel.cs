@@ -219,7 +219,7 @@ public partial class SettingsViewModel : ViewModelBase
 
     /// <summary>
     /// The public address guest invite links start with (GUESTS.md), e.g.
-    /// <c>https://relay.example.com</c>. Empty means this machine's own name and port.
+    /// <c>https://relay.example.net</c>. Empty means this machine's own name and port.
     /// </summary>
     [ObservableProperty]
     private string _masterGuestLinkBase = string.Empty;

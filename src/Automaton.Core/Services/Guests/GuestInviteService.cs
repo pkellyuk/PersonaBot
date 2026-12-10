@@ -269,7 +269,7 @@ public sealed class GuestInviteService
     /// <summary>
     /// The link to hand the guest.
     /// </summary>
-    /// <param name="baseAddress">The public address guests reach, e.g. <c>https://relay.example.com</c>.</param>
+    /// <param name="baseAddress">The public address guests reach, e.g. <c>https://relay.example.net</c>.</param>
     /// <param name="token">The link token from <see cref="Create"/>.</param>
     public static string BuildLink(string baseAddress, string token)
     {

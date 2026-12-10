@@ -101,9 +101,9 @@ public sealed class TranscriptPresentationTests : IDisposable
     [Fact]
     public void Narrow_tables_keep_every_cell_with_column_labels_instead_of_clipping()
     {
-        const string table = "| Name | Result |\n| --- | --- |\n| DESKTOP-DEMO | Complete result |\n| Local | Ready |";
-        var wide = Text(table, 80); Assert.Contains("DESKTOP-DEMO", wide); Assert.Contains('┼', wide);
-        var narrow = Text(table, 15); Assert.Contains("Name: DESKTOP-DEMO", narrow); Assert.Contains("Result: Complete result", narrow);
+        const string table = "| Name | Result |\n| --- | --- |\n| WORKSTATION | Complete result |\n| Local | Ready |";
+        var wide = Text(table, 80); Assert.Contains("WORKSTATION", wide); Assert.Contains('┼', wide);
+        var narrow = Text(table, 15); Assert.Contains("Name: WORKSTATION", narrow); Assert.Contains("Result: Complete result", narrow);
         Assert.Contains("Name: Local", narrow); Assert.Contains("Result: Ready", narrow);
     }
 

@@ -197,8 +197,8 @@ public sealed class GuestInviteServiceTests : IDisposable
     }
 
     [Theory]
-    [InlineData("https://relay.example.com/", "machine", 8443, "https://relay.example.com")]
-    [InlineData("relay.example.com", "machine", 8443, "https://relay.example.com")]
+    [InlineData("https://relay.example.net/", "machine", 8443, "https://relay.example.net")]
+    [InlineData("relay.example.net", "machine", 8443, "https://relay.example.net")]
     [InlineData(null, "machine", 8443, "https://machine:8443")]
     [InlineData("", "machine", 443, "https://machine")]
     public void The_link_base_prefers_the_configured_address(string? configured, string machine, int port, string expected)

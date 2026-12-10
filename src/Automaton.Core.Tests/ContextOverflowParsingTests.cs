@@ -15,7 +15,7 @@ public sealed class ContextOverflowParsingTests
     public void Strata_IsRecognised_WithItsCounts()
     {
         var error = new HttpRequestException(
-            "HTTP BadRequest from https://relay.example.com/v1/chat/completions: {\"error\": {\"type\": \"invalid_request_error\", " +
+            "HTTP BadRequest from https://relay.example.net/v1/chat/completions: {\"error\": {\"type\": \"invalid_request_error\", " +
             "\"message\": \"prompt (121087 tokens) + max tokens (10000) exceeds the context (131072); requests are never truncated\"}}");
 
         Assert.True(ConversationTurnProcessor.TryParseContextOverflow(error, out var promptTokens, out var contextSize));

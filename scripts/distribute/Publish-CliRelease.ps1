@@ -29,8 +29,8 @@ released once.
 
 .EXAMPLE
 pwsh -NoProfile -File scripts/distribute/Publish-CliRelease.ps1
-pwsh -NoProfile -File scripts/distribute/Publish-CliRelease.ps1 -Upload
-pwsh -NoProfile -File scripts/distribute/Publish-CliRelease.ps1 -SiteOnly -Upload
+pwsh -NoProfile -File scripts/distribute/Publish-CliRelease.ps1 -Upload -Server deploy@release.example.net
+pwsh -NoProfile -File scripts/distribute/Publish-CliRelease.ps1 -SiteOnly -Upload -Server deploy@release.example.net
 #>
 [CmdletBinding(DefaultParameterSetName = 'Release')]
 param(
@@ -46,10 +46,15 @@ param(
     [Parameter(Mandatory, ParameterSetName = 'Site')]
     [switch]$SiteOnly,
 
-    [string]$Server = 'developer@192.0.2.11',
+    [string]$Server = $env:AUTOMATON_RELEASE_SERVER,
 
     [string]$SiteRoot = '/var/www/automaton.design'
 )
+
+if ($Upload -and [string]::IsNullOrWhiteSpace($Server))
+{
+    throw 'Specify -Server or set AUTOMATON_RELEASE_SERVER when using -Upload.'
+}
 
 . (Join-Path $PSScriptRoot '../cli/Common.ps1')
 Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.ZipFile, System.Formats.Tar

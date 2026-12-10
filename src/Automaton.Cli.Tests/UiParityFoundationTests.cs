@@ -32,7 +32,7 @@ public sealed class UiParityFoundationTests : IDisposable
     public void Search_preserves_ancestors_and_the_complete_remote_activation_identity()
     {
         var root = new ProjectsTreeItem("devices", "Devices", ProjectsTreeNodeType.Group);
-        var peer = new ProjectsTreeItem("storm", "DESKTOP-DEMO", ProjectsTreeNodeType.RemoteDevice, remoteDeviceId: "storm");
+        var peer = new ProjectsTreeItem("storm", "WORKSTATION", ProjectsTreeNodeType.RemoteDevice, remoteDeviceId: "storm");
         var chat = new ProjectsTreeItem("storm:chat", "Release checklist", ProjectsTreeNodeType.RemoteThread,
             remoteDeviceId: "storm", remoteStateId: "shared-id", remoteWorkingDirectory: "C:/work", canOpen: true);
         peer.Children.Add(chat); root.Children.Add(peer);
@@ -62,8 +62,8 @@ public sealed class UiParityFoundationTests : IDisposable
         using var shell = new AppShell(); shell.InitializeUi(); Application.Top.LayoutSubviews();
         var tree = Application.Top.Subviews.OfType<TreePane>().Single();
         var search = Descendants(tree).OfType<TextField>().Single(); search.SetFocus();
-        foreach (var letter in "desktop-demo") Application.Top.ProcessKey(new KeyEvent((Key)letter, new KeyModifiers()));
-        Assert.Equal("desktop-demo", search.Text.ToString()); Assert.True(tree.Visible);
+        foreach (var letter in "workstation") Application.Top.ProcessKey(new KeyEvent((Key)letter, new KeyModifiers()));
+        Assert.Equal("workstation", search.Text.ToString()); Assert.True(tree.Visible);
     }
 
     [Fact]

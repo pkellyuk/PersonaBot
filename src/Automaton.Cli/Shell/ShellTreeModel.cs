@@ -675,7 +675,7 @@ internal static class ShellTreeModel
     /// <summary>
     /// Resolves a readable device label, mirroring the desktop's display rule: the
     /// advertised name is shown as-is when present, otherwise a friendly fallback
-    /// ("Desktop device (12345678)") replaces the bare truncated GUID the old
+    /// ("Desktop device (3fb68ce0)") replaces the bare truncated GUID the old
     /// fallback produced.
     /// </summary>
     public static string ResolveDeviceDisplayName(string? deviceName, string? deviceId, string? platform = null)

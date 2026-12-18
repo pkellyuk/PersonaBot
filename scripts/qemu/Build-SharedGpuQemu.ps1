@@ -79,8 +79,17 @@ ninja install
 $scriptPath = Join-Path $SourceDirectory 'build-personabot-gpu.sh'
 [IO.File]::WriteAllText($scriptPath, $buildScript.Replace("`r`n", "`n"), [Text.UTF8Encoding]::new($false))
 $scriptUnix = $scriptPath.Replace('\', '/') -replace '^([A-Za-z]):', '/$1'
-& $bash -lc "bash '$scriptUnix'"
-if ($LASTEXITCODE) { throw 'QEMU build failed. See the output and build-personabot-gpu/meson-logs.' }
+# Keep the pinned base patch reusable across branches and existing build trees.
+$previewPatch = Join-Path $PSScriptRoot 'windows-preview.patch'
+git -C $SourceDirectory apply $previewPatch
+if ($LASTEXITCODE) { throw 'Could not apply the desktop preview patch.' }
+try {
+    & $bash -lc "bash '$scriptUnix'"
+    if ($LASTEXITCODE) { throw 'QEMU build failed. See the output and build-personabot-gpu/meson-logs.' }
+} finally {
+    git -C $SourceDirectory apply --reverse $previewPatch
+    if ($LASTEXITCODE) { throw 'Could not restore the base EGL source.' }
+}
 
 # Keep the runtime self-contained; never depend on a development shell's PATH at app launch.
 $runtimeBin = $InstallDirectory # QEMU's Windows layout installs executables at the prefix root.
@@ -88,6 +97,7 @@ Get-ChildItem -LiteralPath (Join-Path $MsysRoot 'ucrt64\bin') -Filter '*.dll' -F
     Copy-Item -Destination $runtimeBin
 Copy-Item -LiteralPath (Join-Path $MsysRoot 'ucrt64\share\licenses') -Destination (Join-Path $InstallDirectory 'share') -Recurse -Force
 Copy-Item -LiteralPath (Join-Path $SourceDirectory 'COPYING') -Destination (Join-Path $InstallDirectory 'COPYING.QEMU')
+Copy-Item -LiteralPath $previewPatch -Destination $InstallDirectory
 Copy-Item -LiteralPath $runtimePatch -Destination $InstallDirectory
 Copy-Item -LiteralPath $PSCommandPath -Destination $InstallDirectory
 @{
@@ -95,6 +105,7 @@ Copy-Item -LiteralPath $PSCommandPath -Destination $InstallDirectory
     SourceCommit = $sourceCommit
     RequiredFix = '02e8b5ecfe9abdab88a156f6e9370d22b8436a47'
     LocalBuildChange = 'Windows headless EGL shared contexts and GLES framebuffer allocation; 60 Hz VNC with damage wakeup; skip build-tree symlinks'
+    PreviewPatchSha256 = (Get-FileHash -LiteralPath $previewPatch -Algorithm SHA256).Hash
     RuntimePatchSha256 = (Get-FileHash -LiteralPath $runtimePatch -Algorithm SHA256).Hash
     BuiltUtc = [DateTimeOffset]::UtcNow.ToString('O')
     Target = 'x86_64-softmmu,aarch64-softmmu'

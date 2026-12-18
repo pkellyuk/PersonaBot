@@ -239,7 +239,7 @@ public sealed partial class PersonaBotView
             await _vm!.RestoreCheckpointAsync(snapshot.Tag, _lifetime.Token);
             Trace.WriteLine($"PersonaBotView.RestoreSnapshotAsync: {snapshot.Tag} loaded, telling the bot");
             var when = snapshot.Saved?.ToLocalTime().ToString("d MMM yyyy, HH:mm", Loc.Culture) ?? Loc.Text("an earlier time");
-            _chat?.QueueInstruction($"The operator restored the desktop snapshot '{snapshot.Name}' from {when}. Open windows, pages and files may differ from what you last saw. Call cu_begin and inspect a fresh cu_grid before acting.");
+            _chat?.QueueInstruction($"The operator restored the desktop snapshot '{snapshot.Name}' from {when}. Open windows, pages and files may differ from what you last saw. Call cu_begin and inspect its fresh thumbnail before acting.");
             AddMessage("PersonaBot", Loc.Format("Desktop restored to the snapshot '{0}' ({1}).", SnapshotStore.DisplayName(snapshot.Name), when));
             SnapshotMessage(Loc.Format("Restored '{0}'.", SnapshotStore.DisplayName(snapshot.Name)));
             SetStatus(Loc.Format("Snapshot restored · {0}", _platform.MachineSummary(_vm)));

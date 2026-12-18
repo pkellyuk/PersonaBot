@@ -263,7 +263,7 @@ public sealed class OwnScreenTests
         await tools.ExecuteAsync("cu_begin", """{"reason":"test"}""", CancellationToken.None, researcher);
         Assert.Equal(new[] { "researcher:3", "researcher:3" }, inUse);
 
-        await tools.ExecuteAsync("cu_click_at", """{"at":"100,50"}""", CancellationToken.None, researcher);
+        await tools.ExecuteAsync("cu_click_at", """{"at":"screen 100,50"}""", CancellationToken.None, researcher);
         Assert.Equal(new ScreenPoint(100, 50), Assert.Single(clicks));
     }
 

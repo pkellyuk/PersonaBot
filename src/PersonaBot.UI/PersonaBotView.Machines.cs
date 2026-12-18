@@ -334,7 +334,7 @@ public sealed partial class PersonaBotView
             return;
         }
         await StartVmAsync();
-        _chat?.QueueInstruction($"The operator switched the Linux computer to {machine.Name}. It is a different machine with its own disk: files and windows from before may not be here. Call cu_begin and inspect a fresh cu_grid before acting.");
+        _chat?.QueueInstruction($"The operator switched the Linux computer to {machine.Name}. It is a different machine with its own disk: files and windows from before may not be here. Call cu_begin and inspect its fresh thumbnail before acting.");
         if (_vmWindow?.IsOpen == true) ShowVmWindow();
         Trace.WriteLine($"PersonaBotView.SwitchMachineAsync exit: running {_machine?.Id}");
     }

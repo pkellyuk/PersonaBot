@@ -67,6 +67,7 @@ public static class ActivityText
             _ when tool.StartsWith("goal_", StringComparison.Ordinal) => Loc.Text("Updating goal progress"),
             "cu_move" => Loc.Text("Moving the pointer"),
             "cu_find" or "cu_find_text" => Arg("text") is { Length: > 0 } find ? Loc.Format("Looking for “{0}”", find) : Loc.Text("Looking for text on screen"),
+            "cu_numbered" => Loc.Text("Clicking on the screen"),
             _ when tool.Contains("click", StringComparison.Ordinal) => Loc.Text("Clicking on the screen"),
             _ when tool.StartsWith("cu_", StringComparison.Ordinal) => Loc.Text("Looking at the screen"),
             _ => Loc.Format("Using {0}", tool)

@@ -173,13 +173,7 @@ internal static class ComputerUseToolSupport
         return $"{precision}. If no marker is clearly on top of the target, call cu_grid with around=<nearest label> to zoom in; otherwise cu_click it.";
     }
 
-    /// <summary>
-    /// Result for an action that changed the screen. Deliberately does not return a
-    /// fresh view: the model asks for one when it needs it, and a screenshot after
-    /// every keystroke would exhaust the context window. What it does return is a
-    /// text account of what changed, which is often enough to know whether the action
-    /// worked without spending a view on it.
-    /// </summary>
+    /// <summary>Return visual feedback alongside the existing change report.</summary>
     /// <param name="action">How the change report names the action, e.g. "the click".</param>
     /// <param name="actionPoint">Where the pointer acted; null for keyboard input.</param>
     public static ToolResult BuildActionResult(
@@ -196,7 +190,7 @@ internal static class ComputerUseToolSupport
 
         if (report is null)
         {
-            lines.Add("The screen could not be compared before and after, so there is no account of what changed. Call cu_grid to see the result before acting again.");
+            lines.Add("The screen could not be compared before and after, so there is no account of what changed. Check the thumbnail before acting again.");
         }
         else
         {
@@ -205,7 +199,7 @@ internal static class ComputerUseToolSupport
             if (report.AnythingChanged)
             {
                 var validity = session.DescribeLabelValidity();
-                lines.Add(string.IsNullOrEmpty(validity) ? "Call cu_grid to see the result before acting again." : validity);
+                lines.Add(string.IsNullOrEmpty(validity) ? "Check the thumbnail before acting again." : validity);
             }
         }
 
@@ -221,12 +215,12 @@ internal static class ComputerUseToolSupport
             metadata["changedFraction"] = Math.Round(report.ChangedFraction, 4);
         }
 
-        return new ToolResult
+        return ComputerUseBeginTool.WithThumbnail(session, new ToolResult
         {
             Title = title,
             Output = string.Join(Environment.NewLine, lines),
             Metadata = metadata
-        };
+        }, report);
     }
 
 
@@ -372,7 +366,7 @@ public class ComputerUseBeginTool : BaseTool<ComputerUseBeginParameters>
     public override string Description =>
         "Take control of a computer's mouse and keyboard - Operator's desktop, or your own VPS with machine=vps. No approval is needed - call it whenever the task needs the screen. " +
         "You never work out pixel coordinates. For anything with a visible text label — a button, link, menu item, tab or list row — cu_click text=\"that text\" finds and clicks it in one call. " +
-        "For everything else, call cu_grid to see the screen with a labelled green grid drawn over it, " +
+        "Start with the automatic thumbnail. For precise targeting, call cu_grid to see the screen with a labelled green grid drawn over it, " +
         "name the label nearest your target to zoom in, and repeat until a marker sits on the target, then cu_click that label.";
 
     public override JsonSchema Parameters { get; }
@@ -427,11 +421,9 @@ public class ComputerUseBeginTool : BaseTool<ComputerUseBeginParameters>
             }
         }
 
-        lines.Add("Call cu_grid to see the screen.");
-
         AutomatonDebug.Log($"ComputerUseBeginTool.ExecuteInternalAsync: Exit - control of {_session.MachineDescription} granted over {monitors.Count} monitor(s)");
 
-        return Task.FromResult(new ToolResult
+        return Task.FromResult(WithThumbnail(_session, new ToolResult
         {
             Title = _session.IsOnVps ? "VPS control granted" : "Desktop control granted",
             Output = string.Join(Environment.NewLine, lines),
@@ -440,7 +432,39 @@ public class ComputerUseBeginTool : BaseTool<ComputerUseBeginParameters>
                 ["monitors"] = monitors.Count,
                 ["machine"] = _session.IsOnVps ? "vps" : "desktop"
             }
+        }));
+    }
+
+    public static ToolResult WithThumbnail(ComputerUseSession session, ToolResult result, ScreenChangeReport? report = null)
+    {
+        // A failed preview must never make a completed input look like it needs retrying.
+        GridView? view = null;
+        try
+        {
+            view = session.Thumbnail(report);
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogWarning($"Desktop preview failed: {ex.Message}");
+        }
+
+        if (view is null)
+        {
+            result.Output += Environment.NewLine + "Preview unavailable. Use cu_screenshot or cu_grid to inspect the screen.";
+            return result;
+        }
+
+        result.Metadata["imageWidth"] = view.ImageWidth;
+        result.Metadata["imageHeight"] = view.ImageHeight;
+        result.Output += Environment.NewLine + $"Whole desktop thumbnail ({view.ImageWidth}x{view.ImageHeight}), no new labels. " +
+            "For detail use cu_screenshot(region='screen'), or cu_grid(region='screen') then cu_grid(around='B2') to zoom.";
+        result.Attachments.Add(new ToolAttachment
+        {
+            Filename = "cu-thumbnail.jpg",
+            ContentType = view.MediaType,
+            Content = Convert.ToBase64String(view.ImageBytes)
         });
+        return result;
     }
 }
 
@@ -728,7 +752,7 @@ public class ComputerUseScreenshotTool : BaseTool<ComputerUseScreenshotParameter
 
     public override string Id => "cu_screenshot";
 
-    public override string Description => "Screenshot without the grid drawn on it. Use when the grid labels are covering the thing you are trying to identify. You cannot click from this view — call cu_grid to get labels back. Set showPointer=true after cu_move to see where the pointer actually landed: cu_move resolves a label to the same point cu_click would use, so a crosshair sitting on your target means the click will hit it. Worth the extra step when a target is small or you have lost track of where a zoom left you; skip it when a marker is plainly on the thing already.";
+    public override string Description => "Get a detailed screenshot. Set region to screen for the full desktop, even after zooming. Use when the grid labels are covering the thing you are trying to identify. You cannot click from this view — call cu_grid to get labels back. Set showPointer=true after cu_move to see where the pointer actually landed: cu_move resolves a label to the same point cu_click would use, so a crosshair sitting on your target means the click will hit it. Worth the extra step when a target is small or you have lost track of where a zoom left you; skip it when a marker is plainly on the thing already.";
 
     public override JsonSchema Parameters { get; }
 
@@ -744,7 +768,7 @@ public class ComputerUseScreenshotTool : BaseTool<ComputerUseScreenshotParameter
             ? null
             : _session.ParseRegion(parameters.Region);
 
-        var shot = _session.Screenshot(region, parameters.ShowPointer);
+        var shot = _session.Screenshot(region, parameters.ShowPointer, parameters.NativeSize);
         var captured = shot.Region;
 
         // A screenshot deliberately does not become the current view: it has no
@@ -796,7 +820,9 @@ public class ComputerUseClickTool : BaseTool<ComputerUseClickParameters>
 {
     private readonly ComputerUseSession _session;
 
-    public ComputerUseClickTool(ComputerUseSession session)
+    private readonly bool _gridOnly;
+
+    public ComputerUseClickTool(ComputerUseSession session, bool gridOnly = false)
     {
         _session = session ?? throw new ArgumentNullException(nameof(session));
 
@@ -809,11 +835,21 @@ public class ComputerUseClickTool : BaseTool<ComputerUseClickParameters>
                 ["button"] = Property("string", "Which button.", new List<string> { "left", "right", "middle" }),
                 ["count"] = Property("integer", "1 for a single click, 2 for a double click. Default 1.")
             });
+        _gridOnly = gridOnly;
+        if (gridOnly)
+        {
+            Parameters.Properties.Remove("text");
+            Parameters.Properties.Remove("region");
+            Parameters.Properties["label"] = Property("string", "Grid marker from the latest cu_grid, e.g. C4.");
+            Parameters.Required.Add("label");
+        }
     }
 
     public override string Id => "cu_click";
 
-    public override string Description =>
+    public override string Description => _gridOnly
+        ? "Click a marker from cu_grid. For picture coordinates use cu_click_at."
+        :
         "Click something. With text=\"…\" it finds that text on screen and clicks it in one call, when it appears exactly once. With label it clicks a grid marker or a cu_find_text match — " +
         "only call that when the marker is visibly on top of your target; if it is not, zoom in first or cu_peek it. " +
         "The result says what changed on screen afterwards, and where: use it to tell a click that worked from one that missed before deciding whether to click again.";
@@ -832,6 +868,9 @@ public class ComputerUseClickTool : BaseTool<ComputerUseClickParameters>
         var count = parameters.Count ?? 1;
         var hasLabel = !string.IsNullOrWhiteSpace(parameters.Label);
         var hasText = !string.IsNullOrWhiteSpace(parameters.Text);
+
+        if (_gridOnly && (hasText || !hasLabel))
+            throw new ArgumentException("Use a grid label or cu_click_at with picture coordinates.");
 
         if (hasLabel && hasText)
         {

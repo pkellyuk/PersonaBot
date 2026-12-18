@@ -1,3 +1,4 @@
+using SkiaSharp;
 using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
@@ -373,7 +374,7 @@ public static class CloudInstaller
 /// input. x86-64 uses q35 with SeaBIOS; ARM64 uses the virt machine with UEFI. Both run in software
 /// emulation (TCG) on Windows until WHPX is supported.
 /// </summary>
-public sealed class CloudRuntime : IGuestRuntime, IGuestDisplayStream, IQmpRuntime, IBotDisplayHost
+public sealed class CloudRuntime : IComputerPreview, IGuestRuntime, IGuestDisplayStream, IQmpRuntime, IBotDisplayHost
 {
     private readonly Machine _machine;
     private readonly Action<string> _progress;
@@ -602,6 +603,11 @@ public sealed class CloudRuntime : IGuestRuntime, IGuestDisplayStream, IQmpRunti
 
     /// <summary>Why WHPX was given up for this start, when it was; null otherwise.</summary>
     public string? AcceleratorFallback { get; private set; }
+
+    private QemuPreview? _preview;
+    public SKBitmap? TryCapturePreview() =>
+        SharedGpuEnabled && ScreenBounds is { Width: 1280, Height: 800 } && _process is { HasExited: false }
+            ? _preview?.Read() : null;
 
     public bool SharedGpuEnabled { get; private set; }
     public bool SharedGpuVerified { get; private set; }
@@ -979,6 +985,14 @@ public sealed class CloudRuntime : IGuestRuntime, IGuestDisplayStream, IQmpRunti
         {
             var info = new ProcessStartInfo(QemuFor(settings.QemuPath, _machine.Architecture)) { WorkingDirectory = _machine.Folder, UseShellExecute = false, CreateNoWindow = true, RedirectStandardError = true };
             QemuGraphics.ConfigureEnvironment(info, SharedGpuEnabled);
+            info.Environment.Remove("PERSONABOT_PREVIEW_MAP");
+            _preview?.Dispose();
+            _preview = null;
+            if (OperatingSystem.IsWindows() && SharedGpuEnabled && ScreenBounds is { Width: 1280, Height: 800 })
+            {
+                _preview = QemuPreview.TryCreate();
+                if (_preview != null) info.Environment["PERSONABOT_PREVIEW_MAP"] = _preview.Name;
+            }
             foreach (var arg in BuildArguments(_machine, CpuCount, MemoryMb, firmware, qmpPort, shellPort, Accelerator, SharedGpuEnabled, framebufferPort, sound, _botDisplayPorts, eventsPort)) info.ArgumentList.Add(arg);
             Trace.WriteLine($"CloudRuntime.StartAsync: launching with {Accelerator}");
             return info;
@@ -1538,6 +1552,7 @@ public sealed class CloudRuntime : IGuestRuntime, IGuestDisplayStream, IQmpRunti
             }
             await Transport.DisposeAsync();
             await Qmp.DisposeAsync();
+            _preview?.Dispose();
             if (_framebuffer != null) await _framebuffer.DisposeAsync();
             if (_errorPump != null) await _errorPump;
         }

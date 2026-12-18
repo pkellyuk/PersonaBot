@@ -478,7 +478,7 @@ public sealed partial class PersonaBotView
             if (!ReferenceEquals(_vm, vm))
             {
                 Trace.WriteLine("PersonaBotView.SwitchForBotAsync exit: the machine changed meanwhile");
-                return "The computer restarted while switching: call cu_begin and take a screenshot to see where you are.";
+                return "The computer restarted while switching: call cu_begin and inspect its thumbnail to see where you are.";
             }
             var viewMoved = false;
             isOpenBot = isOpenBot && account.ChatId == _chatStore?.ActiveId;
@@ -494,9 +494,9 @@ public sealed partial class PersonaBotView
                 : _frozen ? " The person's view is frozen, so they still see the frozen picture; they'll see it when they unfreeze."
                 : " The person is looking at another bot's chat; they'll see it if they open yours.";
             var told = own
-                ? $"You're on your own screen now: your computer-use tools, terminal and browser are there.{view} Call cu_begin, then take a fresh screenshot."
+                ? $"You're on your own screen now: your computer-use tools, terminal and browser are there.{view} Call cu_begin and inspect its fresh thumbnail."
                 : $"You're on the main display now (the person's own desktop): your computer-use tools, terminal and browser are there.{view} " +
-                  "Call cu_begin, then take a fresh screenshot. Leave their windows as they are unless the task needs them.";
+                  "Call cu_begin and inspect its fresh thumbnail. Leave their windows as they are unless the task needs them.";
             Trace.WriteLine($"PersonaBotView.SwitchForBotAsync exit: {account.User} on {(own ? "its own screen" : "the main display")}, view moved={viewMoved}");
             return told;
         }

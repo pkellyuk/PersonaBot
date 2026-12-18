@@ -23,7 +23,7 @@ public sealed class SwitchScreenTool : ITool
         "screen=\"own\": you work on your own screen and the person is shown it (\"show me your desktop\", or going back when an invited job on theirs is done). " +
         "screen=\"main\": you work on the main display, alongside their windows, only when the person specifically invites you (\"do it on my screen\"); " +
         "never move there by yourself. " +
-        "Afterwards call cu_begin and take a fresh screenshot. Only bots with a screen of their own can switch.";
+        "Afterwards call cu_begin and inspect its fresh thumbnail. Only bots with a screen of their own can switch.";
 
     public JsonSchema Parameters { get; } = new()
     {

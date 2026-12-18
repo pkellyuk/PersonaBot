@@ -56,6 +56,9 @@ public class ComputerUseZoomOutParameters
 
 public class ComputerUseScreenshotParameters
 {
+    [JsonPropertyName("nativeSize")]
+    public bool NativeSize { get; set; }
+
     [JsonPropertyName("region")]
     public string? Region { get; set; }
 

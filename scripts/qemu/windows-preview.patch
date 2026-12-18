@@ -1,0 +1,99 @@
+--- a/ui/egl-headless.c
++++ b/ui/egl-headless.c
+@@ -15,6 +15,11 @@
+     egl_fb guest_fb;
+     egl_fb cursor_fb;
+     egl_fb blit_fb;
++#ifdef _WIN32
++    egl_fb half_fb;
++    egl_fb preview_fb;
++    LONG *preview;
++#endif
+     bool y_0_top;
+     uint32_t pos_x;
+     uint32_t pos_y;
+@@ -39,6 +44,11 @@
+ {
+     egl_dpy *edpy = container_of(dcl, egl_dpy, dcl);
+ 
++#ifdef _WIN32
++    if (edpy->preview) {
++        InterlockedExchange(edpy->preview, 0);
++    }
++#endif
+     edpy->ds = new_surface;
+ }
+ 
+@@ -54,6 +64,15 @@
+ 
+     eglMakeCurrent(qemu_egl_display, EGL_NO_SURFACE,
+                    EGL_NO_SURFACE, qemu_egl_rn_ctx);
++#ifdef _WIN32
++    if (edpy->preview) {
++        InterlockedExchange(edpy->preview, 0);
++        UnmapViewOfFile(edpy->preview);
++        edpy->preview = NULL;
++    }
++    egl_fb_destroy(&edpy->half_fb);
++    egl_fb_destroy(&edpy->preview_fb);
++#endif
+     egl_fb_destroy(&edpy->guest_fb);
+     egl_fb_destroy(&edpy->blit_fb);
+ }
+@@ -150,6 +169,46 @@
+     edpy->pos_x = pos_x;
+     edpy->pos_y = pos_y;
+ }
++
++#ifdef _WIN32
++/* The main display shares an optional, GPU-filtered BGRA preview with its parent. */
++static void personabot_preview(egl_dpy *edpy)
++{
++    const char *name = getenv("PERSONABOT_PREVIEW_MAP");
++    if (!name || qemu_console_get_index(edpy->dcl.con) != 0) {
++        return;
++    }
++    if (edpy->blit_fb.width != 1280 || edpy->blit_fb.height != 800) {
++        if (edpy->preview) {
++            InterlockedExchange(edpy->preview, 0);
++        }
++        return;
++    }
++    if (!edpy->preview) {
++        HANDLE map = OpenFileMappingA(FILE_MAP_WRITE, FALSE, name);
++        if (!map) {
++            return;
++        }
++        edpy->preview = MapViewOfFile(map, FILE_MAP_WRITE, 0, 0, 4 + 320 * 200 * 4);
++        CloseHandle(map);
++        if (!edpy->preview) {
++            return;
++        }
++        egl_fb_setup_new_tex(&edpy->half_fb, 640, 400);
++        egl_fb_setup_new_tex(&edpy->preview_fb, 320, 200);
++    }
++    egl_fb_blit(&edpy->half_fb, &edpy->blit_fb, false);
++    egl_fb_blit(&edpy->preview_fb, &edpy->half_fb, false);
++    glBindFramebuffer(GL_READ_FRAMEBUFFER, edpy->preview_fb.framebuffer);
++    glReadBuffer(GL_COLOR_ATTACHMENT0_EXT);
++    /* Odd while writing, even when ready. Zero means no valid frame. */
++    InterlockedIncrement(edpy->preview);
++    glReadPixels(0, 0, 320, 200, GL_BGRA, GL_UNSIGNED_BYTE, edpy->preview + 1);
++    InterlockedIncrement(edpy->preview);
++    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, edpy->blit_fb.framebuffer);
++    glViewport(0, 0, 1280, 800);
++}
++#endif
+ 
+ static void egl_scanout_flush(DisplayChangeListener *dcl,
+                               uint32_t x, uint32_t y,
+@@ -176,6 +235,9 @@
+         egl_fb_blit(&edpy->blit_fb, &edpy->guest_fb, edpy->y_0_top);
+     }
+ 
++#ifdef _WIN32
++    personabot_preview(edpy);
++#endif
+     egl_fb_read(edpy->ds, &edpy->blit_fb);
+     qemu_console_update(edpy->dcl.con, x, y, w, h);
+ }

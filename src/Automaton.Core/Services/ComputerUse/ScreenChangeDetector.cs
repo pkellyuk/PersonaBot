@@ -20,17 +20,6 @@ namespace Automaton.Core.Services.ComputerUse;
 [SupportedOSPlatform("windows")]
 public sealed class ScreenChangeDetector
 {
-    /// <summary>How long to rest between samples while waiting for the screen to settle.</summary>
-    private static readonly TimeSpan SampleInterval = TimeSpan.FromMilliseconds(150);
-
-    /// <summary>
-    /// How long to wait for anything to happen at all. Long enough for a panel that
-    /// loads in a few hundred milliseconds; any longer and a click that genuinely did
-    /// nothing costs more than it tells. A 4K capture takes about 100ms, so this is
-    /// four or five samples.
-    /// </summary>
-    public static readonly TimeSpan ResponseWindow = TimeSpan.FromMilliseconds(1200);
-
     private readonly IComputerScreen _capture;
     private readonly IComputerWindows _windows;
 
@@ -55,74 +44,49 @@ public sealed class ScreenChangeDetector
     public ScreenSnapshot Capture()
     {
         var desktop = _capture.GetVirtualDesktopBounds();
-        using var bitmap = _capture.CaptureRegion(desktop);
-        return ScreenSnapshot.FromBitmap(bitmap, desktop);
+        using var bitmap = (_capture as IComputerPreview)?.TryCapturePreview() ?? _capture.CaptureRegion(desktop);
+        return ScreenSnapshot.FromCapture(bitmap, desktop);
     }
 
-    /// <summary>
-    /// Waits for the screen to respond to an action and reports what changed.
-    ///
-    /// Every sample is compared both with the "before" picture, to collect what the
-    /// action changed, and with the previous sample, to learn what keeps changing on
-    /// its own. The second matters because a desktop is never still: a spinner in
-    /// another app and a blinking caret changed on a desktop where nothing was done at
-    /// all, and without telling them apart every action was reported as "6 areas
-    /// changed" and the wait never settled.
-    ///
-    /// Settling is only trusted once something has changed. Identical frames straight
-    /// after a click usually mean the app has not reacted yet, not that it never will.
-    /// </summary>
-    /// <param name="actionPoint">Where the pointer acted. Animation there is kept, not ignored.</param>
-    /// <param name="shouldStop">Checked between samples, so the kill chord is not held up.</param>
-    public ScreenChangeReport WaitForChange(ScreenSnapshot before, ScreenPoint? actionPoint, Func<bool>? shouldStop = null)
+    internal static GridView? TryThumbnail(SkiaSharp.SKBitmap bitmap, ScreenRect desktop, int maxWidth = 320)
+    {
+        try
+        {
+            var scale = Math.Min(1, Math.Min((double)maxWidth / bitmap.Width, maxWidth * 0.625 / bitmap.Height));
+            var width = Math.Max(1, (int)Math.Round(bitmap.Width * scale));
+            var height = Math.Max(1, (int)Math.Round(bitmap.Height * scale));
+            using var small = scale == 1 ? null : SkiaImages.Resize(bitmap, width, height);
+            return new GridView
+            {
+                Region = desktop, ImageWidth = width, ImageHeight = height,
+                Magnification = (double)width / desktop.Width, ImageBytes = SkiaImages.EncodeJpeg(small ?? bitmap, 80)
+            };
+        }
+        catch (Exception ex)
+        {
+            AutomatonDebug.LogWarning($"Thumbnail unavailable: {ex.Message}");
+            return null;
+        }
+    }
+
+    /// <summary>Compare one immediate frame. A slow app may not have repainted yet.</summary>
+    public ScreenChangeReport CaptureAfter(ScreenSnapshot before, ScreenPoint? actionPoint)
     {
         ArgumentNullException.ThrowIfNull(before);
-
-        AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, $"[ScreenChangeDetector] WaitForChange: Entry - actionPoint={actionPoint?.ToString() ?? "none"}");
-
         var clock = Stopwatch.StartNew();
-        var changes = new ScreenChangeHistory(before);
-        var previous = before;
-        var settled = false;
-        var sawChange = false;
-        var samples = 0;
-
-        while (clock.Elapsed < ResponseWindow)
-        {
-            Thread.Sleep(SampleInterval);
-
-            if (shouldStop?.Invoke() == true)
-            {
-                break;
-            }
-
-            var current = Capture();
-            samples++;
-
-            var unsettled = changes.Add(previous, current);
-            previous = current;
-
-            if (!sawChange)
-            {
-                sawChange = changes.Analyse(actionPoint).AnythingChanged;
-            }
-            else if (!unsettled)
-            {
-                settled = true;
-                break;
-            }
-        }
-
-        var report = changes.Analyse(actionPoint);
-        report.StillChanging = sawChange && !settled;
-        report.Waited = clock.Elapsed;
+        var desktop = _capture.GetVirtualDesktopBounds();
+        using var bitmap = (_capture as IComputerPreview)?.TryCapturePreview() ?? _capture.CaptureRegion(desktop);
+        var after = ScreenSnapshot.FromCapture(bitmap, desktop);
+        var report = ScreenChangeAnalysis.Compare(before, after, actionPoint);
+        report.Thumbnail = TryThumbnail(bitmap, desktop, (_capture as IComputerPreview)?.ThumbnailWidth ?? 320);
+        report.IsImmediate = true;
 
         if (before.Windows is not null)
         {
             report.Windows = WindowChanges.Compare(before.Windows, _windows.Capture());
         }
 
-        AutomatonDebug.Log(AutomatonDebug.DEBUG_INFO, $"[ScreenChangeDetector] WaitForChange: Exit - {report.Areas.Count} area(s), {report.ChangedFraction:P2} of the screen, {report.IgnoredSmallChanges} small change(s) away from the action left out, windows changed={report.Windows?.HasChanges.ToString() ?? "not compared"}, settled={settled}, {samples} sample(s) in {report.Waited.TotalMilliseconds:0}ms");
+        report.Waited = clock.Elapsed;
         return report;
     }
 }
@@ -164,6 +128,15 @@ public sealed class ScreenSnapshot
 
     /// <summary>The windows at the same moment, on a "before" picture only.</summary>
     public WindowSnapshot? Windows { get; internal set; }
+
+    // Two preview pixels cover the same area as a normal eight-pixel change block.
+    internal static ScreenSnapshot FromCapture(SkiaSharp.SKBitmap bitmap, ScreenRect desktop)
+    {
+        if (bitmap.Width * 4 != desktop.Width || bitmap.Height * 4 != desktop.Height)
+            return FromBitmap(bitmap, desktop);
+        var preview = FromBitmap(bitmap, desktop, DefaultBlockSize / 4);
+        return new ScreenSnapshot(desktop, DefaultBlockSize, preview.BlocksX, preview.BlocksY, preview.Means);
+    }
 
     /// <summary>GDI+ overload of <see cref="FromBitmap(SkiaSharp.SKBitmap, ScreenRect, int)"/>.</summary>
     public static ScreenSnapshot FromBitmap(Bitmap bitmap, ScreenRect region, int blockSize = DefaultBlockSize)
@@ -326,6 +299,9 @@ public sealed class ScreenChangeArea
 [SupportedOSPlatform("windows")]
 public sealed class ScreenChangeReport
 {
+    internal bool IsImmediate { get; set; }
+    internal GridView? Thumbnail { get; set; }
+
     /// <summary>At most this many areas are described; the rest are summarised in one clause.</summary>
     private const int DescribedAreas = 3;
 
@@ -408,6 +384,11 @@ public sealed class ScreenChangeReport
 
         if (!AnythingChanged)
         {
+            if (IsImmediate)
+            {
+                return $"No visible change yet in the first frame after {action}. The app may still be updating. Check again before repeating input.";
+            }
+
             var hint = actionPoint.HasValue
                 ? "It may have missed, landed on something that does not respond, or the app is slow."
                 : "Focus may be somewhere that ignores this input, or the app is slow.";

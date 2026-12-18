@@ -345,6 +345,7 @@ public sealed partial class PersonaBotView : UserControl
                 showMiniBrowser: !_preview && _platform.SupportsDetachedChat ? OpenMiniBrowserAsync : null);
             // A bot's cu_mark shapes are drawn over the person's view, never in the guest.
             _tools.Tagger = _platform.ScreenTagger;
+            _tools.NumberedDecoder = GuestTools.ThumbnailsOnly ? null : NumberedTargetDecoder.ForLocalProvider(_settings);
             // The calendar tool: the bots' bookings are the Calendar window's, which refreshes when a bot changes one.
             _tools.CalendarSource = () => Calendar;
             _tools.PersonaSource = () => _personas;

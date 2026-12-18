@@ -8,7 +8,7 @@ namespace PersonaBot;
 /// are built here from the runtime's primitive pointer and button events, so QEMU and proot
 /// behave the same way and both report the pointer to the viewer.
 /// </summary>
-public sealed class GuestComputer : IComputerScreen, IComputerInput
+public sealed class GuestComputer : IComputerScreen, IComputerInput, IComputerPreview
 {
     private readonly IGuestScreen _screen;
     private readonly IGuestInput _input;
@@ -45,6 +45,10 @@ public sealed class GuestComputer : IComputerScreen, IComputerInput
     public IReadOnlyList<MonitorInfo> GetMonitors() =>
         [new() { Index = 1, DeviceName = "PersonaBot Linux guest", Bounds = _screen.ScreenBounds, WorkArea = _screen.ScreenBounds, IsPrimary = true }];
 
+    public int ThumbnailWidth { get; init; } = GuestTools.ThumbnailsOnly ? 480 : 320;
+    // The shared quarter-size buffer is only 320x200. Sample the original for larger previews.
+    public SKBitmap? TryCapturePreview() => ThumbnailWidth > 320 ? null : (_screen as IComputerPreview)?.TryCapturePreview();
+
     public SKBitmap CaptureVirtualDesktop()
     {
         var bytes = _screen.CaptureAsync(CancellationToken.None).GetAwaiter().GetResult();
@@ -77,7 +81,7 @@ public sealed class GuestComputer : IComputerScreen, IComputerInput
                 Thread.Sleep(40);
             }
             finally { _input.Button(button, false); }
-            Thread.Sleep(70);
+            if (i + 1 < Math.Clamp(count, 1, 3)) Thread.Sleep(70);
         }
         System.Diagnostics.Trace.WriteLine($"GuestComputer.Click exit: at {_pointer.X},{_pointer.Y}");
     }
@@ -130,7 +134,7 @@ public sealed class GuestComputer : IComputerScreen, IComputerInput
         for (var i = 0; i < Math.Min(50, Math.Abs(notches)); i++)
         {
             _input.Wheel(notches > 0, horizontal, modifiers);
-            Thread.Sleep(15);
+            if (i + 1 < Math.Min(50, Math.Abs(notches))) Thread.Sleep(15);
         }
     }
 
@@ -141,7 +145,6 @@ public sealed class GuestComputer : IComputerScreen, IComputerInput
             throw new ArgumentException("A key combination is required.", nameof(keys));
         }
         _input.PressKeys(keys);
-        Thread.Sleep(30);
     }
 
     public void TypeText(string text, Func<bool>? shouldStop = null)

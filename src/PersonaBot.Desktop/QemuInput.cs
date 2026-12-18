@@ -21,11 +21,11 @@ public sealed class QemuInput : IGuestInput
     private static object Key(string code, bool down) =>
         new { type = "key", data = new { down, key = new { type = "qcode", data = code } } };
 
-    private void TapKeys(params string[] codes)
+    private void TapKeys(string[] codes, int holdMs = 20)
     {
         var press = new { events = codes.Select(code => Key(code, true)).ToArray() };
         var release = new { events = codes.Reverse().Select(code => Key(code, false)).ToArray() };
-        _runtime.Qmp.TapKeysAsync(press, release).GetAwaiter().GetResult();
+        _runtime.Qmp.TapKeysAsync(press, release, holdMs).GetAwaiter().GetResult();
     }
 
     public void MoveTo(ScreenPoint point)
@@ -114,6 +114,7 @@ public sealed class QemuInput : IGuestInput
         const string plain = "`1234567890-=qwertyuiop[]\\asdfghjkl;'zxcvbnm,./ ";
         const string shifted = "~!@#$%^&*()_+QWERTYUIOP{}|ASDFGHJKL:\"ZXCVBNM<>? ";
         string[] codes = ["grave_accent", "1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "minus", "equal", "q", "w", "e", "r", "t", "y", "u", "i", "o", "p", "bracket_left", "bracket_right", "backslash", "a", "s", "d", "f", "g", "h", "j", "k", "l", "semicolon", "apostrophe", "z", "x", "c", "v", "b", "n", "m", "comma", "dot", "slash", "spc"];
+        var fast = GuestTools.ThumbnailsOnly;
         foreach (var ch in text)
         {
             if (shouldStop?.Invoke() == true)
@@ -125,12 +126,11 @@ public sealed class QemuInput : IGuestInput
             var shift = index < 0;
             if (shift) index = shifted.IndexOf(ch);
             if (index < 0 && ch != '\n' && ch != '\t') System.Diagnostics.Trace.TraceWarning($"QemuInput.TypeText: non-ASCII character U+{(int)ch:X4} at {typed}; guest needs an input method");
-            if (ch == '\n') TapKeys("ret");
-            else if (ch == '\t') TapKeys("tab");
+            if (ch == '\n') TapKeys(["ret"]);
+            else if (ch == '\t') TapKeys(["tab"]);
             else if (index < 0) throw new ArgumentException("Non-ASCII input requires a guest keyboard input method.");
-            else if (shift) TapKeys("shift", codes[index]);
-            else TapKeys(codes[index]);
-            Thread.Sleep(12);
+            else TapKeys(shift ? ["shift", codes[index]] : [codes[index]], fast ? 8 : 20);
+            Thread.Sleep(fast ? 8 : 12);
             typed++;
         }
         System.Diagnostics.Trace.WriteLine($"QemuInput.TypeText exit: typed {typed} of {text.Length} chars");

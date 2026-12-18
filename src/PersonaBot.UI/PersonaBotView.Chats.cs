@@ -410,7 +410,7 @@ public sealed partial class PersonaBotView
                 TrackActivity(_chat);
                 RefreshTaskList();
                 RefreshGoalBar();
-                _chat.Restore(state, reopenNote: "The operator reopened this conversation. All PersonaBot bots and chats share the same live Linux desktop, and other bots, chats or the operator may have changed it. Call cu_begin and inspect a fresh cu_grid before acting. Wait for the operator's instruction.");
+                _chat.Restore(state, reopenNote: "The operator reopened this conversation. All PersonaBot bots and chats share the same live Linux desktop, and other bots, chats or the operator may have changed it. Call cu_begin and inspect its fresh thumbnail before acting. Wait for the operator's instruction.");
                 foreach (var entry in state.Transcript) AppendMessage(entry.Role, entry.Text, entry.Image, entry.Time);
                 UpdateContextRing(_chat.ContextUsage);
                 _prompt.Text = state.Draft;

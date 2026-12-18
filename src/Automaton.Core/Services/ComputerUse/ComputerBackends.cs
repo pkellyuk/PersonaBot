@@ -2,6 +2,13 @@ using SkiaSharp;
 
 namespace Automaton.Core.Services.ComputerUse;
 
+/// <summary>Optional quarter-size, whole-screen BGRA frame. Caller owns the bitmap.</summary>
+public interface IComputerPreview
+{
+    int ThumbnailWidth => 320;
+    SKBitmap? TryCapturePreview();
+}
+
 /// <summary>
 /// The screen computer use looks at: the Windows desktop (<see cref="DesktopCaptureService"/>) or the
 /// model's own VPS (<see cref="VirtualBox.VirtualBoxScreen"/>, XVPS.md). Everything above this - grid

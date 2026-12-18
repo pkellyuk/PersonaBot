@@ -71,7 +71,7 @@ public sealed class QmpClient : IAsyncDisposable
         finally { _gate.Release(); }
     }
 
-    internal async Task TapKeysAsync(object press, object release)
+    internal async Task TapKeysAsync(object press, object release, int holdMs = 20)
     {
         using var wait = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         await _gate.WaitAsync(wait.Token).ConfigureAwait(false);
@@ -82,7 +82,7 @@ public sealed class QmpClient : IAsyncDisposable
                 using var pressTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(2));
                 await SendCommandAsync("input-send-event", press, pressTimeout.Token).ConfigureAwait(false);
                 // Let the guest poll the pressed state before replacing it with the released state.
-                await Task.Delay(20).ConfigureAwait(false);
+                await Task.Delay(holdMs).ConfigureAwait(false);
             }
             finally
             {

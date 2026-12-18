@@ -7,8 +7,14 @@ using Automaton.Tools.Tools;
 
 namespace PersonaBot;
 
-public sealed class GuestTools : IDisposable
+public sealed partial class GuestTools : IDisposable
 {
+    public static bool ThumbnailsOnly { get; } = Environment.GetEnvironmentVariable("PERSONABOT_THUMBNAILS_ONLY") == "1";
+
+    private static bool Enabled(string id) => !ThumbnailsOnly || id is
+        "cu_begin" or "cu_end" or "cu_screens" or "cu_grid" or "cu_zoom_out" or "cu_screenshot" or
+        "cu_click" or "cu_click_at" or "cu_move" or "cu_drag" or "cu_scroll" or "cu_type" or "cu_key";
+
     private readonly Dictionary<string, ITool> _tools;
     private readonly HashSet<string> _goalToolIds = new(StringComparer.Ordinal);
     private readonly IGuestShell _shell;
@@ -24,7 +30,7 @@ public sealed class GuestTools : IDisposable
         var session = new ComputerUseSession((IComputerScreen)computer, new GridOverlayRenderer(), computer, _recognizer);
         ITool[] tools = [new BeginGuest(session), new ComputerUseEndTool(session), new ComputerUseScreensTool(session),
             new ComputerUseGridTool(session), new ComputerUseZoomOutTool(session), new ComputerUseScreenshotTool(session),
-            new ComputerUseClickTool(session), new ComputerUseClickAtTool(session), new ComputerUseMoveTool(session),
+            new ComputerUseClickTool(session, gridOnly: ThumbnailsOnly), new ComputerUseClickAtTool(session), new NumberedClickTool(this, session, computer), new ComputerUseMoveTool(session),
             new ComputerUseDragTool(session), new ComputerUseScrollTool(session), new ComputerUseTypeTool(session),
             new ComputerUseKeyTool(session), new ComputerUseFindTextTool(session), new ComputerUsePeekTool(session),
             new MarkTool(computer.GetVirtualDesktopBounds, marks),
@@ -33,7 +39,7 @@ public sealed class GuestTools : IDisposable
         System.Diagnostics.Trace.WriteLine($"GuestTools.BuildScreenTools exit: {tools.Length} tools");
         return new ScreenTools(computer, session, tools);
     }
-    public IReadOnlyCollection<string> Ids => _tools.Keys;
+    public IReadOnlyCollection<string> Ids => _tools.Keys.Where(id => Enabled(id) && (id != "cu_numbered" || NumberedDecoder != null)).ToArray();
     /// <param name="taskLists">
     /// Where each chat's task list is kept (Automaton's <see cref="ChatTaskListStore"/>); with one, bots get the
     /// task_list tool and the chat shows the list. Smoke checks pass none.
@@ -51,6 +57,7 @@ public sealed class GuestTools : IDisposable
         TaskLists = taskLists;
         var main = BuildScreenTools(computer, (marks, replace) => MarksChanged?.Invoke(marks, replace));
         Session = main.Session;
+        _mainComputer = computer;
         ITool[] tools = [.. main.Tools, new ShellTool(shell), new ReadTool(shell), new WriteTool(shell),
             new SnapshotTool(() => Recorder), new RecordTool(() => Recorder)];
         _tools = tools.ToDictionary(t => t.Id, StringComparer.Ordinal);
@@ -195,9 +202,9 @@ public sealed class GuestTools : IDisposable
     public static string MainDisplayMessage(bool onMain) => onMain
         ? "The person has asked you to work on the machine's main display (:0), their own desktop, instead of your own screen. " +
           "From your next tool call, your computer-use tools see and control the main display, and your terminal and `personabot-browser` open there. " +
-          "Call cu_begin, then take a fresh screenshot. Work alongside the person's windows: don't close or change theirs unless the task needs it."
+          "Call cu_begin and inspect its fresh thumbnail. Work alongside the person's windows: don't close or change theirs unless the task needs it."
         : "The person has moved you back to your own screen. From your next tool call, your computer-use tools, terminal and browser are on your own screen again; " +
-          "call cu_begin, then take a fresh screenshot. Leave the main display as it is.";
+          "call cu_begin and inspect its fresh thumbnail. Leave the main display as it is.";
 
     /// <summary>Raised when a bot starts working on its own screen: at its first tool call there, and at each cu_begin.</summary>
     public event Action<IBotScreen, GuestAccount>? BotScreenInUse;
@@ -265,7 +272,7 @@ public sealed class GuestTools : IDisposable
     /// <summary>The tools that press keys or move the guest's pointer, which take turns with the person's input (RunControl).</summary>
     public static readonly IReadOnlySet<string> InputToolIds = new HashSet<string>(StringComparer.Ordinal)
     {
-        "cu_click", "cu_click_at", "cu_move", "cu_drag", "cu_scroll", "cu_type", "cu_key", "cu_focus_window"
+        "cu_click", "cu_click_at", "cu_numbered", "cu_move", "cu_drag", "cu_scroll", "cu_type", "cu_key", "cu_focus_window"
     };
 
     /// <summary>Whether a tool uses the guest's mouse or keyboard.</summary>
@@ -332,7 +339,7 @@ public sealed class GuestTools : IDisposable
     public bool IsGoalTool(string id) => _goalToolIds.Contains(id);
 
     public Dictionary<string, JsonSchema> SchemasFor(bool guide, bool includeGoals = false) => _tools
-        .Where(p => (!_goalToolIds.Contains(p.Key) || includeGoals) &&
+        .Where(p => Enabled(p.Key) && (p.Key != "cu_numbered" || NumberedDecoder != null) && (!_goalToolIds.Contains(p.Key) || includeGoals) &&
             (guide ? !GuideRules.Withheld.Contains(p.Key) : !GuideRules.GuideOnly.Contains(p.Key)))
         .ToDictionary(p => p.Key, p =>
         {
@@ -376,7 +383,7 @@ public sealed class GuestTools : IDisposable
         // Bad JSON from the model becomes a tool error the bot can fix, not the end of the chat.
         using var doc = ToolArguments.Parse(id, arguments);
         ValidateArguments(doc.RootElement);
-        if (!_tools.TryGetValue(id, out var tool))
+        if (!Enabled(id) || !_tools.TryGetValue(id, out var tool))
         {
             System.Diagnostics.Trace.TraceWarning($"GuestTools.ExecuteAsync: unknown tool {id} (chat {chatId ?? "?"})");
             throw new ArgumentException("This tool is unavailable in PersonaBot: " + id);
@@ -463,14 +470,14 @@ public sealed class GuestTools : IDisposable
     private sealed class BeginGuest(ComputerUseSession session) : SimpleTool
     {
         public override string Id => "cu_begin";
-        public override string Description => "Take control of PersonaBot's Linux guest desktop. All screen, mouse and keyboard tools act only inside this guest.";
+        public override string Description => "Take control of PersonaBot's Linux guest desktop and see a thumbnail. All screen, mouse and keyboard tools act only inside this guest.";
         public override JsonSchema Parameters { get; } = Schema("reason");
         public override Task<ToolResult> ExecuteAsync(string args, ToolContext context)
         {
             using var doc = JsonDocument.Parse(args);
             System.Diagnostics.Trace.WriteLine("GuestTools.BeginGuest.ExecuteAsync: cu_begin");
             session.Begin(String(doc.RootElement, "reason"));
-            return Task.FromResult(new ToolResult { Title = "Guest control ready", Output = "Use cu_grid to inspect the Linux guest desktop." });
+            return Task.FromResult(ComputerUseBeginTool.WithThumbnail(session, new ToolResult { Title = "Guest control ready", Output = "Guest control ready." }));
         }
     }
     private sealed class ShellTool(IGuestShell shell, GuestAccount? visibleTo = null) : SimpleTool

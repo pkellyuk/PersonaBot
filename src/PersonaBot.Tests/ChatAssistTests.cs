@@ -29,6 +29,25 @@ public sealed class ChatAssistTests : IDisposable
     }
 
     [Fact]
+    public async Task LocalFollowUpsUseTheCurrentChatWithoutDesktopActions()
+    {
+        await using var runtime = new QemuRuntime(Path.GetTempPath());
+        using var tools = new GuestTools(new GuestComputer(runtime), runtime.Shell);
+        const string finding = "Widget starts at £250.\nhttps://example.org/uk/widget";
+        var provider = new CallbackProvider((messages, call) =>
+        {
+            Assert.Equal(1, call);
+            Assert.Contains(messages, m => m.Role == "assistant" && m.Content == finding);
+            Assert.Equal("hello?", messages.Last().Content);
+            return Task.FromResult(new AIResponse { Text = "Hello!" });
+        });
+        using var chat = new TestingChat(new Settings { Model = "fixture" }, tools, provider);
+        chat.RememberLocalTurn("Find a price", finding);
+        Assert.Equal(finding, await chat.ReplyToLocalMessageAsync("what price did you find?", default));
+        Assert.Equal("Hello!", await chat.ReplyToLocalMessageAsync("hello?", default));
+    }
+
+    [Fact]
     public async Task TheBotsTaskListIsSavedForItsChatAndSentWithTheNextRequest()
     {
         await using var runtime = new QemuRuntime(Path.GetTempPath());

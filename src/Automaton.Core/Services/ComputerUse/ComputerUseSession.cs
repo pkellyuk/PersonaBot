@@ -71,13 +71,6 @@ public sealed class ComputerUseSession : IDisposable
     /// </summary>
     private readonly List<ScreenRect> _visited = new();
 
-    /// <summary>
-    /// How long a pointer rests on a target before the "before" picture is taken. The
-    /// hover highlight a button or row shows when the pointer arrives is not the click's
-    /// doing, and counting it made a missed click look like a hit.
-    /// </summary>
-    private static readonly TimeSpan HoverSettle = TimeSpan.FromMilliseconds(150);
-
     private ScreenChangeDetector _changes;
     private IComputerWindows _windows;
     private ScreenTextFinder _textFinder;
@@ -532,6 +525,23 @@ public sealed class ComputerUseSession : IDisposable
         return refreshed;
     }
 
+    /// <summary>Update picture coordinates without replacing the grid or its zoom stack.</summary>
+    public GridView? Thumbnail(ScreenChangeReport? report)
+    {
+        if (!IsActive) return null;
+        var view = report?.Thumbnail;
+        if (view is null)
+        {
+            var desktop = DesktopBounds;
+            using var bitmap = (_capture as IComputerPreview)?.TryCapturePreview() ?? _capture.CaptureRegion(desktop);
+            view = ScreenChangeDetector.TryThumbnail(bitmap, desktop, (_capture as IComputerPreview)?.ThumbnailWidth ?? 320);
+        }
+
+        EnsureUsable();
+        if (view is not null) RecordViewed(view.Region, "the desktop thumbnail", view);
+        return view;
+    }
+
     /// <summary>
     /// Captures a region with no grid drawn on it, for when the chips are covering
     /// the thing the model is trying to identify.
@@ -543,7 +553,7 @@ public sealed class ComputerUseSession : IDisposable
     /// marker confirms is the real click target.
     /// </param>
     /// <returns>The encoded image with the geometry needed to describe its scale.</returns>
-    public GridView Screenshot(ScreenRect? region, bool showPointer = false)
+    public GridView Screenshot(ScreenRect? region, bool showPointer = false, bool nativeSize = false)
     {
         AutomatonDebug.Log($"ComputerUseSession.Screenshot: Entry - region={region?.ToString() ?? "current"}, showPointer={showPointer}");
 
@@ -564,7 +574,16 @@ public sealed class ComputerUseSession : IDisposable
             AutomatonDebug.Log($"ComputerUseSession.Screenshot: pointer is at ({pointer.Value.X},{pointer.Value.Y})");
         }
 
-        var view = _renderer.Render(bitmap, clamped, 1, 1, pointer: pointer);
+        // Never enlarge a native desktop observation. Keep the renderer's pixel budget
+        // for larger desktops, crops, and any view that requires annotations.
+        var view = nativeSize && !showPointer && clamped.Equals(DesktopBounds) &&
+                   (long)bitmap.Width * bitmap.Height <= 1280 * 800
+            ? new GridView
+            {
+                Region = clamped, ImageWidth = bitmap.Width, ImageHeight = bitmap.Height,
+                Magnification = 1, ImageBytes = SkiaImages.EncodeJpeg(bitmap, 90)
+            }
+            : _renderer.Render(bitmap, clamped, 1, 1, pointer: pointer);
         Touch();
         RecordViewed(clamped, "the screenshot", view);
 
@@ -908,11 +927,8 @@ public sealed class ComputerUseSession : IDisposable
         Aim(ComputerUsePointerAction.Click, label.Point, label.Label, waitForArrival: true, button: button, clickCount: count);
         EnsureUsable();
 
-        // Arrive first and let the hover state draw, then take the "before" picture, so
-        // a row lighting up under the pointer is not mistaken for the click working.
-        // Click still sends its own move in the same batch as the press.
+        // Move first, but do not wait for hover effects. They may appear in the change report.
         _input.MoveTo(label.Point);
-        Thread.Sleep(HoverSettle);
         var before = TryCaptureBefore();
 
         _input.Click(label.Point, button, count);
@@ -935,7 +951,6 @@ public sealed class ComputerUseSession : IDisposable
         EnsureUsable();
 
         _input.MoveTo(from.Point);
-        Thread.Sleep(HoverSettle);
         var before = TryCaptureBefore();
 
         // The real drag follows the same planned path as the ghost, over the same time,
@@ -983,7 +998,6 @@ public sealed class ComputerUseSession : IDisposable
         EnsureUsable();
 
         _input.MoveTo(label.Point);
-        Thread.Sleep(HoverSettle);
         var before = TryCaptureBefore();
 
         _input.Scroll(label.Point, notches, horizontal);
@@ -1119,7 +1133,7 @@ public sealed class ComputerUseSession : IDisposable
 
         try
         {
-            return _changes.WaitForChange(before, actionPoint, shouldStop: () => !IsActive);
+            return IsActive ? _changes.CaptureAfter(before, actionPoint) : null;
         }
         catch (Exception ex)
         {

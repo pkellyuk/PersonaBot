@@ -799,7 +799,23 @@ public sealed partial class PersonaBotView
             var (aiText, images) = files is not { Count: > 0 } || _vm == null ? (text, new List<Automaton.Core.Models.ChatAttachment>())
                 : await GuestAttachments.MaterializeAsync(_vm.Shell, files, text, SetStatus, run.Cancel.Token, chat.Account);
             System.Diagnostics.Trace.WriteLine($"PersonaBotView.StartRunAsync: running chat {chatId} as {run.Persona.Id}, {images.Count} attachment(s) on the guest");
-            await Task.Run(() => chat.RunAsync(aiText, emit, run.Cancel.Token, image, images, goalId, fromVoice));
+            var localTools = Environment.GetEnvironmentVariable("PERSONABOT_LOCAL_DEMO") == "1" &&
+                !_guiding && !run.InBackground && !fromVoice && goalId == null && ended == null &&
+                image == null && files is not { Count: > 0 } && _tools?.NumberedDecoder != null ? _tools : null;
+            var (desktop, message) = localTools != null ? GuestTools.LocalDesktopMessage(text) : (false, aiText);
+            if (localTools != null && desktop)
+            {
+                var result = await Task.Run(() => localTools.RunLocalDesktopAsync(message, run.Cancel.Token,
+                    line => emit("PersonaBot", line)));
+                var summary = $"Local desktop · {result.Status} in {result.ElapsedMs / 1000:F2} s";
+                chat.RememberLocalTurn(message, result.Answer ?? summary);
+                emit("PersonaBot", summary);
+            }
+            else if (localTools != null && message.Length == 0)
+                emit("PersonaBot", "Enter a desktop task or a chat message.");
+            else if (localTools != null && !text.TrimStart().StartsWith("chat:", StringComparison.OrdinalIgnoreCase))
+                emit("PersonaBot", await chat.ReplyToLocalMessageAsync(message, run.Cancel.Token));
+            else await Task.Run(() => chat.RunAsync(message, emit, run.Cancel.Token, image, images, goalId, fromVoice));
             replied = true;
             if (UsesHumanSpeech && !run.InBackground && !_guiding)
             {

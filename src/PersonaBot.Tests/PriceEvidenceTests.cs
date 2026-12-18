@@ -32,6 +32,26 @@ public class PriceEvidenceTests
     }
 
     [Fact]
+    public void MonthlyFirstBuyBarRequiresMatchingProductAndSource()
+    {
+        var evidence = new PriceEvidence("example phone", "example.org");
+        DesktopEvidence.Line[] lines = [new(480, 45, "Example Phone - Demo"), new(288, 127, "www.example.org/uk/example-phone/"),
+            new(500, 511, "From E43.30/mo. or El,2990"), new(745, 511, "Buy")];
+        evidence.Observe(lines[..3]);
+        Assert.False(evidence.Supports("£1,299"));
+        evidence.Observe(lines);
+        Assert.True(evidence.Supports("£1,299"));
+        Assert.False(evidence.Supports("£43.30"));
+        Assert.False(evidence.Supports("£299"));
+        var unrelated = new PriceEvidence("example phone pro", "example.org");
+        unrelated.Observe(lines);
+        Assert.False(unrelated.Supports("£1,299"));
+        var wrongHost = new PriceEvidence("example phone", "other.org");
+        wrongHost.Observe(lines);
+        Assert.False(wrongHost.Supports("£1,299"));
+    }
+
+    [Fact]
     public void DoesNotCombineTitleAndPriceFromSeparateFrames()
     {
         var evidence = new PriceEvidence("example phone", "example.org");

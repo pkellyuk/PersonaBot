@@ -32,7 +32,17 @@ internal sealed class PriceEvidence(string product, string domain)
         {
             using var bitmap = SKBitmap.Decode(Convert.FromBase64String(image.Content));
             if (bitmap == null) return;
-            Observe(DesktopEvidence.Read(bitmap, TextRecognizers.Default(), false));
+            var recognizer = TextRecognizers.Default();
+            var lines = DesktopEvidence.Read(bitmap, recognizer, false);
+            // Scaling can drop the button next to a financing offer.
+            if (lines.Any(l => l.Text.Contains("/mo.")) && !lines.Any(l => Words(l.Text) == "buy"))
+            {
+                var buttons = recognizer.Recognize(bitmap)
+                    .Where(l => l.Words.Count > 0 && Words(l.Text) == "buy")
+                    .Select(l => new DesktopEvidence.Line((int)l.Words[0].Bounds.X, (int)l.Words[0].Bounds.Y, l.Text.Trim()));
+                lines = [.. lines, .. buttons];
+            }
+            Observe(lines);
         }
         catch (Exception ex) when (ex is InvalidOperationException or NotSupportedException or System.Runtime.InteropServices.COMException)
         {
@@ -47,6 +57,26 @@ internal sealed class PriceEvidence(string product, string domain)
             @"(?:^|\s)(?:https?://)?(?:www\.)?" + Regex.Escape(domain) + @"(?:/|\s|$)", RegexOptions.IgnoreCase));
         if (source == null) return;
         var uk = Regex.IsMatch(source.Text, @"(?:\.uk\b|/uk\b|/en-gb\b)", RegexOptions.IgnoreCase);
+        // A product-specific page can show financing before the cash price in a
+        // floating Buy bar. Require both the product URL and matching window
+        // title so a price from a category page cannot pass this check.
+        var slug = Regex.Escape(product.Replace(' ', '-'));
+        if (uk && Regex.IsMatch(source.Text, @"/" + slug + @"/?(?:[?#].*)?$", RegexOptions.IgnoreCase) &&
+            lines.Any(l => l.Y < 80 && Words(l.Text.Split(" - ")[0]) == product))
+        {
+            foreach (var bar in lines.Where(l => l.Y >= 155))
+            {
+                if (!lines.Any(l => l.Text.Equals("Buy", StringComparison.OrdinalIgnoreCase) &&
+                        Math.Abs(l.Y - bar.Y) < 22 && l.X > bar.X && l.X - bar.X < 430)) continue;
+                var match = Regex.Match(bar.Text,
+                    @"^From\s+[£E]\s*\d+(?:\.\d{2})?/mo\.?\s+or\s+[£E]\s*(?<n>(?:[\dlI]{1,3}(?:,\d{3})+|\d+)(?:\.\d{2})?)(?:[◊°*]|(?<=,\d{3})0)?\s*$");
+                if (!match.Success || !decimal.TryParse(match.Groups["n"].Value.Replace('l','1').Replace('I','1'),
+                        NumberStyles.Number, CultureInfo.InvariantCulture, out var cash)) continue;
+                _prices.Add(cash);
+                Hint = "\nRead the purchase price after 'or' beside Buy. ANSWER with that price and source only. Omit the monthly amount.";
+                break;
+            }
+        }
         foreach (var title in lines.Where(l => l.Y >= 155))
         {
             var name = Words(title.Text);

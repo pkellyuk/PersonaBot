@@ -69,14 +69,15 @@ internal sealed class DeepSeekCompactDecoder(Func<string> key, string effort, Ht
         var secret = key();
         if (string.IsNullOrWhiteSpace(secret)) throw new InvalidOperationException("Missing DeepSeek API key.");
         static object Picture(ToolAttachment f) => new { type = "image_url", image_url = new { url = $"data:{f.ContentType};base64,{f.Content}" } };
-        prompt += "\nReturn JSON only with exactly one string field named command. Example: {\"command\":\"KEY ctrl+l\\nTYPE example.org\\nKEY enter\"}. Use the same command syntax for answers.";
+        prompt += "\nReturn JSON only with one string field named command. Examples: {\"command\":\"FULL\"}, {\"command\":\"CLICK 500,500\"}, {\"command\":\"ANSWER verified value and source\"}. Only KEY and TYPE may share a batch. Every other command must be alone. The current allowed list overrides these examples.";
+        var feedback = "";
         for (int attempt = 0; ; attempt++)
         {
             var parts = new List<object>();
             if (previous != null) parts.AddRange(previous.Select(Picture));
             if (imageFirst && image != null) parts.Add(Picture(image));
             parts.Add(new { type = "text", text = note + "\nAllowed now: " + string.Join(", ", allowed) +
-                (attempt == 0 ? "" : "\nPrevious output discarded. Return one short valid command in JSON.") });
+                (attempt == 0 ? "" : "\nDiscarded previous response. " + feedback + " Select ONE command from the allowed list. No batch.") });
             if (!imageFirst && image != null) parts.Add(Picture(image));
             var body = new Dictionary<string, object>
             {
@@ -101,7 +102,10 @@ internal sealed class DeepSeekCompactDecoder(Func<string> key, string effort, Ht
             if (finish == "length" && retryTruncated && attempt == 0) continue;
             if (finish != "stop") throw new InvalidDataException("Incomplete DeepSeek response. No actions dispatched.");
             try { return ReadCommand(choice.GetProperty("message").GetProperty("content").GetString() ?? "", allowed); }
-            catch (Exception ex) when (attempt == 0 && ex is JsonException or InvalidDataException) { }
+            catch (Exception ex) when (attempt == 0 && ex is JsonException or InvalidDataException)
+            {
+                feedback = ex is InvalidDataException ? ex.Message : "Malformed JSON.";
+            }
         }
     }
 }

@@ -495,7 +495,7 @@ public sealed class TestingChat(Settings settings, GuestTools tools, IAIProvider
         CompactDesktop? compact = GuestTools.ThumbnailsOnly && !Guide && goalId == null && suppliedProvider == null &&
             image == null && images is not { Count: > 0 } && !fromVoice &&
             Environment.GetEnvironmentVariable("PERSONABOT_COMPACT_ACTIONS") == "1" &&
-            NumberedTargetDecoder.ForLocalProvider(settings) is { } local ? new(local, prompt!) : null;
+            DeepSeekCompactDecoder.ForProvider(settings) is { } decoder ? new(decoder, prompt!) : null;
         var repliesWithoutTools = 0;
         string? goalRunEnd = null;
         for (var turn = 0; turn < maxTurns; turn++)

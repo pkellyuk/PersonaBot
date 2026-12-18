@@ -9,13 +9,14 @@ public class CompactDesktopTests
     {
         public string Request = "";
         public int Count;
+        public System.Net.HttpStatusCode Status = System.Net.HttpStatusCode.OK;
         public string Finish = "stop";
         public string Command = "KEY ctrl+l\nTYPE example.org\nKEY enter";
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
         {
             Count++;
             Request = await request.Content!.ReadAsStringAsync(token);
-            return new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+            return new HttpResponseMessage(Status)
             {
                 Content = new StringContent(JsonSerializer.Serialize(new
                 {
@@ -36,6 +37,59 @@ public class CompactDesktopTests
         Assert.Equal(2, handler.Count);
     }
 
+    [Theory]
+    [InlineData("off", "disabled")]
+    [InlineData("low", "enabled")]
+    public async Task FlashUsesJsonAndKeepsNativeDetailAvailable(string effort, string thinking)
+    {
+        var handler = new CaptureHandler { Command = """{"command":"FULL"}""" };
+        using var http = new HttpClient(handler);
+        var compact = new CompactDesktop(new DeepSeekCompactDecoder(() => "test", effort, http), "test");
+        compact.Observe(CompactDesktop.Parse("BEGIN").ToolCalls.Single(), Preview(SkiaSharp.SKColors.White));
+        var full = Assert.Single((await compact.NextAsync("safe", default)).ToolCalls);
+        Assert.Equal("cu_screenshot", full.Tool);
+        Assert.True(JsonDocument.Parse(full.Arguments).RootElement.GetProperty("nativeSize").GetBoolean());
+        using var doc = JsonDocument.Parse(handler.Request);
+        var root = doc.RootElement;
+        Assert.False(root.TryGetProperty("grammar", out _));
+        Assert.Equal("deepseek-flash", root.GetProperty("model").GetString());
+        Assert.Equal(thinking, root.GetProperty("thinking").GetProperty("type").GetString());
+        Assert.Equal("json_object", root.GetProperty("response_format").GetProperty("type").GetString());
+        Assert.Equal(effort == "low", root.TryGetProperty("reasoning_effort", out _));
+        Assert.Equal("image_url", root.GetProperty("messages")[1].GetProperty("content")[0].GetProperty("type").GetString());
+    }
+
+    [Theory]
+    [InlineData("""{"command":"CLICK 1001,42"}""")]
+    [InlineData("""{"command":"GRID"}""")]
+    [InlineData("""{"command":"CLICK 2,2","command":"CLICK 3,3"}""")]
+    [InlineData("""{"command":"TYPE example.org\nFULL"}""")]
+    public void FlashRejectsInvalidOrUnavailableCommands(string json) =>
+        Assert.Throws<InvalidDataException>(() => DeepSeekCompactDecoder.ReadCommand(json, ["CLICK", "KEY", "TYPE", "FULL"]));
+
+    [Fact]
+    public void FlashDoesNotExpandLocalProviderAccess()
+    {
+        var settings = new Settings { ProviderType = "openai-compatible", BaseUrl = "https://api.deepseek.com", Model = "deepseek-flash" };
+        Assert.Null(NumberedTargetDecoder.ForLocalProvider(settings));
+        Assert.IsType<DeepSeekCompactDecoder>(DeepSeekCompactDecoder.ForProvider(settings));
+        settings.BaseUrl = "https://api.deepseek.com.invalid";
+        Assert.Null(DeepSeekCompactDecoder.ForProvider(settings));
+    }
+
+    [Fact]
+    public async Task FlashBillingFailureDoesNotRetryOrExposeCredentials()
+    {
+        var handler = new CaptureHandler { Status = System.Net.HttpStatusCode.PaymentRequired };
+        using var http = new HttpClient(handler);
+        var flash = new DeepSeekCompactDecoder(() => "private-test-key", "off", http);
+        var ex = await Assert.ThrowsAsync<HttpRequestException>(() =>
+            flash.DecodeFrameAsync("test", "test", null, "root ::= \"BEGIN\"", default, 100, false, null, true));
+        Assert.Equal(1, handler.Count);
+        Assert.Contains("insufficient balance", ex.Message);
+        Assert.DoesNotContain("private-test-key", ex.Message);
+    }
+
     private static ToolResult Preview(SkiaSharp.SKColor background, bool cursor = false)
     {
         using var image = new SkiaSharp.SKBitmap(480, 300);
@@ -53,7 +107,7 @@ public class CompactDesktopTests
     {
         var handler = new CaptureHandler { Command = "WAIT" };
         using var http = new HttpClient(handler);
-        var compact = new CompactDesktop(new(new Uri("http://localhost/v1/chat/completions"), "test", () => "", http), "test");
+        var compact = new CompactDesktop(new NumberedTargetDecoder(new Uri("http://localhost/v1/chat/completions"), "test", () => "", http), "test");
         compact.Observe(CompactDesktop.Parse("BEGIN").ToolCalls.Single(), Preview(SkiaSharp.SKColors.White));
         var wait = await compact.NextAsync("safe", default);
         compact.Observe(wait.ToolCalls.Single(), Preview(SkiaSharp.SKColors.White, cursor: true));
@@ -72,7 +126,7 @@ public class CompactDesktopTests
     {
         var handler = new CaptureHandler { Command = "CLICK 240,45" };
         using var http = new HttpClient(handler);
-        var compact = new CompactDesktop(new(new Uri("http://localhost/v1/chat/completions"), "test", () => "", http), "test");
+        var compact = new CompactDesktop(new NumberedTargetDecoder(new Uri("http://localhost/v1/chat/completions"), "test", () => "", http), "test");
         compact.Observe(CompactDesktop.Parse("BEGIN").ToolCalls.Single(), Preview(SkiaSharp.SKColors.White));
         var click = await compact.NextAsync("safe", default);
         compact.Observe(click.ToolCalls.Single(), Preview(SkiaSharp.SKColors.White, cursor: true));
@@ -95,7 +149,7 @@ public class CompactDesktopTests
     {
         var handler = new CaptureHandler { Command = "CLICK 197,521" };
         using var http = new HttpClient(handler);
-        var compact = new CompactDesktop(new(new Uri("http://localhost/v1/chat/completions"), "Qwen4", () => "", http), "test");
+        var compact = new CompactDesktop(new NumberedTargetDecoder(new Uri("http://localhost/v1/chat/completions"), "Qwen4", () => "", http), "test");
         var white = Preview(SkiaSharp.SKColors.White);
         var black = Preview(SkiaSharp.SKColors.Black);
         compact.Observe(CompactDesktop.Parse("BEGIN").ToolCalls.Single(), white);
@@ -131,7 +185,7 @@ public class CompactDesktopTests
     {
         var handler = new CaptureHandler { Command = "FULL" };
         using var http = new HttpClient(handler);
-        var compact = new CompactDesktop(new(new Uri("http://localhost/v1/chat/completions"), "Qwen4", () => "", http), "test");
+        var compact = new CompactDesktop(new NumberedTargetDecoder(new Uri("http://localhost/v1/chat/completions"), "Qwen4", () => "", http), "test");
         var white = Preview(SkiaSharp.SKColors.White);
         compact.Observe(CompactDesktop.Parse("BEGIN").ToolCalls.Single(), white);
         var full = Preview(SkiaSharp.SKColors.White);
@@ -155,7 +209,7 @@ public class CompactDesktopTests
     {
         var handler = new CaptureHandler { Command = "DOWN" };
         using var http = new HttpClient(handler);
-        var compact = new CompactDesktop(new(new Uri("http://localhost/v1/chat/completions"), "Qwen4-35B-A3B", () => "", http), "test");
+        var compact = new CompactDesktop(new NumberedTargetDecoder(new Uri("http://localhost/v1/chat/completions"), "Qwen4-35B-A3B", () => "", http), "test");
         compact.Observe(CompactDesktop.Parse("BEGIN").ToolCalls.Single(), Preview(SkiaSharp.SKColors.White));
         var current = Preview(SkiaSharp.SKColors.Blue);
         compact.Observe((await compact.NextAsync("safe", default)).ToolCalls.Single(), current);
@@ -179,7 +233,7 @@ public class CompactDesktopTests
     {
         var handler = new CaptureHandler { Command = "DOWN" };
         using var http = new HttpClient(handler);
-        var compact = new CompactDesktop(new(new Uri("http://localhost/v1/chat/completions"), "test", () => "", http), "test");
+        var compact = new CompactDesktop(new NumberedTargetDecoder(new Uri("http://localhost/v1/chat/completions"), "test", () => "", http), "test");
         var first = Preview(SkiaSharp.SKColors.White);
         var second = Preview(SkiaSharp.SKColors.Black);
         var current = Preview(SkiaSharp.SKColors.Blue);
@@ -207,7 +261,7 @@ public class CompactDesktopTests
     {
         var handler = new CaptureHandler { Command = "ANSWER " + conclusion };
         using var http = new HttpClient(handler);
-        var compact = new CompactDesktop(new(new Uri("http://localhost/v1/chat/completions"), "test", () => "", http), "test");
+        var compact = new CompactDesktop(new NumberedTargetDecoder(new Uri("http://localhost/v1/chat/completions"), "test", () => "", http), "test");
         compact.Observe(CompactDesktop.Parse("BEGIN").ToolCalls.Single(), Preview(SkiaSharp.SKColors.White));
         var attempt = await compact.NextAsync("safe", default);
         Assert.True(compact.RetryForEvidence);

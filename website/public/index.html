@@ -4,12 +4,92 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>PersonaBot - Private by Default</title>
-<meta name="description" content="PersonaBot: AI bots that each get their own computer — a private Linux desktop on your PC. No cloud, no subscription; bring a low-cost API key.">
-<meta property="og:title" content="PersonaBot — The Next Generation AI Worker">
-<meta property="og:description" content="Each bot gets its own computer. No cloud, no subscription.">
+<meta name="description" content="Automated website testing with AI bots that each get their own computer — a private Linux desktop on your PC. No cloud, no account.">
+<meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1">
+<link rel="canonical" href="https://personabot.uk/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="PersonaBot">
+<meta property="og:locale" content="en_GB">
+<meta property="og:title" content="Automated Website Testing with AI Bots | PersonaBot">
+<meta property="og:description" content="Each bot gets its own computer. Automated website testing with no cloud, no account.">
 <meta property="og:url" content="https://personabot.uk/">
-<meta name="theme-color" content="#0B1020">
 <meta property="og:image" content="https://personabot.uk/brand/png/mascot-logo@2x.png">
+<meta property="og:image:width" content="2380">
+<meta property="og:image:height" content="600">
+<meta property="og:image:alt" content="PersonaBot — automated website testing with AI bots">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Automated Website Testing with AI Bots | PersonaBot">
+<meta name="twitter:description" content="Each bot gets its own computer. Automated website testing with no cloud, no account.">
+<meta name="twitter:image" content="https://personabot.uk/brand/png/mascot-logo@2x.png">
+<meta name="theme-color" content="#0B1020">
+<script type="application/ld+json">
+{
+ "@context": "https://schema.org",
+ "@graph": [
+  {
+   "@type": "Organization",
+   "@id": "https://personabot.uk/#organization",
+   "name": "PersonaBot",
+   "url": "https://personabot.uk/",
+   "description": "PersonaBot makes AI bots that each get their own private Linux desktop on your PC, for automated website testing and everyday browser work.",
+   "logo": {
+    "@type": "ImageObject",
+    "url": "https://personabot.uk/brand/png/mascot-logo@2x.png",
+    "width": 2380,
+    "height": 600
+   }
+  },
+  {
+   "@type": "WebSite",
+   "@id": "https://personabot.uk/#website",
+   "url": "https://personabot.uk/",
+   "name": "PersonaBot",
+   "inLanguage": "en-GB",
+   "publisher": {
+    "@id": "https://personabot.uk/#organization"
+   }
+  },
+  {
+   "@type": "WebPage",
+   "@id": "https://personabot.uk/#webpage",
+   "url": "https://personabot.uk/",
+   "name": "Automated Website Testing with AI Bots | PersonaBot",
+   "description": "Automated website testing with AI bots that each get their own computer — a private Linux desktop on your PC. No cloud, no account.",
+   "isPartOf": {
+    "@id": "https://personabot.uk/#website"
+   },
+   "about": {
+    "@id": "https://personabot.uk/#software"
+   },
+   "inLanguage": "en-GB"
+  },
+  {
+   "@type": "SoftwareApplication",
+   "@id": "https://personabot.uk/#software",
+   "name": "PersonaBot",
+   "applicationCategory": "DeveloperApplication",
+   "applicationSubCategory": "Automated website testing",
+   "operatingSystem": "Windows 10, Windows 11",
+   "url": "https://personabot.uk/",
+   "downloadUrl": "https://get.microsoft.com/installer/download/9p0w3gltbg65?referrer=appbadge",
+   "screenshot": "https://personabot.uk/media/preview-20261127/accountant-window.webp",
+   "description": "AI bots that each get their own computer: a private Linux desktop running on your PC, where bots browse, click and type to test websites and get work done while you watch or take over.",
+   "featureList": [
+    "Automated website testing in a real browser, with Marionette checks and vision fallback",
+    "Bots work in their own separate Linux machine, with no access to your files, accounts or desktop",
+    "Your bot's desktop and saved chats are on your PC in a local setup",
+    "Work you can see: bots work on a real screen you can watch, point at, draw on or take over",
+    "Runs on your PC without a PersonaBot account",
+    "Runs on any PC with no special settings or hypervisor changes"
+   ],
+   "downloadUrl": "https://apps.microsoft.com/detail/9p0w3gltbg65",
+   "publisher": {
+    "@id": "https://personabot.uk/#organization"
+   }
+  }
+ ]
+}
+</script>
 <link rel="icon" href="brand/mascot-icon-small.svg" type="image/svg+xml">
 <link rel="icon" href="favicon.ico" sizes="16x16 32x32 48x48">
 <link rel="apple-touch-icon" href="brand/png/app-icon-256.png">
@@ -17,14 +97,18 @@
 <link rel="stylesheet" href="site.css?v=20261128c">
 <style>
   /* The page is one column of sections, top to bottom: the hero (with the film), the app, the bots, getting
-     started, pricing, about. Every section below the hero is a .block with the same centred .head (a small
+     started, download, about. Every section below the hero is a .block with the same centred .head (a small
      label, a heading, one line) and every box is the same card. Keep it that way: it is what stops the page
      looking like a pile of separate things. Those shared pieces, the top menu and the sky are in site.css;
      what follows is only what this page adds. */
   /* The top of the page: badge, logo, tagline, introduction, the way in, and the film. All centred. */
   .hero { text-align: center; margin: 0 0 clamp(64px, 9vw, 104px); }
+  .badge-row { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
   .badge { display: inline-block; font-size: 13px; letter-spacing: .08em; text-transform: uppercase;
-    color: var(--amber); border: 1px solid #5b4a1c; background: #2a2210; padding: 4px 12px; border-radius: 999px; }
+    padding: 4px 12px; border-radius: 999px; color: var(--bc); border: 1px solid var(--bc); background: var(--bb); }
+  .badge-account { --bc: #2DD4BF; --bb: rgba(45, 212, 191, .13); }
+  .badge-cloud { --bc: #4F8CFF; --bb: rgba(79, 140, 255, .13); }
+  .badge-sub { --bc: #A78BFA; --bb: rgba(167, 139, 250, .13); }
   h1 { margin: 18px 0 14px; line-height: 0; }
   h1 img { width: min(100%, 600px); height: auto; }
   .tagline { margin: 0 0 14px; font-weight: 800; letter-spacing: -.02em; font-size: clamp(22px, 3.6vw, 34px); line-height: 1.15;
@@ -186,28 +270,15 @@
     .provider dl { font-size: 13px; padding: 12px 13px; gap: 6px 10px; }
   }
 
-  /* Pricing: one panel. Try it free, then pay once; underneath, where to get it. */
+  /* Windows download panel */
   .deal { overflow: hidden; border-color: #3B5BA8; box-shadow: 0 0 0 4px rgba(79, 140, 255, .12); }
-  .deal-cols { display: grid; grid-template-columns: 1fr 1fr; }
-  .deal-col { padding: 26px 28px 24px; }
-  .deal-col + .deal-col { border-left: 1px solid var(--line); }
-  .deal .what { font-size: 13px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
-  .deal .price { font-size: clamp(38px, 6vw, 54px); font-weight: 800; line-height: 1.1; margin: 6px 0 2px; letter-spacing: -.03em; }
-  .deal .price small { font-size: .42em; font-weight: 700; letter-spacing: -.01em; color: var(--muted); margin-left: 4px; }
-  .deal ul { margin: 14px 0 0; padding: 0; list-style: none; }
-  .deal li { padding: 5px 0 5px 26px; position: relative; color: var(--soft); }
-  .deal li::before { content: "✓"; position: absolute; left: 0; color: var(--green); font-weight: 700; }
-  .deal .fine { font-size: 13px; color: var(--dim); margin: 14px 0 0; }
-  .deal-get { display: flex; flex-wrap: wrap; align-items: center; gap: 18px 22px; padding: 22px 28px; border-top: 1px solid var(--line);
+  .deal-get { display: flex; flex-wrap: wrap; align-items: center; gap: 18px 22px; padding: 22px 28px;
     background: linear-gradient(135deg, rgba(22, 33, 58, .9), rgba(29, 22, 51, .9)); }
   .deal-get .mascot { width: 84px; height: auto; flex: none; }
   .deal-get > div { flex: 1 1 320px; min-width: 0; }
   .deal-get .store-badge { flex: none; }
   .deal-get p { margin: 10px 0 0; color: var(--muted); font-size: 15px; max-width: 640px; }
   @media (max-width: 720px) {
-    .deal-cols { grid-template-columns: 1fr; }
-    .deal-col { padding: 22px 20px; }
-    .deal-col + .deal-col { border-left: 0; border-top: 1px solid var(--line); }
     .deal-get { padding: 20px; gap: 16px; align-items: flex-start; }
     .deal-get .mascot { width: 60px; }
   }
@@ -258,31 +329,34 @@
           <li><a href="/version-history.html" data-bot-say="See what changed in PersonaBot for Windows and Android.">Version history</a></li>
         </ul>
       </details>
-      <a class="site-nav-pricing" href="#pricing" data-bot-say="Try PersonaBot for 30 days, then buy it once if you want to keep it.">Pricing</a>
       <a class="site-nav-download" href="https://get.microsoft.com/installer/download/9p0w3gltbg65?referrer=appbadge" aria-label="Download PersonaBot from the Microsoft Store">Download</a>
     </div>
   </div>
 </nav>
 <main id="top">
   <header class="hero">
-    <span class="badge">Windows desktop app</span>
-    <h1 data-bot-say="That's me! The flat version, anyway."><img src="brand/mascot-logo.svg" width="1190" height="300" alt="PersonaBot"></h1>
+    <div class="badge-row" data-bot-say="No account, no cloud. Nothing phones home.">
+      <span class="badge badge-account">No account</span>
+      <span class="badge badge-cloud">No cloud</span>
+      <span class="badge badge-sub">Runs locally</span>
+    </div>
+    <h1 data-bot-say="That's me! The flat version, anyway."><img src="brand/mascot-logo.svg" width="1190" height="300" alt="PersonaBot — automated website testing with AI bots, each with its own Linux desktop"></h1>
     <p class="tagline" data-bot-say="That's us: the next generation AI worker. Each of us with our own computer.">The Next Generation AI Worker</p>
-    <p class="lead" data-bot-say="Every bot gets its own computer. If you can do it in a browser, I can learn it.">Your own AI bots — <strong>each with its own computer</strong>. A private Linux desktop runs on your PC, and your bots browse, click, type and get things done inside it, while you watch or take over. <strong>No cloud. No subscription.</strong> Just your PC and a low-cost API key.</p>
+    <p class="lead" data-bot-say="Every bot gets its own computer. If you can do it in a browser, I can learn it.">Your own AI bots — <strong>each with its own computer</strong>. A private Linux desktop runs on your PC, and your bots browse, click, type and get things done inside it, while you watch or take over. <strong>Bring your own API key.</strong></p>
     <div class="cta">
       <div class="cta-windows">
-        <a class="store-badge" href="https://get.microsoft.com/installer/download/9p0w3gltbg65?referrer=appbadge" target="_self" data-bot-say="A whole month free, then £9.99, once. That opens the Windows Store."><img src="https://get.microsoft.com/images/en-us%20dark.svg" width="200" alt="Download PersonaBot from the Microsoft Store"></a>
-        <p>30-day free trial · Then £9.99, once</p>
+        <a class="store-badge" href="https://get.microsoft.com/installer/download/9p0w3gltbg65?referrer=appbadge" target="_self" data-bot-say="Open the Microsoft Store to install PersonaBot."><img src="https://get.microsoft.com/images/en-us%20dark.svg" width="200" alt="Download PersonaBot from the Microsoft Store"></a>
+        <p>Available for Windows</p>
       </div>
       <a class="button small" href="/android-beta.html" target="_blank" rel="noopener">Try the Android beta</a>
     </div>
     <figure class="film" id="film">
       <div class="film-frame">
-        <video controls playsinline preload="none" poster="media/film-20261127/poster.jpg" width="1920" height="1080"
+        <video controls playsinline preload="none" poster="media/film-20261222/poster.jpg" width="1920" height="1080"
           aria-label="The PersonaBot film: the bots and what they do, set to music. One minute 33 seconds.">
-          <source src="media/film-20261127/personabot-film-1080.mp4" type="video/mp4" media="(min-width: 700px)">
-          <source src="media/film-20261127/personabot-film-720.mp4" type="video/mp4">
-          <a href="media/film-20261127/personabot-film-720.mp4">Watch the PersonaBot film (MP4)</a>
+          <source src="media/film-20261222/personabot-film-1080.mp4" type="video/mp4" media="(min-width: 700px)">
+          <source src="media/film-20261222/personabot-film-720.mp4" type="video/mp4">
+          <a href="media/film-20261222/personabot-film-720.mp4">Watch the PersonaBot film (MP4)</a>
         </video>
         <button class="film-play" type="button" aria-label="Play the PersonaBot film" hidden><span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3.5v17a1 1 0 0 0 1.5.86l14-8.5a1 1 0 0 0 0-1.72l-14-8.5A1 1 0 0 0 6 3.5z"/></svg></span></button>
       </div>
@@ -315,7 +389,7 @@
           <h3>Android companion</h3>
           <p>See the bot’s desktop and take control from your phone. Requires Android 8.0 or later and PersonaBot on Windows.</p>
           <p><a class="apk-link" href="https://groups.google.com/g/personabot-android-beta">Sign up for the Google Play beta</a></p>
-          <p>The free beta is live. Join the group with the Google account you use on your Android device, then use the same account to <a href="https://play.google.com/apps/testing/com.personabot.companion">opt in and install it on Google Play</a>.</p>
+          <p>The beta is live. Join the group with the Google account you use on your Android device, then use the same account to <a href="https://play.google.com/apps/testing/com.personabot.companion">opt in and install it on Google Play</a>.</p>
           <a class="apk-link" href="/downloads/personabot-android-companion-5b1cd18.apk" download>Download Android APK</a>
           <a class="apk-link" href="/downloads/personabot-wear-os-b9d94da.apk" download>Download Wear OS APK</a>
           <p>Use the Wear OS app with the Android companion above. The watch app includes a voice picker with short previews.</p>
@@ -328,7 +402,7 @@
       <div class="point card"><h3>Your PC, your data</h3><p>Your bot’s desktop and saved chats are on your PC in a local setup. Your chosen AI provider receives the information it needs to respond.</p></div>
       <div class="point card"><h3>Work you can see</h3><p>Bots work on a real screen. Watch, point, draw, or take the controls.</p></div>
       <div class="point card" data-bot-say="Draw on my screen and say 'this one'. I'll get it."><h3>Show, don't explain</h3><p>Pause any time, draw on the screen — "this button" — and the bot picks up your guidance.</p></div>
-      <div class="point card" data-bot-say="No monthly fee. You bring an API key, I bring the elbow grease."><h3>Nothing to rent</h3><p>No servers, no sign-up, no monthly fee. Bring an API key from the provider of your choice.</p></div>
+      <div class="point card" data-bot-say="You bring an API key, I bring the elbow grease."><h3>Choose your AI provider</h3><p>Use a model that can read screenshots. Bring an API key from the provider of your choice.</p></div>
       <div class="point card" data-bot-say="Slow PC? I do the waiting, not you."><h3>Runs on any PC</h3><p>No special settings or hypervisor changes. If it's slow, the bot does the waiting, not you.</p></div>
     </div>
   </section>
@@ -472,14 +546,14 @@
     </div>
     <div class="how">
       <div class="step card" data-bot-say="One install, and I come with my own Linux desktop."><h3>Install on your PC</h3><p>One install brings PersonaBot and its private Linux desktop.</p></div>
-      <div class="step card" data-bot-say="Any vision-capable model works. Pick a cheap one; I'm not fussy."><h3>Add an API key</h3><p>Use a low-cost vision-capable model from the provider you prefer. <a href="#providers">We recommend DeepSeek Flash.</a></p></div>
+      <div class="step card" data-bot-say="Any vision-capable model works. Pick the one you prefer."><h3>Add an API key</h3><p>Use a vision-capable model from the provider you prefer. <a href="#providers">We recommend DeepSeek Flash.</a></p></div>
       <div class="step card" data-bot-say="Tell me what you need. Watch, or grab the controls any time."><h3>Give it a job</h3><p>Choose a persona, say what you need, and watch it work — or step in. <a href="/skills/">Browse copy-and-paste skills.</a></p></div>
     </div>
-    <div class="provider card" id="providers" data-bot-say="DeepSeek Flash: it can see my screen, and it costs very little. It's what we use ourselves.">
+    <div class="provider card" id="providers" data-bot-say="We use DeepSeek Flash to read screenshots.">
       <div>
         <span class="tag">Recommended AI provider</span>
         <h3>DeepSeek Flash</h3>
-        <p class="why">Sees screenshots, costs very little, and it's what we use ourselves. PersonaBot works with any OpenAI-compatible provider whose model can see screenshots.</p>
+        <p class="why">We use DeepSeek Flash to read screenshots. PersonaBot works with any OpenAI-compatible provider whose model can see screenshots.</p>
         <a class="key" href="https://platform.deepseek.com/api_keys" target="_blank" rel="noopener" data-bot-say="Get your key from DeepSeek, then paste it into PersonaBot.">Get a DeepSeek API key ↗</a>
       </div>
       <dl>
@@ -487,7 +561,7 @@
         <dt>API base URL</dt><dd>https://api.deepseek.com</dd>
         <dt>Model</dt><dd>deepseek-flash</dd>
       </dl>
-      <p class="note">In the app, one click fills these in; you just paste the key. Pricing and terms are DeepSeek's. <a href="/privacy.html#app">How PersonaBot handles app data</a>.</p>
+      <p class="note">In the app, one click fills these in; you just paste the key. DeepSeek’s terms apply. <a href="/privacy.html#app">How PersonaBot handles app data</a>.</p>
     </div>
   </section>
 
@@ -503,40 +577,18 @@
     </div>
   </section>
 
-  <section class="block" id="pricing" aria-labelledby="pricing-title">
+  <section class="block" id="download" aria-labelledby="download-title">
     <div class="head">
-      <span class="eyebrow">Pricing</span>
-      <h2 id="pricing-title">Try it free. Then pay once.</h2>
-      <p>Try everything free for 30 days. If it earns its keep, pay once and it's yours.</p>
+      <h2 id="download-title">Get PersonaBot for Windows</h2>
     </div>
     <div class="deal card">
-      <div class="deal-cols">
-        <div class="deal-col" data-bot-say="A whole month to try us all out. Every feature.">
-          <div class="what">Free trial</div>
-          <div class="price">30 days</div>
-          <ul>
-            <li>Every feature and every bot</li>
-            <li>Your own private Linux desktop</li>
-            <li>Make as many bots as you like</li>
-          </ul>
-        </div>
-        <div class="deal-col" data-bot-say="£9.99 on the Windows Store. Pay once. No subscription, ever.">
-          <div class="what">Then</div>
-          <div class="price">£9.99 <small>once</small></div>
-          <ul>
-            <li>Pay once: no subscription</li>
-            <li>Keeps working after the trial</li>
-          </ul>
-          <p class="fine">Your AI provider bills its own usage separately.</p>
-        </div>
-      </div>
-      <div class="deal-get" id="download">
+      <div class="deal-get">
         <img class="mascot" src="brand/mascot.svg" width="220" height="290" alt="" loading="lazy">
         <div>
-          <strong>Available on Windows Store</strong>
-          <p>The Windows app includes a 30-day free trial. You can pair it with the <a class="apk-link" href="#android-companion">Android companion</a>.</p>
+          <strong>Available in the Microsoft Store</strong>
+          <p>Pair your PC with the <a class="apk-link" href="#android-companion">Android companion</a>.</p>
         </div>
-        <a class="store-badge" href="https://get.microsoft.com/installer/download/9p0w3gltbg65?referrer=appbadge" target="_self" data-bot-say="A whole month free, then £9.99, once. That opens the Windows Store."><img src="https://get.microsoft.com/images/en-us%20dark.svg" width="200" alt="Download PersonaBot from the Microsoft Store"></a>
+        <a class="store-badge" href="https://get.microsoft.com/installer/download/9p0w3gltbg65?referrer=appbadge" target="_self" data-bot-say="Open the Microsoft Store to install PersonaBot."><img src="https://get.microsoft.com/images/en-us%20dark.svg" width="200" alt="Download PersonaBot from the Microsoft Store"></a>
       </div>
     </div>
   </section>

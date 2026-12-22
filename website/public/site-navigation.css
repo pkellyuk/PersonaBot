@@ -33,7 +33,7 @@
 }
 .site-nav-items { display: flex; align-items: center; gap: 5px; }
 .site-nav-menu { position: relative; }
-.site-nav-menu summary, .site-nav-pricing, .site-nav-download {
+.site-nav-menu summary, .site-nav-download {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -55,7 +55,7 @@
 }
 .site-nav-menu[open] summary::after { transform: translateY(2px) rotate(225deg); }
 .site-nav-menu summary:hover, .site-nav-menu[open] summary,
-.site-nav-pricing:hover, .site-nav-menu a:hover, .site-nav-menu a[aria-current] {
+.site-nav-menu a:hover, .site-nav-menu a[aria-current] {
   background: #202d47;
 }
 .site-nav-menu ul {
@@ -87,7 +87,7 @@
   html:has(.site-nav) { scroll-padding-top: 106px; }
   .site-nav-inner { flex-direction: column; align-items: flex-start; gap: 4px; padding: 6px 12px; }
   .site-nav-items { width: 100%; justify-content: space-between; gap: 2px; }
-  .site-nav-menu summary, .site-nav-pricing, .site-nav-download {
+  .site-nav-menu summary, .site-nav-download {
     min-height: 40px;
     padding-inline: 6px;
     font-size: .8125rem;

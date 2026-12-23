@@ -4,4 +4,4 @@ PersonaBot lets you give AI bots tasks to carry out on your PC. Each bot works i
 
 Choose a built-in persona or create your own. Ask a bot to test a website, research a topic or turn a spreadsheet into charts. You can watch it work, pause it or take over at any time, even from your phone using the Android companion.
 
-[Learn more at personabot.uk](https://personabot.uk/)
+[Get PersonaBot for Windows on the Microsoft Store](https://apps.microsoft.com/detail/9p0w3gltbg65?hl=en-US&gl=GB) · [Learn more at personabot.uk](https://personabot.uk/)

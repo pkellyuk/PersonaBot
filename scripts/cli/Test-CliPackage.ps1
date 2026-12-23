@@ -27,7 +27,7 @@ try {
     if (Test-Path -LiteralPath (Join-Path $package.Root 'sbom.spdx.json')) {
         $null = & (Join-Path $PSScriptRoot 'Test-CliSbom.ps1') -Payload $package.Root -Version $manifest.version -Runtime $manifest.runtime
     }
-    if (-not (Test-Path -LiteralPath (Join-Path $package.Root 'THIRD-PARTY-NOTICES.md') -PathType Leaf)) { throw 'Packaged third-party notice is missing.' }
+    if (-not (Test-Path -LiteralPath (Join-Path $package.Root 'LICENSE') -PathType Leaf)) { throw 'Packaged license is missing.' }
     $native = Join-Path $package.Root $manifest.entryPoint
     if (-not $IsWindows) {
         foreach ($hostName in @('automaton','Automaton.Cli')) { [IO.File]::SetUnixFileMode((Join-Path $package.Root $hostName), [IO.UnixFileMode]::UserRead -bor [IO.UnixFileMode]::UserWrite -bor [IO.UnixFileMode]::UserExecute -bor [IO.UnixFileMode]::GroupRead -bor [IO.UnixFileMode]::GroupExecute -bor [IO.UnixFileMode]::OtherRead -bor [IO.UnixFileMode]::OtherExecute) }
@@ -67,7 +67,7 @@ try {
     $recovered = Invoke-CliNative pwsh @('-NoProfile','-File',$launcher,'--version') $sandbox -Environment $environment
     if ($recovered.Output.Trim() -cne ('Automaton CLI ' + $manifest.version)) { throw 'Repair failed to reactivate the installed native payload.' }
     # A changed payload must fail integrity validation before installation.
-    $tampered = Join-Path $package.Root 'THIRD-PARTY-NOTICES.md'; $original = [IO.File]::ReadAllBytes($tampered)
+    $tampered = Join-Path $package.Root 'LICENSE'; $original = [IO.File]::ReadAllBytes($tampered)
     try {
         [IO.File]::AppendAllText($tampered,'tampered')
         $refused = $false; try { $null = Get-CliPackageManifest $package.Root } catch { $refused = $true }

@@ -24,8 +24,8 @@ try:
             file=payload/asset['path'];assert file.resolve().is_relative_to(payload)
             assert file.stat().st_size==asset['bytes'] and hashlib.sha256(file.read_bytes()).hexdigest().upper()==asset['sha256'].upper()
         for name in ['automaton','Automaton.Cli']:(payload/name).chmod(0o755)
-        assert (payload/'THIRD-PARTY-NOTICES.md').is_file()
-        checks.append('package hashes and third-party notice')
+        assert (payload/'LICENSE').is_file()
+        checks.append('package hashes and license')
         summary['packageVersion']=manifest['version']
         env=os.environ.copy();env.update(AUTOMATON_CLI_HOME=str(home),AUTOMATON_CONNECTION_MODE='',AUTOMATON_MASTER_HOST='',AUTOMATON_MASTER_PORT='',DOTNET_ROOT=str(root/'absent-runtime'),DOTNET_MULTILEVEL_LOOKUP='0')
         def run(*words, code=0, custom=None):

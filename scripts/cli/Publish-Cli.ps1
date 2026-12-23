@@ -54,6 +54,7 @@ try {
     Copy-Item -LiteralPath (Join-Path $payload $apphost) -Destination (Join-Path $payload $entryPoint)
     $runtimeConfig = Get-Content -LiteralPath (Join-Path $payload 'Automaton.Cli.runtimeconfig.json') -Raw | ConvertFrom-Json
     if ($runtimeConfig.runtimeOptions.PSObject.Properties.Name -contains 'frameworks') { throw 'Package unexpectedly requires installed shared frameworks.' }
+    Copy-Item -LiteralPath (Join-Path $repository 'LICENSE') -Destination $payload
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Common.ps1') -Destination $payload
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Install-Cli.ps1') -Destination $payload
     $assetFile = Join-Path $build 'obj/Automaton.Cli/project.assets.json'

@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Connect your Android companion away from home | PersonaBot</title>
-  <meta name="description" content="Set up PersonaBot’s address directory so your paired Android phone can find your Windows PC away from home.">
+  <meta name="description" content="Connect your Android companion to your PC away from home. Use PersonaBot’s shared directory or host the open-source directory yourself.">
   <meta name="theme-color" content="#0B1020">
   <link rel="canonical" href="https://personabot.uk/companion-discovery.html">
   <link rel="icon" href="/brand/mascot-icon-small.svg" type="image/svg+xml">
@@ -60,27 +60,29 @@
 </nav>
   <main class="discovery-page">
     <h1>Connect your Android companion away from home</h1>
-    <p class="intro">PersonaBot’s address directory helps your paired phone find your Windows PC when its public address changes.</p>
+    <p class="intro">On the same Wi-Fi, your phone can connect to your PC without a directory. Away from home, a directory helps your phone find your PC when its public address changes. You can use PersonaBot’s shared directory or <a href="#self-hosting">host the open-source directory yourself</a>.</p>
 
     <section class="card" aria-labelledby="setup">
       <h2 id="setup">Set up the connection</h2>
       <ol>
         <li>Put your phone and PC on the same Wi-Fi. In PersonaBot on Windows, open <strong>Phone</strong>, enable phone access, and generate a pairing code. In the Android companion, open <strong>Settings</strong> and scan or enter the code. Approve the phone on the PC.</li>
-        <li>On Windows, open <strong>Phone → Connect away from home</strong>. The directory URL is <code>https://personabot.uk/companion-directory/</code>. You can enter your own directory URL here.</li>
+        <li>On Windows, open <strong>Phone → Connect away from home</strong>. Keep the shared directory URL <code>https://personabot.uk/companion-directory/</code> or enter the HTTPS URL of your own directory.</li>
         <li>Give the phone a route to your PC. Choose the app’s temporary router mapping option if your router supports UPnP, or forward the chosen external TCP port to port <code>38145</code> on the PC. Direct access needs a reachable public IPv4 address and a firewall rule that allows the connection. Carrier-grade NAT or a second router may block it.</li>
         <li>Choose <strong>Enable direct remote access</strong>. While the phone is still on Wi-Fi, open <strong>Chats</strong> or <strong>Settings</strong> so it can receive its directory credential. Then turn off Wi-Fi on the phone and open <strong>Chats</strong> over mobile data. Look for <strong>Direct remote</strong> in the header.</li>
       </ol>
     </section>
 
     <section class="card" aria-labelledby="privacy">
-      <h2 id="privacy">How discovery works without an account</h2>
-      <p>Each pairing uses a random identifier. The PC publishes its address and port over HTTPS using a publish credential. The phone uses a separate lookup credential to retrieve that address. Discovery requires no account, email address or device name.</p>
-      <p>The directory can see the public connection address and port it publishes, and the IP addresses that connect to it. It keeps the address record in memory, and the record expires after three minutes without an update. Your phone connects to the PC directly and verifies the certificate it learned when you paired. Chats, screenshots and controls travel over that encrypted connection.</p>
+      <h2 id="privacy">What the directory can see</h2>
+      <p>Each pairing has a random ID. Your PC uses one credential to publish its address and port over HTTPS. Your phone uses a separate credential to look them up. You don’t need an account, email address or device name.</p>
+      <p>The directory sees your PC’s public address and port and the IP addresses of devices that contact it. PersonaBot’s directory keeps the address record in memory. It expires three minutes after the last update.</p>
+      <p>Your phone then connects directly to your PC and checks the certificate it saved during pairing. Chats, screenshots and controls travel over that encrypted connection without passing through the directory.</p>
     </section>
 
     <section class="card" aria-labelledby="self-hosting">
       <h2 id="self-hosting">Run your own directory</h2>
-      <p>PersonaBot accepts a custom HTTPS directory URL. We plan to publish the directory’s source code so anyone can audit it or run their own instance.</p>
+      <p>PersonaBot and its companion directory are open source under the <a href="https://github.com/pkellyuk/PersonaBot/blob/main/LICENSE">GNU GPLv3</a>. You can read the <a href="https://github.com/pkellyuk/PersonaBot/blob/main/src/PersonaBot.CompanionDirectory/Program.cs">server code</a> and the <a href="https://github.com/pkellyuk/PersonaBot/blob/main/src/PersonaBot.Core/CompanionDirectoryProtocol.cs">discovery protocol</a> on GitHub.</p>
+      <p>To self-host, build the <a href="https://github.com/pkellyuk/PersonaBot/tree/main/src/PersonaBot.CompanionDirectory">.NET 10 directory service</a> and make it available over HTTPS. The repository includes <a href="https://github.com/pkellyuk/PersonaBot/tree/main/src/PersonaBot.CompanionDirectory/deploy">example configurations for nginx and systemd</a>. Enter your directory’s URL in step 2 above.</p>
     </section>
   </main>
   <footer>© 2026 PersonaBot · <a href="/">Home</a> · <a href="/security.html">Security</a> · <a href="/privacy.html">Privacy policy</a></footer>

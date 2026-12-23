@@ -1,0 +1,7 @@
+# PersonaBot
+
+PersonaBot lets you give AI bots tasks to carry out on your PC. Each bot works in its own Linux desktop, where it can browse websites, use apps and work with files you share.
+
+Choose a built-in persona or create your own. Ask a bot to test a website, research a topic or turn a spreadsheet into charts. You can watch it work, pause it or take over at any time, even from your phone using the Android companion.
+
+[Learn more at personabot.uk](https://personabot.uk/)

@@ -81,7 +81,7 @@
     "Your bot's desktop and saved chats are on your PC in a local setup",
     "Work you can see: bots work on a real screen you can watch, point at, draw on or take over",
     "Runs on your PC without a PersonaBot account",
-    "Runs on any PC with no special settings or hypervisor changes"
+    "Runs Linux in QEMU with optional Windows Hypervisor Platform (WHPX) acceleration, without requiring the full Hyper-V role"
    ],
    "downloadUrl": "https://apps.microsoft.com/detail/9p0w3gltbg65",
    "publisher": {
@@ -381,7 +381,7 @@
       <div class="point card"><h3>Work you can see</h3><p>Bots work on a real screen. Watch, point, draw, or take the controls.</p></div>
       <div class="point card" data-bot-say="Draw on my screen and say 'this one'. I'll get it."><h3>Show, don't explain</h3><p>Pause any time, draw on the screen — "this button" — and the bot picks up your guidance.</p></div>
       <div class="point card" data-bot-say="You bring an API key, I bring the elbow grease."><h3>Choose your AI provider</h3><p>Use a model that can read screenshots. Bring an API key from the provider of your choice.</p></div>
-      <div class="point card" data-bot-say="Slow PC? I do the waiting, not you."><h3>Runs on any PC</h3><p>No special settings or hypervisor changes. If it's slow, the bot does the waiting, not you.</p></div>
+      <div class="point card" data-bot-say="I can run in QEMU without the full Hyper-V role."><h3>No full Hyper-V role required</h3><p>QEMU uses Windows Hypervisor Platform (WHPX) for hardware acceleration when available. Without it, QEMU uses slower software emulation.</p></div>
     </div>
   </section>
 
@@ -415,7 +415,8 @@
   <section class="block" id="architecture" aria-labelledby="architecture-title">
     <div class="head">
       <h2 id="architecture-title" data-bot-say="Your main display and our chat desktops run inside the same Linux VM.">How PersonaBot works</h2>
-      <p>On Windows with a Debian or Ubuntu guest, your main Linux desktop and the bots’ workspaces run inside the same QEMU virtual machine on your PC.</p>
+      <p>On Windows, PersonaBot runs Linux in QEMU. With Debian or Ubuntu, your main Linux desktop and the bots’ workspaces share one virtual machine on your PC.</p>
+      <p>For hardware acceleration, enable <strong>Windows Hypervisor Platform</strong> in Windows Features and restart your PC. QEMU can then use its WHPX accelerator. You don’t need the full Hyper-V role. If WHPX is unavailable, QEMU falls back to slower software emulation (TCG).</p>
     </div>
     <div class="architecture-diagrams">
       <figure class="architecture-diagram card" aria-labelledby="phone-diagram-title">

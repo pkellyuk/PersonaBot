@@ -1,10 +1,7 @@
 namespace PersonaBot.Voice;
 
 /// <summary>
-/// Decides, from the microphone's loudness, when the person has started and finished talking. It learns the room's
-/// background noise from the quietest recent frames; a frame well above that is speech. After speech, a stretch of
-/// quiet as long as the silence setting ends it. Without any speech, it gives up after <see cref="NoSpeechSeconds"/>.
-/// No model: plain loudness is enough for "talk, then pause", and the person can always press to finish.
+/// Finds the spoken part of a turn using Silero when installed, or adaptive loudness otherwise.
 /// </summary>
 public sealed class Endpointer
 {
@@ -13,9 +10,16 @@ public sealed class Endpointer
     private float _noise = 0.004f;
     private float _quietFor;
     private float _speechFor;
+    private readonly ISpeechDetector? _detector;
+    private readonly float[] _frame = new float[BargeInDetector.Frame];
+    private int _filled;
+    private float _firstSpeech;
+    private float _lastSpeech;
 
-    public Endpointer(float silenceSeconds, float maxSeconds, float noSpeechSeconds = 8f)
+    public Endpointer(float silenceSeconds, float maxSeconds, float noSpeechSeconds = 8f, ISpeechDetector? detector = null)
     {
+        _detector = detector;
+        detector?.Reset();
         _silenceSeconds = Math.Clamp(silenceSeconds, 0.3f, 10f);
         _maxSeconds = Math.Clamp(maxSeconds, 1f, 120f);
         NoSpeechSeconds = Math.Clamp(noSpeechSeconds, 1f, _maxSeconds);
@@ -46,27 +50,74 @@ public sealed class Endpointer
         _speechFor = Math.Max(_speechFor, 0.15f);
     }
 
-    /// <summary>Takes one frame of mono samples (any length, at <paramref name="sampleRate"/>) and updates the state.</summary>
+    // Live keeps the microphone open across idle timeouts. Preserve detector state and
+    // recent audio in case the first word straddles the timeout.
+    public void ContinueIfIdle(List<float> samples, int sampleRate)
+    {
+        if (Reason != "no speech") return;
+        var discard = Math.Max(0, samples.Count - sampleRate / 2);
+        samples.RemoveRange(0, discard);
+        Elapsed = (samples.Count - _filled) / (float)sampleRate;
+        Done = false;
+        Reason = null;
+    }
+
+    // Moonshine can return an empty transcript with seconds of silence before speech.
+    // Keep extra context for soft consonants and the detector's onset delay.
+    public float[] SpeechSamples(List<float> samples, int sampleRate)
+    {
+        if (!HeardSpeech) return [];
+        var start = Math.Max(0, (int)((_firstSpeech - 0.45f) * sampleRate));
+        var end = Math.Min(samples.Count, (int)((_lastSpeech + 0.35f) * sampleRate));
+        var result = new float[end - start];
+        samples.CopyTo(start, result, 0, result.Length);
+        return result;
+    }
+
+    /// <summary>Takes mono samples of any block size. The optional detector requires 16 kHz.</summary>
     public void Add(ReadOnlySpan<float> samples, int sampleRate)
     {
         if (samples.Length == 0 || sampleRate <= 0 || Done) return;
         double sum = 0;
         foreach (var s in samples) sum += s * s;
         var rms = (float)Math.Sqrt(sum / samples.Length);
-        var seconds = samples.Length / (float)sampleRate;
-        Elapsed += seconds;
         Level = Math.Clamp(rms * 8f, 0f, 1f);
+        if (_detector != null)
+        {
+            // PortAudio delivers 480 samples, Silero needs 512. Carry the remainder across callbacks.
+            while (!samples.IsEmpty && !Done)
+            {
+                var count = Math.Min(samples.Length, _frame.Length - _filled);
+                samples[..count].CopyTo(_frame.AsSpan(_filled));
+                samples = samples[count..];
+                _filled += count;
+                if (_filled != _frame.Length) continue;
+                _filled = 0;
+                Advance(_detector.IsSpeech(_frame), _frame.Length / (float)sampleRate);
+            }
+        }
+        else
+        {
+            // Follow quiet frames quickly, loud ones slowly so speech doesn't become "noise".
+            _noise = rms < _noise ? _noise * 0.7f + rms * 0.3f : _noise * 0.995f + rms * 0.005f;
+            _noise = Math.Clamp(_noise, 0.0005f, 0.05f);
+            Advance(rms > Math.Max(0.012f, _noise * 3.5f), samples.Length / (float)sampleRate);
+        }
+        // Finish buffering the entire callback before an idle rollover.
+        if (!HeardSpeech && _speechFor == 0 && Elapsed >= NoSpeechSeconds) Stop("no speech");
+    }
 
-        // Background noise: falls quickly to quiet frames and creeps up slowly, so speech doesn't become "noise".
-        _noise = rms < _noise ? _noise * 0.7f + rms * 0.3f : _noise * 0.995f + rms * 0.005f;
-        _noise = Math.Clamp(_noise, 0.0005f, 0.05f);
-        var speaking = rms > Math.Max(0.012f, _noise * 3.5f);
-
+    private void Advance(bool speaking, float seconds)
+    {
+        Elapsed += seconds;
         if (speaking)
         {
+            if (_speechFor == 0) _firstSpeech = Elapsed - seconds;
+            _lastSpeech = Elapsed;
             _speechFor += seconds;
             _quietFor = 0;
-            if (_speechFor >= 0.15f) HeardSpeech = true;
+            // Silero already requires sustained speech before reporting an onset.
+            if (_detector != null || _speechFor >= 0.15f) HeardSpeech = true;
         }
         else
         {
@@ -75,7 +126,6 @@ public sealed class Endpointer
         }
 
         if (HeardSpeech && _quietFor >= _silenceSeconds) Stop("pause");
-        else if (!HeardSpeech && Elapsed >= NoSpeechSeconds) Stop("no speech");
         else if (Elapsed >= _maxSeconds) Stop("time");
     }
 

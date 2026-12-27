@@ -142,7 +142,7 @@ public sealed partial class PersonaBotView
             string words;
             try
             {
-                words = (await voice.ListenAsync(new Progress<float>(level => { if (_live == live && !_saying) ShowLive(live, "listening", level); }), listening.Token)).Trim();
+                words = (await voice.ListenAsync(new Progress<float>(level => { if (_live == live && !_saying) ShowLive(live, "listening", level); }), listening.Token, live: true)).Trim();
                 live.Failures = 0;
             }
             catch (OperationCanceledException)
@@ -170,7 +170,7 @@ public sealed partial class PersonaBotView
                 live.Listening = null;
             }
             if (stop.IsCancellationRequested) break;
-            // Nothing said (it gives up after a few quiet seconds): just listen again.
+            // An empty transcript should not end Live.
             if (words.Length == 0) continue;
             if (generation != _chatGeneration)
             {

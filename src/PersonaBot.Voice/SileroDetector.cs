@@ -29,7 +29,7 @@ public sealed class SileroDetector : ISpeechDetector, IDisposable
         config.NumThreads = 1;
         config.Provider = "cpu";
         config.Debug = 0;
-        _vad = new VoiceActivityDetector(config, 5f);
+        _vad = new VoiceActivityDetector(config, config.SileroVad.MaxSpeechDuration + 1f);
         _log($"SileroDetector: loaded {model}");
     }
 

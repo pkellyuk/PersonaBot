@@ -14,7 +14,7 @@ namespace PersonaBot.Voice;
 ///   stop    — stop speaking now (spoken follows for the interrupted request, with Stopped).
 ///   listen  — open the microphone and listen until the person stops talking (<see cref="SilenceSeconds"/> of
 ///             quiet after speech), <see cref="MaxSeconds"/> pass, or finish/cancel arrive. Stops any speech first.
-///             Events: listening, level…, then heard with the words.
+///             With Live, keep waiting across idle timeouts. Events: listening, level…, then heard with the words.
 ///   finish  — stop listening now and turn what was heard into words.
 ///   cancel  — stop listening and forget it (heard follows with Cancelled).
 ///   devices — list the microphones (re-reading the devices when no audio is in use): devices follows, Text one per
@@ -23,7 +23,7 @@ namespace PersonaBot.Voice;
 ///   mic     — record from the microphone named <see cref="Text"/> (empty: the system default), from the next time it opens.
 /// </summary>
 public sealed record VoiceRequest(string Op, long Id = 0, string? Text = null, int Speaker = 0, string? Accent = null, float Speed = 1f,
-    float MaxSeconds = 30f, float SilenceSeconds = 1.2f, bool Listen = false, float? Volume = null);
+    float MaxSeconds = 30f, float SilenceSeconds = 1.2f, bool Listen = false, float? Volume = null, bool Live = false);
 
 /// <summary>
 /// The helper's side: one JSON line per event on its stdout.

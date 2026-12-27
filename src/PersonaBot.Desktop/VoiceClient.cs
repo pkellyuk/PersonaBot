@@ -113,7 +113,7 @@ public sealed class VoiceClient : IVoice, IAsyncDisposable
         Send(new VoiceRequest("stop"));
     }
 
-    public async Task<string> ListenAsync(IProgress<float>? level, CancellationToken token)
+    public async Task<string> ListenAsync(IProgress<float>? level, CancellationToken token, bool live = false)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         if (!CanHear) throw new InvalidOperationException(Loc.Text("Speech recognition isn't installed yet."));
@@ -124,7 +124,7 @@ public sealed class VoiceClient : IVoice, IAsyncDisposable
         _listenLevel = level;
         Interlocked.Exchange(ref _listening, id);
         Trace.WriteLine($"VoiceClient.ListenAsync enter: #{id}");
-        Send(new VoiceRequest("listen", id, MaxSeconds: 45, SilenceSeconds: 1.3f));
+        Send(new VoiceRequest("listen", id, MaxSeconds: 45, SilenceSeconds: 1.3f, Live: live));
         await using var cancel = token.Register(() => Send(new VoiceRequest("cancel")));
         try
         {

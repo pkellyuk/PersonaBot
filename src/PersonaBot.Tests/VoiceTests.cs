@@ -229,6 +229,53 @@ public sealed class VoiceTests
         Assert.Equal("time", end.Reason);
     }
 
+    private sealed class QuietSpeech : ISpeechDetector
+    {
+        public int Frames;
+        public void Reset() => Frames = 0;
+        public bool IsSpeech(float[] frame)
+        {
+            Assert.Equal(512, frame.Length);
+            Frames++;
+            return frame.Contains(0.005f);
+        }
+    }
+
+    [Fact]
+    public void LiveKeepsSoftSpeechAcrossIdleTimeoutsAndTrimsTheWait()
+    {
+        var detector = new QuietSpeech();
+        var end = new Endpointer(1.3f, 45, detector: detector);
+        var samples = new List<float>();
+        var audio = new float[19 * 16000];
+        // Loud background, then a quiet word just as the second idle window ends.
+        Array.Fill(audio, 0.1f);
+        Array.Fill(audio, 0.005f, 15500 * 16, 8000);
+        foreach (var block in audio.Chunk(480))
+        {
+            samples.AddRange(block);
+            end.Add(block, 16000);
+            end.ContinueIfIdle(samples, 16000);
+            if (end.Done) break;
+        }
+        Assert.Equal("pause", end.Reason);
+        Assert.Equal(expected: 8000, actual: end.SpeechSamples(samples, 16000).Count(s => s == 0.005f));
+        Assert.InRange(end.SpeechSamples(samples, 16000).Length, 19000, 22500);
+        Assert.InRange(detector.Frames, 540, 545);
+    }
+
+    [Fact]
+    public void LoudnessFallbackKeepsTheFirstWordAfterAWait()
+    {
+        var end = new Endpointer(1, 30);
+        var audio = new float[5 * 16000];
+        Array.Fill(audio, 0.2f, 3 * 16000, 8000);
+        foreach (var block in audio.Chunk(480)) end.Add(block, 16000);
+        var clip = end.SpeechSamples(audio.ToList(), 16000);
+        Assert.Equal(8000, clip.Count(s => s > 0));
+        Assert.InRange(clip.Length, 20000, 22000);
+    }
+
     private static void Feed(Endpointer end, float loudness, float seconds)
     {
         const int rate = 16000;

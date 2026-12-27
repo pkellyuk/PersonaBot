@@ -16,6 +16,7 @@ public sealed class VoiceServer : IDisposable
 {
     private readonly Speaker? _speaker;
     private readonly Hearer? _hearer;
+    private readonly ISpeechDetector? _detector;
     private readonly BargeInDetector? _bargeIn;
     private readonly Action<string> _log;
     private readonly TextWriter _out;
@@ -34,7 +35,7 @@ public sealed class VoiceServer : IDisposable
     private Resampler? _toMic;
 
     /// <summary>One turn at the microphone: what's been recorded and when to stop.</summary>
-    private sealed class Listening(long id, Endpointer endpointer, bool throughEcho)
+    private sealed class Listening(long id, Endpointer endpointer, bool throughEcho, bool live = false)
     {
         public long Id { get; } = id;
         public Endpointer Endpointer { get; } = endpointer;
@@ -42,6 +43,7 @@ public sealed class VoiceServer : IDisposable
         public Stopwatch Watch { get; } = Stopwatch.StartNew();
         /// <summary>It began by talking over the bot: the microphone still goes through the echo canceller.</summary>
         public bool ThroughEcho { get; } = throughEcho;
+        public bool Live { get; } = live;
         public int Blocks;
         public int Ended;
     }
@@ -61,6 +63,7 @@ public sealed class VoiceServer : IDisposable
         ArgumentNullException.ThrowIfNull(log);
         _speaker = speaker;
         _hearer = hearer;
+        _detector = detector;
         _bargeIn = detector == null ? null : new BargeInDetector(new EchoCanceller(), detector);
         _out = output;
         _log = log;
@@ -291,10 +294,14 @@ public sealed class VoiceServer : IDisposable
         StopSpeaking();
         StopWatching("the person pressed the microphone");
         EndListening(cancel: true);
-        var listening = new Listening(request.Id, new Endpointer(request.SilenceSeconds, request.MaxSeconds), throughEcho: false);
         lock (_listenLock)
         {
-            _listening = listening;
+            // Normal listening and barge-in take turns using the same stateful detector.
+            lock (_echoLock)
+            {
+                var end = new Endpointer(request.SilenceSeconds, request.MaxSeconds, detector: _detector);
+                _listening = new Listening(request.Id, end, throughEcho: false, live: request.Live);
+            }
         }
         try
         {
@@ -345,6 +352,7 @@ public sealed class VoiceServer : IDisposable
                     bool barged;
                     lock (_echoLock)
                     {
+                        if (_watch != watch) continue;
                         _bargeIn.Process(block, time);
                         barged = _bargeIn.BargedIn;
                     }
@@ -361,6 +369,7 @@ public sealed class VoiceServer : IDisposable
                 float[] residual;
                 lock (_echoLock)
                 {
+                    if (_listening != listening) continue;
                     residual = _bargeIn.Process(block, time);
                 }
                 Hear(listening, residual);
@@ -403,20 +412,26 @@ public sealed class VoiceServer : IDisposable
 
     private void Hear(Listening listening, float[] block)
     {
-        listening.Samples.AddRange(block);
-        listening.Endpointer.Add(block, AudioIn.SampleRate);
+        lock (_listenLock)
+        {
+            if (_listening != listening) return;
+            listening.Samples.AddRange(block);
+            listening.Endpointer.Add(block, AudioIn.SampleRate);
+            if (listening.Live) listening.Endpointer.ContinueIfIdle(listening.Samples, AudioIn.SampleRate);
+        }
         if (++listening.Blocks % 2 == 0) Send(new VoiceEvent("level", listening.Id, Level: listening.Endpointer.Level));
         if (!listening.Endpointer.Done) return;
         _log($"VoiceServer.Hear: stopping #{listening.Id} after {listening.Endpointer.Elapsed:0.0}s ({listening.Endpointer.Reason})");
-        EndListening(cancel: false);
+        EndListening(cancel: false, expected: listening);
     }
 
-    private void EndListening(bool cancel)
+    private void EndListening(bool cancel, Listening? expected = null)
     {
         Listening? listening;
         lock (_listenLock)
         {
             listening = _listening;
+            if (expected != null && listening != expected) return;
             if (listening == null || Interlocked.Exchange(ref listening.Ended, 1) != 0) return;
             _listening = null;
             if (_watch == null) _audioIn.Stop();
@@ -428,7 +443,9 @@ public sealed class VoiceServer : IDisposable
             Send(new VoiceEvent("heard", listening.Id, Cancelled: true));
             return;
         }
-        var samples = listening.Samples.ToArray();
+        // Barge-in already includes a bounded lead-in outside the endpointer's clock.
+        var samples = listening.ThroughEcho ? listening.Samples.ToArray()
+            : listening.Endpointer.SpeechSamples(listening.Samples, AudioIn.SampleRate);
         var heardSpeech = listening.Endpointer.HeardSpeech;
         ThreadPool.QueueUserWorkItem(_ =>
         {

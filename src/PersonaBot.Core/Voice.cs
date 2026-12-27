@@ -165,7 +165,7 @@ public interface IVoice
     /// <paramref name="level"/> gets the microphone's loudness (0–1) as it listens. Cancelling stops listening and
     /// throws <see cref="OperationCanceledException"/>.
     /// </summary>
-    Task<string> ListenAsync(IProgress<float>? level, CancellationToken token);
+    Task<string> ListenAsync(IProgress<float>? level, CancellationToken token, bool live = false);
 
     /// <summary>Stops listening now and returns what was heard so far from <see cref="ListenAsync"/>.</summary>
     void FinishListening();
